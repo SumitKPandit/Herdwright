@@ -118,6 +118,21 @@ before anything goes to a tracker, wiki, chat or PR comment, and to write down w
 to a model. The tests show the manual says them; no test can promise a model follows them every time.
 <!-- note: instructions to a model, not mechanisms -->
 
+## Troubleshooting
+
+- `bin/hw-setup` says a tool is missing: install it from the list in [What you need](#what-you-need), then re-run setup.
+  <!-- note: common setup failure -->
+- `gh auth status` fails: run `gh auth login` and choose HTTPS.
+  <!-- note: GitHub authentication -->
+- `herdr` is not found: open a new terminal after installing it, or add its bin directory to `PATH`.
+  <!-- note: shell path -->
+- On OpenCode the coordinator does not seem to start: run `bin/hw coordinator`, not plain `opencode`, and say "run bin/hw start" if onboarding does not begin.
+  <!-- note: OpenCode startup -->
+- A worker starts but does not get its brief: its guard did not stop the probe call; check `bin/hw status` and the worker's pane.
+  <!-- note: worker startup -->
+- `bin/hw start` refuses because of an old lock: close the old session and run it again.
+  <!-- note: migration from the old name -->
+
 ## What you need
 
 - [herdr](https://herdr.dev), `git`, the GitHub CLI `gh` and `python3`. `bin/hw-setup` names each one that is missing.
