@@ -12,6 +12,25 @@ file, after the statement), and `tests/test_readme_claims.py` fails when a state
 instruction to a model, an observation or a limit rather than a tested mechanism, it says so.
 <!-- test: test_readme_claims.py::ReadmeClaims.test_every_block_is_backed_by_a_test_or_says_what_else_it_is -->
 
+## Quick start
+
+Five minutes to your first task, after the tools are installed.
+<!-- note: a reader-facing summary; the detailed steps are below -->
+
+1. Install herdr, git, gh, python3 and Claude Code or OpenCode, and log in to GitHub.
+   <!-- steps -->
+2. Clone Herdwright and run setup: `git clone https://github.com/SumitKPandit/Herdwright.git ~/herdwright && cd ~/herdwright && bin/hw-setup`
+   <!-- steps -->
+3. Start herdr, `cd ~/herdwright`, then start the coordinator: `claude` on Claude Code, or `bin/hw coordinator` on OpenCode.
+   <!-- steps -->
+4. Say hello. Onboarding creates your profile on your own branch.
+   <!-- steps -->
+5. Ask for a small change in one of your repositories and answer its questions.
+   <!-- steps -->
+
+The detailed versions and tool list are in [What you need](#what-you-need).
+<!-- note: pointer to the detailed install steps -->
+
 ## Who it is for
 
 Someone who leads engineering work in one or more git repositories and wants to hand tasks to AI coding sessions
