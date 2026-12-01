@@ -31,6 +31,14 @@ Five minutes to your first task, after the tools are installed.
 The detailed versions and tool list are in [What you need](#what-you-need).
 <!-- note: pointer to the detailed install steps -->
 
+## Demo
+
+A 60-second walkthrough: intake a task, answer its question, watch the worker build, review and merge.
+<!-- note: a placeholder for the demo media; no test backs a recording -->
+
+See [`docs/demo-script.md`](docs/demo-script.md) for the recording script.
+<!-- note: pointer to the recording script -->
+
 ## Who it is for
 
 Someone who leads engineering work in one or more git repositories and wants to hand tasks to AI coding sessions
