@@ -305,13 +305,15 @@ def emit(data, as_json, render):
 
 
 def parse_plan_steps(text):
-    """The plan file's checklist: [{'n': int, 'done': bool, 'text': str, 'line': str}], in order."""
+    """The plan file's checklist: [{'n': int, 'numbered': bool, 'done': bool, 'text': str, 'line': str, 'box': int,
+    'end': int}], in order. `n` is the step's own leading "N." or, without one, its 1-based position; `box` is the offset
+    of the character between the brackets and `end` that of the line's end."""
     steps = []
     for m in re.finditer(r"^\s*- \[([ xX])\]\s*(.*)$", text, re.M):
         body = m.group(2)
         n = re.match(r"(\d+)\.", body)
-        steps.append({"n": int(n.group(1)) if n else len(steps) + 1, "done": m.group(1) != " ",
-                      "text": body, "line": m.group(0)})
+        steps.append({"n": int(n.group(1)) if n else len(steps) + 1, "numbered": bool(n), "done": m.group(1) != " ",
+                      "text": body, "line": m.group(0), "box": m.start(1), "end": m.end()})
     return steps
 
 

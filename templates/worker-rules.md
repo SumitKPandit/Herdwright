@@ -53,12 +53,12 @@ A task runs in four steps, each a session with its own hat: plan, build, qa (ver
 system) and review. A plan session writes the plan file the brief names and nothing else; the build follows it from
 its first unticked step and never redoes a ticked one. On a small task there is no plan session: the build writes
 that plan first. A review's or QA's plan is its own, named
-in its first prompt (a checklist of steps, each with a "done when" and a rough time). Work through it in order and tick steps as they finish; Herdwright reads progress from
+in its first prompt (a checklist of steps, each with a "done when" and a rough time). Work through it in order, ticking each finished step with `hw-plan tick <plan> <n> --evidence <where>`; Herdwright reads progress from
 it. If you must change it, write down why. A step taking twice its estimate is a reason to stop and
 tell Herdwright, not to keep going.
 
 One checklist line per step, each with its own "done when" and time; never a catch-all tick like
-"- [x] 1-5 done" (`hw-plan lint` rejects it and it counts as unticked). Review and QA start only when
+"- [x] 1-5 done" (it counts as unticked). Review and QA start only when
 every step of the build's plan is ticked, and `hw-employee finish` accepts any hat only when every step of
 its own plan is ticked; `finish` ticks the plan's last line itself when it is exactly `- [ ] Run hw-employee finish and report (HW:DONE)` (any other wording is an ordinary step you tick). The one exception: a step
 about merging, pushing or raising a PR may stay open, because it happens after review and QA. Mark it by

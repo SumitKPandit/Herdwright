@@ -165,7 +165,7 @@ class GuaranteeTests(unittest.TestCase):
 
     def test_one_plan_the_file_the_brief_names(self):
         self.assert_says("implement", "build", "Write the plan file the brief names", "`hw-plan lint` must pass",
-                         "It\n   is the only plan", "tick the step in the plan file")
+                         "It\n   is the only plan", "tick the step and say where its evidence is")
 
     def test_the_plan_and_the_build_work_test_first_from_one_plan(self):
         """The plan lists what the build then adds first: the tests that protect, and the tests that must fail."""
@@ -173,12 +173,12 @@ class GuaranteeTests(unittest.TestCase):
             self.assert_says("plan-change", hat, "**Existing behaviour to protect.**", "every \"no test\" row gets a test to add that passes on today's code",
                              "**New tests.** One row per requirement or scenario of the brief", "why it fails today",
                              "`- [ ] 1. <step> — done when <check>. Tests: <names>.\n   ~<time>`", "`Tests: none`",
-                             "`hw-plan check <plan file>` must pass", "`- [x] … Evidence: <test name or commit>`")
+                             "`hw-plan check <plan file>` must pass", "`hw-plan tick <plan> <n> --evidence \"<test name or commit>\"`", "`- [x] … Evidence: …`")
         self.assertEqual(skill_text("plan-change", "plan"), skill_text("plan-change", "build"))
         self.assert_says("implement", "build", "A plan session wrote the file the brief names: read it and follow it.",
                          "a ticked step is done and its evidence is on its line, so do not redo it",
                          "Add the tests the plan lists under \"Existing behaviour to protect\"",
-                         "The tests the plan lists under \"New tests\"", "`- [x] … Evidence: <test name or commit>`")
+                         "The tests the plan lists under \"New tests\"", "`hw-plan tick <plan> <n> --evidence \"<test name or commit>\"`")
         self.assertIn("You decide nothing the brief leaves open.", emp.hat_charter("plan"))
         brief = (_load.HOME / "templates" / "brief.md").read_text()
         self.assertIn("A plan session writes it and a build follows it; the build of a small task\n  writes it itself", brief)
