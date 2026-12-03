@@ -693,6 +693,22 @@ class HwTests(unittest.TestCase):
         code, _ = self.hook("arm", watch=lambda args: 1 / 0)
         self.assertEqual(code, 1)
 
+    def test_a_watcher_being_started_never_shows_a_half_written_pid_file(self):
+        """`start` read watch.pid while a new watcher wrote it, and died on the empty file ("invalid JSON")."""
+        z, seen = self.z, []
+
+        class Writing(type(z.WATCHER_PID_PATH)):
+            def write_text(self, data, *args, **kwargs):
+                self.open("w").close()  # the moment between a write's truncate and its data
+                seen.append(z.watcher_alive())
+                return super().write_text(data, *args, **kwargs)
+
+        with patch.object(z, "WATCHER_PID_PATH", Writing(z.WATCHER_PID_PATH)):
+            self.assertTrue(z.claim_watcher())
+            self.addCleanup(z._watcher_lock.close)
+            self.assertEqual(json.loads(z.WATCHER_PID_PATH.read_text())["pid"], os.getpid())
+        self.assertEqual(seen, [-1])  # a watcher holds the claim and has not named itself yet
+
     def test_one_watcher_at_a_time(self):
         self.assertIsNone(self.z.watcher_alive())
         self.assertTrue(self.z.claim_watcher())

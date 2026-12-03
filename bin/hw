@@ -2603,7 +2603,9 @@ def claim_watcher():
         f.close()
         return False
     _watcher_lock = f
-    WATCHER_PID_PATH.write_text(json.dumps({"pid": os.getpid(), "started": now()}))
+    tmp = WATCHER_PID_PATH.with_suffix(".tmp")  # renamed into place: `watcher_alive` never reads it half written
+    tmp.write_text(json.dumps({"pid": os.getpid(), "started": now()}))
+    os.replace(tmp, WATCHER_PID_PATH)
     atexit.register(lambda: WATCHER_PID_PATH.unlink(missing_ok=True))
     return True
 

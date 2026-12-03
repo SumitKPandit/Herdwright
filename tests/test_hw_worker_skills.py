@@ -271,7 +271,7 @@ class UnfinishedWorkTests(unittest.TestCase):
 
 
 def own_change(repo, bases=BASE_BRANCHES):
-    """The diff of the checkout's own change: its working tree against where it forked from the first base branch
+    """The diff of the checkout's own core change (`profile/` left out): its working tree against where it forked from the first base branch
     found (None when there is none). Once the change is merged HEAD is that fork point, so the diff would be empty and
     prove nothing: the last change merged (from HEAD's first parent) is read instead. A root commit has no first
     parent and so no change to read: None, so the caller skips rather than passes on an empty diff."""
@@ -285,7 +285,7 @@ def own_change(repo, bases=BASE_BRANCHES):
         if parent.returncode:
             return None
         fork = parent.stdout.strip()
-    return git("diff", fork).stdout
+    return git("diff", fork, "--", ".", ":(exclude)profile").stdout  # core's change: a profile branch also tracks profile/
 
 
 class OwnDiffTests(unittest.TestCase):
