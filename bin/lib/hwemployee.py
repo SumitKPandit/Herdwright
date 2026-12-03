@@ -124,6 +124,16 @@ def hat_charter(hat):
 
 VERDICTS = ["clean", "blockers"]
 VERDICT_HATS = ("review", "qa")
+
+
+def finish_lines(hat):
+    """The exact `hw-employee finish` command(s) a session of `hat` runs before HW:DONE, as its first prompt shows them:
+    one per verdict for a review or qa (`blockers` with its findings draft), the bare command for the others."""
+    if hat not in VERDICT_HATS:
+        return ["hw-employee finish"]
+    return [f"hw-employee finish --verdict {v}" + (" --draft <findings file>" if v == "blockers" else "") for v in VERDICTS]
+
+
 NOGIT_PREFIX = "nogit:"
 
 

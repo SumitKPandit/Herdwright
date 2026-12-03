@@ -1557,7 +1557,7 @@ def hat_intro(conn, hat, tid, plan=None):
             f"Skills load when they apply (`hw-employee skill show <name>`): {', '.join(emp.load_manifest(hat)['skills'])}. "
             f"Herdwright's scripts (`hw-employee`, `hw-checks`, ...) are in {HW_HOME / 'bin'}: call them by that path when they are "
             f"not on your PATH. "
-            f"Before HW:DONE run `hw-employee finish`. ")
+            f"Before HW:DONE run {' or '.join(f'`{line}`' for line in emp.finish_lines(hat))}. ")
     if hat in ("review", "qa") and plan:
         text += (f"Your plan file is {plan}, your own: write your plan there, not in the file the brief's Plan section "
                  f"names, which is the build's. ")

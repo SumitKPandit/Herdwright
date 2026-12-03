@@ -4,6 +4,7 @@ import io
 import json
 import shutil
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -398,6 +399,25 @@ class FinishTests(AssignDb):
         self.assertEqual(code, 0)
         self.assertEqual(plan.read_text().count("- [x]"), 3)
         self.assertIn("plan 3/3 steps ticked", out)
+
+    def test_each_hats_finish_line_is_one_finish_accepts(self):
+        """The lines a worker's first prompt shows (emp.finish_lines) finish a ready session of that hat as they stand."""
+        draft = self.profile / "findings.md"
+        draft.write_text("finding\n")
+        ticked = "- [x] 1. Do it\n- [ ] 2. Run hw-employee finish and report (HW:DONE)\n"
+        for hat in emp.hat_names():
+            for line in emp.finish_lines(hat):
+                argv = shlex.split(line.replace("<findings file>", str(draft)))
+                self.assertEqual(argv[:2], ["hw-employee", "finish"], line)
+                if hat == "plan":
+                    sid, _, _ = self.planned()
+                else:
+                    sid = self.seed(hat, plan=f"T20-{hat}-{self.n + 1}-plan.md")
+                    (self.profile / "briefs").mkdir(exist_ok=True)
+                    (self.profile / "briefs" / f"T20-{hat}-{sid}-plan.md").write_text(ticked)
+                    self.checkout(sid)
+                code, out, err = self.finish(*argv[2:], session=sid)
+                self.assertEqual((code, err), (0, ""), f"{hat}: {line}: {out}")
 
     def test_a_review_or_qa_that_never_wrote_its_own_plan_is_refused(self):
         """A missing own plan read as no open steps, so finish passed without any plan."""

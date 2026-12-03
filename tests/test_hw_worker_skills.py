@@ -116,6 +116,9 @@ class FirstPromptTests(assign.AssignCase):
     def assert_names_the_skills(self, hat, prompt):
         self.assertIn(f"You wear the {hat} hat. Skills load when they apply (`hw-employee skill show <name>`): "
                       f"{', '.join(SKILLS[hat])}. ", prompt, hat)
+        lines = emp.finish_lines(hat)  # the exact command, so no worker reads `finish --help`
+        self.assertEqual(len(lines), 2 if hat in emp.VERDICT_HATS else 1, hat)
+        self.assertIn("Before HW:DONE run " + " or ".join(f"`{line}`" for line in lines) + ". ", prompt, hat)
 
     def test_claude_code(self):
         for hat in SKILLS:
