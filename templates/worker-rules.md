@@ -211,4 +211,4 @@ that don't depend on the answers if you can — but still end the turn with the 
 have nothing left to do without them.
 
 Waiting only on your own background run, which starts your next turn when it ends? End with HW:WAITING: it
-wakes no one.
+wakes no one. CI: use `hw-pr wait`.

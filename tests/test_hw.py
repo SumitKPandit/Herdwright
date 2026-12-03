@@ -764,6 +764,20 @@ class HwTests(unittest.TestCase):
                 self.z.settle_turn(conn, s, "", alerts, "S1 T1 qa → idle", 5)
             self.assertNotIn("waiting", alerts[s["id"]])  # a later block ends the wait
 
+    def test_a_turn_after_a_wait_that_ends_with_no_block_is_a_lapse(self):
+        """The HW:WAITING of the turn before is still on screen; the new turn ended with no block of its own, so the
+        worker is nudged as any lapse is, and is no longer taken for waiting."""
+        waited = "HW:WAITING\nthe full test suite\n────────────"
+        alerts = {}
+        self.assertIsNone(self.settle(waited, alerts)[0])
+        self.assertNotIn("lapse", alerts[1])
+        line, s = self.settle(waited + "\nThe suite passed.\nNext step.", alerts)
+        self.assertIsNone(line)
+        self.assertIn("lapse", alerts[s["id"]])
+        self.assertNotIn("waiting", alerts[s["id"]])
+        self.assertEqual([r[0] for r in self._conn.execute("SELECT text FROM events WHERE kind='waiting'")],
+                         ["S1 waiting: the full test suite"])  # logged once
+
     def test_watch_reports_a_block_from_a_working_worker(self):
         conn = self.session()
         conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))  # recent: no STALL event

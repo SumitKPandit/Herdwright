@@ -2303,16 +2303,15 @@ def settle_turn(conn, s, screen, alerts, line, seq):
     logged and wakes nobody; `health_events` still raises STALL if it waits with no plan progress."""
     seen = alerts.setdefault(s["id"], {})
     block = parse_block(read_screen(s["agent"], "recent-unwrapped", 150) or screen)
-    if block and block["kind"] == "WAITING":
+    if block and block["kind"] == "WAITING" and seen.get("block") != block["fingerprint"]:
         seen.pop("lapse", None)
-        if seen.get("block") != block["fingerprint"]:
-            seen["block"], seen["nudges"], seen["waiting"] = block["fingerprint"], 0, " ".join(block["text"].split())
-            log_event(conn, s["task_id"], "waiting", f"S{s['id']} waiting: {seen['waiting']}")
+        seen["block"], seen["nudges"], seen["waiting"] = block["fingerprint"], 0, " ".join(block["text"].split())
+        log_event(conn, s["task_id"], "waiting", f"S{s['id']} waiting: {seen['waiting']}")
         return None
+    seen.pop("waiting", None)  # this turn did not end with a new wait: an old one still on screen is over
     if block and seen.get("block") != block["fingerprint"]:
         seen["block"], seen["nudges"] = block["fingerprint"], 0
         seen.pop("lapse", None)
-        seen.pop("waiting", None)
         again = asked_again(conn, s, block, seen, from_status=False)
         if block_known(conn, s, block):  # already reported from the worker's status file, or answered from the record
             return None
