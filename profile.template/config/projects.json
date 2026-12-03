@@ -6,6 +6,7 @@
       "role": "what this repo is",
       "host": "github",
       "dev_base": "main",
+      "node": "optional: the node version `hw-checks run --clone` takes from nvm; without it, the repo's .nvmrc",
       "checks": {
         "lint": "what lints this repo, e.g. npm run lint",
         "types": "what type-checks it, e.g. npx tsc --noEmit",

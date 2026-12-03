@@ -1,7 +1,11 @@
 import contextlib
 import io
 import json
+import os
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -63,6 +67,23 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(json.loads(out)["results"][0]["tail"][0].endswith("/wt"))
 
+    def test_dir_without_clone_runs_in_place_and_makes_no_clone(self):
+        wt = Path(self.tmp.name) / "wt"
+        wt.mkdir()
+        (wt / "file.txt").write_text("unchanged\n")
+        scratch = Path(self.tmp.name) / "scratch"
+        scratch.mkdir()
+        self.repos["fake"]["checks"] = {"where": "pwd && cat file.txt"}
+        with patch.dict(checks.os.environ, {"HW_SCRATCH": str(scratch), "TMPDIR": str(scratch)}), \
+                patch.object(tempfile, "tempdir", str(scratch)):
+            code, out, _ = self.run_main("run", "fake", "--dir", str(wt), "--json")
+        self.assertEqual(code, 0)
+        tail = json.loads(out)["results"][0]["tail"]
+        self.assertTrue(tail[0].endswith("/wt"))
+        self.assertEqual(tail[1], "unchanged")
+        self.assertEqual(list(scratch.iterdir()), [])
+        self.assertEqual(sorted(p.name for p in wt.iterdir()), ["file.txt"])
+
     def test_a_check_is_run_so_that_python_writes_no_bytecode_into_the_worktree(self):
         """Herdwright's own check command left `__pycache__/` in the worktree it then found unclean."""
         self.repos["fake"]["checks"] = {"test": "python3 -c 'import sys; print(sys.dont_write_bytecode)'"}
@@ -84,12 +105,254 @@ class ChecksTests(unittest.TestCase):
         self.repos["fake"]["checks"] = {"x": {"cwd": "sub"}}
         self.assertIn("no command", self.run_main("show", "fake")[2])
 
+    def test_a_child_left_running_by_a_check_neither_stalls_it_nor_outlives_it(self):
+        """A test runner left worker processes behind that held the output open: hw-checks waited on them forever."""
+        pidfile = Path(self.tmp.name) / "child.pid"
+        self.repos["fake"]["checks"] = {"spawns": {"cmd": f"sleep 30 & echo $! > {pidfile}; echo started", "timeout": 20}}
+        started = time.monotonic()
+        code, out, _ = self.run_main("run", "fake")
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(code, 0, out)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pidfile.read_text()), 0)
+
     def test_missing_cwd_fails_clearly_and_show_lists_checks(self):
         self.repos["fake"]["checks"] = {"x": {"cmd": "true", "cwd": "gone"}}
         code, out, _ = self.run_main("run", "fake")
         self.assertEqual(code, 1)
         self.assertIn("working directory not found", out)
         self.assertIn("x: true  (in gone)", self.run_main("show", "fake")[1])
+
+
+FAKE_NVM = """nvm() {
+  [ "$1" = which ] || return 3
+  bin="$NVM_DIR/versions/node/v$2/bin"
+  if [ -x "$bin/node" ]; then echo "$bin/node"; else echo "N/A: version \\"$2\\" is not yet installed." >&2; return 1; fi
+}
+"""
+FAKE_TOOL = """#!/bin/sh
+echo "$(basename "$0") $*" >> "$HW_TEST_LOG"
+exit "${HW_TEST_INSTALL_EXIT:-0}"
+"""
+
+
+def git(path, *args):
+    subprocess.run(["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                    *args], check=True, capture_output=True, text=True)
+
+
+def git_out(path, *args):
+    return subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True, text=True).stdout
+
+
+class CloneTests(unittest.TestCase):
+    """--ref/--clone: check a fresh clone at a ref, with the repo's node version, never touching the source."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.src = self.root / "src"
+        self.src.mkdir()
+        git(self.src, "init", "-q", "-b", "main")
+        (self.src / "ver.txt").write_text("one\n")
+        (self.src / ".nvmrc").write_text("20.1.0\n")
+        (self.src / "package.json").write_text("{}\n")
+        (self.src / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n")
+        git(self.src, "add", "-A")
+        git(self.src, "commit", "-q", "-m", "one")
+        self.first = git_out(self.src, "rev-parse", "HEAD").strip()
+        (self.src / "ver.txt").write_text("two\n")
+        git(self.src, "commit", "-q", "-am", "two")
+        self.nvm = self.root / "nvm"
+        for version in ("20.1.0", "21.0.0"):
+            bin_dir = self.nvm / "versions" / "node" / f"v{version}" / "bin"
+            bin_dir.mkdir(parents=True)
+            self.tool(bin_dir / "node", f"#!/bin/sh\necho v{version}\n")
+            for name in ("pnpm", "npm", "corepack"):
+                self.tool(bin_dir / name, FAKE_TOOL)
+        (self.nvm / "nvm.sh").write_text(FAKE_NVM)
+        self.scratch = self.root / "scratch"
+        self.scratch.mkdir()
+        self.log = self.root / "install.log"
+        self.repos = {"fake": {"path": str(self.src), "checks": {
+            "show": "cat ver.txt && node --version && command -v node"}}}
+        self.env = {"NVM_DIR": str(self.nvm), "HW_SCRATCH": str(self.scratch), "HW_TEST_LOG": str(self.log)}
+
+    @staticmethod
+    def tool(path, text):
+        path.write_text(text)
+        path.chmod(0o755)
+
+    def run_main(self, *argv, env=None):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(checks.hwlib, "projects", return_value=self.repos), \
+                patch.dict(os.environ, env if env is not None else self.env), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = checks.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def run_json(self, *argv, env=None):
+        code, out, err = self.run_main(*argv, "--json", env=env)
+        return code, (json.loads(out) if out.strip() else None), err
+
+    def installs(self):
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_clone_runs_the_checks_at_the_given_ref(self):
+        code, report, _ = self.run_json("run", "fake", "--ref", self.first, "--clone")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["results"][-1]["tail"][0], "one")
+        code, report, _ = self.run_json("run", "fake", "--ref", "main", "--clone")
+        self.assertEqual(report["results"][-1]["tail"][0], "two")
+
+    def test_clone_leaves_the_source_checkout_untouched(self):
+        before = (git_out(self.src, "rev-parse", "HEAD"), git_out(self.src, "branch", "--show-current"),
+                  git_out(self.src, "status", "--porcelain", "--ignored"), sorted(p.name for p in self.src.iterdir()))
+        code, _, _ = self.run_main("run", "fake", "--ref", self.first, "--clone")
+        self.assertEqual(code, 0)
+        after = (git_out(self.src, "rev-parse", "HEAD"), git_out(self.src, "branch", "--show-current"),
+                 git_out(self.src, "status", "--porcelain", "--ignored"), sorted(p.name for p in self.src.iterdir()))
+        self.assertEqual(before, after)
+
+    def test_clone_puts_the_nvmrc_node_first_on_path_for_install_and_checks(self):
+        code, report, _ = self.run_json("run", "fake", "--ref", "main", "--clone")
+        self.assertEqual(code, 0, report)
+        tail = report["results"][-1]["tail"]
+        self.assertEqual(tail[1], "v20.1.0")
+        self.assertEqual(tail[2], str(self.nvm / "versions/node/v20.1.0/bin/node"))
+
+    def test_clone_installs_with_the_frozen_lockfile_command(self):
+        code, report, _ = self.run_json("run", "fake", "--ref", "main", "--clone")
+        self.assertEqual(code, 0, report)
+        self.assertEqual([r["name"] for r in report["results"]], ["install", "show"])
+        self.assertEqual(self.installs(), ["pnpm install --frozen-lockfile"])
+        (self.src / "package.json").write_text('{"packageManager": "pnpm@12.16.1"}\n')
+        git(self.src, "commit", "-q", "-am", "pin pnpm")
+        self.run_json("run", "fake", "--ref", "main", "--clone")
+        self.assertEqual(self.installs()[-1], "corepack pnpm install --frozen-lockfile")
+        git(self.src, "rm", "-q", "pnpm-lock.yaml")
+        (self.src / "package-lock.json").write_text("{}\n")
+        (self.src / "package.json").write_text("{}\n")
+        git(self.src, "add", "-A")
+        git(self.src, "commit", "-q", "-m", "npm")
+        self.run_json("run", "fake", "--ref", "main", "--clone")
+        self.assertEqual(self.installs()[-1], "npm ci")
+
+    def test_failed_install_is_reported_and_skips_the_checks(self):
+        code, report, _ = self.run_json("run", "fake", "--ref", "main", "--clone", "--keep-going",
+                                        env=self.env | {"HW_TEST_INSTALL_EXIT": "4"})
+        self.assertEqual(code, 1)
+        self.assertEqual([(r["name"], r["ok"]) for r in report["results"]], [("install", False)])
+        self.assertEqual(report["skipped"], ["show"])
+
+    def assert_fails_before_any_check(self, code, err, *phrases):
+        self.assertEqual(code, 2, err)
+        for phrase in phrases:
+            self.assertIn(phrase, err)
+        self.assertEqual(self.installs(), [])
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_clone_without_nvm_fails_clearly(self):
+        code, _, err = self.run_main("run", "fake", "--ref", "main", "--clone",
+                                     env=self.env | {"NVM_DIR": str(self.root / "no-nvm")})
+        self.assert_fails_before_any_check(code, err, "nvm", "20.1.0")
+
+    def test_clone_with_an_uninstalled_node_version_fails_clearly(self):
+        (self.src / ".nvmrc").write_text("19.9.9\n")
+        git(self.src, "commit", "-q", "-am", "old node")
+        code, _, err = self.run_main("run", "fake", "--ref", "main", "--clone")
+        self.assert_fails_before_any_check(code, err, "nvm install 19.9.9")
+
+    def test_clone_prefers_the_repo_node_value_over_nvmrc(self):
+        self.repos["fake"]["node"] = "21.0.0"
+        code, report, _ = self.run_json("run", "fake", "--ref", "main", "--clone")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["results"][-1]["tail"][1], "v21.0.0")
+
+    def test_clone_uses_the_repo_node_value_without_nvmrc(self):
+        git(self.src, "rm", "-q", ".nvmrc")
+        git(self.src, "commit", "-q", "-m", "no nvmrc")
+        self.repos["fake"]["node"] = "21.0.0"
+        code, report, _ = self.run_json("run", "fake", "--ref", "main", "--clone")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["results"][-1]["tail"][1], "v21.0.0")
+
+    def test_clone_without_any_node_version_in_a_node_repo_fails_clearly(self):
+        git(self.src, "rm", "-q", ".nvmrc")
+        git(self.src, "commit", "-q", "-m", "no nvmrc")
+        code, _, err = self.run_main("run", "fake", "--ref", "main", "--clone")
+        self.assert_fails_before_any_check(code, err, "`node`", "projects.json", ".nvmrc")
+
+    def test_clone_of_a_repo_without_package_json_skips_node_and_install(self):
+        git(self.src, "rm", "-q", "package.json", "pnpm-lock.yaml", ".nvmrc")
+        git(self.src, "commit", "-q", "-m", "not node")
+        self.repos["fake"]["checks"] = {"show": "cat ver.txt"}
+        code, report, _ = self.run_json("run", "fake", "--ref", "main", "--clone",
+                                        env=self.env | {"NVM_DIR": str(self.root / "no-nvm")})
+        self.assertEqual(code, 0, report)
+        self.assertEqual([r["name"] for r in report["results"]], ["show"])
+        self.assertEqual(self.installs(), [])
+
+    def test_clone_is_removed_after_the_run_even_when_a_check_fails(self):
+        self.repos["fake"]["checks"] = {"fail": "exit 1"}
+        code, _, _ = self.run_main("run", "fake", "--ref", "main", "--clone")
+        self.assertEqual(code, 1)
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_a_terminated_run_still_removes_its_clone(self):
+        self.repos["fake"]["checks"] = {"slow": "sleep 30"}
+        config = self.root / "repos.json"
+        config.write_text(json.dumps(self.repos))
+        driver = ("import json, sys; from importlib.machinery import SourceFileLoader; "
+                  "from importlib.util import module_from_spec, spec_from_loader; sys.path.insert(0, sys.argv[1] + '/lib'); "
+                  "loader = SourceFileLoader('hw_checks', sys.argv[1] + '/hw-checks'); "
+                  "c = module_from_spec(spec_from_loader(loader.name, loader)); loader.exec_module(c); "
+                  "c.hwlib.projects = lambda: json.load(open(sys.argv[2])); sys.exit(c.main(sys.argv[3:]))")
+        proc = subprocess.Popen([sys.executable, "-c", driver, str(_load.HOME / "bin"), str(config), "run", "fake",
+                                 "--ref", "main", "--clone"], env=os.environ | self.env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 15
+        while not (list(self.scratch.iterdir()) and self.installs()) and time.monotonic() < deadline:
+            time.sleep(0.1)  # the clone exists and its install ran: the check is running
+        self.assertTrue(self.installs(), "the run never reached its check")
+        proc.terminate()
+        proc.wait(timeout=10)
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_keep_leaves_the_clone_and_prints_its_path(self):
+        code, out, err = self.run_main("run", "fake", "--ref", self.first, "--clone", "--keep")
+        self.assertEqual(code, 0, out + err)
+        kept = list(self.scratch.iterdir())
+        self.assertEqual(len(kept), 1)
+        self.assertIn(str(kept[0]), out + err)
+        self.assertEqual((kept[0] / "ver.txt").read_text(), "one\n")
+
+    def test_clone_goes_in_hw_scratch_when_set_else_the_temp_folder(self):
+        code, out, err = self.run_main("run", "fake", "--ref", "main", "--clone", "--keep")
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(list(self.scratch.iterdir())[0].name.startswith("hw-checks-"))
+        temp = self.root / "temp"
+        temp.mkdir()
+        env = {k: v for k, v in self.env.items() if k != "HW_SCRATCH"}
+        with patch.object(tempfile, "tempdir", str(temp)):  # _load removed any HW_SCRATCH the session carries
+            code, out, err = self.run_main("run", "fake", "--ref", "main", "--clone", "--keep", env=env)
+        self.assertEqual(code, 0, out + err)
+        kept = list(temp.iterdir())
+        self.assertEqual(len(kept), 1)
+        self.assertTrue(kept[0].name.startswith("hw-checks-"))
+
+    def test_ref_without_clone_is_a_usage_error(self):
+        code, _, err = self.run_main("run", "fake", "--ref", "main")
+        self.assert_fails_before_any_check(code, err, "--ref", "--clone")
+
+    def test_clone_with_an_unknown_ref_fails_clearly(self):
+        code, _, err = self.run_main("run", "fake", "--ref", "no-such-ref", "--clone")
+        self.assert_fails_before_any_check(code, err, "no-such-ref")
+
+    def test_help_describes_clone_ref_and_keep(self):
+        for flag in ("--ref", "--clone", "--keep", "nvm", ".nvmrc", '"node"'):
+            self.assertIn(flag, checks.__doc__)
 
 
 if __name__ == "__main__":
