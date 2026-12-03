@@ -6,8 +6,19 @@ No model. Needs a `checks` block (ordered name -> command) on the repo in projec
 
   "checks": {"lint": "npm run lint", "types": "npx tsc --noEmit", "test": "npm test -- --run"}
 
-A value may also be {"cmd": "...", "cwd": "subfolder", "timeout": 900}. Commands run through the shell in the repo's
-folder, or in --dir (a worktree of it).
+A value may also be {"cmd": "...", "cwd": "subfolder", "timeout": 900, "skip_unchanged": "package-lock.json"}.
+Commands run through the shell in the repo's folder, or in --dir (a worktree of it), each in its own process group
+with no input; stdout and stderr are read together, and anything a check leaves running is stopped when it ends.
+
+skip_unchanged (a file or a list, relative to the check's folder) is for a step such as an install: once the check has
+passed in a folder, later runs in that folder print `SKIP <name>: <files> unchanged since it last passed here` and do
+not run it until its command or one of those files changes (or one is missing). The stamp is kept outside the folder,
+in the profile's .cache/hw-checks/. A clone is a new folder, so there it always runs.
+
+--base REF tells failures this change caused from those it found: each check also runs at REF (in a clone, all of them,
+as --clone does) unless its result there is already recorded for that commit and command (.cache/hw-checks/). A check
+that fails here and at REF prints `failed on the base too (<sha>)`, does not stop the run and does not fail it (the run
+ends `no new failures: ...`); one that passed at REF prints `broken by this change` and fails it as usual.
 
 --clone checks a commit without touching any checkout: it clones the repo's folder (or --dir) into a new hw-checks-*
 folder in $HW_SCRATCH (else the system temp folder), checks out --ref (default HEAD) detached, and removes the clone
@@ -15,19 +26,21 @@ afterwards unless --keep. In a node repo (it has package.json) the clone gets th
 optional "node" value in projects.json (e.g. "node": "22.23.2"), else its .nvmrc; nvm must have that version
 installed (never downloaded, never guessed), and its bin/ goes first on PATH. Then an `install` row installs from the
 lockfile: pnpm-lock.yaml -> pnpm install --frozen-lockfile (through corepack when packageManager pins pnpm and that
-node has corepack), package-lock.json -> npm ci. A failed install skips the checks. Repos without package.json skip
-node and install.
+node has corepack), package-lock.json -> npm ci. It gets the longest timeout of the checks when that is longer than
+--timeout. A failed install skips the checks. Repos without package.json skip node and install.
 
 Usage
-  hw-checks run <repo> [--dir PATH] [--clone [--ref REF] [--keep]] [--only NAME[,NAME]] [--keep-going] [--tail N]
-                [--timeout SEC] [--json]
-      exit 0 all passed · 1 a check (or the install) failed (stops at the first failure unless --keep-going) ·
-      2 unknown repo, no `checks` block, bad usage (--ref without --clone), unknown ref, or no usable node version
+  hw-checks run <repo> [--dir PATH] [--clone [--ref REF] [--keep]] [--base REF] [--only NAME[,NAME]] [--keep-going]
+                [--tail N] [--timeout SEC] [--json]
+      exit 0 all passed, or failed only where they fail on --base too · 1 a check (or the install) failed (stops at the
+      first failure unless --keep-going) · 2 unknown repo, no `checks` block, bad usage (--ref without --clone), unknown
+      ref, a package.json that is not a JSON object, or no usable node version
   hw-checks show <repo> [--json]
       the configured checks, without running them
 """
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import shutil
@@ -42,6 +55,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import hwlib  # noqa: E402
 
 DEFAULT_TIMEOUT = 600  # per check; the Bash tool's own limit is the same
+STATE_DIR = hwlib.PROFILE_DIR / ".cache" / "hw-checks"  # stamps of `skip_unchanged` checks, results recorded at a --base
+NVM_TIMEOUT = 60  # for nvm to name the node a version resolves to; it reads, never downloads
 
 
 class ChecksError(Exception):
@@ -61,12 +76,57 @@ def configured(repo, repos=None):
         spec = {"cmd": spec} if isinstance(spec, str) else dict(spec)
         if not spec.get("cmd"):
             raise ChecksError(f"check '{name}' of '{repo}' has no command")
-        out.append({"name": name, "cmd": spec["cmd"], "cwd": spec.get("cwd"), "timeout": spec.get("timeout")})
+        check = {"name": name, "cmd": spec["cmd"], "cwd": spec.get("cwd"), "timeout": spec.get("timeout")}
+        if "skip_unchanged" in spec:
+            files = spec["skip_unchanged"]
+            files = [files] if isinstance(files, str) else files
+            if not files or not isinstance(files, list) or not all(isinstance(f, str) and f for f in files):
+                raise ChecksError(f"check '{name}' of '{repo}': skip_unchanged must name a file or a list of files")
+            check["skip_unchanged"] = files
+        out.append(check)
     return out
 
 
+def check_folder(check, base):
+    return Path(base) / check["cwd"] if check["cwd"] else Path(base)
+
+
+def stamp_path(check, base):
+    """Where the stamp of a `skip_unchanged` check in this folder is kept: outside the folder, which it must not change."""
+    key = f"{check_folder(check, base).resolve()}\0{check['name']}"
+    return STATE_DIR / "stamps" / hashlib.sha256(key.encode()).hexdigest()
+
+
+def stamp(check, base):
+    """A hash of the check's command and its `skip_unchanged` files; None when one of the files is missing."""
+    digest = hashlib.sha256(check["cmd"].encode())
+    for name in check["skip_unchanged"]:
+        path = check_folder(check, base) / name
+        if not path.is_file():
+            return None
+        digest.update(f"\0{name}\0".encode() + path.read_bytes())
+    return digest.hexdigest()
+
+
+def run_or_skip(check, base, default_timeout, tail, env, stamps):
+    """run_check, except that a `skip_unchanged` check (outside a clone) is skipped while its stamp is the one it left
+    when it last passed in this folder."""
+    if not (stamps and check.get("skip_unchanged")):
+        return run_check(check, base, default_timeout, tail, env)
+    now, path = stamp(check, base), stamp_path(check, base)
+    if now and path.is_file() and path.read_text() == now:
+        return {"name": check["name"], "cmd": check["cmd"], "ok": True, "unchanged": True, "exit": None, "seconds": 0,
+                "tail": [f"{', '.join(check['skip_unchanged'])} unchanged since it last passed here"]}
+    res = run_check(check, base, default_timeout, tail, env)
+    path.unlink(missing_ok=True)
+    if res["ok"] and now and now == stamp(check, base):  # the files the check itself changed are not the ones it ran for
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(now)
+    return res
+
+
 def run_check(check, base, default_timeout, tail, env=None):
-    cwd = Path(base) / check["cwd"] if check["cwd"] else Path(base)
+    cwd = check_folder(check, base)
     started = time.monotonic()
     if not cwd.is_dir():
         return {"name": check["name"], "cmd": check["cmd"], "ok": False, "seconds": 0, "exit": None,
@@ -98,21 +158,26 @@ def run_shell(cmd, cwd, timeout, env):
         return code, out.read().decode(errors="replace"), timed_out
 
 
-def run_all(checks, base, default_timeout=DEFAULT_TIMEOUT, tail=15, keep_going=False, env=None, install=None):
-    """`install` runs first as its own row; when it fails, no check runs."""
-    results = []
+def run_all(checks, base, default_timeout=DEFAULT_TIMEOUT, tail=15, keep_going=False, env=None, install=None,
+            stamps=True, excused=frozenset()):
+    """`install` runs first as its own row; when it fails, no check runs. `stamps`: whether `skip_unchanged` applies
+    (not in a clone, a new folder every time). A check named in `excused` (it failed on the base too) may fail without
+    stopping the run or failing it."""
+    results, install_row = [], None
     if install:
-        res = run_check(install, base, default_timeout, tail, env)
+        res = install_row = run_check(install, base, default_timeout, tail, env)
         results.append(res)
         if not res["ok"]:
             return {"passed": False, "results": results, "skipped": [c["name"] for c in checks]}
     for check in checks:
-        res = run_check(check, base, default_timeout, tail, env)
+        res = run_or_skip(check, base, default_timeout, tail, env, stamps)
         results.append(res)
-        if not res["ok"] and not keep_going:
+        if not res["ok"] and check["name"] not in excused and not keep_going:
             break
-    skipped = [c["name"] for c in checks[len(results) - bool(install):]]
-    return {"passed": all(r["ok"] for r in results) and not skipped, "results": results, "skipped": skipped}
+    ran = len(results) - (1 if install else 0)
+    skipped = [c["name"] for c in checks[ran:]]
+    passed = all(r["ok"] or (r is not install_row and r["name"] in excused) for r in results)
+    return {"passed": passed and not skipped, "results": results, "skipped": skipped}
 
 
 def resolve_ref(source, ref):
@@ -153,16 +218,28 @@ def nvm_node_bin(version, source):
         raise ChecksError(f"needs node {version} (from {source}) but nvm is not installed ({nvm_dir}/nvm.sh not "
                           f"found): install nvm (https://github.com/nvm-sh/nvm), then run: nvm install {version}")
     r = hwlib.run_bounded(["bash", "-c", '. "$NVM_DIR/nvm.sh" --no-use >/dev/null 2>&1; nvm which "$1"', "hw-checks",
-                           version], timeout=60, env=os.environ | {"NVM_DIR": str(nvm_dir)})
+                           version], timeout=NVM_TIMEOUT, env=os.environ | {"NVM_DIR": str(nvm_dir)})
     node = Path(r.stdout.strip().splitlines()[-1]) if r.ok and r.stdout.strip() else None
     if not node or not node.is_file():
         raise ChecksError(f"node {version} (from {source}) is not installed in nvm; run: nvm install {version}")
     return node.parent
 
 
-def install_command(folder, node_bin):
+def package_json(folder, sha):
+    """The clone's package.json as a dict; an empty file counts as {}."""
+    text = (folder / "package.json").read_text(errors="replace")
+    try:
+        data = json.loads(text) if text.strip() else {}
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise ChecksError(f"package.json at {sha[:12]} is not a JSON object: fix it, then run again")
+    return data
+
+
+def install_command(folder, node_bin, package):
     if (folder / "pnpm-lock.yaml").is_file():
-        pinned = str(json.loads((folder / "package.json").read_text() or "{}").get("packageManager", ""))
+        pinned = str(package.get("packageManager", ""))
         corepack = pinned.startswith("pnpm@") and (node_bin / "corepack").is_file()
         return ("corepack " if corepack else "") + "pnpm install --frozen-lockfile"
     if (folder / "package-lock.json").is_file():
@@ -170,43 +247,90 @@ def install_command(folder, node_bin):
     raise ChecksError("node repo without pnpm-lock.yaml or package-lock.json: nothing to install from frozen")
 
 
-def prepare_node(folder, repo_conf):
-    """(env, install check) for a clone: node from nvm first on PATH, the frozen install. (None, None) without package.json."""
+def prepare_node(folder, sha, repo_conf, checks, default_timeout):
+    """(env, install check) for a clone: node from nvm first on PATH, the frozen install. (None, None) without package.json.
+    The install gets the largest timeout of the run's checks when that is longer than the run's own (--timeout)."""
     if not (folder / "package.json").is_file():
         return None, None
+    package = package_json(folder, sha)
     node_bin = nvm_node_bin(*node_version(folder, repo_conf))
     env = os.environ | {"PATH": f"{node_bin}{os.pathsep}{os.environ.get('PATH', '')}"}
-    return env, {"name": "install", "cmd": install_command(folder, node_bin), "cwd": None, "timeout": None}
+    longest = max((c["timeout"] or 0 for c in checks), default=0)
+    return env, {"name": "install", "cmd": install_command(folder, node_bin, package), "cwd": None,
+                 "timeout": longest if longest > default_timeout else None}
 
 
-def run_in_clone(a, checks, source, repo_conf):
-    sha = resolve_ref(source, a.ref or "HEAD")
+def run_in_clone(source, sha, checks, repo_conf, timeout, tail, keep_going=False, keep=False, excused=frozenset()):
     folder = make_clone(source, sha)
+    reported = False
     try:
-        env, install = prepare_node(folder, repo_conf)
-        report = run_all(checks, folder, a.timeout, a.tail, a.keep_going, env=env, install=install)
+        env, install = prepare_node(folder, sha, repo_conf, checks, timeout)
+        report = run_all(checks, folder, timeout, tail, keep_going, env=env, install=install, stamps=False,
+                         excused=excused)
         report["ref"] = sha
-        if a.keep:
-            report["clone"] = str(folder)
+        if keep:
+            report["clone"] = str(folder)  # `render` prints it
+            reported = True
         return report
     finally:
-        if a.keep:
-            print(f"hw-checks: clone of {sha[:12]} kept at {folder}", file=sys.stderr)
-        else:
+        if not keep:
             shutil.rmtree(folder, ignore_errors=True)
+        elif not reported:
+            print(f"hw-checks: clone of {sha[:12]} kept at {folder}", file=sys.stderr)
+
+
+def base_outcomes(checks, source, sha, repo_conf, timeout):
+    """{check name: 'failed' | 'passed' | 'not run'} at the base commit `sha`. A check's outcome is recorded once per
+    commit, command and folder in STATE_DIR/base/<sha>.json; the checks without one run in a clone of `sha` first,
+    all of them (--keep-going), with node and the install as --clone does."""
+    path = STATE_DIR / "base" / f"{sha}.json"
+    record = hwlib.read_json(path, {})
+    record = record if isinstance(record, dict) else {}
+    missing = [c for c in checks if record.get(c["name"], {}).get("check") != [c["cmd"], c["cwd"]]]
+    if missing:
+        report = run_in_clone(source, sha, missing, repo_conf, timeout, tail=1, keep_going=True)
+        ran = {r["name"]: r["ok"] for r in report["results"]}
+        for c in missing:
+            record[c["name"]] = {"check": [c["cmd"], c["cwd"]], "ok": ran.get(c["name"])}  # None: not run (install failed)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(record, indent=1) + "\n")
+    words = {True: "passed", False: "failed", None: "not run"}
+    return {c["name"]: words[record[c["name"]]["ok"]] for c in checks}
+
+
+def compare_with_base(report, outcomes, sha):
+    """Marks each failed check with its outcome on the base (`on_base`); the report names the base commit."""
+    report["base"] = sha
+    checks_failed = [r for r in report["results"] if not r["ok"] and r["name"] in outcomes]
+    for r in checks_failed:
+        r["on_base"] = outcomes[r["name"]]
+    report["failed_on_base_too"] = [r["name"] for r in checks_failed if r["on_base"] == "failed"]
+    return report
 
 
 def render(report):
     lines = []
     if report.get("ref"):
         lines.append(f"checked a clone at {report['ref']}" + (f", kept at {report['clone']}" if report.get("clone") else ""))
+    base = report.get("base", "")[:12]
+    verdicts = {"failed": f"failed on the base too ({base})", "passed": f"broken by this change: passed on the base ({base})",
+                "not run": f"not run on the base ({base}): its install failed"}
     for r in report["results"]:
-        lines.append(f"{'PASS' if r['ok'] else 'FAIL'} {r['name']} ({r['seconds']}s): {r['cmd']}")
+        if r.get("unchanged"):
+            lines.append(f"SKIP {r['name']}: {r['tail'][0]}")
+            continue
+        verdict = f" -- {verdicts[r['on_base']]}" if r.get("on_base") else ""
+        lines.append(f"{'PASS' if r['ok'] else 'FAIL'} {r['name']} ({r['seconds']}s): {r['cmd']}{verdict}")
         if not r["ok"]:
             lines += ["    " + ln for ln in r["tail"]]
     if report["skipped"]:
         lines.append("skipped after the first failure: " + ", ".join(report["skipped"]))
-    lines.append("all checks passed" if report["passed"] else "CHECKS FAILED")
+    if not report["passed"]:
+        lines.append("CHECKS FAILED")
+    elif report.get("failed_on_base_too"):
+        lines.append(f"no new failures: {', '.join(report['failed_on_base_too'])} failed on the base too ({base})")
+    else:
+        lines.append("all checks passed")
     return hwlib.cap_lines(lines, limit=80)
 
 
@@ -219,6 +343,7 @@ def build_parser():
     run.add_argument("--clone", action="store_true")
     run.add_argument("--ref")
     run.add_argument("--keep", action="store_true")
+    run.add_argument("--base")
     run.add_argument("--only")
     run.add_argument("--keep-going", action="store_true")
     run.add_argument("--tail", type=int, default=15)
@@ -256,10 +381,20 @@ def main(argv=None):
         print(f"hw-checks: {e}", file=sys.stderr)
         return 2
     repo_conf = hwlib.projects()[a.repo]
-    base = Path(a.dir).expanduser() if a.dir else hwlib.expand(repo_conf["path"])
+    source = Path(a.dir).expanduser() if a.dir else hwlib.expand(repo_conf["path"])
     try:
-        report = run_in_clone(a, checks, base, repo_conf) if a.clone else run_all(checks, base, a.timeout, a.tail,
-                                                                                  a.keep_going)
+        outcomes = {}
+        if a.base:
+            base_sha = resolve_ref(source, a.base)
+            outcomes = base_outcomes(checks, source, base_sha, repo_conf, a.timeout)
+        excused = frozenset(name for name, outcome in outcomes.items() if outcome == "failed")
+        if a.clone:
+            report = run_in_clone(source, resolve_ref(source, a.ref or "HEAD"), checks, repo_conf, a.timeout, a.tail,
+                                  a.keep_going, a.keep, excused)
+        else:
+            report = run_all(checks, source, a.timeout, a.tail, a.keep_going, excused=excused)
+        if a.base:
+            compare_with_base(report, outcomes, base_sha)
     except ChecksError as e:
         print(f"hw-checks: {e}", file=sys.stderr)
         return 2

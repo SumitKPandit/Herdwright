@@ -123,6 +123,62 @@ class ChecksTests(unittest.TestCase):
         self.assertIn("working directory not found", out)
         self.assertIn("x: true  (in gone)", self.run_main("show", "fake")[1])
 
+    def skip_setup(self):
+        """A `setup` check that skips while its lockfile is unchanged; each real run appends to runs.log."""
+        state = patch.object(checks, "STATE_DIR", Path(self.tmp.name) / "state")
+        state.start()
+        self.addCleanup(state.stop)
+        (self.repo / "sub" / "lock.txt").write_text("v1\n")
+        self.repos["fake"]["checks"] = {
+            "setup": {"cmd": "echo ran >> ../runs.log", "cwd": "sub", "skip_unchanged": "lock.txt"},
+            "test": "true"}
+        return self.repo / "runs.log"
+
+    def test_skip_unchanged_skips_a_passed_check_while_its_files_are_unchanged(self):
+        runs = self.skip_setup()
+        self.assertEqual(self.run_main("run", "fake")[0], 0)
+        code, out, _ = self.run_main("run", "fake")
+        self.assertEqual(code, 0, out)
+        self.assertIn("SKIP setup: lock.txt unchanged since it last passed here", out)
+        self.assertIn("PASS test", out)
+        self.assertEqual(runs.read_text().splitlines(), ["ran"])
+        report = json.loads(self.run_main("run", "fake", "--json")[1])
+        self.assertEqual([(r["name"], r["ok"], r.get("unchanged", False)) for r in report["results"]],
+                         [("setup", True, True), ("test", True, False)])
+
+    def test_skip_unchanged_reruns_when_a_file_or_the_command_changes(self):
+        runs = self.skip_setup()
+        self.run_main("run", "fake")
+        (self.repo / "sub" / "lock.txt").write_text("v2\n")
+        self.run_main("run", "fake")
+        self.assertEqual(len(runs.read_text().splitlines()), 2)
+        self.repos["fake"]["checks"]["setup"]["cmd"] = "echo ran again >> ../runs.log"
+        self.run_main("run", "fake")
+        self.assertEqual(len(runs.read_text().splitlines()), 3)
+        (self.repo / "sub" / "lock.txt").unlink()
+        self.run_main("run", "fake")
+        self.assertEqual(len(runs.read_text().splitlines()), 4)
+
+    def test_skip_unchanged_is_per_folder_and_never_skips_after_a_failure(self):
+        runs = self.skip_setup()
+        self.run_main("run", "fake")
+        other = Path(self.tmp.name) / "other"
+        (other / "sub").mkdir(parents=True)
+        (other / "sub" / "lock.txt").write_text("v1\n")
+        self.run_main("run", "fake", "--dir", str(other))
+        self.assertEqual((other / "runs.log").read_text().splitlines(), ["ran"])
+        self.repos["fake"]["checks"]["setup"]["cmd"] = "exit 1"
+        (self.repo / "sub" / "lock.txt").write_text("v3\n")
+        self.assertEqual(self.run_main("run", "fake")[0], 1)
+        self.assertEqual(self.run_main("run", "fake")[0], 1)
+        self.assertEqual(runs.read_text().splitlines(), ["ran"])
+
+    def test_skip_unchanged_must_name_files(self):
+        self.repos["fake"]["checks"] = {"setup": {"cmd": "true", "skip_unchanged": []}}
+        code, _, err = self.run_main("run", "fake")
+        self.assertEqual(code, 2)
+        self.assertIn("skip_unchanged", err)
+
 
 FAKE_NVM = """nvm() {
   [ "$1" = which ] || return 3
@@ -239,6 +295,28 @@ class CloneTests(unittest.TestCase):
         self.run_json("run", "fake", "--ref", "main", "--clone")
         self.assertEqual(self.installs()[-1], "npm ci")
 
+    def test_clone_with_a_malformed_package_json_fails_clearly(self):
+        for text in ("{ not json\n", "[]\n"):
+            (self.src / "package.json").write_text(text)
+            git(self.src, "commit", "-q", "-am", "broken package.json")
+            code, _, err = self.run_main("run", "fake", "--ref", "main", "--clone")
+            self.assert_fails_before_any_check(code, err, "package.json", "not a JSON object")
+            self.assertNotIn("Traceback", err)
+
+    def test_clone_install_uses_the_largest_check_timeout(self):
+        self.repos["fake"]["checks"] = {"quick": "true", "slow": {"cmd": "true", "timeout": 900}}
+        seen = []
+        real = checks.run_check
+        with patch.object(checks, "run_check", lambda c, *rest, **kw: seen.append((c["name"], c["timeout"])) or real(c, *rest, **kw)):
+            code, report, _ = self.run_json("run", "fake", "--ref", "main", "--clone", "--timeout", "30")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(seen[0], ("install", 900))
+        self.repos["fake"]["checks"] = {"quick": "true"}
+        seen.clear()
+        with patch.object(checks, "run_check", lambda c, *rest, **kw: seen.append((c["name"], c["timeout"])) or real(c, *rest, **kw)):
+            self.run_json("run", "fake", "--ref", "main", "--clone", "--timeout", "30")
+        self.assertEqual(seen[0], ("install", None))  # None: the run's --timeout
+
     def test_failed_install_is_reported_and_skips_the_checks(self):
         code, report, _ = self.run_json("run", "fake", "--ref", "main", "--clone", "--keep-going",
                                         env=self.env | {"HW_TEST_INSTALL_EXIT": "4"})
@@ -325,7 +403,7 @@ class CloneTests(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
         kept = list(self.scratch.iterdir())
         self.assertEqual(len(kept), 1)
-        self.assertIn(str(kept[0]), out + err)
+        self.assertEqual((out + err).count(str(kept[0])), 1)
         self.assertEqual((kept[0] / "ver.txt").read_text(), "one\n")
 
     def test_clone_goes_in_hw_scratch_when_set_else_the_temp_folder(self):
@@ -353,6 +431,108 @@ class CloneTests(unittest.TestCase):
     def test_help_describes_clone_ref_and_keep(self):
         for flag in ("--ref", "--clone", "--keep", "nvm", ".nvmrc", '"node"'):
             self.assertIn(flag, checks.__doc__)
+
+
+class BaseTests(unittest.TestCase):
+    """--base REF: a check that fails at REF too is reported as such and does not fail the run."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.src = self.root / "src"
+        self.src.mkdir()
+        git(self.src, "init", "-q", "-b", "main")
+        (self.src / "old.txt").write_text("bad\n")
+        (self.src / "new.txt").write_text("ok\n")
+        git(self.src, "add", "-A")
+        git(self.src, "commit", "-q", "-m", "base")
+        git(self.src, "checkout", "-q", "-b", "change")
+        self.scratch = self.root / "scratch"
+        self.scratch.mkdir()
+        state = patch.object(checks, "STATE_DIR", self.root / "state")
+        state.start()
+        self.addCleanup(state.stop)
+        self.repos = {"fake": {"path": str(self.src), "checks": {
+            "old": "grep -q ok old.txt", "new": "grep -q ok new.txt", "last": "echo reached"}}}
+        self.clones = []
+        real = checks.make_clone
+        clones = patch.object(checks, "make_clone", lambda *args: self.clones.append(args) or real(*args))
+        clones.start()
+        self.addCleanup(clones.stop)
+
+    def run_main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(checks.hwlib, "projects", return_value=self.repos), \
+                patch.dict(os.environ, {"HW_SCRATCH": str(self.scratch), "NVM_DIR": str(self.root / "no-nvm")}), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = checks.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def break_new(self):
+        (self.src / "new.txt").write_text("bad\n")
+        git(self.src, "commit", "-q", "-am", "break new")
+
+    def test_a_check_failing_on_the_base_too_does_not_fail_the_run_or_stop_it(self):
+        code, out, err = self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(code, 0, out + err)
+        base = git_out(self.src, "rev-parse", "main").strip()
+        self.assertIn(f"FAIL old", out)
+        self.assertIn(f"failed on the base too ({base[:12]})", out)
+        self.assertIn("PASS new", out)
+        self.assertIn("PASS last", out)
+        self.assertIn("no new failures: old failed on the base too", out)
+        self.assertNotIn("CHECKS FAILED", out)
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_a_check_broken_by_this_change_fails_the_run(self):
+        self.break_new()
+        code, out, _ = self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(code, 1)
+        self.assertIn("broken by this change", out)
+        self.assertIn("skipped after the first failure: last", out)
+        self.assertIn("CHECKS FAILED", out)
+        report = json.loads(self.run_main("run", "fake", "--base", "main", "--json")[1])
+        self.assertEqual(report["base"], git_out(self.src, "rev-parse", "main").strip())
+        self.assertEqual([(r["name"], r["ok"], r.get("on_base")) for r in report["results"]],
+                         [("old", False, "failed"), ("new", False, "passed")])
+        self.assertFalse(report["passed"])
+
+    def test_the_base_result_is_recorded_once_per_commit_and_command(self):
+        self.run_main("run", "fake", "--base", "main")
+        self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(len(self.clones), 1)
+        self.repos["fake"]["checks"]["new"] = "grep -q ok new.txt && true"
+        self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(len(self.clones), 2)
+        (self.src / "old.txt").write_text("ok\n")
+        git(self.src, "commit", "-q", "-am", "fix old")
+        git(self.src, "checkout", "-q", "-b", "next")
+        code, out, _ = self.run_main("run", "fake", "--base", "change")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.clones), 3)
+        self.assertNotIn("base too", out)
+
+    def test_base_works_with_only_dir_and_clone(self):
+        self.break_new()
+        code, out, _ = self.run_main("run", "fake", "--base", "main", "--only", "old")
+        self.assertEqual(code, 0, out)
+        wt = self.root / "wt"
+        git(self.src, "worktree", "add", "-q", str(wt), "main")
+        code, out, _ = self.run_main("run", "fake", "--base", "main", "--dir", str(wt))
+        self.assertEqual(code, 0, out)
+        code, out, _ = self.run_main("run", "fake", "--base", "main", "--clone", "--ref", "change")
+        self.assertEqual(code, 1, out)
+        self.assertIn("broken by this change", out)
+
+    def test_base_with_an_unknown_ref_fails_clearly(self):
+        code, _, err = self.run_main("run", "fake", "--base", "no-such-ref")
+        self.assertEqual(code, 2)
+        self.assertIn("no-such-ref", err)
+
+    def test_help_describes_base(self):
+        for phrase in ("--base", "failed on the base too", "broken by this change", "skip_unchanged"):
+            self.assertIn(phrase, checks.__doc__)
 
 
 if __name__ == "__main__":

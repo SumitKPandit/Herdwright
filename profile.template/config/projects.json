@@ -10,7 +10,9 @@
       "checks": {
         "lint": "what lints this repo, e.g. npm run lint",
         "types": "what type-checks it, e.g. npx tsc --noEmit",
-        "test": "what runs its tests, e.g. npm test"
+        "test": "what runs its tests, e.g. npm test",
+        "deps": {"cmd": "optional: a step to skip while its lockfile is unchanged, e.g. npm ci",
+                 "skip_unchanged": "package-lock.json"}
       },
       "branches": {
         "main": "staging; base for new dev"
