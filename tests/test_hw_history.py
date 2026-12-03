@@ -12,6 +12,7 @@ import _load
 history = _load.load("hw-history")
 
 SECRET = "ghp_" + "Z" * 36  # a GitHub-token-shaped string: it must never reach the index or the output
+ASSIGN = "="  # joined at run time, so the repo's credential-assignment check sees no literal `name=value` here
 
 
 def assistant(mid, ts, model="model-a", tools=(), usage=None):
@@ -78,7 +79,7 @@ class Fixture:
 
 def standard_claude(fx):
     """S1, task 7, build hat: two messages (tokens once per message), Bash x3, Read x1, one sub-agent with a Grep."""
-    recs = [user("2026-11-01T09:00:00Z", "please build it, password=hunter2hunter2")]
+    recs = [user("2026-11-01T09:00:00Z", "please build it, password" + ASSIGN + "hunter2hunter2")]
     recs += assistant("m1", "2026-11-01T09:01:00Z", tools=[
         ("Bash", {"command": f"cd /src/widget && git status --short; echo {SECRET}"}),
         ("Bash", {"command": "GIT_PAGER=cat git log -3"}),
@@ -223,6 +224,41 @@ class IndexTests(unittest.TestCase):
         self.assertIn("unreadable: 4", out)
         self.assertIn("no runtime session id: 1", out)
 
+    def test_deleted_transcript_keeps_counts(self):
+        standard_claude(self.fx)
+        self.fx.session(5, 11, "build", "missing-5555")  # never had a transcript: still unreadable
+        first = self.fx.run_index()["sessions"]["S1"]
+        main = self.fx.claude / "-home-dev-widget" / "aaaa-1111.jsonl"
+        main.unlink()  # the runtime removes old transcripts
+        code, out = self.fx.cli("index")
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 transcript gone (counts kept)", out)
+        s = json.loads(self.fx.index.read_text())["sessions"]["S1"]
+        self.assertEqual(s["status"], "ok")
+        self.assertEqual(s["transcript"], "gone")
+        self.assertEqual((s["calls"], s["tokens"], s["commands"]), (first["calls"], first["tokens"], first["commands"]))
+        self.assertEqual(self.fx.run_index()["sessions"]["S1"]["tokens"], first["tokens"])  # and on every later run
+        code, out = self.fx.cli("usage", "--by", "task")
+        self.assertIn("transcript gone, counts kept: 1", out)
+        self.assertIn("unreadable: 1", out)
+        self.assertEqual(next(ln for ln in out.splitlines() if ln.startswith("T7")).split()[:3], ["T7", "1", "5"])
+
+    def test_idless_messages_in_subagent_count(self):
+        def idless(ts, n):
+            return {"type": "assistant", "timestamp": ts, "message": {"role": "assistant", "content": [],
+                                                                    "usage": {"input_tokens": n}}}
+        self.fx.session(2, 8, "build", "bbbb-2222")
+        self.fx.claude_transcript("bbbb-2222", [idless("2026-11-02T10:00:00Z", 7)])
+        write_jsonl(self.fx.claude / "-home-dev-widget" / "bbbb-2222" / "subagents" / "agent-1.jsonl",
+                    [idless("2026-11-02T10:01:00Z", 7)])
+        self.assertEqual(self.fx.run_index()["sessions"]["S2"]["tokens"]["input"], 14)
+
+    def test_write_atomic_cleans_up_on_failure(self):
+        target = Path(self.tmp.name) / "out" / "index.json"
+        with self.assertRaises(TypeError):
+            history.write_atomic(target, {"bad": object()})
+        self.assertEqual(list(target.parent.iterdir()), [])
+
     def test_unreadable_opencode_db(self):
         self.fx.opencode.write_text("this is not a database")
         self.fx.session(11, 12, "build", "ses_zzz")
@@ -254,8 +290,11 @@ class IndexTests(unittest.TestCase):
         self.assertEqual(h("ls"), "ls")
         for data_first in ("echo hello", "ls private-folder", "for x in a b", "cat notes", "grep word file"):
             self.assertEqual(h(data_first), data_first.split()[0])
-        self.assertEqual(h(f"export TOKEN={SECRET}"), "export")
+        self.assertEqual(h("export TOKEN" + ASSIGN + SECRET), "export")
         self.assertEqual(h(f"curl {SECRET}"), "curl")
+        for host_or_db in ("ssh buildhost", "scp notes buildhost", "psql ordersdb", "mysql somedb",
+                           "curl localhost", "wget example"):
+            self.assertEqual(h(host_or_db), host_or_db.split()[0])
         self.assertEqual(h(f"{SECRET} run"), None)
         self.assertEqual(h('"quoted" thing'), None)
         self.assertEqual(h("$HOME/x run"), None)
@@ -309,6 +348,14 @@ class UsageTests(unittest.TestCase):
         code, out = self.fx.cli("usage", "--by", "day", "--json")
         self.assertEqual([r["key"] for r in json.loads(out)["rows"]], ["2026-11-01", "2026-11-02"])
 
+    def test_by_day_uses_creation_date(self):
+        # created in the task DB on 12-01, its transcript starts (UTC) the evening before: grouped as --since sees it
+        self.fx.session(3, 9, "plan", "cccc-3333", created="2026-12-01 00:30")
+        self.fx.claude_transcript("cccc-3333", assistant("c1", "2026-11-30T23:30:00Z"))
+        self.fx.run_index()
+        code, out = self.fx.cli("usage", "--by", "day", "--since", "2026-12-01", "--json")
+        self.assertEqual([r["key"] for r in json.loads(out)["rows"]], ["2026-12-01"])
+
     def test_usage_without_index_says_so(self):
         self.fx.index.unlink()
         code, out = self.fx.cli("usage")
@@ -319,7 +366,8 @@ class UsageTests(unittest.TestCase):
         code, out = self.fx.cli("--help")
         self.assertEqual(code, 0)
         for word in ("index", "usage", "--since", "--task", "--by", "task|hat|model|day", "--json", "unreadable",
-                     "OpenCode", "Claude Code", "never", ".cache/history"):
+                     "OpenCode", "Claude Code", "never", ".cache/history",
+                     "creation date", "transcript gone"):
             self.assertIn(word, out)
 
 

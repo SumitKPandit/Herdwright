@@ -16,7 +16,8 @@ Usage
       Sessions outside --since keep what the index already holds.
   hw-history usage [--since YYYY-MM-DD] [--task T<id>] [--by task|hat|model|day] [--json]
       a table from the index (default --by task): sessions, calls, tokens, each row's share of the total calls and
-      tokens, then the top commands. --since filters on the session's creation date. exit 2 when there is no index.
+      tokens, then the top commands. --since filters, and --by day groups, on the session's creation date in the
+      task DB. exit 2 when there is no index.
 
 Global options, before the command (for tests and other installs): --db <task DB>, --claude-dir <projects folder>,
 --opencode-db <file>, --index <file>.
@@ -29,7 +30,8 @@ Sources
       a session id starting with `ses_` is read from its session_message rows. Supported from the format seen on
       one install; not yet exercised on real Herdwright sessions.
   A transcript that is missing, cannot be read, or holds no record of a known shape is counted as "unreadable"
-  (with a reason in the index), never a traceback. A last line cut off mid-write (a live session) is ignored. A
+  (with a reason in the index), never a traceback. A session already indexed whose transcript is later missing
+  (the runtime removes old transcripts) keeps its indexed counts and is shown as "transcript gone, counts kept". A last line cut off mid-write (a live session) is ignored. A
   session the task DB has no runtime session id for is counted as "no runtime session id".
 """
 import argparse
@@ -70,9 +72,9 @@ SUBCOMMAND = re.compile(r"[a-z][a-z-]{0,19}[0-9]{0,2}")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 # programs whose next word is data (a path, a pattern, a variable, text), never a subcommand: the program alone is kept
 NO_SUBCOMMAND = frozenset("""
-    awk basename cat cd chmod chown cp cut diff dirname du echo env exec export file find for grep head if jq less ln
-    ls mkdir mv open printf read realpath rm rmdir sed sleep sort source stat tail tee test time timeout touch tr true
-    false type uniq unset until wc which while xargs""".split())
+    awk basename cat cd chmod chown cp curl cut diff dirname du echo env exec export file find for grep head if jq less
+    ln ls mkdir mv mysql open printf psql read realpath rm rmdir scp sed sleep sort source ssh stat tail tee test time
+    timeout touch tr true false type uniq unset until wc wget which while xargs""".split())
 
 
 def command_head(command):
@@ -108,7 +110,7 @@ def read_claude_file(path):
     counts = empty_counts()
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
-            known = sum(count_claude_line(counts, line, n) for n, line in enumerate(fh, 1))
+            known = sum(count_claude_line(counts, line, f"{path.name}:line-{n}") for n, line in enumerate(fh, 1))
     except OSError as e:
         raise Unreadable(f"cannot read ({e.__class__.__name__})") from None
     if not known:
@@ -116,8 +118,9 @@ def read_claude_file(path):
     return counts
 
 
-def count_claude_line(counts, line, n):
-    """Add line n of a transcript to counts; 1 when it is a record of a known shape, else 0."""
+def count_claude_line(counts, line, line_key):
+    """Add a transcript line to counts (line_key: its file and line, the key of a message without an id);
+    1 when it is a record of a known shape, else 0."""
     try:
         record = json.loads(line)
     except ValueError:
@@ -131,7 +134,7 @@ def count_claude_line(counts, line, n):
     message = record.get("message")
     if record["type"] != "assistant" or not isinstance(message, dict):
         return 1
-    mid = message.get("id") or f"line-{n}"
+    mid = message.get("id") or line_key
     usage = message.get("usage")
     if mid not in counts["messages"] and isinstance(usage, dict):
         counts["messages"][mid] = {k: number(usage.get(v)) for k, v in CLAUDE_USAGE.items()}
@@ -354,11 +357,17 @@ def index_sessions(sessions, rows, claude_dir, opencode, stats):
                 prints, read = claude_session(claude[rid])
             cached = sessions.get(key)
             if cached and cached.get("fingerprint") == prints and cached.get("runtime") == entry["runtime"]:
+                cached.pop("transcript", None)  # a transcript once missing that is back, unchanged
                 sessions[key] = {**cached, **entry}
                 stats["reused"] += 1
                 continue
             counts, subagents = read()
         except Unreadable as e:
+            cached = sessions.get(key)
+            if str(e) == "missing" and cached and cached.get("status") == "ok":
+                sessions[key] = {**cached, **entry, "transcript": "gone"}  # the runtime removed it: keep what was counted
+                stats["gone"] += 1
+                continue
             sessions[key] = {**entry, "status": "unreadable", "reason": str(e)}
             stats["unreadable"] += 1
             continue
@@ -378,9 +387,13 @@ def write_atomic(path, data):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".index-")
-    with os.fdopen(fd, "w") as fh:
-        json.dump(data, fh, indent=1, sort_keys=True)
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(fd, "w") as fh:
+            json.dump(data, fh, indent=1, sort_keys=True)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 # --- usage
@@ -392,7 +405,7 @@ def group_key(s, by):
         return s.get("hat") or "(none)"
     if by == "model":
         return s.get("model") or "(unknown)"
-    return (s.get("start") or s.get("created") or "")[:10] or "(unknown)"
+    return (s.get("created") or s.get("start") or "")[:10] or "(unknown)"
 
 
 def usage(index, by="task", task=None, since=None):
@@ -425,6 +438,7 @@ def usage(index, by="task", task=None, since=None):
             "commands": [[h, n] for h, n in sorted(commands.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_COMMANDS]],
             "unreadable": sum(1 for s in chosen if s.get("status") == "unreadable"),
             "no_id": sum(1 for s in chosen if s.get("status") == "no-id"),
+            "transcript_gone": sum(1 for s in ok if s.get("transcript") == "gone"),
             "indexed_at": index.get("indexed_at")}
 
 
@@ -443,7 +457,8 @@ def render_usage(d):
     lines = ["  ".join(c.ljust(w) if i == 0 else c.rjust(w) for i, (c, w) in enumerate(zip(line, widths))).rstrip()
              for line in table]
     lines.insert(len(lines) - 1, "-" * len(lines[0]))
-    lines.append(f"unreadable: {d['unreadable']} · no runtime session id: {d['no_id']} · indexed {d['indexed_at']}")
+    lines.append(f"unreadable: {d['unreadable']} · no runtime session id: {d['no_id']} · "
+                 f"transcript gone, counts kept: {d['transcript_gone']} · indexed {d['indexed_at']}")
     lines.append("top commands: " + (", ".join(f"{h} ({n})" for h, n in d["commands"]) or "none"))
     return lines
 
@@ -491,7 +506,8 @@ def main(argv=None):
         stats = Counter()
         index = build_index(a.db, a.claude_dir, a.opencode_db, a.index, since=a.since, stats=stats)
         print(f"indexed {sum(stats.values())} session(s): {stats['read']} read, {stats['reused']} unchanged, "
-              f"{stats['unreadable']} unreadable, {stats['no-id']} without a runtime session id; "
+              f"{stats['gone']} transcript gone (counts kept), {stats['unreadable']} unreadable, "
+              f"{stats['no-id']} without a runtime session id; "
               f"{len(index['sessions'])} in the index ({a.index}); {time.monotonic() - began:.1f}s")
         return 0
     index = load_index(a.index)
