@@ -46,6 +46,7 @@ import hwdeny  # noqa: E402
 import hwemployee as emp  # noqa: E402
 import hwgates  # noqa: E402
 import hwlib  # noqa: E402
+import hwpr  # noqa: E402
 
 HW_HOME = Path(__file__).resolve().parent.parent
 PROFILE_DIR = Path(os.environ.get("HW_PROFILE_DIR") or HW_HOME / "profile").expanduser().resolve()
@@ -171,6 +172,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   effort TEXT,
   brief TEXT,
   pr_state TEXT,  -- open | merged | closed, as last polled by the watcher
+  pr_seen TEXT,  -- JSON {checks, review_decision, mergeable, at}: the watcher's last look at the PR, for `status`
   scratch TEXT,  -- per-session scratch folder in an in-place (non-git) project; removed on close
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -347,7 +349,7 @@ def db():
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)")]
     # migrate DBs created before these columns existed
     for col, decl in [("external", "INTEGER NOT NULL DEFAULT 0"), ("model", "TEXT"), ("effort", "TEXT"), ("brief", "TEXT"), ("pr_state", "TEXT"),
-                      ("scratch", "TEXT")]:
+                      ("scratch", "TEXT"), ("pr_seen", "TEXT")]:
         if col not in cols:
             conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {decl}")
     hwlib.ensure_session_schema(conn)
@@ -841,6 +843,16 @@ def live_agents():
     return herdr_agents() or {}
 
 
+def pr_line(s):
+    """A session's PR as the watcher's poll last saw it (sessions.pr_seen): no network call."""
+    head = f"- S{s['id']} PR {s['pr_state'] or 'state unknown'}"
+    seen = json.loads(s["pr_seen"]) if s["pr_seen"] else None
+    if not seen:
+        return f"{head} · " + ("not polled (external session)" if s["external"] else "not polled yet")
+    return (f"{head} · checks {seen.get('checks') or 'none'} · review {hwpr.decision_word(seen.get('review_decision'))}"
+            f" · mergeable {hwpr.mergeable_word(seen.get('mergeable'))} · polled {seen.get('at') or '?'}")
+
+
 def render_status(conn, live=None):
     live = live if live is not None else live_agents()
     ledger = spend_rows()
@@ -875,6 +887,8 @@ def render_status(conn, live=None):
             u = claude_usage(s["worktree"], s["claude_session_id"])
             usage = f" · {fmt_usage(u)}" if u else ""
             out.append(f"- S{s['id']}{ext} `{s['agent']}` {s['repo']} `{s['branch']}` ← `{s['base']}` · {state}{rt}{usage}{pr}")
+            if s["pr_url"]:
+                out.append(pr_line(s))
         for plan in plan_files(conn, t["id"]):
             done, todo = plan_progress(plan)
             out.append(f"- plan `{plan.name}`: {done}/{done + todo} steps done{awaiting_note([plan])}")
@@ -1903,11 +1917,12 @@ def close_workspace(ws_id):
 
 
 def pr_snapshot(url):
-    """State of a PR as {"state": open|merged|closed, "reviews": n (reviews + comments), "checks": failing|passing|pending|None},
-    or None if it can't be read. GitHub through `gh`; no model tokens."""
+    """State of a PR as {"state": open|merged|closed, "reviews": n (reviews + comments), "checks": failing|passing|pending|None,
+    "review_decision": GitHub's or None, "mergeable": GitHub's or None}, or None if it can't be read. GitHub through `gh`
+    (hwpr, the same command as bin/hw-pr); no model tokens."""
     try:
         if "github.com" in url:
-            r = run(["gh", "pr", "view", url, "--json", "state,reviews,comments,statusCheckRollup"], check=False)
+            r = run(hwpr.view_command(url), check=False)
             if r.returncode:
                 return None
             d = json.loads(r.stdout)
@@ -1917,7 +1932,7 @@ def pr_snapshot(url):
                       "failing" if any(x in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR", "STARTUP_FAILURE") for x in results) else
                       "pending" if any(x in ("", "PENDING", "IN_PROGRESS", "QUEUED", "EXPECTED") for x in results) else "passing")
             return {"state": d["state"].lower(), "reviews": len(d.get("reviews") or []) + len(d.get("comments") or []),
-                    "checks": checks}
+                    "checks": checks, "review_decision": d.get("reviewDecision") or None, "mergeable": d.get("mergeable")}
     except (ValueError, KeyError, OSError):
         pass
     return None
@@ -2345,6 +2360,9 @@ def pr_events(conn, s, alerts):
     if snap is None:
         return []
     before, seen["pr"] = seen.get("pr"), snap
+    conn.execute("UPDATE sessions SET pr_seen=? WHERE id=?", (json.dumps(
+        {"checks": snap["checks"], "review_decision": snap.get("review_decision"), "mergeable": snap.get("mergeable"),
+         "at": now()}), s["id"]))
     tag = f"S{s['id']} T{s['task_id']} {s['agent']} · PR {s['pr_url']}"
     out = []
     if snap["state"] != "open":

@@ -982,13 +982,72 @@ class HwTests(unittest.TestCase):
                          "statusCheckRollup": [{"conclusion": "SUCCESS"}, {"conclusion": "FAILURE"}]})
         with patch.object(self.z, "run", return_value=subprocess.CompletedProcess([], 0, gh, "")):
             self.assertEqual(self.z.pr_snapshot("https://github.com/o/r/pull/1"),
-                             {"state": "open", "reviews": 3, "checks": "failing"})
+                             {"state": "open", "reviews": 3, "checks": "failing", "review_decision": None, "mergeable": None})
         with patch.object(self.z, "run", return_value=subprocess.CompletedProcess([], 1, "", "no")):
             self.assertIsNone(self.z.pr_snapshot("https://github.com/o/r/pull/1"))
         with patch.object(self.z, "run") as run:
             for other in ("https://example.com/x", "https://bitbucket.org/ws/repo/pull-requests/7"):
                 self.assertIsNone(self.z.pr_snapshot(other))
             run.assert_not_called()
+
+    def test_status_reads_pr_data_without_calling_gh(self):
+        conn = self.session()
+        conn.execute("UPDATE sessions SET pr_url='https://github.com/acme/web-app/pull/1', status='finished'")
+        conn.commit()
+
+        def no_gh(cmd, *a, **kw):
+            if cmd and cmd[0] == "gh":
+                raise AssertionError("status called gh")
+            return subprocess.CompletedProcess(cmd, 1, "", "")
+        with patch.object(self.z, "run", side_effect=no_gh), patch.object(self.z.hwlib, "run_bounded", side_effect=no_gh):
+            self.assertIn("PR https://github.com/acme/web-app/pull/1", self.z.render_status(conn, live={}))
+
+    def test_pr_snapshot_and_hw_pr_ask_gh_the_same_fields(self):
+        asked = []
+
+        def gh(cmd, *a, **kw):
+            asked.append(cmd[cmd.index("--json") + 1])
+            return subprocess.CompletedProcess(cmd, 1, "", "no")
+        with patch.object(self.z, "run", side_effect=gh):
+            self.z.pr_snapshot("https://github.com/acme/web-app/pull/1")
+        pr = _load.load("hw-pr")
+        with patch.object(pr.hwlib, "run_bounded", side_effect=lambda cmd, **kw: (gh(cmd), pr.hwlib.Result(1, "", "no"))[1]):
+            with self.assertRaises(pr.PrLookupError):
+                pr.fetch("https://github.com/acme/web-app/pull/1")
+        self.assertEqual(len(asked), 2)
+        self.assertEqual(asked[0], asked[1])
+
+    def test_pr_poll_stores_what_status_shows(self):
+        conn = self.session()
+        conn.execute("UPDATE sessions SET pr_url='https://github.com/acme/web-app/pull/1', status='finished'")
+        conn.commit()
+        s = lambda: conn.execute("SELECT * FROM sessions").fetchone()
+        snap = {"state": "open", "reviews": 1, "checks": "failing", "review_decision": "APPROVED", "mergeable": "CONFLICTING"}
+        with patch.object(self.z, "PR_POLL_SECONDS", 0), patch.object(self.z, "pr_snapshot", return_value=snap):
+            self.z.pr_events(conn, s(), {})
+        seen = json.loads(s()["pr_seen"])
+        self.assertEqual({k: seen[k] for k in ("checks", "review_decision", "mergeable")},
+                         {"checks": "failing", "review_decision": "APPROVED", "mergeable": "CONFLICTING"})
+        self.assertTrue(seen["at"])
+        with patch.object(self.z, "PR_POLL_SECONDS", 0), \
+                patch.object(self.z, "pr_snapshot", return_value=dict(snap, state="merged", checks="passing")):
+            self.z.pr_events(conn, s(), {})
+        self.assertEqual(json.loads(s()["pr_seen"])["checks"], "passing")  # the last look, at the merge, is kept
+
+    def test_status_shows_one_pr_line_per_session(self):
+        conn = self.session()
+        conn.execute("UPDATE sessions SET pr_url='https://github.com/acme/web-app/pull/1', status='finished'")
+        conn.commit()
+        self.assertIn("- S1 PR state unknown · not polled yet", self.z.render_status(conn, live={}))
+        seen = {"checks": "failing", "review_decision": "CHANGES_REQUESTED", "mergeable": "CONFLICTING", "at": "2026-12-03 10:00"}
+        conn.execute("UPDATE sessions SET pr_state='open', pr_seen=?", (json.dumps(seen),))
+        status = self.z.render_status(conn, live={})
+        self.assertIn("- S1 PR open · checks failing · review changes-requested · mergeable no · polled 2026-12-03 10:00", status)
+        self.assertEqual(status.count("- S1 PR "), 1)
+        conn.execute("UPDATE sessions SET pr_seen=NULL, external=1")
+        self.assertIn("- S1 PR open · not polled (external session)", self.z.render_status(conn, live={}))
+        conn.execute("UPDATE sessions SET pr_url=NULL")
+        self.assertNotIn("- S1 PR ", self.z.render_status(conn, live={}))
 
     def test_pr_polling_reports_merge_new_reviews_and_failing_checks_only(self):
         conn = self.session()
