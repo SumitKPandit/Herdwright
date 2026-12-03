@@ -126,6 +126,15 @@ def db_readonly():
     return conn
 
 
+def session_by_ref(conn, ref):
+    """The session named by `S12`, `12` or its agent name (the latest with that name); None when there is none.
+    A database error (locked, or from before the sessions table) is the caller's to report."""
+    sid = ref[1:] if ref[:1] == "S" and ref[1:].isdigit() else ref
+    if sid.isdigit():
+        return conn.execute("SELECT * FROM sessions WHERE id=?", (int(sid),)).fetchone()
+    return conn.execute("SELECT * FROM sessions WHERE agent=? ORDER BY id DESC", (ref,)).fetchone()
+
+
 def live_agents():
     """herdr agents by pane id; {} when herdr is unavailable."""
     r = run_bounded(["herdr", "agent", "list"], timeout=10)

@@ -206,6 +206,24 @@ class StateThroughFakeGhTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("no session S99", out)
 
+    def test_state_database_error_is_exit_2(self):
+        (self.root / "db").mkdir()
+        sqlite3.connect(self.root / "db" / "hw.db").close()  # a database without a sessions table
+        code, out = self.run_state("S12")
+        self.assertEqual(code, 2, out)
+        self.assertIn("hw-pr: read session S12:", out)
+        self.assertNotIn("Traceback", out)
+
+    def test_state_other_url_scheme_is_not_a_session(self):
+        code, out = self.run_state("http://github.com/acme/web-app/pull/7")
+        self.assertEqual(code, 2)
+        self.assertIn("not a GitHub PR URL", out)
+
+    def test_state_review_required_word(self):
+        self.prs[URL] = gh_pr(reviewDecision="REVIEW_REQUIRED")
+        _, out = self.run_state(URL)
+        self.assertIn("review required · mergeable yes (clean)", out)
+
 
 if __name__ == "__main__":
     unittest.main()
