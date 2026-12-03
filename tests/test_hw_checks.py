@@ -551,6 +551,33 @@ class BaseTests(unittest.TestCase):
         self.assertEqual(report["results"][0]["on_base"], "failed differently")
         self.assertEqual(len(self.clones), 1)
 
+    def test_a_change_that_only_adds_a_passing_test_is_excused(self):
+        self.repos["fake"]["checks"] = {"test": "python3 -m unittest discover -p 'test_*.py'"}
+        self.commit("test_one.py", "import unittest\nclass One(unittest.TestCase):\n"
+                                   "    def test_one(self):\n        self.assertEqual(1, 2)\n", "a failing test")
+        git(self.src, "branch", "-f", "main")
+        self.commit("test_two.py", "import unittest\nclass Two(unittest.TestCase):\n"
+                                   "    def test_two(self):\n        pass\n", "a passing test")
+        code, out, _ = self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(code, 0, out)
+        self.assertIn("failed on the base too", out)
+        self.commit("test_three.py", "import unittest\nclass Three(unittest.TestCase):\n"
+                                     "    def test_three(self):\n        self.fail('new')\n", "a new failing test")
+        code, out, _ = self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(code, 1, out)
+        self.assertIn("fails on the base too, differently", out)
+        self.assertEqual(len(self.clones), 1)
+
+    def test_a_check_named_install_is_not_recorded_with_the_install_row(self):
+        self.repos["fake"]["checks"] = {"install": "false"}
+        with patch.object(checks, "prepare_node", return_value=(None, {"name": "install", "cmd": "false", "cwd": None,
+                                                                       "timeout": None})):
+            code, out, _ = self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(code, 1, out)
+        self.assertIn("not run on the base", out)
+        record = json.loads(next((self.root / "state" / "base").iterdir()).read_text())
+        self.assertEqual(record, {})
+
     def test_the_same_failure_in_another_folder_is_still_excused(self):
         self.repos["fake"]["checks"] = {"old": "pwd; ls; echo took 0.$$s in $$ms; grep -q ok old.txt"}
         code, out, _ = self.run_main("run", "fake", "--base", "main")

@@ -19,8 +19,10 @@ node on PATH), so to force the step, delete its stamp or that folder. A clone is
 --base REF tells failures this change caused from those it found: each check also runs at REF (in a clone, all of them,
 as --clone does) unless its result there is already recorded for that commit and command (the profile's
 .cache/hw-checks/base/<sha>.json; --refresh-base runs REF again, or delete the file). A check that fails here as it
-fails at REF (same exit code, same last 15 lines once the folder's path and durations are set aside) prints
-`failed on the base too (<sha>)`, does not stop the run and does not fail it (the run ends `no new failures: ...`).
+fails at REF prints `failed on the base too (<sha>)`, does not stop the run and does not fail it (the run ends
+`no new failures: ...`). The same failure: the same exit code, and either the same last 15 lines or lines naming a
+failure (`fail` or `error`, case ignored; at least one) that all came out at REF too, the folder's path and durations
+set aside in both; so added passing tests (a new count) still match, a new failing line does not.
 One that fails otherwise prints `fails on the base too, differently` with how it ended at REF; one that passed at REF
 prints `broken by this change`; one that timed out or did not run at REF (its install failed) prints
 `not run on the base` and is not recorded. Each of these fails the run as usual.
@@ -65,6 +67,7 @@ STATE_DIR = hwlib.PROFILE_DIR / ".cache" / "hw-checks"  # stamps of `skip_unchan
 NVM_TIMEOUT = 60  # for nvm to name the node a version resolves to; it reads, never downloads
 COMPARED_LINES = 15  # of a failure's output, compared with its failure on a --base
 DURATION = re.compile(r"\b\d+(\.\d+)?\s?(ms|s|sec|secs|seconds)\b")
+FAILURE_LINE = re.compile(r"fail|error", re.IGNORECASE)  # a line of output that names a failure, compared with the base's
 
 
 class ChecksError(Exception):
@@ -139,14 +142,15 @@ def run_check(check, base, default_timeout, tail, env=None):
     if not cwd.is_dir():
         missing = [f"working directory not found: {cwd}"]
         return {"name": check["name"], "cmd": check["cmd"], "ok": False, "seconds": 0, "exit": None,
-                "timed_out": False, "tail": missing, "last": comparable(missing, base)}
+                "timed_out": False, "tail": missing, "last": comparable(missing, base), "failures": []}
     code, output, timed_out = run_shell(check["cmd"], cwd, check["timeout"] or default_timeout,
                                         (env or os.environ) | hwlib.NO_BYTECODE)  # a check leaves no `__pycache__/` in the worktree it checks
     note = [f"timed out after {check['timeout'] or default_timeout}s"] if timed_out else []
     lines = output.strip().splitlines()
     return {"name": check["name"], "cmd": check["cmd"], "ok": code == 0, "exit": code, "timed_out": timed_out,
             "seconds": round(time.monotonic() - started, 1), "tail": note + lines[-tail:],
-            "last": comparable(lines[-COMPARED_LINES:], base)}
+            "last": comparable(lines[-COMPARED_LINES:], base),
+            "failures": list(dict.fromkeys(comparable([ln for ln in lines if FAILURE_LINE.search(ln)], base)))}
 
 
 def comparable(lines, base):
@@ -192,7 +196,7 @@ def run_all(checks, base, default_timeout=DEFAULT_TIMEOUT, tail=15, keep_going=F
     the same way on the base) does not stop the run or fail it."""
     results, install_row = [], None
     if install:
-        res = install_row = run_check(install, base, default_timeout, tail, env)
+        res = install_row = run_check(install, base, default_timeout, tail, env) | {"install": True}
         results.append(res)
         if not res["ok"]:
             return {"passed": False, "results": results, "skipped": [c["name"] for c in checks]}
@@ -318,13 +322,13 @@ def base_outcomes(checks, source, sha, repo_conf, timeout, refresh=False):
 
     def recorded(c):
         entry = record.get(c["name"])
-        return isinstance(entry, dict) and entry.get("check") == [c["cmd"], c["cwd"]] and "exit" in entry
+        return isinstance(entry, dict) and entry.get("check") == [c["cmd"], c["cwd"]] and "failures" in entry
 
     missing = [c for c in checks if refresh or not recorded(c)]
     outcomes = {}
     if missing:
         report = run_in_clone(source, sha, missing, repo_conf, timeout, tail=COMPARED_LINES, keep_going=True)
-        ran = {r["name"]: r for r in report["results"]}
+        ran = {r["name"]: r for r in report["results"] if not r.get("install")}
         for c in missing:
             record.pop(c["name"], None)
             r = ran.get(c["name"])
@@ -334,23 +338,27 @@ def base_outcomes(checks, source, sha, repo_conf, timeout, refresh=False):
                 outcomes[c["name"]] = {"state": "not run", "why": r["tail"][0]}
             else:
                 record[c["name"]] = {"check": [c["cmd"], c["cwd"]], "exit": r["exit"], "last": r["last"],
-                                     "tail": r["tail"]}
+                                     "failures": r["failures"], "tail": r["tail"]}
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, indent=1) + "\n")
     for c in checks:
         if c["name"] not in outcomes:
             entry = record[c["name"]]
             outcomes[c["name"]] = {"state": "passed" if entry["exit"] == 0 else "failed", "exit": entry["exit"],
-                                   "last": entry["last"], "tail": entry.get("tail", [])}
+                                   "last": entry["last"], "failures": entry["failures"], "tail": entry.get("tail", [])}
     return outcomes
 
 
 def same_failure(outcomes):
-    """Whether a failed result is the failure its check had on the base: the same exit code and the same last lines."""
+    """Whether a failed result is the failure its check had on the base: the same exit code, and either the same last
+    lines or failure-looking lines that all appear among the base's (so a change that only adds passing tests, which
+    changes a count or a summary line, still matches; any new failing line does not)."""
     def excused(result):
         base = outcomes.get(result["name"], {})
-        return (base.get("state") == "failed" and base["exit"] == result["exit"] and base["last"] == result["last"]
-                and not result.get("timed_out"))
+        if base.get("state") != "failed" or base["exit"] != result["exit"] or result.get("timed_out"):
+            return False
+        failures = result["failures"]
+        return base["last"] == result["last"] or (bool(failures) and set(failures) <= set(base["failures"]))
     return excused
 
 
@@ -469,6 +477,7 @@ def main(argv=None):
         return 2
     for r in report["results"]:
         r.pop("last", None)  # for comparing with the base only
+        r.pop("failures", None)
     hwlib.emit(report, a.json, render)
     return 0 if report["passed"] else 1
 
