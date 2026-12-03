@@ -530,8 +530,75 @@ class BaseTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("no-such-ref", err)
 
+    def commit(self, name, text, message):
+        (self.src / name).write_text(text)
+        git(self.src, "add", "-A")
+        git(self.src, "commit", "-q", "-m", message)
+
+    def test_a_new_failure_inside_a_check_failing_on_the_base_still_fails(self):
+        self.repos["fake"]["checks"] = {"test": "for f in a.txt b.txt; do grep -q ok $f || echo FAIL $f; done; "
+                                                "! grep -q bad a.txt b.txt"}
+        self.commit("a.txt", "bad\n", "a")
+        self.commit("b.txt", "ok\n", "b")
+        git(self.src, "branch", "-f", "main")
+        self.commit("b.txt", "bad\n", "break b")
+        code, out, _ = self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(code, 1, out)
+        self.assertIn("fails on the base too, differently", out)
+        self.assertIn("FAIL a.txt", out.split("differently", 1)[1])
+        self.assertIn("CHECKS FAILED", out)
+        report = json.loads(self.run_main("run", "fake", "--base", "main", "--json")[1])
+        self.assertEqual(report["results"][0]["on_base"], "failed differently")
+        self.assertEqual(len(self.clones), 1)
+
+    def test_the_same_failure_in_another_folder_is_still_excused(self):
+        self.repos["fake"]["checks"] = {"old": "pwd; ls; echo took 0.$$s in $$ms; grep -q ok old.txt"}
+        code, out, _ = self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(code, 0, out)
+        self.assertIn("failed on the base too", out)
+
+    def test_a_base_check_that_timed_out_is_not_recorded_or_excused(self):
+        self.repos["fake"]["checks"] = {"slow": "test -f fast && exit 1; sleep 5"}
+        self.commit("fast", "", "fail fast")
+        code, out, _ = self.run_main("run", "fake", "--base", "main", "--timeout", "1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("not run on the base", out)
+        self.assertIn("timed out", out)
+        self.run_main("run", "fake", "--base", "main", "--timeout", "1")
+        self.assertEqual(len(self.clones), 2)
+
+    def test_a_base_check_that_did_not_run_is_not_recorded(self):
+        with patch.object(checks, "prepare_node", return_value=(None, {"name": "install", "cmd": "false", "cwd": None,
+                                                                       "timeout": None})):
+            code, out, _ = self.run_main("run", "fake", "--base", "main")
+            self.assertEqual(code, 1, out)
+            self.assertIn("not run on the base", out)
+            self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(len(self.clones), 2)
+        record = json.loads(next((self.root / "state" / "base").iterdir()).read_text())
+        self.assertEqual(record, {})
+
+    def test_refresh_base_runs_the_base_again(self):
+        self.run_main("run", "fake", "--base", "main")
+        code, out, _ = self.run_main("run", "fake", "--base", "main", "--refresh-base")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.clones), 2)
+        self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(len(self.clones), 2)
+        self.assertEqual(self.run_main("run", "fake", "--refresh-base")[0], 2)
+
+    def test_a_malformed_base_record_entry_is_run_again(self):
+        self.run_main("run", "fake", "--base", "main")
+        path = next((self.root / "state" / "base").iterdir())
+        path.write_text(json.dumps({"old": "half-written", "new": None}))
+        code, out, err = self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("failed on the base too", out)
+        self.assertEqual(len(self.clones), 2)
+
     def test_help_describes_base(self):
-        for phrase in ("--base", "failed on the base too", "broken by this change", "skip_unchanged"):
+        for phrase in ("--base", "failed on the base too", "broken by this change", "skip_unchanged", "--refresh-base",
+                       ".cache/hw-checks/base"):
             self.assertIn(phrase, checks.__doc__)
 
 

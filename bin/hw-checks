@@ -12,13 +12,18 @@ with no input; stdout and stderr are read together, and anything a check leaves 
 
 skip_unchanged (a file or a list, relative to the check's folder) is for a step such as an install: once the check has
 passed in a folder, later runs in that folder print `SKIP <name>: <files> unchanged since it last passed here` and do
-not run it until its command or one of those files changes (or one is missing). The stamp is kept outside the folder,
-in the profile's .cache/hw-checks/. A clone is a new folder, so there it always runs.
+not run it until its command or the content of one of those files changes (or one is missing). The stamp is kept
+outside the folder, in the profile's .cache/hw-checks/stamps/; it knows nothing else (a deleted node_modules, another
+node on PATH), so to force the step, delete its stamp or that folder. A clone is a new folder, so there it always runs.
 
 --base REF tells failures this change caused from those it found: each check also runs at REF (in a clone, all of them,
-as --clone does) unless its result there is already recorded for that commit and command (.cache/hw-checks/). A check
-that fails here and at REF prints `failed on the base too (<sha>)`, does not stop the run and does not fail it (the run
-ends `no new failures: ...`); one that passed at REF prints `broken by this change` and fails it as usual.
+as --clone does) unless its result there is already recorded for that commit and command (the profile's
+.cache/hw-checks/base/<sha>.json; --refresh-base runs REF again, or delete the file). A check that fails here as it
+fails at REF (same exit code, same last 15 lines once the folder's path and durations are set aside) prints
+`failed on the base too (<sha>)`, does not stop the run and does not fail it (the run ends `no new failures: ...`).
+One that fails otherwise prints `fails on the base too, differently` with how it ended at REF; one that passed at REF
+prints `broken by this change`; one that timed out or did not run at REF (its install failed) prints
+`not run on the base` and is not recorded. Each of these fails the run as usual.
 
 --clone checks a commit without touching any checkout: it clones the repo's folder (or --dir) into a new hw-checks-*
 folder in $HW_SCRATCH (else the system temp folder), checks out --ref (default HEAD) detached, and removes the clone
@@ -30,11 +35,11 @@ node has corepack), package-lock.json -> npm ci. It gets the longest timeout of 
 --timeout. A failed install skips the checks. Repos without package.json skip node and install.
 
 Usage
-  hw-checks run <repo> [--dir PATH] [--clone [--ref REF] [--keep]] [--base REF] [--only NAME[,NAME]] [--keep-going]
-                [--tail N] [--timeout SEC] [--json]
-      exit 0 all passed, or failed only where they fail on --base too · 1 a check (or the install) failed (stops at the
-      first failure unless --keep-going) · 2 unknown repo, no `checks` block, bad usage (--ref without --clone), unknown
-      ref, a package.json that is not a JSON object, or no usable node version
+  hw-checks run <repo> [--dir PATH] [--clone [--ref REF] [--keep]] [--base REF [--refresh-base]]
+                [--only NAME[,NAME]] [--keep-going] [--tail N] [--timeout SEC] [--json]
+      exit 0 all passed, or failed only as they fail on --base too · 1 a check (or the install) failed (stops at the
+      first failure unless --keep-going) · 2 unknown repo, no `checks` block, bad usage (--ref without --clone,
+      --refresh-base without --base), unknown ref, a package.json that is not a JSON object, or no usable node version
   hw-checks show <repo> [--json]
       the configured checks, without running them
 """
@@ -43,6 +48,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -57,6 +63,8 @@ import hwlib  # noqa: E402
 DEFAULT_TIMEOUT = 600  # per check; the Bash tool's own limit is the same
 STATE_DIR = hwlib.PROFILE_DIR / ".cache" / "hw-checks"  # stamps of `skip_unchanged` checks, results recorded at a --base
 NVM_TIMEOUT = 60  # for nvm to name the node a version resolves to; it reads, never downloads
+COMPARED_LINES = 15  # of a failure's output, compared with its failure on a --base
+DURATION = re.compile(r"\b\d+(\.\d+)?\s?(ms|s|sec|secs|seconds)\b")
 
 
 class ChecksError(Exception):
@@ -129,13 +137,28 @@ def run_check(check, base, default_timeout, tail, env=None):
     cwd = check_folder(check, base)
     started = time.monotonic()
     if not cwd.is_dir():
+        missing = [f"working directory not found: {cwd}"]
         return {"name": check["name"], "cmd": check["cmd"], "ok": False, "seconds": 0, "exit": None,
-                "tail": [f"working directory not found: {cwd}"]}
+                "timed_out": False, "tail": missing, "last": comparable(missing, base)}
     code, output, timed_out = run_shell(check["cmd"], cwd, check["timeout"] or default_timeout,
                                         (env or os.environ) | hwlib.NO_BYTECODE)  # a check leaves no `__pycache__/` in the worktree it checks
     note = [f"timed out after {check['timeout'] or default_timeout}s"] if timed_out else []
-    return {"name": check["name"], "cmd": check["cmd"], "ok": code == 0, "exit": code,
-            "seconds": round(time.monotonic() - started, 1), "tail": note + output.strip().splitlines()[-tail:]}
+    lines = output.strip().splitlines()
+    return {"name": check["name"], "cmd": check["cmd"], "ok": code == 0, "exit": code, "timed_out": timed_out,
+            "seconds": round(time.monotonic() - started, 1), "tail": note + lines[-tail:],
+            "last": comparable(lines[-COMPARED_LINES:], base)}
+
+
+def comparable(lines, base):
+    """Output lines as they compare with the same check's output in another folder: the folder's path and durations
+    are written neutrally, so one failure reads the same in a clone of the base and in the worktree."""
+    folders = sorted({str(Path(base)), str(Path(base).resolve())}, key=len, reverse=True)
+    out = []
+    for line in lines:
+        for folder in folders:
+            line = line.replace(folder, "<folder>")
+        out.append(DURATION.sub("<time>", line))
+    return out
 
 
 def run_shell(cmd, cwd, timeout, env):
@@ -158,11 +181,15 @@ def run_shell(cmd, cwd, timeout, env):
         return code, out.read().decode(errors="replace"), timed_out
 
 
+def never(_result):
+    return False
+
+
 def run_all(checks, base, default_timeout=DEFAULT_TIMEOUT, tail=15, keep_going=False, env=None, install=None,
-            stamps=True, excused=frozenset()):
+            stamps=True, excused=never):
     """`install` runs first as its own row; when it fails, no check runs. `stamps`: whether `skip_unchanged` applies
-    (not in a clone, a new folder every time). A check named in `excused` (it failed on the base too) may fail without
-    stopping the run or failing it."""
+    (not in a clone, a new folder every time). A failed check's result for which `excused(result)` is true (it failed
+    the same way on the base) does not stop the run or fail it."""
     results, install_row = [], None
     if install:
         res = install_row = run_check(install, base, default_timeout, tail, env)
@@ -172,11 +199,11 @@ def run_all(checks, base, default_timeout=DEFAULT_TIMEOUT, tail=15, keep_going=F
     for check in checks:
         res = run_or_skip(check, base, default_timeout, tail, env, stamps)
         results.append(res)
-        if not res["ok"] and check["name"] not in excused and not keep_going:
+        if not res["ok"] and not excused(res) and not keep_going:
             break
     ran = len(results) - (1 if install else 0)
     skipped = [c["name"] for c in checks[ran:]]
-    passed = all(r["ok"] or (r is not install_row and r["name"] in excused) for r in results)
+    passed = all(r["ok"] or (r is not install_row and excused(r)) for r in results)
     return {"passed": passed and not skipped, "results": results, "skipped": skipped}
 
 
@@ -260,7 +287,7 @@ def prepare_node(folder, sha, repo_conf, checks, default_timeout):
                  "timeout": longest if longest > default_timeout else None}
 
 
-def run_in_clone(source, sha, checks, repo_conf, timeout, tail, keep_going=False, keep=False, excused=frozenset()):
+def run_in_clone(source, sha, checks, repo_conf, timeout, tail, keep_going=False, keep=False, excused=never):
     folder = make_clone(source, sha)
     reported = False
     try:
@@ -279,31 +306,67 @@ def run_in_clone(source, sha, checks, repo_conf, timeout, tail, keep_going=False
             print(f"hw-checks: clone of {sha[:12]} kept at {folder}", file=sys.stderr)
 
 
-def base_outcomes(checks, source, sha, repo_conf, timeout):
-    """{check name: 'failed' | 'passed' | 'not run'} at the base commit `sha`. A check's outcome is recorded once per
-    commit, command and folder in STATE_DIR/base/<sha>.json; the checks without one run in a clone of `sha` first,
-    all of them (--keep-going), with node and the install as --clone does."""
+def base_outcomes(checks, source, sha, repo_conf, timeout, refresh=False):
+    """{check name: {'state': 'passed' | 'failed' | 'not run', 'exit', 'last', 'why'}} at the base commit `sha`. What a
+    check did there is recorded once per commit, command and folder in STATE_DIR/base/<sha>.json; the checks without a
+    record (all of them with `refresh`) run in a clone of `sha` first, all of them (--keep-going), with node and the
+    install as --clone does. A check that timed out or did not run there (its install failed) is not recorded: the next
+    run tries it again."""
     path = STATE_DIR / "base" / f"{sha}.json"
     record = hwlib.read_json(path, {})
     record = record if isinstance(record, dict) else {}
-    missing = [c for c in checks if record.get(c["name"], {}).get("check") != [c["cmd"], c["cwd"]]]
+
+    def recorded(c):
+        entry = record.get(c["name"])
+        return isinstance(entry, dict) and entry.get("check") == [c["cmd"], c["cwd"]] and "exit" in entry
+
+    missing = [c for c in checks if refresh or not recorded(c)]
+    outcomes = {}
     if missing:
-        report = run_in_clone(source, sha, missing, repo_conf, timeout, tail=1, keep_going=True)
-        ran = {r["name"]: r["ok"] for r in report["results"]}
+        report = run_in_clone(source, sha, missing, repo_conf, timeout, tail=COMPARED_LINES, keep_going=True)
+        ran = {r["name"]: r for r in report["results"]}
         for c in missing:
-            record[c["name"]] = {"check": [c["cmd"], c["cwd"]], "ok": ran.get(c["name"])}  # None: not run (install failed)
+            record.pop(c["name"], None)
+            r = ran.get(c["name"])
+            if r is None:
+                outcomes[c["name"]] = {"state": "not run", "why": "its install failed"}
+            elif r["timed_out"]:
+                outcomes[c["name"]] = {"state": "not run", "why": r["tail"][0]}
+            else:
+                record[c["name"]] = {"check": [c["cmd"], c["cwd"]], "exit": r["exit"], "last": r["last"],
+                                     "tail": r["tail"]}
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, indent=1) + "\n")
-    words = {True: "passed", False: "failed", None: "not run"}
-    return {c["name"]: words[record[c["name"]]["ok"]] for c in checks}
+    for c in checks:
+        if c["name"] not in outcomes:
+            entry = record[c["name"]]
+            outcomes[c["name"]] = {"state": "passed" if entry["exit"] == 0 else "failed", "exit": entry["exit"],
+                                   "last": entry["last"], "tail": entry.get("tail", [])}
+    return outcomes
+
+
+def same_failure(outcomes):
+    """Whether a failed result is the failure its check had on the base: the same exit code and the same last lines."""
+    def excused(result):
+        base = outcomes.get(result["name"], {})
+        return (base.get("state") == "failed" and base["exit"] == result["exit"] and base["last"] == result["last"]
+                and not result.get("timed_out"))
+    return excused
 
 
 def compare_with_base(report, outcomes, sha):
-    """Marks each failed check with its outcome on the base (`on_base`); the report names the base commit."""
+    """Marks each failed check with what it did on the base (`on_base`); the report names the base commit."""
     report["base"] = sha
+    excused = same_failure(outcomes)
     checks_failed = [r for r in report["results"] if not r["ok"] and r["name"] in outcomes]
     for r in checks_failed:
-        r["on_base"] = outcomes[r["name"]]
+        base = outcomes[r["name"]]
+        if base["state"] == "failed" and not excused(r):
+            r["on_base"], r["base_tail"] = "failed differently", base["tail"]
+        else:
+            r["on_base"] = base["state"]
+            if base["state"] == "not run":
+                r["base_why"] = base["why"]
     report["failed_on_base_too"] = [r["name"] for r in checks_failed if r["on_base"] == "failed"]
     return report
 
@@ -314,13 +377,16 @@ def render(report):
         lines.append(f"checked a clone at {report['ref']}" + (f", kept at {report['clone']}" if report.get("clone") else ""))
     base = report.get("base", "")[:12]
     verdicts = {"failed": f"failed on the base too ({base})", "passed": f"broken by this change: passed on the base ({base})",
-                "not run": f"not run on the base ({base}): its install failed"}
+                "failed differently": f"fails on the base too, differently ({base}); there it ended:",
+                "not run": f"not run on the base ({base})"}
     for r in report["results"]:
         if r.get("unchanged"):
             lines.append(f"SKIP {r['name']}: {r['tail'][0]}")
             continue
         verdict = f" -- {verdicts[r['on_base']]}" if r.get("on_base") else ""
+        verdict += f": {r['base_why']}" if r.get("base_why") else ""
         lines.append(f"{'PASS' if r['ok'] else 'FAIL'} {r['name']} ({r['seconds']}s): {r['cmd']}{verdict}")
+        lines += ["      base: " + ln for ln in r.get("base_tail", [])[-5:]]
         if not r["ok"]:
             lines += ["    " + ln for ln in r["tail"]]
     if report["skipped"]:
@@ -344,6 +410,7 @@ def build_parser():
     run.add_argument("--ref")
     run.add_argument("--keep", action="store_true")
     run.add_argument("--base")
+    run.add_argument("--refresh-base", action="store_true")
     run.add_argument("--only")
     run.add_argument("--keep-going", action="store_true")
     run.add_argument("--tail", type=int, default=15)
@@ -371,6 +438,8 @@ def main(argv=None):
             raise ChecksError("--ref needs --clone: a check never changes a checkout's HEAD")
         if a.keep and not a.clone:
             raise ChecksError("--keep needs --clone")
+        if a.refresh_base and not a.base:
+            raise ChecksError("--refresh-base needs --base")
         if a.only:
             wanted = a.only.split(",")
             unknown = [w for w in wanted if w not in {c["name"] for c in checks}]
@@ -386,8 +455,8 @@ def main(argv=None):
         outcomes = {}
         if a.base:
             base_sha = resolve_ref(source, a.base)
-            outcomes = base_outcomes(checks, source, base_sha, repo_conf, a.timeout)
-        excused = frozenset(name for name, outcome in outcomes.items() if outcome == "failed")
+            outcomes = base_outcomes(checks, source, base_sha, repo_conf, a.timeout, a.refresh_base)
+        excused = same_failure(outcomes)
         if a.clone:
             report = run_in_clone(source, resolve_ref(source, a.ref or "HEAD"), checks, repo_conf, a.timeout, a.tail,
                                   a.keep_going, a.keep, excused)
@@ -398,6 +467,8 @@ def main(argv=None):
     except ChecksError as e:
         print(f"hw-checks: {e}", file=sys.stderr)
         return 2
+    for r in report["results"]:
+        r.pop("last", None)  # for comparing with the base only
     hwlib.emit(report, a.json, render)
     return 0 if report["passed"] else 1
 
