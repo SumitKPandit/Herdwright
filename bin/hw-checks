@@ -18,14 +18,18 @@ node on PATH), so to force the step, delete its stamp or that folder. A clone is
 
 --base REF compares each failing check with how it did at REF: each check also runs at REF (in a clone, all of them,
 as --clone does) unless its result there is already recorded for that commit and command (the profile's
-.cache/hw-checks/base/<sha>.json; --refresh-base runs REF again, or delete the file). A failing check that passed at
-REF prints `broken by this change` and fails the run. One that timed out or did not run at REF (its install failed)
-prints `not run on the base`, is not recorded, and fails the run. One that failed at REF too cannot be judged here:
-hw-checks cannot tell a new failure from an old one inside the same failing check. It prints `red on the base too
-(<sha>): not judged`, then the lines of this run's output that REF's output did not have (each line compared whole,
-with the folder's path and every number set aside; at most 30 shown), or `output identical to the base`. Read those
-lines: any new finding is among them. Such a check does not stop the run. It fails the run only when it has new lines
-and a different exit code from REF; otherwise the run exits 0 and its last line names the checks not judged.
+.cache/hw-checks/base/<sha>.json, one file per base commit; --refresh-base runs REF again, and the folder may be
+deleted at any time: what is missing is run again). A failing check that passed at REF prints `broken by this change`
+and fails the run. One that timed out or did not run at REF (its install failed) prints `not run on the base`, is not
+recorded, and fails the run. One that failed at REF too is not judged: hw-checks cannot tell a new failure from an old
+one inside the same failing check. It prints `red on the base too (<sha>): not judged` and compares this run's output
+lines with REF's, compared as text (the folder's path set aside): `output identical to the base` when every line
+matches; `differs from the base only in numbers` with the lines that differ when each matches once its numbers are
+masked (a line number, a test number, a count, a duration); otherwise `new output since the base` with the lines that
+are new even with numbers masked, and how many more differ only in numbers. At most 30 lines are shown. A finding that
+prints the same text as one REF printed cannot be seen. Such a check does not stop the run. It fails the run only when
+a line differs (numbers included) and its exit code is not REF's: then it reads `not judged; fails the run: exit X, on
+the base Y` and the CHECKS FAILED line names it. Otherwise the run exits 0 and its last line names the checks not judged.
 
 --clone checks a commit without touching any checkout: it clones the repo's folder (or --dir) into a new hw-checks-*
 folder in $HW_SCRATCH (else the system temp folder), checks out --ref (default HEAD) detached, and removes the clone
@@ -154,25 +158,29 @@ def run_check(check, base, default_timeout, tail, env=None):
 
 
 def comparable(lines, base):
-    """Output lines as they compare with the same check's output in another folder and at another commit: the folder's
-    path reads `<folder>` and every number `N`, so a duration, a count or a line number that moved is not new output."""
+    """Output lines as they compare with the same check's output in another folder: the folder's path reads
+    `<folder>`. Nothing else is set aside."""
     folders = sorted({str(Path(base)), str(Path(base).resolve())}, key=len, reverse=True)
     out = []
     for line in lines:
         for folder in folders:
             line = line.replace(folder, "<folder>")
-        out.append(NUMBER.sub("N", line))
+        out.append(line)
     return out
 
 
-def new_output(result, base_output):
-    """The lines of this result's output, as printed, whose comparable form the base's output did not have, in order;
-    a line the base printed fewer times counts for each time more."""
-    left = collections.Counter(base_output)
+def without_numbers(line):
+    return NUMBER.sub("N", line)
+
+
+def new_output(result, base_output, key=lambda line: line):
+    """The lines of this result's output, as printed, whose comparable form (through `key`) the base's output did not
+    have, in order; a line the base printed fewer times counts for each time more."""
+    left = collections.Counter(key(line) for line in base_output)
     new = []
     for line, compared in zip(result["lines"], result["output"]):
-        if left[compared]:
-            left[compared] -= 1
+        if left[key(compared)]:
+            left[key(compared)] -= 1
         else:
             new.append(line)
     return new
@@ -335,7 +343,7 @@ def base_outcomes(checks, source, sha, repo_conf, timeout, refresh=False):
 
     def recorded(c):
         entry = record.get(c["name"])
-        return isinstance(entry, dict) and entry.get("check") == [c["cmd"], c["cwd"]] and "output" in entry
+        return isinstance(entry, dict) and entry.get("check") == [c["cmd"], c["cwd"]] and "comparable_output" in entry
 
     missing = [c for c in checks if refresh or not recorded(c)]
     outcomes = {}
@@ -350,20 +358,22 @@ def base_outcomes(checks, source, sha, repo_conf, timeout, refresh=False):
             elif r["timed_out"]:
                 outcomes[c["name"]] = {"state": "not run", "why": r["tail"][0]}
             else:
-                record[c["name"]] = {"check": [c["cmd"], c["cwd"]], "exit": r["exit"], "output": r["output"]}
+                record[c["name"]] = {"check": [c["cmd"], c["cwd"]], "exit": r["exit"],
+                                     "comparable_output": r["output"]}
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, indent=1) + "\n")
     for c in checks:
         if c["name"] not in outcomes:
             entry = record[c["name"]]
             outcomes[c["name"]] = {"state": "passed" if entry["exit"] == 0 else "failed", "exit": entry["exit"],
-                                   "output": entry["output"]}
+                                   "output": entry["comparable_output"]}
     return outcomes
 
 
 def red_on_base_too(outcomes):
     """Whether a failed result is not judged and so does not fail the run: its check failed on the base too, and it
-    does not have both new output and another exit code than there. Which failure inside it is new is not judged."""
+    does not have both a line that differs from the base's output (numbers included) and another exit code than there.
+    Which failure inside it is new is not judged."""
     def excused(result):
         base = outcomes.get(result["name"], {})
         if base.get("state") != "failed":
@@ -373,19 +383,29 @@ def red_on_base_too(outcomes):
 
 
 def compare_with_base(report, outcomes, sha):
-    """Marks each failed check with what it did on the base (`on_base`), and one red on the base too with the output
-    lines it has that the base did not (`new_output`, at most SHOWN_NEW_LINES; `new_lines` counts them all)."""
+    """Marks each failed check with what it did on the base (`on_base`). One red on the base too gets the count of its
+    output lines that differ from the base's (`new_lines`, numbers included) and what is shown of them (`new_output`, at
+    most SHOWN_NEW_LINES, of `shown_of`): those still new with every number masked, or, when there are none
+    (`only_numbers`), the differing lines themselves. Masking only shortens what is shown; it never decides. One that
+    fails the run anyway is listed in `fails_run` with the base's exit code (`base_exit`), the rest in `not_judged`."""
     report["base"] = sha
     checks_failed = [r for r in report["results"] if not r["ok"] and r["name"] in outcomes]
+    excused = red_on_base_too(outcomes)
     for r in checks_failed:
         base = outcomes[r["name"]]
         r["on_base"] = base["state"]
         if base["state"] == "not run":
             r["base_why"] = base["why"]
         elif base["state"] == "failed":
-            new = new_output(r, base["output"])
-            r["new_output"], r["new_lines"] = new[:SHOWN_NEW_LINES], len(new)
-    report["not_judged"] = [r["name"] for r in checks_failed if r["on_base"] == "failed"]
+            differing = new_output(r, base["output"])
+            new = new_output(r, base["output"], key=without_numbers)
+            shown = new or differing
+            r["new_lines"], r["only_numbers"] = len(differing), bool(differing) and not new
+            r["new_output"], r["shown_of"] = shown[:SHOWN_NEW_LINES], len(shown)
+            if not excused(r):
+                r["base_exit"] = base["exit"]
+    report["fails_run"] = [r["name"] for r in checks_failed if "base_exit" in r]
+    report["not_judged"] = [r["name"] for r in checks_failed if r["on_base"] == "failed" and "base_exit" not in r]
     return report
 
 
@@ -402,26 +422,43 @@ def render(report):
             continue
         verdict = f" -- {verdicts[r['on_base']]}" if r.get("on_base") else ""
         verdict += f": {r['base_why']}" if r.get("base_why") else ""
+        verdict += f"; fails the run: exit {r['exit']}, on the base {r['base_exit']}" if "base_exit" in r else ""
         lines.append(f"{'PASS' if r['ok'] else 'FAIL'} {r['name']} ({r['seconds']}s): {r['cmd']}{verdict}")
         if "new_output" in r:
-            lines.append(f"  new output since the base ({r['new_lines']} line{'s' if r['new_lines'] != 1 else ''}):"
-                         if r["new_lines"] else "  output identical to the base")
-            lines += ["    " + ln for ln in r["new_output"]]
-            if r["new_lines"] > len(r["new_output"]):
-                lines.append(f"    ... and {r['new_lines'] - len(r['new_output'])} more")
+            lines += new_output_lines(r)
         elif not r["ok"]:
             lines += ["    " + ln for ln in r["tail"]]
     if report["skipped"]:
         lines.append("skipped after the first failure: " + ", ".join(report["skipped"]))
     not_judged = report.get("not_judged")
     if not report["passed"]:
-        lines.append("CHECKS FAILED" + (f"; not judged (red on the base too): {', '.join(not_judged)}" if not_judged else ""))
+        moved = [f"{r['name']} (red on the base too, output differs and exit {r['exit']}, on the base {r['base_exit']})"
+                 for r in report["results"] if "base_exit" in r]
+        lines.append("CHECKS FAILED" + (f": {', '.join(moved)}" if moved else "")
+                     + (f"; not judged (red on the base too): {', '.join(not_judged)}" if not_judged else ""))
     elif not_judged:
         count = f"{len(not_judged)} check{'s' if len(not_judged) != 1 else ''}"
         lines.append(f"passed, except {count} not judged (red on the base too, {base}): {', '.join(not_judged)}")
     else:
         lines.append("all checks passed")
     return hwlib.cap_lines(lines, limit=80)
+
+
+def new_output_lines(r):
+    """What a check red on the base too prints under its row: how its output compares with the base's, then the lines."""
+    def count(n):
+        return f"{n} line{'s' if n != 1 else ''}"
+    if not r["new_lines"]:
+        return ["  output identical to the base"]
+    head = "differs from the base only in numbers" if r["only_numbers"] else "new output since the base"
+    out = [f"  {head} ({count(r['shown_of'])}):"] + ["    " + ln for ln in r["new_output"]]
+    if r["shown_of"] > len(r["new_output"]):
+        out.append(f"    ... and {r['shown_of'] - len(r['new_output'])} more")
+    if not r["only_numbers"] and r["new_lines"] > r["shown_of"]:
+        more = r["new_lines"] - r["shown_of"]
+        which = "more lines that differ" if more != 1 else "more line that differs"
+        out.append(f"    and {more} {which} from the base only in numbers (not shown)")
+    return out
 
 
 def build_parser():
