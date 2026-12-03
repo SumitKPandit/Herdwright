@@ -87,14 +87,27 @@ def commit_log(repo, remote, local_sha, remote_sha):
     return r.stdout
 
 
+def header_path(line):
+    """The path a `diff` header names. A new file's `diff --git a/<p> b/<p>` names the same path twice; a merge's is
+    `diff --cc <p>`. A header that does not split that way (a quoted name) is returned whole, so a term still hits."""
+    rest = line.split(" ", 2)[2] if line.count(" ") >= 2 else ""
+    if not line.startswith("diff --git "):
+        return rest
+    half = (len(rest) - 1) // 2  # in "a/<p> b/<p>", " b/" starts at 2 + len(p)
+    if rest.startswith("a/") and rest[half:half + 3] == " b/" and rest[2:half] == rest[half + 3:]:
+        return rest[2:half]
+    return rest
+
+
 def patch_hits(sha, patch, terms):
-    """Hits in the paths a commit adds and in its added lines. A combined (merge) diff has one prefix column per
-    parent: a line is the merge's own only when every column is '+'; lines from a parent are scanned in that parent."""
-    hits, path, is_new, width, line_no, in_hunk = [], None, False, 1, 0, False
+    """Hits in the paths a commit adds and in its added lines. A new file's path is read from its `diff` header: an
+    empty or binary new file has no `+++` line. A combined (merge) diff has one prefix column per parent: a line is
+    the merge's own only when every column is '+'; lines from a parent are scanned in that parent."""
+    hits, path, header, width, line_no, in_hunk = [], None, "", 1, 0, False
     where = sha[:SHORT_SHA]
     for line in patch.splitlines():
         if line.startswith("diff "):
-            path, is_new, in_hunk = None, False, False
+            path, header, in_hunk = None, header_path(line), False
         elif in_hunk:
             prefix = line[:width]
             if "-" in prefix or line.startswith("\\"):
@@ -105,10 +118,9 @@ def patch_hits(sha, patch, terms):
         elif hunk := HUNK_START.match(line):
             width, line_no, in_hunk = len(hunk.group(1)) - 1, int(hunk.group(2)), path is not None
         elif line.startswith("new file mode"):
-            is_new = True
+            hits += text_hits(f"{where} path {header}", header, terms)
         elif line.startswith("+++ "):
             path = None if line == "+++ /dev/null" else line[len("+++ b/"):]
-            hits += text_hits(f"{where} path {path}", path, terms) if is_new and path else []
         elif line.startswith(NEW_PATH):
             path = line.split(" ", 2)[2]
             hits += text_hits(f"{where} path {path}", path, terms)

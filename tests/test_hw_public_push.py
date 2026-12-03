@@ -79,6 +79,17 @@ class Check(Repo):
         self.assert_refused(r, f"{sha[:9]} committer: matches 'acme'")
         self.assertNotIn(f"{sha[:9]} author:", r.stderr)
 
+    def test_a_term_in_the_path_of_a_new_empty_or_binary_file_is_refused(self):
+        # git writes no `+++ b/<path>` line for these, so the path comes from the `diff --git` header
+        (self.repo / "acme notes").mkdir()
+        (self.repo / "acme notes" / ".keep").write_text("")
+        (self.repo / "logo-acme.bin").write_bytes(b"\x00\x01binary\x00")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "Add placeholders")
+        sha = self.git("rev-parse", "HEAD")[:9]
+        self.assert_refused(self.check(), f"{sha} path acme notes/.keep: matches 'acme'",
+                            f"{sha} path logo-acme.bin: matches 'acme'")
+
     def test_only_commits_the_remote_does_not_have_are_scanned(self):
         self.commit("Add notes", "notes.txt", "acme\n")
         self.git("push", "-q", "--no-verify", "public", "main")  # already public: not this push's business

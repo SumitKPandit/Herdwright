@@ -478,9 +478,10 @@ herdr, the runtimes and `gh` (`tests/fakes/`) and a throwaway profile: they need
 
 A public repository should hold nothing about your company or projects. List the remotes that are public as globs
 matched against the remote's push URL, in `guard.public_remotes` of `config/settings.json` (default: none), for
-example `["https://example.com/acme/*"]` (an SSH remote needs its own pattern). A push to one of them is scanned first
-and refused when what it adds names a term from your deny-list, `config/public-deny-list.txt` in your profile. Each
-hit is named by commit, place and term; the list itself is never printed.
+example `["https://example.com/acme/*"]` (an SSH remote needs its own pattern; `*` also matches `/`, so that one
+covers deeper paths too). A push to one of them is scanned first and refused when what it adds names a term from your
+deny-list, `config/public-deny-list.txt` in your profile. Each hit is named by commit, place and term; the list itself
+is never printed.
 <!-- test: test_hw_public_push.py::Check.test_a_term_in_an_added_line_is_refused_with_commit_file_line_and_term; test_hw_public_push.py::Check.test_a_term_in_a_commit_message_is_refused; test_hw_public_push.py::Check.test_a_term_in_the_author_or_committer_is_refused; test_hw_public_push.py::Check.test_a_clean_push_passes; test_hw_public_push.py::Check.test_a_remote_that_is_not_public_is_not_scanned; test_hw_public_push.py::Check.test_an_invalid_regex_refuses_and_names_its_line_only -->
 
 The deny-list has one term per line, matched without regard to case: a plain line is literal text (`acme`, `repo-a`),
@@ -492,7 +493,7 @@ only: pushed to a public remote, it would refuse itself.
 What is scanned is what the push adds: the commits on none of the remote's refs this clone knows (fetch first for
 an exact answer), with their messages, author and committer names and emails, added lines and the paths they add, and
 the name of the pushed branch.
-<!-- test: test_hw_public_push.py::Check.test_only_commits_the_remote_does_not_have_are_scanned -->
+<!-- test: test_hw_public_push.py::Check.test_only_commits_the_remote_does_not_have_are_scanned; test_hw_public_push.py::Check.test_a_term_in_the_path_of_a_new_empty_or_binary_file_is_refused -->
 
 Where it runs: the pre-push hook in `hooks/` (which `bin/hw-setup` installs in your Herdwright checkout, so it covers
 the checkout you push `main` from and every worker worktree of it), the pre-push hook `bin/hw-guard` installs in
@@ -500,8 +501,8 @@ worker worktrees of your other repositories, and `bin/hw-core-sync --push`, whic
 it by hand before a push with `bin/hw-public-push check <remote> [<branch>]`; it gives the hook's verdict.
 <!-- test: test_hooks.py::PrePush.test_a_push_to_a_public_remote_is_scanned_like_the_manual_check; test_hw_guard.py::HookTests.test_a_push_to_a_public_remote_with_a_deny_listed_term_is_refused; test_hw_gates.py::CoreSyncCheckTests.test_push_to_a_public_remote_is_refused_on_a_deny_listed_term -->
 
-It is a check, not a seal: `git push --no-verify` skips the hooks, the message of an annotated tag is not scanned, and
-a push by URL instead of a remote name scans the whole history.
+It is a check, not a seal: `git push --no-verify` skips the hooks, the message of an annotated tag and the content of
+binary files are not scanned, and a push by URL instead of a remote name scans the whole history.
 <!-- note: the stated limit of the check -->
 
 ## Upgrading
