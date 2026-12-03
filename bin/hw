@@ -2107,7 +2107,7 @@ def limit_line(screen, last=25):
 
 # ---------------------------------------------------------------- worker reports
 
-BLOCK_START = re.compile(r"^HW:(QUESTION|DONE|BLOCKED)\s*$")
+BLOCK_START = re.compile(r"^HW:(QUESTION|DONE|BLOCKED|WAITING)\s*$")  # WAITING: on its own run, nothing to decide
 # what ends a block: a closing fence, or the CLI's chrome under a message. Claude Code: its rulers, prompt and footer.
 # OpenCode (v2.2.7): the line naming agent, model and time ("Build · <model> · 1.6s"), then the barred input box.
 BLOCK_END = re.compile(r"^(```|[─━╭╰❯⏵✻✢✽┃╹]|.*\besc to\b|\S+ · .+ · \d+(\.\d+)?(ms|s|m|h)\b)")
@@ -2116,7 +2116,7 @@ DONE_FIELDS = ("Summary", "Branch", "PR", "QA", "Follow-ups", "Learnings")
 NO_QA = re.compile(r"^\W*(none|n/?a|not (run|done|tested)|skipped|no qa|-)?\W*$", re.I)
 WORKING_SCAN = 10              # seconds between looks at a working worker's screen for a new HW block
 LAPSE_GRACE = 30               # seconds a worker must stay idle without an HW block before it is nudged
-LAPSE_NUDGE = "Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED."
+LAPSE_NUDGE = "Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING."
 YOUNG_SECONDS = 180            # a worker this new may be idle only because it has not started on its brief yet
 
 
@@ -2125,7 +2125,7 @@ def is_young(s):
 
 
 def parse_block(screen):
-    """The worker's last HW:QUESTION / HW:DONE / HW:BLOCKED block on its screen, or None:
+    """The worker's last HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING block on its screen, or None:
     {"kind", "text", "fingerprint", "items" (QUESTION) | "fields" (DONE)}."""
     lines = [re.sub(r"^[\s⏺●│⎿]+", "", l).rstrip() for l in (screen or "").splitlines()]
     starts = [i for i, l in enumerate(lines) if BLOCK_START.match(l)]
@@ -2299,12 +2299,20 @@ def settle_turn(conn, s, screen, alerts, line, seq):
     """A worker's turn ended (idle/done). Returns the event text for Herdwright, or None when the watcher
     dealt with it: a new HW block is recorded and surfaced; a usage limit wakes Herdwright once; no block at all is a
     protocol lapse, nudged by `lapse_tick` after a grace period (so a just-spawned worker that is idle only until it
-    reads its brief raises nothing)."""
+    reads its brief raises nothing). HW:WAITING (on its own background run, which starts its next turn when it ends) is
+    logged and wakes nobody; `health_events` still raises STALL if it waits with no plan progress."""
     seen = alerts.setdefault(s["id"], {})
     block = parse_block(read_screen(s["agent"], "recent-unwrapped", 150) or screen)
+    if block and block["kind"] == "WAITING":
+        seen.pop("lapse", None)
+        if seen.get("block") != block["fingerprint"]:
+            seen["block"], seen["nudges"], seen["waiting"] = block["fingerprint"], 0, " ".join(block["text"].split())
+            log_event(conn, s["task_id"], "waiting", f"S{s['id']} waiting: {seen['waiting']}")
+        return None
     if block and seen.get("block") != block["fingerprint"]:
         seen["block"], seen["nudges"] = block["fingerprint"], 0
         seen.pop("lapse", None)
+        seen.pop("waiting", None)
         again = asked_again(conn, s, block, seen, from_status=False)
         if block_known(conn, s, block):  # already reported from the worker's status file, or answered from the record
             return None
@@ -2329,7 +2337,7 @@ def scan_working(conn, s, alerts):
         return None
     seen["scan_at"] = time.time()
     block = parse_block(read_screen(s["agent"], "recent-unwrapped", 150))
-    if not block or block["fingerprint"] == seen.get("block"):
+    if not block or block["kind"] == "WAITING" or block["fingerprint"] == seen.get("block"):  # a wait ends a turn
         seen.pop("pending", None)
         return None
     if seen.get("pending") != block["fingerprint"]:
@@ -2338,6 +2346,7 @@ def scan_working(conn, s, alerts):
     seen["block"], seen["nudges"] = block["fingerprint"], 0
     seen.pop("pending")
     seen.pop("lapse", None)
+    seen.pop("waiting", None)
     again = asked_again(conn, s, block, seen, from_status=False)
     if block_known(conn, s, block):
         return None
@@ -2817,12 +2826,14 @@ def hw_cli(args):
 
 
 def health_events(conn, s, a, state, alerts):
-    """Deterministic checks the watcher runs on every live session: no plan progress, token use, long blocks."""
+    """Deterministic checks the watcher runs on every live session: no plan progress (while working, or idle waiting
+    on its own run: HW:WAITING), token use, long blocks."""
     out, seen = [], alerts.setdefault(s["id"], {})
     tag = f"S{s['id']} T{s['task_id']} {s['agent']}"
     now = datetime.now()
     started = datetime.strptime(s["created_at"], "%Y-%m-%d %H:%M")
-    if state == "working":
+    waiting = state in ("idle", "done") and seen.get("waiting")
+    if state == "working" or waiting:
         plans = session_plan_files(s)
         last = max([started] + [datetime.fromtimestamp(p.stat().st_mtime) for p in plans])
         idle = int((now - last).total_seconds() // 60)
@@ -2830,7 +2841,8 @@ def health_events(conn, s, a, state, alerts):
         producing = idle >= STALL_MINUTES and output_files_since(s["worktree"], time.time() - STALL_MINUTES * 60) > 0
         if idle >= STALL_MINUTES and not producing and seen.get("stall") != last.isoformat():
             seen["stall"] = last.isoformat()
-            out.append(f"{tag} · STALL: {what} for {idle} min while working (check for re-tooling or repeated work)")
+            out.append(f"{tag} · STALL: waiting on {waiting}, {what} for {idle} min (read its screen: is that still running?)"
+                       if waiting else f"{tag} · STALL: {what} for {idle} min while working (check for re-tooling or repeated work)")
     if state == "blocked":
         since = datetime.fromisoformat(seen.setdefault("blocked_since", now.isoformat()))
         if (now - since).total_seconds() >= 300 and not seen.get("block_reminded"):

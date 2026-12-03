@@ -196,6 +196,11 @@ HW:BLOCKED
 <what is blocking you and what you need — credentials, access, a failing environment, etc.>
 ```
 
+```
+HW:WAITING
+<what you wait on, in one line>
+```
+
 Ask only through these blocks. Don't use your CLI's built-in ask-the-user tool or question dialog,
 and never switch on an autonomous / autopilot mode: in those modes questions get answered with a
 guess, which breaks the no-assumption rule.
@@ -205,5 +210,5 @@ relevant code or ticket text, and keep them short. Batch questions, and keep wor
 that don't depend on the answers if you can — but still end the turn with the block once you
 have nothing left to do without them.
 
-If you are waiting for something slow (e.g. CI checks) and have nothing else to do, end your
-turn with HW:QUESTION saying what you're waiting for, so Herdwright can tell the user and nudge you later.
+Waiting only on your own background run, which starts your next turn when it ends? End with HW:WAITING: it
+wakes no one.

@@ -743,6 +743,27 @@ class HwTests(unittest.TestCase):
             self.assertIsNone(self.z.scan_working(conn, s, alerts))  # throttled by WORKING_SCAN
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0], 1)
 
+    def test_a_worker_waiting_on_its_own_run_is_still_caught_when_it_stalls(self):
+        """A worker that ends its turn with HW:WAITING is idle and is not nudged: STALL is what catches one that waits
+        with no plan progress. An idle worker that is not waiting is left to the nudge."""
+        conn = self.session()
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        alerts = {}
+        with patch.object(self.z, "output_files_since", return_value=0), patch.object(self.z, "note_session_id"):
+            self.assertEqual(self.z.health_events(conn, s, None, "idle", alerts), [])
+            stalled = self.z.health_events(conn, s, None, "working", {})
+            self.assertEqual(len(stalled), 1)
+            self.assertIn("STALL: no plan file yet for ", stalled[0])
+            with patch.object(self.z, "read_screen", return_value="HW:WAITING\nthe full test suite"):
+                self.assertIsNone(self.z.settle_turn(conn, s, "", alerts, "S1 T1 qa → idle", 4))
+            self.assertNotIn("lapse", alerts[s["id"]])
+            line, = self.z.health_events(conn, s, None, "idle", alerts)
+            self.assertIn("STALL: waiting on the full test suite, no plan file yet for ", line)
+            self.assertEqual(self.z.health_events(conn, s, None, "idle", alerts), [])  # once
+            with patch.object(self.z, "read_screen", return_value="HW:QUESTION\n1. Which greeting?"):
+                self.z.settle_turn(conn, s, "", alerts, "S1 T1 qa → idle", 5)
+            self.assertNotIn("waiting", alerts[s["id"]])  # a later block ends the wait
+
     def test_watch_reports_a_block_from_a_working_worker(self):
         conn = self.session()
         conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))  # recent: no STALL event
