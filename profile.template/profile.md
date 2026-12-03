@@ -23,3 +23,6 @@
 - Profile branch: `profile/<name>`; pushed to `<remote>` (<url>) — a private remote the user chose.
 - Core changes: <push `main` to `<remote>` after `bin/hw-core-sync --apply` / propose them to the user first>.
 - Commit message format in this repo: <e.g. "HW | Description in imperative mood">.
+- Public remotes: `guard.public_remotes` in `config/settings.json` (globs of push URLs, e.g. `https://example.com/acme/*`);
+  their deny-list is `config/public-deny-list.txt`, one term per line, `re:` for a regex, `#` for a comment (README,
+  "Public remotes"). Pushes to them that would publish a listed term are refused.

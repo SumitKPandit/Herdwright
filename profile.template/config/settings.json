@@ -2,7 +2,8 @@
   "guard": {
     "protected": [],
     "commit_format": null,
-    "commit_example": null
+    "commit_example": null,
+    "public_remotes": []
   },
   "worker": {
     "deny_tools": [

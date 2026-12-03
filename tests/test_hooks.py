@@ -157,6 +157,28 @@ class PrePush(HookCase):
         self.assertIn("refusing to push refs/heads/main to main: its tree contains profile/", r.stderr)
         self.assertEqual(self.pushed("main"), [core])
 
+    def test_a_push_to_a_public_remote_is_scanned_like_the_manual_check(self):
+        self.git("init", "-q", "--bare", str(self.root / "public.git"))
+        self.git("remote", "add", "public", str(self.root / "public.git"))
+        self.write("profile/config/settings.json", json.dumps({"guard": {"public_remotes": ["*/public.git"]}}))
+        self.write("profile/config/public-deny-list.txt", "acme\n")
+        self.git("checkout", "-q", "-b", "topic", "main")
+        self.write("feature.txt", "for example.com\n")
+        self.git("add", "feature.txt")  # the profile's list stays uncommitted (pushed, it would refuse itself)
+        self.git("commit", "-q", "-m", "Add a feature")
+        self.git("push", "-q", "public", "topic")  # clean: goes out
+        self.write("feature.txt", "for acme\n")
+        self.git("commit", "-q", "-am", "Change the feature")
+        r = self.git("push", "public", "topic", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        hit = f"{self.head()[:9]} feature.txt:1: matches 'acme'"
+        self.assertIn(hit, r.stderr)
+        manual = subprocess.run([str(self.repo / "bin" / "hw-public-push"), "check", "public", "topic"], cwd=self.repo,
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(manual.returncode, 1)
+        self.assertIn(hit, manual.stderr)
+        self.git("push", "-q", "origin", "topic")  # origin is not public: not scanned
+
 
 class ReferenceTransaction(HookCase):
     """The merge gate: a merge commit written to `main` or a profile branch."""

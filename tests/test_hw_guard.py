@@ -236,6 +236,23 @@ class HookTests(unittest.TestCase):
         ok = git(self.wt, "push", "-q", "origin", "HEAD:refs/heads/task/abc-9-x", check=False)
         self.assertEqual(ok.returncode, 0, ok.stderr)
 
+    def test_a_push_to_a_public_remote_with_a_deny_listed_term_is_refused(self):
+        profile = self.r / "public-profile"
+        (profile / "config").mkdir(parents=True)
+        (profile / "config" / "settings.json").write_text(json.dumps({"guard": {"public_remotes": ["*/public.git"]}}))
+        (profile / "config" / "public-deny-list.txt").write_text("acme\n")
+        git(self.r, "init", "-q", "--bare", "public.git")
+        git(self.wt, "remote", "add", "public", str(self.r / "public.git"))
+        self.install("--ticket", "ABC-9", profile=str(profile))
+        self.assertEqual(self.commit("ABC-9 | Add the acme notes").returncode, 0)
+        env = {**ENV, "HW_PROFILE_DIR": str(profile)}
+        refused = subprocess.run(["git", "push", "public", "HEAD:refs/heads/task/abc-9-x"], cwd=self.wt, capture_output=True, text=True, env=env)
+        self.assertNotEqual(refused.returncode, 0)
+        sha = git(self.wt, "rev-parse", "HEAD").stdout.strip()
+        self.assertIn(f"{sha[:9]} message: matches 'acme'", refused.stderr)
+        private = subprocess.run(["git", "push", "-q", "origin", "HEAD:refs/heads/task/abc-9-x"], cwd=self.wt, capture_output=True, text=True, env=env)
+        self.assertEqual(private.returncode, 0, private.stderr)
+
     def test_remove_restores_repo_hooks(self):
         self.install("--ticket", "ABC-9")
         subprocess.run([GUARD, "remove", str(self.wt)], check=True, capture_output=True)

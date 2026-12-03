@@ -15,7 +15,8 @@ left waiting behind a mixed one can conflict later.
 
 Usage
   bin/hw-core-sync                     show the plan (default; changes nothing)
-  bin/hw-core-sync --apply [--push]    cherry-pick onto main [and push main to --remote]
+  bin/hw-core-sync --apply [--push]    cherry-pick onto main [and push main to --remote, once `bin/hw-public-push
+                                        check` passes]
   bin/hw-core-sync --mark [<rev>]      record <rev> (default HEAD) as synced without picking
   bin/hw-core-sync --check [--json]    list core commits not on main yet; exit 1 when there are any, 2 when not on a
                                         profile branch (`hw start`
@@ -174,6 +175,12 @@ def main():
                 print(f"skipped {sha[:9]}: its change is already on {CORE_BRANCH} (the cherry-pick was empty)")
             print(f"\ncherry-picked {len(picks) - len(empty)} commit(s) onto {CORE_BRANCH}")
             if a.push:
+                # Run here, from this checkout: the temporary worktree has no profile/, so its own pre-push hook may
+                # find no public remotes and pass everything.
+                check = subprocess.run([str(HW_HOME / "bin" / "hw-public-push"), "check", a.remote, CORE_BRANCH],
+                                       cwd=tmp, capture_output=True, text=True)
+                if check.returncode != 0:
+                    die(f"{CORE_BRANCH} holds the cherry-picks but was not pushed to {a.remote}:\n{check.stderr}")
                 git("push", a.remote, CORE_BRANCH, cwd=tmp)
                 print(f"pushed {CORE_BRANCH} to {a.remote}")
         finally:

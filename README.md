@@ -440,6 +440,7 @@ exists only on your profile branch. The hooks refuse a commit on `main` that tou
 | `templates/hats/`, `templates/skills/` | Each hat's charter, deny policy and skills. A worker's first prompt names its hat's skills on either runtime, and `hw-employee skill show <name>` prints one |
 | `bin/hw-review` | The mechanical facts of a review and the check on its findings draft: `check-draft` refuses a review blocker that names no ground (`requirement`, `bug` or `rule <n>`) |
 | `bin/hw-core-sync` | Carries core improvements from your profile branch to `main` |
+| `bin/hw-public-push` | Refuses a push to a public remote that would publish a term from your deny-list |
 | `profile.template/` | The skeleton onboarding copies to `profile/` |
 
 <!-- test: test_readme_claims.py::ReadmeClaims.test_every_path_the_table_names_exists; test_hw_repo_instructions.py::ToolInsideItselfTests.test_one_manual_serves_both_runtimes; test_hw_worker_skills.py::FirstPromptTests.test_claude_code; test_hw_worker_skills.py::FirstPromptTests.test_opencode; test_hw_review.py::DraftTests.test_a_blocker_names_an_objective_ground; test_hw_gates.py::CoreSyncCheckTests.test_check_lists_unsynced_core_commits_and_exits_1 -->
@@ -449,7 +450,7 @@ Your profile holds `profile.md`, `rules.md` (your rules for workers), `lessons.m
 example a throwaway one for testing.
 <!-- test: test_hw_setup.py::SetupCase.test_a_profile_kept_elsewhere_is_found_through_its_variable -->
 
-In `config/settings.json`: `runtime` (`claude` or `opencode`), `guard` (protected branches, commit format) and
+In `config/settings.json`: `runtime` (`claude` or `opencode`), `guard` (protected branches, commit format, public remotes) and
 `worker.deny_tools`, the tool names workers may not call. Replace the template's list with your own connectors' write
 tools.
 <!-- test: test_hw_coordinator.py::RuntimeTests.test_one_key_names_the_runtime_and_another_value_is_refused; test_hw_guard.py::HookTests.test_profile_settings_drive_branches_and_format; test_hw_assign.py::RenderedPolicyTests.test_claude_settings_deny_the_tools_the_profile_names -->
@@ -472,6 +473,36 @@ herdr, the runtimes and `gh` (`tests/fakes/`) and a throwaway profile: they need
   cherry-picks it onto `main`. To get others' improvements, update `main` (`git fetch && git branch -f main
   origin/main`, or pull in a separate worktree), then `git merge main` on your profile branch.
   <!-- test: test_hw_gates.py::CoreSyncCheckTests.test_check_lists_unsynced_core_commits_and_exits_1; test_hw_gates.py::MergeHookTests.test_merging_main_into_the_profile_branch_is_not_gated -->
+
+## Public remotes
+
+A public repository should hold nothing about your company or projects. List the remotes that are public as globs
+matched against the remote's push URL, in `guard.public_remotes` of `config/settings.json` (default: none), for
+example `["https://example.com/acme/*"]` (an SSH remote needs its own pattern). A push to one of them is scanned first
+and refused when what it adds names a term from your deny-list, `config/public-deny-list.txt` in your profile. Each
+hit is named by commit, place and term; the list itself is never printed.
+<!-- test: test_hw_public_push.py::Check.test_a_term_in_an_added_line_is_refused_with_commit_file_line_and_term; test_hw_public_push.py::Check.test_a_term_in_a_commit_message_is_refused; test_hw_public_push.py::Check.test_a_term_in_the_author_or_committer_is_refused; test_hw_public_push.py::Check.test_a_clean_push_passes; test_hw_public_push.py::Check.test_a_remote_that_is_not_public_is_not_scanned; test_hw_public_push.py::Check.test_an_invalid_regex_refuses_and_names_its_line_only -->
+
+The deny-list has one term per line, matched without regard to case: a plain line is literal text (`acme`, `repo-a`),
+a line starting `re:` is a regular expression (`re:acme-\d+`). Blank lines and lines starting `#` are skipped. With a
+public remote configured, a missing list or one without terms refuses every push to it. Keep the list in your profile
+only: pushed to a public remote, it would refuse itself.
+<!-- test: test_hw_public_push.py::DenyList.test_terms_are_case_insensitive_and_re_lines_are_regexes; test_hw_public_push.py::Check.test_a_missing_or_empty_list_refuses_a_public_push; test_hooks.py::PrePush.test_a_push_to_a_public_remote_is_scanned_like_the_manual_check -->
+
+What is scanned is what the push adds: the commits on none of the remote's refs this clone knows (fetch first for
+an exact answer), with their messages, author and committer names and emails, added lines and the paths they add, and
+the name of the pushed branch.
+<!-- test: test_hw_public_push.py::Check.test_only_commits_the_remote_does_not_have_are_scanned -->
+
+Where it runs: the pre-push hook in `hooks/` (which `bin/hw-setup` installs in your Herdwright checkout, so it covers
+the checkout you push `main` from and every worker worktree of it), the pre-push hook `bin/hw-guard` installs in
+worker worktrees of your other repositories, and `bin/hw-core-sync --push`, which checks before it pushes `main`. Run
+it by hand before a push with `bin/hw-public-push check <remote> [<branch>]`; it gives the hook's verdict.
+<!-- test: test_hooks.py::PrePush.test_a_push_to_a_public_remote_is_scanned_like_the_manual_check; test_hw_guard.py::HookTests.test_a_push_to_a_public_remote_with_a_deny_listed_term_is_refused; test_hw_gates.py::CoreSyncCheckTests.test_push_to_a_public_remote_is_refused_on_a_deny_listed_term -->
+
+It is a check, not a seal: `git push --no-verify` skips the hooks, the message of an annotated tag is not scanned, and
+a push by URL instead of a remote name scans the whole history.
+<!-- note: the stated limit of the check -->
 
 ## Upgrading
 
