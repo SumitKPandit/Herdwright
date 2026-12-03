@@ -51,7 +51,7 @@ the user who took over.
   `ack`, `watch`, `hook`, `plan`, `gate`/`merge`, `prompt`/`relay`/`relay-post`, `adopt`, `brief`, `lock`, `paths`. DB `profile/db/hw.db`,
   `profile/STATUS.md` regenerated on every write.
 - Helpers (each has `--help`): `hw-pr`, `hw-crew`, `hw-plan`, `hw-guard`, `hw-core-sync`, `hw-pretool`
-  (stops me editing project repos), `hw-setup`; for workers `hw-checks`, `hw-review`, `hw-qa`.
+  (stops me editing project repos), `hw-setup`, `hw-history`; for workers `hw-checks`, `hw-review`, `hw-qa`.
   Hats (plan, build, review, QA) for workers: `hw-employee` (skills, `finish`), `hw-deny`.
 - `herdr` CLI: `herdr --skill` prints its guide. `templates/worker-rules.md` plus the profile's `rules.md` go to every
   worker; briefs are `profile/briefs/T<id>-<repo>.md` from `templates/brief.md`.
