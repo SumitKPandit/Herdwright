@@ -434,7 +434,7 @@ class CloneTests(unittest.TestCase):
 
 
 class BaseTests(unittest.TestCase):
-    """--base REF: a check that fails at REF too is reported as such and does not fail the run."""
+    """--base REF: a check red at REF too is never called clean: it is not judged, and its new output is shown."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -478,11 +478,13 @@ class BaseTests(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
         base = git_out(self.src, "rev-parse", "main").strip()
         self.assertIn(f"FAIL old", out)
-        self.assertIn(f"failed on the base too ({base[:12]})", out)
+        self.assertIn(f"red on the base too ({base[:12]}): not judged", out)
+        self.assertIn("output identical to the base", out)
         self.assertIn("PASS new", out)
         self.assertIn("PASS last", out)
-        self.assertIn("no new failures: old failed on the base too", out)
+        self.assertIn(f"passed, except 1 check not judged (red on the base too, {base[:12]}): old", out)
         self.assertNotIn("CHECKS FAILED", out)
+        self.assertNotIn("no new failures", out)
         self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_a_check_broken_by_this_change_fails_the_run(self):
@@ -535,7 +537,11 @@ class BaseTests(unittest.TestCase):
         git(self.src, "add", "-A")
         git(self.src, "commit", "-q", "-m", message)
 
-    def test_a_new_failure_inside_a_check_failing_on_the_base_still_fails(self):
+    def new_lines(self, out):
+        """The lines printed under a not-judged check, without their indent."""
+        return [ln.strip() for ln in out.split("not judged", 1)[1].splitlines()[1:] if ln.startswith("    ")]
+
+    def test_a_new_failure_inside_a_check_red_on_the_base_is_printed(self):
         self.repos["fake"]["checks"] = {"test": "for f in a.txt b.txt; do grep -q ok $f || echo FAIL $f; done; "
                                                 "! grep -q bad a.txt b.txt"}
         self.commit("a.txt", "bad\n", "a")
@@ -543,15 +549,73 @@ class BaseTests(unittest.TestCase):
         git(self.src, "branch", "-f", "main")
         self.commit("b.txt", "bad\n", "break b")
         code, out, _ = self.run_main("run", "fake", "--base", "main")
-        self.assertEqual(code, 1, out)
-        self.assertIn("fails on the base too, differently", out)
-        self.assertIn("FAIL a.txt", out.split("differently", 1)[1])
-        self.assertIn("CHECKS FAILED", out)
+        self.assertEqual(code, 0, out)  # the same exit code: shown, not judged
+        self.assertIn("red on the base too", out)
+        self.assertIn("new output since the base (1 line):", out)
+        self.assertEqual(self.new_lines(out), ["FAIL b.txt"])
+        self.assertNotIn("no new failures", out)
         report = json.loads(self.run_main("run", "fake", "--base", "main", "--json")[1])
-        self.assertEqual(report["results"][0]["on_base"], "failed differently")
+        self.assertEqual((report["results"][0]["on_base"], report["results"][0]["new_output"]), ("failed", ["FAIL b.txt"]))
+        self.assertEqual(report["not_judged"], ["test"])
         self.assertEqual(len(self.clones), 1)
 
-    def test_a_change_that_only_adds_a_passing_test_is_excused(self):
+    def test_new_output_with_another_exit_code_fails_the_run(self):
+        self.repos["fake"]["checks"] = {"test": "grep -q ok old.txt || { test -f worse && echo worse && exit 2; exit 1; }"}
+        self.commit("worse", "", "worse")
+        code, out, _ = self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(code, 1, out)
+        self.assertIn("not judged", out)
+        self.assertEqual(self.new_lines(out), ["worse"])
+        self.assertIn("CHECKS FAILED", out)
+
+    def test_another_exit_code_with_identical_output_is_not_judged_and_passes(self):
+        self.repos["fake"]["checks"] = {"test": "grep -q ok old.txt || { test -f worse && exit 2; exit 1; }"}
+        self.commit("worse", "", "worse")
+        code, out, _ = self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(code, 0, out)
+        self.assertIn("output identical to the base", out)
+
+    def test_a_new_warning_behind_a_wrapper_failure_line_is_printed(self):
+        """Review S1073 probe P1: a linter whose finding names no failure, behind a wrapper's generic failure line."""
+        self.repos["fake"]["checks"] = {"lint": "for f in old.txt new.txt; do grep -q ok $f || echo \"[warn] $f\"; done; "
+                                                "echo 'ELIFECYCLE  Command failed with exit code 1.'; exit 1"}
+        self.break_new()
+        code, out, _ = self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(code, 0, out)
+        self.assertIn("not judged", out)
+        self.assertEqual(self.new_lines(out), ["[warn] new.txt"])
+        self.assertNotIn("no new failures", out)
+
+    def test_a_count_on_a_failure_summary_line_reads_as_identical(self):
+        """Review S1073 probe P2: a pytest-style summary whose passed count grew by an added passing test."""
+        self.repos["fake"]["checks"] = {"test": "echo 'FAILED test_a.py::test_one - assert 1 == 2'; "
+                                                "echo \"== 1 failed, $(ls pass_*.txt | wc -l | tr -d ' ') passed in 0.02s ==\"; exit 1"}
+        self.commit("pass_1.txt", "x\n", "p1")
+        git(self.src, "branch", "-f", "main")
+        self.commit("pass_2.txt", "x\n", "an added passing test")
+        code, out, _ = self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(code, 0, out)
+        self.assertIn("output identical to the base", out)
+
+    def test_more_than_30_new_lines_are_capped(self):
+        self.repos["fake"]["checks"] = {"lint": "grep -q ok old.txt || { test -f many && for i in $(seq 40); do "
+                                                "echo warn line$i | tr 0-9 a-j; done; exit 1; }"}
+        self.commit("many", "", "many")
+        code, out, _ = self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(code, 0, out)
+        self.assertIn("new output since the base (40 lines):", out)
+        self.assertEqual(len(self.new_lines(out)), 31)
+        self.assertIn("... and 10 more", out)
+
+    def test_a_timeout_here_on_a_check_red_on_the_base_fails_the_run(self):
+        self.repos["fake"]["checks"] = {"slow": "test -f slow && sleep 5; exit 1"}
+        self.run_main("run", "fake", "--base", "main")
+        self.commit("slow", "", "slow")
+        code, out, _ = self.run_main("run", "fake", "--base", "main", "--timeout", "1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("timed out after 1s", self.new_lines(out))
+
+    def test_a_change_that_only_adds_a_passing_test_is_not_judged_and_passes(self):
         self.repos["fake"]["checks"] = {"test": "python3 -m unittest discover -p 'test_*.py'"}
         self.commit("test_one.py", "import unittest\nclass One(unittest.TestCase):\n"
                                    "    def test_one(self):\n        self.assertEqual(1, 2)\n", "a failing test")
@@ -560,12 +624,13 @@ class BaseTests(unittest.TestCase):
                                    "    def test_two(self):\n        pass\n", "a passing test")
         code, out, _ = self.run_main("run", "fake", "--base", "main")
         self.assertEqual(code, 0, out)
-        self.assertIn("failed on the base too", out)
+        self.assertIn("not judged", out)
+        self.assertFalse([ln for ln in self.new_lines(out) if "FAIL" in ln or "Error" in ln], out)
         self.commit("test_three.py", "import unittest\nclass Three(unittest.TestCase):\n"
                                      "    def test_three(self):\n        self.fail('new')\n", "a new failing test")
         code, out, _ = self.run_main("run", "fake", "--base", "main")
-        self.assertEqual(code, 1, out)
-        self.assertIn("fails on the base too, differently", out)
+        self.assertEqual(code, 0, out)  # the same exit code: shown, not judged
+        self.assertIn("FAIL: test_three (test_three.Three.test_three)", self.new_lines(out))
         self.assertEqual(len(self.clones), 1)
 
     def test_a_check_named_install_is_not_recorded_with_the_install_row(self):
@@ -582,7 +647,7 @@ class BaseTests(unittest.TestCase):
         self.repos["fake"]["checks"] = {"old": "pwd; ls; echo took 0.$$s in $$ms; grep -q ok old.txt"}
         code, out, _ = self.run_main("run", "fake", "--base", "main")
         self.assertEqual(code, 0, out)
-        self.assertIn("failed on the base too", out)
+        self.assertIn("output identical to the base", out)
 
     def test_a_base_check_that_timed_out_is_not_recorded_or_excused(self):
         self.repos["fake"]["checks"] = {"slow": "test -f fast && exit 1; sleep 5"}
@@ -620,13 +685,26 @@ class BaseTests(unittest.TestCase):
         path.write_text(json.dumps({"old": "half-written", "new": None}))
         code, out, err = self.run_main("run", "fake", "--base", "main")
         self.assertEqual(code, 0, out + err)
-        self.assertIn("failed on the base too", out)
+        self.assertIn("red on the base too", out)
         self.assertEqual(len(self.clones), 2)
 
+    def test_a_base_record_from_before_whole_output_was_kept_is_run_again(self):
+        self.run_main("run", "fake", "--base", "main")
+        path = next((self.root / "state" / "base").iterdir())
+        record = json.loads(path.read_text())
+        path.write_text(json.dumps({name: {k: v for k, v in entry.items() if k != "output"}
+                                    for name, entry in record.items()}))
+        code, out, _ = self.run_main("run", "fake", "--base", "main")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.clones), 2)
+        self.assertIn("output", json.loads(path.read_text())["old"])
+
     def test_help_describes_base(self):
-        for phrase in ("--base", "failed on the base too", "broken by this change", "skip_unchanged", "--refresh-base",
-                       ".cache/hw-checks/base"):
+        for phrase in ("--base", "red on the base too", "not judged", "output identical to the base",
+                       "broken by this change", "skip_unchanged", "--refresh-base", ".cache/hw-checks/base"):
             self.assertIn(phrase, checks.__doc__)
+        for claim in ("no new failures", "differently", "still match"):
+            self.assertNotIn(claim, checks.__doc__)
 
 
 if __name__ == "__main__":
