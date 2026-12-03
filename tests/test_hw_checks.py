@@ -1,4 +1,5 @@
 import contextlib
+import inspect
 import io
 import json
 import os
@@ -175,8 +176,16 @@ class ChecksTests(unittest.TestCase):
 
     def test_help_describes_skip_unchanged(self):
         doc = " ".join(checks.__doc__.split())
-        for phrase in ("skip_unchanged", "unchanged since it last passed here", ".cache/hw-checks/stamps"):
+        for phrase in ("skip_unchanged", "unchanged since it last passed here", ".cache/hw-checks/stamps",
+                       "A step that changes one of those files is never skipped"):
             self.assertIn(phrase, doc)
+
+    def test_run_all_counts_ran_checks_without_a_bool(self):
+        # behaviour is the same either way (a bool is an int), so the readable form is pinned in the source
+        source = inspect.getsource(checks.run_all)
+        self.assertIn("ran = len(results) - (1 if install else 0)", source)
+        self.assertIn("checks[ran:]", source)
+        self.assertNotIn("bool(install)", source)
 
     def test_skip_unchanged_must_name_files(self):
         self.repos["fake"]["checks"] = {"setup": {"cmd": "true", "skip_unchanged": []}}

@@ -12,9 +12,10 @@ with no input; stdout and stderr are read together, and anything a check leaves 
 
 skip_unchanged (a file or a list, relative to the check's folder) is for a step such as an install: once the check has
 passed in a folder, later runs in that folder print `SKIP <name>: <files> unchanged since it last passed here` and do
-not run it until its command or the content of one of those files changes (or one is missing). The stamp is kept
-outside the folder, in the profile's .cache/hw-checks/stamps/; it knows nothing else (a deleted node_modules, another
-node on PATH), so to force the step, delete its stamp or that folder. A clone is a new folder, so there it always runs.
+not run it until its command or the content of one of those files changes (or one is missing). A step that changes
+one of those files is never skipped (use a frozen install such as npm ci). The stamp is kept outside the folder, in
+the profile's .cache/hw-checks/stamps/; it knows nothing else (a deleted node_modules, another node on PATH), so to
+force the step, delete its stamp or that folder. A clone is a new folder, so there it always runs.
 
 --clone checks a commit without touching any checkout: it clones the repo's folder (or --dir) into a new hw-checks-*
 folder in $HW_SCRATCH (else the system temp folder), checks out --ref (default HEAD) detached, and removes the clone
@@ -169,7 +170,8 @@ def run_all(checks, base, default_timeout=DEFAULT_TIMEOUT, tail=15, keep_going=F
         results.append(res)
         if not res["ok"] and not keep_going:
             break
-    skipped = [c["name"] for c in checks[len(results) - bool(install):]]
+    ran = len(results) - (1 if install else 0)
+    skipped = [c["name"] for c in checks[ran:]]
     return {"passed": all(r["ok"] for r in results) and not skipped, "results": results, "skipped": skipped}
 
 
