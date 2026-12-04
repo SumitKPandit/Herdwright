@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hwlib  # noqa: E402
 
 FINISH_WAIT = 60  # seconds a DONE session may wait for its `hw-employee finish` before Herdwright is told
 
@@ -23,17 +24,12 @@ def _event(conn, tid, text):
     conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (?,datetime('now','localtime'),'conductor',?)", (tid, text))
 
 
-def finish_ran(conn, sid):
-    """Whether session `sid` has run `hw-employee finish` (its `finish` event; `finish` refuses an incomplete plan)."""
-    return bool(conn.execute("SELECT 1 FROM events WHERE kind='finish' AND text LIKE ?", (f"S{sid} %",)).fetchone())
-
-
 def finished_sessions(conn):
     """Hat sessions that reported DONE and are not closed yet, split by whether `hw-employee finish` has run.
     A finish event also means the plan was complete: `finish` refuses otherwise."""
     done, waiting = [], []
     for s in conn.execute("SELECT * FROM sessions WHERE status='finished' AND external=0 AND hat IS NOT NULL ORDER BY id"):
-        (done if finish_ran(conn, s["id"]) else waiting).append(s)
+        (done if hwlib.finish_ran(conn, s["id"]) else waiting).append(s)
     return done, waiting
 
 

@@ -1180,6 +1180,23 @@ class HwTests(unittest.TestCase):
             self.z.cmd_close(["2", "keep-worktree", "force-unfinished"])
         self.assertEqual([r[0] for r in conn.execute("SELECT status FROM sessions ORDER BY id")], ["closed", "closed"])
 
+    def test_close_refuses_an_analyst_that_reported_done_before_it_ran_finish(self):
+        """An analyst's `finish` is what checks its report: closing on its DONE alone would skip that check."""
+        conn = self.session()
+        conn.execute("UPDATE sessions SET hat='analyst', status='finished'")
+        conn.commit()
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "project", return_value={}), \
+                patch.object(self.z, "close_workspace") as close_ws:
+            with self.assertRaises(SystemExit):
+                self.z.cmd_close(["1", "keep-worktree"])
+            close_ws.assert_not_called()
+            self.assertIn("S1 reported HW:DONE but has not run `hw-employee finish`", self.output.getvalue())
+            conn.execute("INSERT INTO events(task_id,ts,kind,text) VALUES (1,'now','finish','S1 analyst')")
+            conn.commit()
+            self.z.cmd_close(["1", "keep-worktree"])
+            close_ws.assert_called_once()
+        self.assertEqual(conn.execute("SELECT status FROM sessions").fetchone()[0], "closed")
+
     def test_pr_snapshot_reads_github_only(self):
         gh = json.dumps({"state": "OPEN", "reviews": [{}], "comments": [{}, {}],
                          "statusCheckRollup": [{"conclusion": "SUCCESS"}, {"conclusion": "FAILURE"}]})

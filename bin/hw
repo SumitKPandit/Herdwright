@@ -2060,9 +2060,9 @@ def cmd_close(args):
         write_status(conn)
         print(f"untracked S{s['id']} (external session left running)")
         return
-    if s["hat"] and s["status"] == "finished" and not hwconductor.finish_ran(conn, s["id"]) and "force-unfinished" not in args:
-        die(f"S{s['id']} reported HW:DONE but has not run `hw-employee finish` (its plan's last line is not ticked, so review "
-            "and QA would be refused): wait for it, send it back to run finish, or pass 'force-unfinished'")
+    if s["hat"] and s["status"] == "finished" and not hwlib.finish_ran(conn, s["id"]) and "force-unfinished" not in args:
+        die(f"S{s['id']} reported HW:DONE but has not run `hw-employee finish` (nothing checked its plan, verdict or report, "
+            "and its plan's last line is not ticked, so a review or QA after it is refused): wait for it, send it back to run finish, or pass 'force-unfinished'")
     wt = Path(s["worktree"])
     in_place = project(s["repo"]).get("worktrees") is False
     if in_place:

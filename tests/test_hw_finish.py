@@ -277,7 +277,7 @@ class FinishTests(AssignDb):
         self.assertIn("--remove-untracked", refusal)  # the refusal says how the session clears it itself
         code, out, err = self.finish("--remove-untracked")
         self.assertEqual((code, err), (0, ""), out)
-        self.assertIn("removed what this session left untracked: .playwright-cli/, probe.log", out)
+        self.assertIn("removed what appeared untracked since the session started: .playwright-cli/, probe.log", out)
         self.assertFalse(Path(wt, ".playwright-cli").exists() or Path(wt, "probe.log").exists())
         self.assertEqual(hwlib.worktree_state(wt), self.conn.execute("SELECT core_start FROM sessions WHERE id=?", (sid,)).fetchone()[0])
 
@@ -475,6 +475,28 @@ class FinishTests(AssignDb):
         self.git(wt, "add", ".")
         self.git(wt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "do it myself")
         self.assertIn("changed during this analyst session", self.finish()[2])
+
+    def test_an_analyst_removes_what_appeared_untracked_with_remove_untracked(self):
+        _, wt, report = self.analysed()
+        Path(wt, ".playwright-cli").mkdir()
+        Path(wt, ".playwright-cli", "page.yml").write_text("probe\n")
+        self.assertIn("--remove-untracked", self.finish()[2])
+        code, out, err = self.finish("--remove-untracked")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("removed what appeared untracked since the session started: .playwright-cli/", out)
+        self.assertIn(f"  report {report}", out)
+        self.assertFalse(Path(wt, ".playwright-cli").exists())
+
+    def test_remove_untracked_is_refused_for_a_hat_that_may_change_or_judge_the_code(self):
+        for hat, verdict in (("build", ()), ("review", ("--verdict", "clean"))):
+            with self.subTest(hat=hat):
+                self.conn.execute("DELETE FROM sessions")
+                self.conn.commit()
+                self.n = 0
+                self.seed(hat)
+                code, _, err = self.finish("--remove-untracked", *verdict)
+                self.assertEqual(code, 1)
+                self.assertIn(f"--remove-untracked is for a plan or analyst session; this one wore {hat}", err)
 
     def test_an_analyst_finishes_on_its_report_and_prints_the_report_line(self):
         _, _, report = self.analysed(plan=self.ANALYSIS.replace(" Evidence: the report", ""))

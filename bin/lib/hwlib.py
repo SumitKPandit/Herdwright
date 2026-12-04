@@ -570,6 +570,11 @@ def finish_event_text(sid, hat, verdict=None):
     return f"S{sid} {hat}" + (f" {verdict}" if verdict else "")
 
 
+def finish_ran(conn, sid):
+    """Whether session `sid` has run `hw-employee finish` (its `finish` event; `finish` refuses an incomplete plan)."""
+    return bool(conn.execute("SELECT 1 FROM events WHERE kind='finish' AND text LIKE ?", (f"S{sid} %",)).fetchone())
+
+
 def written_plans(conn, task_id):
     """The task's plans that a plan session finished, latest first: per plan file the `sessions` row (a dict) of the
     latest plan session that wrote it, with `finished`, the id of its `finish` event. A task has one per brief."""
