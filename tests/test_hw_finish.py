@@ -410,6 +410,8 @@ class FinishTests(AssignDb):
         code, _, err = self.finish()
         self.assertEqual(code, 1)
         self.assertIn("has no '## Not established' section", err)
+        report.write_text("# Why\n\nQuoting the template:\n\n```\n## Not established\n```\n")  # a quoted heading is no section
+        self.assertIn("has no '## Not established' section", self.finish()[2])
         report.write_text(self.REPORT.replace("## Not established", "### Not established"))
         self.assertEqual(self.finish()[0], 0)
 

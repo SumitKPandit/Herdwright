@@ -533,6 +533,10 @@ class AnalystTests(AssignCase):
                                  (self.briefs / "T20-*.md", self.evidence)):
             self.brief.write_text(self.analyst_brief(report, evidence))
             self.refused("analyst", "must be a plain path inside the profile")
+        # an evidence folder opens everything below it to the analyst: only a task's own folder under .cache/evidence/
+        for evidence in (self.briefs, self.profile / ".cache" / "evidence"):
+            self.brief.write_text(self.analyst_brief(self.report, evidence))
+            self.refused("analyst", "must be a folder under .cache/evidence/")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
 
     def test_an_analyst_starts_without_a_plan_session_and_is_told_its_report_and_evidence(self):

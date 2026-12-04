@@ -1565,6 +1565,10 @@ def analyst_brief_paths(brief):
         real = Path(os.path.realpath(path))
         if any(c in str(path) for c in "*?[{") or real == profile or profile not in real.parents:
             die(f"refused: the analyst's {what} {path} must be a plain path inside the profile ({PROFILE_DIR})")
+    # its guard opens everything below the evidence folder: a task's own folder, never briefs/, config/ or all evidence
+    if profile / ".cache" / "evidence" not in Path(os.path.realpath(paths["evidence"])).parents:
+        die(f"refused: the analyst's evidence {paths['evidence']} must be a folder under .cache/evidence/ in the profile "
+            f"(e.g. .cache/evidence/T<id>), so its guard opens that task's evidence only")
     return paths
 
 

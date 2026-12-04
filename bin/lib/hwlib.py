@@ -506,7 +506,8 @@ def report_problems(path):
     text = path.read_text()
     if not text.strip():
         return [f"report {path} is empty"]
-    return [] if NOT_ESTABLISHED.search(text) else [f"report {path} has no '## Not established' section: say what you could not settle"]
+    unfenced = re.sub(r"^(```|~~~).*?^\1[^\n]*$", "", text, flags=re.M | re.S)  # a quoted template is no section
+    return [] if NOT_ESTABLISHED.search(unfenced) else [f"report {path} has no '## Not established' section: say what you could not settle"]
 
 
 def first_open_step(steps):

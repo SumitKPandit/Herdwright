@@ -389,7 +389,7 @@ def worktree_unchanged(conn, s):
     hat, worktree = s["hat"], s["worktree"]
     scratch = hwlib.session_scratch(conn, worktree)
     state = hwlib.worktree_state(worktree, scratch)
-    who = "a plan session" if hat == hwlib.PLAN_HAT else f"an {hat}"
+    who = UNCHANGED_WORKTREE[hat].split(" writes")[0]  # "a plan session", "an analyst"
     if state is None:
         raise FinishRefused(f"could not read the state of {worktree} (git failed there): {who} finishes "
                             "on a worktree that is as it found it. Run `git status` there, then finish again")
