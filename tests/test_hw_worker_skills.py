@@ -98,7 +98,8 @@ class ListedAndShownTests(unittest.TestCase):
         """An analyst's report rules and plan shape live in its hat's skill, read when it applies, never in always-loaded text."""
         text = emp.skill_path("analysis", "analyst").read_text()
         for rule in ("bottom line first", "file:line", "commit", "log", "proven", "inferred", "## not established",
-                     "more access should check", "## questions", "## sources", "## evidence", "## out of scope"):
+                     "more access should check", "## questions", "## sources", "## evidence", "## out of scope",
+                     "## verifying a report", "confirmed", "not confirmed"):
             self.assertIn(rule, text.lower(), rule)
         home = Path(_load.HOME)
         for always_loaded in (home / "AGENTS.md", home / "templates" / "worker-rules.md"):

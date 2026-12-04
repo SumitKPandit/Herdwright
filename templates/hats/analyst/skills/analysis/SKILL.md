@@ -52,3 +52,11 @@ and point to it. The rules:
    the exact check (a query, a dashboard, a person to ask).
 
 Questions the brief leaves open go to Herdwright as `HW:QUESTION`, never into the report as a guess.
+
+## Verifying a report
+
+Optional, not by default: when a report drives a decision, Herdwright may spawn a second `hat=analyst` session whose
+brief names the report to check and its own report file. Its one question: does each claim hold? Its sources are
+only the ones the report cites. Re-read every cited file:line, commit and log line; mark each claim **confirmed**
+or **not confirmed** (with what you found instead), and list anything you could not re-read under
+`## Not established`. Change nothing in the report under check.
