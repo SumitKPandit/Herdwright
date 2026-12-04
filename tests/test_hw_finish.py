@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -263,6 +264,56 @@ class FinishTests(AssignDb):
         self.assertIn("Uncommitted there now: gen/__pycache__/kept.py.", self.finish()[2])
         Path(wt, "gen/__pycache__/kept.py").write_text("x = 1\n")
         self.assertEqual(self.finish()[0], 0)
+
+    def test_a_plan_session_removes_the_untracked_files_it_left_with_remove_untracked(self):
+        """T314: a plan session's probe of `playwright-cli` left `.playwright-cli/` in the worktree; its guard may delete
+        nothing there, so `finish` refused until the user removed it."""
+        sid, wt, _ = self.planned()
+        Path(wt, ".playwright-cli").mkdir()
+        Path(wt, ".playwright-cli", "page.yml").write_text("probe\n")
+        Path(wt, "probe.log").write_text("probe\n")
+        refusal = self.finish()[2]
+        self.assertIn("changed during this plan session", refusal)
+        self.assertIn("--remove-untracked", refusal)  # the refusal says how the session clears it itself
+        code, out, err = self.finish("--remove-untracked")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("removed what this session left untracked: .playwright-cli/, probe.log", out)
+        self.assertFalse(Path(wt, ".playwright-cli").exists() or Path(wt, "probe.log").exists())
+        self.assertEqual(hwlib.worktree_state(wt), self.conn.execute("SELECT core_start FROM sessions WHERE id=?", (sid,)).fetchone()[0])
+
+    def test_remove_untracked_removes_nothing_unless_that_alone_restores_the_start(self):
+        sid, wt, _ = self.planned()
+        Path(wt, "seen.py").write_text("x = 1\n")
+        self.git(wt, "add", ".")
+        self.git(wt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "a file")
+        Path(wt, "before.txt").write_text("lay there when the session began\n")
+        os.utime(Path(wt, "before.txt"), (1e9, 1e9))  # written before the session started
+        self.conn.execute("UPDATE sessions SET core_start=?, created_at=? WHERE id=?",
+                          (hwlib.worktree_state(wt), datetime.now().strftime("%Y-%m-%d %H:%M"), sid))
+        self.conn.commit()
+        Path(wt, "new.txt").write_text("left by this session\n")
+        Path(wt, "seen.py").write_text("x = 2\n")  # a tracked file changed too: removing the untracked does not restore the start
+        code, _, err = self.finish("--remove-untracked")
+        self.assertEqual(code, 1)
+        self.assertIn("changed during this plan session", err)
+        self.assertTrue(Path(wt, "new.txt").exists() and Path(wt, "before.txt").exists())
+        self.assertEqual(Path(wt, "seen.py").read_text(), "x = 2\n")  # tracked code is never touched
+        Path(wt, "seen.py").write_text("x = 1\n")
+        Path(wt, "before.txt").unlink()  # the start's untracked file is gone: putting it back is not removing
+        self.assertEqual(self.finish("--remove-untracked")[0], 1)
+        self.assertTrue(Path(wt, "new.txt").exists())
+        Path(wt, "before.txt").write_text("lay there when the session began\n")
+        os.utime(Path(wt, "before.txt"), (1e9, 1e9))
+        (self.profile / "config").mkdir(exist_ok=True)  # an in-place project: other sessions share the checkout
+        (self.profile / "config" / "projects.json").write_text(json.dumps({"repos": {"api": {"path": wt, "worktrees": False}}}))
+        code, _, err = self.finish("--remove-untracked")
+        self.assertEqual(code, 1)
+        self.assertIn("--remove-untracked is for a worktree of its own", err)
+        self.assertTrue(Path(wt, "new.txt").exists() and Path(wt, "before.txt").exists())
+        (self.profile / "config" / "projects.json").write_text(json.dumps({"repos": {}}))
+        self.assertEqual(self.finish("--remove-untracked")[:3:2], (0, ""))
+        self.assertTrue(Path(wt, "before.txt").exists())
+        self.assertFalse(Path(wt, "new.txt").exists())
 
     def test_another_sessions_scratch_folder_does_not_hold_a_plan_session_back(self):
         sid, wt, _ = self.planned()

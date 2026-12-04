@@ -4,11 +4,13 @@
 Usage
   hw-employee skill list|show <name> [--hat H]   print a skill (the hat's, then the shared ones; the hat defaults to $HW_HAT)
   hw-employee hats                               the hats and the problems, if any, in their manifests
-  hw-employee finish [--verdict clean|blockers] [--draft FILE] [--as-hw --session S<id>]
+  hw-employee finish [--verdict clean|blockers] [--draft FILE] [--remove-untracked] [--as-hw --session S<id>]
       end the session before HW:DONE: ticks the plan's last step, stores the verdict of a review/qa with the code it
       is about (`blockers` needs the findings --draft) and records the draft for whoever fixes. Refuses an incomplete
       plan, a missing verdict, a review/qa that changed the code, a second finish. A hat session finishes only itself (known
       from its herdr pane); `--as-hw --session S<id>` is Herdwright's own shell finishing a stuck worker, refused in a hat session.
+      --remove-untracked: a plan session in a worktree of its own first removes the untracked files it left there (a
+      tool's output folder), only when that alone restores the worktree as the session found it.
   hw-employee answers
       the user's answers to this session's questions that it has not read yet, marked read: for a session that asked
       and carried on with other steps (an answer left unread is prompted to it once it is idle)
@@ -52,7 +54,7 @@ def cmd_hats(args):
 def cmd_finish(args):
     with emp.database() as conn:
         session = emp.target_session(conn, args.session, args.as_hw)
-    print("\n".join(emp.finish(session, verdict=args.verdict, draft=args.draft)))
+    print("\n".join(emp.finish(session, verdict=args.verdict, draft=args.draft, remove_untracked=args.remove_untracked)))
 
 
 def cmd_answers(args):
@@ -97,6 +99,7 @@ def build_parser():
     s.add_argument("--draft")
     s.add_argument("--session")
     s.add_argument("--as-hw", action="store_true")
+    s.add_argument("--remove-untracked", action="store_true")
     return p
 
 

@@ -256,11 +256,12 @@ def changes(worktree, left_out=()):
             if not is_cache_leftover(code, path) and Path(path).parts[0] not in left_out]
 
 
-def worktree_state(worktree, scratch=()):
+def worktree_state(worktree, scratch=(), without=()):
     """A hash of what lies in the worktree apart from the profile, committed or not: `core_tree` of HEAD with every
     uncommitted change and untracked file (ignored files excepted, the cache folders test runs leave behind, see
     `cache_leftovers`, and the folders `scratch` at its top: the scratch
-    folders of the sessions recorded on it, see `session_scratch`; a folder merely named like one is not left out). A
+    folders of the sessions recorded on it, see `session_scratch`; a folder merely named like one is not left out; and
+    the paths `without`, as if they were not there). A
     plan session is held to it, because it writes the plan file only. The tree is written from a copy of the index
     into an object store of its own, so the checkout's index and objects stay as they are. None when the worktree is
     not a git checkout."""
@@ -276,7 +277,7 @@ def worktree_state(worktree, scratch=()):
             shutil.copy2(index.stdout.strip(), env["GIT_INDEX_FILE"])
         added = run_bounded(["git", "-C", str(worktree), "add", "-A", "--", ".",
                              *[f":(exclude){name}" for name in left_out_entries(worktree, scratch)],
-                             *[f":(exclude,literal){path}" for path in cache_leftovers(worktree)]], env=env)
+                             *[f":(exclude,literal){path.rstrip('/')}" for path in [*cache_leftovers(worktree), *without]]], env=env)
         tree = run_bounded(["git", "-C", str(worktree), "write-tree"], env=env)
     if not (added.ok and tree.ok):
         return None
