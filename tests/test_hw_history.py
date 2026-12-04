@@ -5,6 +5,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 import _load
@@ -46,14 +47,14 @@ class Fixture:
         self.index = self.root / "history" / "index.json"
         conn = sqlite3.connect(self.db)
         conn.execute("CREATE TABLE sessions (id INTEGER PRIMARY KEY, task_id INTEGER, agent TEXT, hat TEXT, model TEXT,"
-                     " claude_session_id TEXT, created_at TEXT, updated_at TEXT)")
+                     " claude_session_id TEXT, created_at TEXT, updated_at TEXT, runtime TEXT NOT NULL DEFAULT 'claude')")
         conn.commit()
         conn.close()
 
-    def session(self, sid, task, hat, runtime_id, created="2026-11-01 09:00", model=None):
+    def session(self, sid, task, hat, runtime_id, created="2026-11-01 09:00", model=None, runtime="claude"):
         conn = sqlite3.connect(self.db)
-        conn.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?)",
-                     (sid, task, f"{hat}-t{task}", hat, model, runtime_id, created, created))
+        conn.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?)",
+                     (sid, task, f"{hat}-t{task}", hat, model, runtime_id, created, created, runtime))
         conn.commit()
         conn.close()
 
@@ -216,13 +217,54 @@ class IndexTests(unittest.TestCase):
         self.assertEqual(st, {"S5": "unreadable", "S6": "unreadable", "S7": "unreadable", "S8": "ok", "S9": "no-id",
                               "S10": "unreadable", "S12": "ok"})
         self.assertEqual(idx["sessions"]["S12"]["calls"], {"Bash": 1})
-        self.assertEqual(idx["sessions"]["S5"]["reason"], "missing")
+        # created 2026-11-01, before every transcript this test writes
+        self.assertEqual(idx["sessions"]["S5"]["reason"], "missing, older than every kept transcript")
         self.assertEqual(idx["sessions"]["S8"]["calls"], {"Bash": 1})
         code, out = self.fx.cli("usage", "--by", "task")
         self.assertEqual(code, 0)
         self.assertNotIn("Traceback", out)
         self.assertIn("unreadable: 4", out)
         self.assertIn("no runtime session id: 1", out)
+
+    def test_missing_older_than_kept_transcripts(self):
+        standard_claude(self.fx)  # the only transcript kept, last written 2026-11-05
+        kept = (self.fx.claude / "-home-dev-widget" / "aaaa-1111.jsonl")
+        when = datetime(2026, 11, 5, 12, 0).timestamp()
+        os.utime(kept, (when, when))
+        self.fx.session(5, 11, "build", "old-5555", created="2026-11-03 09:00")  # before it: the runtime's retention
+        self.fx.session(6, 11, "build", "new-6666", created="2026-11-06 09:00")  # after it: not explained
+        sessions = self.fx.run_index()["sessions"]
+        self.assertEqual(sessions["S5"]["reason"], "missing, older than every kept transcript")
+        self.assertEqual(sessions["S6"]["reason"], "missing")
+
+    def test_transcript_in_any_project_folder(self):
+        # a worker in a worktree writes to the project folder derived from the worktree, not the main checkout's
+        self.fx.session(4, 3, "build", "wt-4444")
+        self.fx.claude_transcript("wt-4444", assistant("w1", "2026-11-01T09:00:00Z", tools=[("Read", {})]),
+                                  project="-home-dev-widget--worktrees-feature")
+        self.fx.claude_transcript("other-1", assistant("o1", "2026-11-01T09:00:00Z"), project="-home-dev-other")
+        self.assertEqual(self.fx.run_index()["sessions"]["S4"]["calls"], {"Read": 1})
+
+    def test_usage_breaks_down_unreadable_and_no_id(self):
+        standard_claude(self.fx)
+        self.fx.session(5, 11, "build", "missing-5555")
+        self.fx.session(6, 11, "build", "missing-6666")
+        self.fx.session(7, 11, "build", "unknown-7777")
+        self.fx.claude_transcript("unknown-7777", [{"kind": "something else"}])
+        self.fx.session(8, 11, "qa", None)
+        self.fx.session(9, 11, "qa", None, runtime="copilot")
+        self.fx.session(10, 11, "qa", None, runtime="copilot")
+        self.fx.run_index()
+        code, out = self.fx.cli("usage")
+        self.assertEqual(code, 0, out)
+        self.assertIn("unreadable: 3 (missing, older than every kept transcript 2, no record of a known shape 1) · "
+                      "no runtime session id: 3 (copilot 2, claude 1)", out)
+        data = json.loads(self.fx.cli("usage", "--json")[1])
+        self.assertEqual((data["unreadable"], data["unreadable_by_reason"]),
+                         (3, {"missing, older than every kept transcript": 2, "no record of a known shape": 1}))
+        self.assertEqual((data["no_id"], data["no_id_by_runtime"]), (3, {"copilot": 2, "claude": 1}))
+        code, out = self.fx.cli("usage", "--task", "T7")
+        self.assertIn("unreadable: 0 · no runtime session id: 0 ·", out)
 
     def test_deleted_transcript_keeps_counts(self):
         standard_claude(self.fx)

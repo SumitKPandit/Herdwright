@@ -30,11 +30,15 @@ Sources
       a session id starting with `ses_` is read from its session_message rows. Supported from the format seen on
       one install; not yet exercised on real Herdwright sessions.
   A transcript that is missing, cannot be read, or holds no record of a known shape is counted as "unreadable"
-  (with a reason in the index), never a traceback. A session already indexed whose transcript is later missing
-  (the runtime removes old transcripts) keeps its indexed counts and is shown as "transcript gone, counts kept". A last line cut off mid-write (a live session) is ignored. A
-  session the task DB has no runtime session id for is counted as "no runtime session id".
+  (with a reason in the index), never a traceback; a Claude Code session created before every transcript still kept
+  is "missing, older than every kept transcript" (the runtime removes old transcripts: they cannot be recovered). A
+  session already indexed whose transcript is later missing (the runtime removes old transcripts) keeps its indexed
+  counts and is shown as "transcript gone, counts kept". A last line cut off mid-write (a live session) is ignored.
+  A session the task DB has no runtime session id for is counted as "no runtime session id". `usage` breaks both
+  down: unreadable by reason, no runtime session id by the session's runtime.
 """
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -57,6 +61,7 @@ CLAUDE_USAGE = {"input": "input_tokens", "output": "output_tokens", "cache_read"
 SHELL_TOOLS = {"Bash", "bash", "shell"}
 OPENCODE_PREFIX = "ses_"
 GROUPINGS = ("task", "hat", "model", "day")
+MISSING = "missing"
 
 
 class Unreadable(Exception):
@@ -160,21 +165,36 @@ def count_command(counts, tool_input):
         counts["commands"][head] += 1
 
 
-def claude_files(claude_dir):
-    """Session id -> its transcript path, for every project folder under the Claude Code projects folder."""
-    found = {}
-    try:
-        projects = [p for p in os.scandir(claude_dir) if p.is_dir()]
-    except OSError:
-        return found
-    for project in projects:
+class ClaudeFiles(dict):
+    """Session id -> its transcript path, for every project folder under the Claude Code projects folder (a worker in a
+    worktree writes to the folder derived from the worktree); oldest_kept: the local time ("YYYY-MM-DD HH:MM", as the
+    task DB writes it) of the least recent write among them, or None when there is none."""
+
+    def __init__(self, claude_dir):
+        super().__init__()
+        oldest = None
         try:
-            for entry in os.scandir(project.path):
-                if entry.name.endswith(".jsonl"):
-                    found.setdefault(entry.name[:-len(".jsonl")], Path(entry.path))
+            projects = [p for p in os.scandir(claude_dir) if p.is_dir()]
         except OSError:
-            continue
-    return found
+            projects = []
+        for project in projects:
+            try:
+                for entry in os.scandir(project.path):
+                    if entry.name.endswith(".jsonl"):
+                        self.setdefault(entry.name[:-len(".jsonl")], Path(entry.path))
+                        with contextlib.suppress(OSError):
+                            mtime = entry.stat().st_mtime
+                            oldest = min(oldest or mtime, mtime)
+            except OSError:
+                continue
+        self.oldest_kept = datetime.fromtimestamp(oldest).strftime("%Y-%m-%d %H:%M") if oldest else None
+
+    def missing(self, created):
+        """Why a session created then has no transcript here: the runtime removes old transcripts, so one created
+        before every kept transcript says so; anything else stays plain "missing"."""
+        if self.oldest_kept and created and created < self.oldest_kept:
+            return f"{MISSING}, older than every kept transcript"
+        return MISSING
 
 
 def fingerprint(paths):
@@ -231,7 +251,7 @@ class OpenCode:
     def conn(self):
         if self._conn is None:
             if not self.path.is_file():
-                raise Unreadable("missing")
+                raise Unreadable(MISSING)
             self._conn = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
         return self._conn
 
@@ -256,7 +276,7 @@ class OpenCode:
         except sqlite3.Error:
             raise Unreadable("OpenCode database unreadable") from None
         if not rows:
-            raise Unreadable("missing")
+            raise Unreadable(MISSING)
         for n, (typ, data, created) in enumerate(rows):
             try:
                 d = json.loads(data)
@@ -343,7 +363,7 @@ def index_sessions(sessions, rows, claude_dir, opencode, stats):
         entry = {"task": row.get("task_id"), "hat": row.get("hat"), "created": row.get("created_at"),
                  "db_model": row.get("model")}
         if not rid:
-            sessions[key] = {**entry, "status": "no-id"}
+            sessions[key] = {**entry, "status": "no-id", "runtime": row.get("runtime") or "(unknown)"}
             stats["no-id"] += 1
             continue
         entry["runtime"] = "opencode" if rid.startswith(OPENCODE_PREFIX) else "claude"
@@ -351,9 +371,9 @@ def index_sessions(sessions, rows, claude_dir, opencode, stats):
             if entry["runtime"] == "opencode":
                 prints, read = opencode.session(rid)
             else:
-                claude = claude if claude is not None else claude_files(claude_dir)
+                claude = claude if claude is not None else ClaudeFiles(claude_dir)
                 if rid not in claude:
-                    raise Unreadable("missing")
+                    raise Unreadable(claude.missing(row.get("created_at")))
                 prints, read = claude_session(claude[rid])
             cached = sessions.get(key)
             if cached and cached.get("fingerprint") == prints and cached.get("runtime") == entry["runtime"]:
@@ -364,7 +384,7 @@ def index_sessions(sessions, rows, claude_dir, opencode, stats):
             counts, subagents = read()
         except Unreadable as e:
             cached = sessions.get(key)
-            if str(e) == "missing" and cached and cached.get("status") == "ok":
+            if str(e).startswith(MISSING) and cached and cached.get("status") == "ok":
                 sessions[key] = {**cached, **entry, "transcript": "gone"}  # the runtime removed it: keep what was counted
                 stats["gone"] += 1
                 continue
@@ -437,9 +457,21 @@ def usage(index, by="task", task=None, since=None):
     return {"by": by, "rows": rows, "total": total,
             "commands": [[h, n] for h, n in sorted(commands.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_COMMANDS]],
             "unreadable": sum(1 for s in chosen if s.get("status") == "unreadable"),
+            "unreadable_by_reason": by_count(s.get("reason") for s in chosen if s.get("status") == "unreadable"),
             "no_id": sum(1 for s in chosen if s.get("status") == "no-id"),
+            "no_id_by_runtime": by_count(s.get("runtime") or "(unknown)" for s in chosen if s.get("status") == "no-id"),
             "transcript_gone": sum(1 for s in ok if s.get("transcript") == "gone"),
             "indexed_at": index.get("indexed_at")}
+
+
+def by_count(values):
+    """{value: count}, most frequent first."""
+    return dict(sorted(Counter(values).items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def breakdown(total, parts):
+    """`3 (missing 2, cannot read 1)`; the bare total when there is nothing to break down."""
+    return f"{total} ({', '.join(f'{k} {n}' for k, n in parts.items())})" if parts else str(total)
 
 
 def compact(n):
@@ -457,7 +489,8 @@ def render_usage(d):
     lines = ["  ".join(c.ljust(w) if i == 0 else c.rjust(w) for i, (c, w) in enumerate(zip(line, widths))).rstrip()
              for line in table]
     lines.insert(len(lines) - 1, "-" * len(lines[0]))
-    lines.append(f"unreadable: {d['unreadable']} · no runtime session id: {d['no_id']} · "
+    lines.append(f"unreadable: {breakdown(d['unreadable'], d['unreadable_by_reason'])} · "
+                 f"no runtime session id: {breakdown(d['no_id'], d['no_id_by_runtime'])} · "
                  f"transcript gone, counts kept: {d['transcript_gone']} · indexed {d['indexed_at']}")
     lines.append("top commands: " + (", ".join(f"{h} ({n})" for h, n in d["commands"]) or "none"))
     return lines
