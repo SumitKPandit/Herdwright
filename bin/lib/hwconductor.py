@@ -23,13 +23,17 @@ def _event(conn, tid, text):
     conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (?,datetime('now','localtime'),'conductor',?)", (tid, text))
 
 
+def finish_ran(conn, sid):
+    """Whether session `sid` has run `hw-employee finish` (its `finish` event; `finish` refuses an incomplete plan)."""
+    return bool(conn.execute("SELECT 1 FROM events WHERE kind='finish' AND text LIKE ?", (f"S{sid} %",)).fetchone())
+
+
 def finished_sessions(conn):
     """Hat sessions that reported DONE and are not closed yet, split by whether `hw-employee finish` has run.
     A finish event also means the plan was complete: `finish` refuses otherwise."""
     done, waiting = [], []
     for s in conn.execute("SELECT * FROM sessions WHERE status='finished' AND external=0 AND hat IS NOT NULL ORDER BY id"):
-        ran = conn.execute("SELECT 1 FROM events WHERE kind='finish' AND text LIKE ?", (f"S{s['id']} %",)).fetchone()
-        (done if ran else waiting).append(s)
+        (done if finish_ran(conn, s["id"]) else waiting).append(s)
     return done, waiting
 
 

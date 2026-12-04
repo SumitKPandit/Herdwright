@@ -2043,10 +2043,11 @@ def own_scratch(s):
 
 
 def cmd_close(args):
-    """close <S|agent> [keep-worktree] [keep-scratch] [force] — stop the worker, close its herdr workspace, then remove
-    its scratch folder and its worktree unless they hold unique work (the landed-work test; see scratch_unique_work)."""
+    """close <S|agent> [keep-worktree] [keep-scratch] [force] [force-unfinished] — stop the worker, close its herdr workspace,
+    then remove its scratch folder and its worktree unless they hold unique work (the landed-work test; see
+    scratch_unique_work). A hat session that reported DONE is closed only once it has run `hw-employee finish`."""
     if not args:
-        die("close <S|agent> [keep-worktree] [keep-scratch] [force]")
+        die("close <S|agent> [keep-worktree] [keep-scratch] [force] [force-unfinished]")
     conn = db()
     require_lock()
     ref = session_ref(args[0])
@@ -2059,6 +2060,9 @@ def cmd_close(args):
         write_status(conn)
         print(f"untracked S{s['id']} (external session left running)")
         return
+    if s["hat"] and s["status"] == "finished" and not hwconductor.finish_ran(conn, s["id"]) and "force-unfinished" not in args:
+        die(f"S{s['id']} reported HW:DONE but has not run `hw-employee finish` (its plan's last line is not ticked, so review "
+            "and QA would be refused): wait for it, send it back to run finish, or pass 'force-unfinished'")
     wt = Path(s["worktree"])
     in_place = project(s["repo"]).get("worktrees") is False
     if in_place:
@@ -3624,10 +3628,11 @@ def cmd_help(args):
         [runtime=claude|opencode]    the install's runtime by default (`runtime`); opencode takes model and variant
                                      from config/opencode.json (model= overrides), no effort=
   session list | session set <S|agent> key=value... (status pr_url claude_session_id pane_id workspace_id base brief)
-  close <S|agent> [keep-worktree] [keep-scratch] [force]
+  close <S|agent> [keep-worktree] [keep-scratch] [force] [force-unfinished]
                                      (external sessions are only untracked; the landed-work test below
                                      must pass before the worktree is removed; the session's scratch
-                                     folder is removed too unless it holds unique work)
+                                     folder is removed too unless it holds unique work; a hat session
+                                     that reported DONE waits for its `hw-employee finish`)
   landed <S|agent>                   landed-work test: pushed, nothing uncommitted, PR merged/closed, plan
                                      complete, no open questions; prints exactly what blocks closing
   prompt <S|agent> [--redirect] <text | --file F>

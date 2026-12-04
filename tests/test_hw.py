@@ -1153,6 +1153,33 @@ class HwTests(unittest.TestCase):
         close_ws.assert_called_once()
         self.assertTrue(work.exists())
 
+    def test_close_refuses_a_session_that_reported_done_before_it_ran_finish(self):
+        """T312: a build printed HW:DONE without `hw-employee finish`; closing it (keep-worktree, as every hat session is
+        closed) left the finish line unticked, so review and QA were refused until a new build ran only `finish`."""
+        conn = self.session()
+        conn.execute("UPDATE sessions SET hat='build', status='finished'")
+        conn.commit()
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "project", return_value={}), \
+                patch.object(self.z, "close_workspace") as close_ws:
+            for extra in ([], ["keep-worktree"], ["keep-worktree", "force"]):
+                with self.assertRaises(SystemExit):
+                    self.z.cmd_close(["1", *extra])
+            close_ws.assert_not_called()
+            refusal = self.output.getvalue()
+            self.assertIn("S1 reported HW:DONE but has not run `hw-employee finish`", refusal)
+            self.assertIn("force-unfinished", refusal)
+            self.assertEqual(conn.execute("SELECT status FROM sessions").fetchone()[0], "finished")
+            conn.execute("INSERT INTO events(task_id,ts,kind,text) VALUES (1,'now','finish','S1 build')")
+            conn.commit()
+            self.z.cmd_close(["1", "keep-worktree"])
+            close_ws.assert_called_once()
+            conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,hat,status,"
+                         "created_at,updated_at) VALUES (1,'scratch','main','b',?,'b2','b2-ws','b2:p1','build','finished',"
+                         "'2000-01-01 00:00','2000-01-01 00:00')", (str(self.root),))
+            conn.commit()
+            self.z.cmd_close(["2", "keep-worktree", "force-unfinished"])
+        self.assertEqual([r[0] for r in conn.execute("SELECT status FROM sessions ORDER BY id")], ["closed", "closed"])
+
     def test_pr_snapshot_reads_github_only(self):
         gh = json.dumps({"state": "OPEN", "reviews": [{}], "comments": [{}, {}],
                          "statusCheckRollup": [{"conclusion": "SUCCESS"}, {"conclusion": "FAILURE"}]})
