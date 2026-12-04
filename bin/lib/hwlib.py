@@ -450,13 +450,7 @@ def plan_check_problems(text):
     step but the merge/push/raise-PR ones and the finish line names its tests (`Tests: …`, or `Tests: none`), and
     every ticked one says where its evidence is (`Evidence: <test name or commit>`), so a later session does not redo
     it to find out. The one check of a plan: `hw-plan check`, a plan session's `finish` and `bin/hw plan check`."""
-    problems = []
-    for title in PLAN_TEST_SECTIONS:
-        body = plan_section(text, title)
-        if body is None:
-            problems.append(f"no section '## {title}'")
-        elif not section_rows(body):
-            problems.append(f"section '## {title}' is empty: list its rows, or say \"None\" and why")
+    problems = section_problems(text, PLAN_TEST_SECTIONS)
     steps = plan_steps_full(text)
     problems += plan_lint(steps)
     for st in steps:
@@ -469,6 +463,52 @@ def plan_check_problems(text):
     return problems
 
 
+def section_problems(text, titles):
+    """Each `## <title>` of `titles` that the plan lacks or leaves empty."""
+    problems = []
+    for title in titles:
+        body = plan_section(text, title)
+        if body is None:
+            problems.append(f"no section '## {title}'")
+        elif not section_rows(body):
+            problems.append(f"section '## {title}' is empty: list its rows, or say \"None\" and why")
+    return problems
+
+
+def unevidenced_ticks(steps):
+    """A problem for each ticked step (not the finish line) that does not say where its evidence is."""
+    return [f"step {st['n']}: ticked without 'Evidence: <test name or commit>'"
+            for st in steps if st["done"] and not is_finish_step(st) and not STEP_EVIDENCE.search(st["full"])]
+
+
+ANALYST_HAT = "analyst"  # answers questions by reading and ends in a report: changes no code, lands nothing
+# What an analyst's plan holds before its steps (templates/hats/analyst/skills/analysis): no tests, nothing is built.
+ANALYSIS_PLAN_SECTIONS = ("Questions", "Sources", "Evidence", "Out of scope")
+NOT_ESTABLISHED = re.compile(r"^#{2,4}\s+Not established\b", re.M | re.I)
+
+
+def analysis_plan_problems(text):
+    """Why a plan file is not an analyst's plan (empty: it is): each of ANALYSIS_PLAN_SECTIONS says something, its
+    steps are well formed (`plan_lint`, which refuses a catch-all tick) and every ticked one says where its evidence
+    is. `hw-plan check --hat analyst` and an analyst's `finish`."""
+    steps = plan_steps_full(text)
+    return section_problems(text, ANALYSIS_PLAN_SECTIONS) + plan_lint(steps) + unevidenced_ticks(steps)
+
+
+def report_problems(path):
+    """Why an analyst's report is not one to hand over (empty: it is): it exists, says something and has a
+    `## Not established` section."""
+    if path is None:
+        return ["its brief names no report ('## Report' with '- Report: `<file>`')"]
+    path = Path(path)
+    if not path.is_file():
+        return [f"report {path} does not exist"]
+    text = path.read_text()
+    if not text.strip():
+        return [f"report {path} is empty"]
+    return [] if NOT_ESTABLISHED.search(text) else [f"report {path} has no '## Not established' section: say what you could not settle"]
+
+
 def first_open_step(steps):
     """The first step a build still has to do (never a merge/push/raise-PR step or the finish line), or None."""
     return next((s for s in plan_open(steps)[0] if not is_finish_step(s)), None)
@@ -479,6 +519,23 @@ def brief_plan_file(brief_text):
     section = re.search(r"^## Plan\b(.*?)(?=^## |\Z)", brief_text, re.M | re.S)
     m = re.search(r"`([^`\s]+-plan\.md)`", section.group(1)) if section else None
     return Path(m.group(1)) if m else None
+
+
+def brief_field(brief_text, section, label):
+    """The path in the brief's `## <section>` line `- <label>: `<path>``, or None. A relative path is the profile's."""
+    body = re.search(rf"^## {re.escape(section)}\b(.*?)(?=^## |\Z)", brief_text, re.M | re.S)
+    m = re.search(rf"^\s*-\s*{re.escape(label)}:\s*`([^`\n]+)`", body.group(1), re.M) if body else None
+    return PROFILE_DIR / Path(m.group(1).strip()).expanduser() if m else None
+
+
+def brief_report_file(brief_text):
+    """The report an analyst's brief tells it to write (`## Report`, `- Report: `<file>``), or None."""
+    return brief_field(brief_text, "Report", "Report")
+
+
+def brief_evidence_folder(brief_text):
+    """The folder an analyst's brief gives it for evidence (`## Report`, `- Evidence folder: `<folder>``), or None."""
+    return brief_field(brief_text, "Report", "Evidence folder")
 
 
 READER_PLAN = re.compile(r"T\d+-(review|qa)-S\d+-plan\.md")  # the file name `reader_plan_name` builds

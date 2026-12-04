@@ -10,6 +10,10 @@ Usage
   hw-plan lint <plan-file|T<id>> [--json]
       structure problems: no steps, a step without a 'done when', a step without a time estimate (~40 min, 40 min, 1.5 h),
       duplicate or out-of-order numbers, a catch-all tick that covers several steps ('1-5 done'). exit 0 clean, 1 problems, 2 no such plan
+  hw-plan check <plan-file|T<id>> [--hat analyst] [--json]
+      lint, plus the plan's own sections: a build's test sections and `Tests:` on each step (hwlib.plan_check_problems);
+      with --hat analyst (the default in an analyst session, from HW_HAT) its Questions, Sources, Evidence and Out of
+      scope instead (hwlib.analysis_plan_problems). Every ticked step says where its evidence is. Exit codes as lint
   hw-plan progress <plan-file|T<id>> [--json]
       steps done/total (open merge/push/raise-PR steps are counted apart as 'awaiting'), the next step, estimated minutes remaining, and whether the current step has run past
       twice its estimate since the plan was last updated (the rule that says stop and tell Herdwright). exit 0 on track, 1 overrun
@@ -307,6 +311,10 @@ def main(argv=None):
         p = sub.add_parser(n)
         p.add_argument("plan")
         p.add_argument("--json", action="store_true")
+        if n == "check":
+            p.add_argument("--hat", default=os.environ.get("HW_HAT") or "build",
+                           help="whose plan: an analyst's has questions, sources and evidence instead of tests "
+                                "(default: HW_HAT, else a build's)")
     tick = sub.add_parser("tick")
     tick.add_argument("plan")
     tick.add_argument("steps", nargs="+")
@@ -324,7 +332,8 @@ def main(argv=None):
     if path is None:
         return 2
     if a.cmd in ("lint", "check"):
-        problems = hwlib.plan_check_problems(path.read_text()) if a.cmd == "check" else hwlib.plan_lint(steps)
+        check = hwlib.analysis_plan_problems if getattr(a, "hat", None) == hwlib.ANALYST_HAT else hwlib.plan_check_problems
+        problems = check(path.read_text()) if a.cmd == "check" else hwlib.plan_lint(steps)
         hwlib.emit({"plan": str(path), "problems": problems}, a.json,
                     lambda d: [f"{path.name}: " + ("ok" if not problems else f"{len(problems)} problem(s)")] + ["  - " + p for p in hwlib.cap_lines(problems, 20)])
         return 1 if problems else 0

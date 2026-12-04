@@ -77,7 +77,7 @@ MODEL_CONFIG = {"claude": (CLAUDE_CONFIG_PATH, ("model", "effort")), "opencode":
 # The four steps of a task, each a hat, and the coordinator: the user may set a model and an effort or variant for
 # each (`configure --step`), kept under "steps" in the runtime's config file. What a step lacks falls back to what is
 # set for every session.
-STEPS = ("plan", "build", "qa", "review", "coordinator")
+STEPS = ("plan", "build", "qa", "review", "analyst", "coordinator")
 COORDINATOR = STEPS[-1]
 # Claude Code's coordinator is the `claude` the user starts in Herdwright's home: its own choice reaches it through
 # the project's local settings, which Claude Code reads at start. `max` is an effort of one session there, never a setting.
@@ -1117,7 +1117,7 @@ def claude_launch(agent, model, effort, kit):
             "--settings", str(kit["claude_settings"])]
 
 
-def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None):
+def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None):
     """What a hat session starts with, written under profile/.cache/hats/: the rules (worker rules and the hat's
     charter) and the hat's deny policy (bin/hw-deny as a Claude hook, or as an OpenCode plugin when `runtime` is
     opencode). Returns the kit for claude_launch or start_opencode, plus the env that identifies the session to its
@@ -1133,6 +1133,10 @@ def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None):
                 "HW_PROFILE_DIR": str(PROFILE_DIR)}  # so hw-employee and hw-deny find this profile, wherever it is
     if scratch:  # a project without worktrees: the folder in the project folder where the hat's guard lets it write (hwdeny.scratch_folder)
         identity["HW_SCRATCH"] = str(scratch)
+    for key, path in (analyst_paths or {}).items():  # an analyst's report and evidence folder, where its guard lets it write
+        identity[hwdeny.PATH_PLACEHOLDERS["{" + key + "}"]] = os.path.relpath(os.path.realpath(path), os.path.realpath(PROFILE_DIR))
+    if analyst_paths:
+        Path(analyst_paths["evidence"]).mkdir(parents=True, exist_ok=True)  # the guard lets it write inside, not make it
     env = [f"{k}={v}" for k, v in (identity | hwlib.NO_BYTECODE).items()]  # no `__pycache__/` from a worker's test runs
     deny_tools = (hwlib.settings().get("worker") or {}).get("deny_tools") or []
     if runtime == "opencode":
@@ -1322,15 +1326,18 @@ def knowledge_qa_notes(repo, limit=30):
 
 
 def cmd_brief(args):
-    """brief <T> repo= base= branch= [force] — scaffold profile/briefs/T<id>-<repo>.md from the task, projects.json,
-    the repo's knowledge file and the plan block. The model writes only what is marked <FILL: …>."""
+    """brief <T> repo= base= branch= [hat=analyst] [force] — scaffold profile/briefs/T<id>-<repo>.md from the task,
+    projects.json, the repo's knowledge file and the plan block (hat=analyst: templates/brief-analyst.md, with the
+    report file and evidence folder, and no QA or delivery lines). The model writes only what is marked <FILL: …>."""
     if not args:
-        die("brief <T> repo=<repo> base=<branch> branch=<branch> [force]")
+        die("brief <T> repo=<repo> base=<branch> branch=<branch> [hat=analyst] [force]")
     tid = task_number(args[0])
     kv = parse_kv([a for a in args[1:] if a != "force"])
     for k in ("repo", "base", "branch"):
         if k not in kv:
             die(f"brief needs {k}=")
+    if kv.get("hat", hwlib.ANALYST_HAT) != hwlib.ANALYST_HAT:
+        die(f"brief takes hat=analyst or none, not hat={kv['hat']}: every other hat reads the build's brief")
     conn = db()
     t = get_task(conn, tid)
     p = project(kv["repo"])
@@ -1341,8 +1348,10 @@ def cmd_brief(args):
     values = {"TASK": tid, "TICKET_ID": t["ticket"] or "no ticket", "TITLE": t["title"], "REPO": kv["repo"],
               "ROLE": p.get("role", "-"), "WORKTREE": worktree, "BRANCH": kv["branch"], "BASE": kv["base"],
               "TICKET_LINE": f"{t['ticket']} — read it for full details; ask Herdwright if you can't reach it" if t["ticket"] else "none",
-              "QA_ENV": knowledge_qa_notes(kv["repo"]), "PLAN_FILE": PROFILE_DIR / "briefs" / f"T{tid}-{kv['repo']}-plan.md"}
-    text = (HW_HOME / "templates" / "brief.md").read_text()
+              "QA_ENV": knowledge_qa_notes(kv["repo"]), "PLAN_FILE": PROFILE_DIR / "briefs" / f"T{tid}-{kv['repo']}-plan.md",
+              "REPORT_FILE": PROFILE_DIR / "briefs" / f"T{tid}-{kv['repo']}-report.md",
+              "EVIDENCE_DIR": PROFILE_DIR / ".cache" / "evidence" / f"T{tid}"}
+    text = (HW_HOME / "templates" / ("brief-analyst.md" if "hat" in kv else "brief.md")).read_text()
     for k, v in values.items():
         text = text.replace("{{" + k + "}}", str(v))
     if t["description"]:
@@ -1362,7 +1371,7 @@ SPAWN_KEYS = {"repo", "base", "branch", "brief", "name", "model", "effort", "kin
 def cmd_spawn(args):
     """spawn <task-id> repo=<repo> base=<branch> branch=<branch> brief=<path> [name=<agent>]
     [model=] [effort=] [kind=<worktype|investigation|design…>] [from=<start point>]
-    [hat=plan|build|review|qa]   the hat the session wears (default build)
+    [hat=plan|build|review|qa|analyst]   the hat the session wears (default build)
     [runtime=claude|opencode]   the install's runtime by default. Model and effort come from config/claude.json, on
                                 OpenCode model and variant from config/opencode.json (model= overrides the model; no
                                 effort=). What is set in neither place is not passed: Claude Code then runs its own default; OpenCode
@@ -1376,7 +1385,7 @@ def cmd_spawn(args):
         if k not in kv:
             die(f"spawn needs {k}=")
     if unknown := sorted(set(kv) - SPAWN_KEYS):
-        die(f"spawn does not take {', '.join(k + '=' for k in unknown)} (workers wear a hat, not a name: hat=plan|build|review|qa; see `bin/hw help`)")
+        die(f"spawn does not take {', '.join(k + '=' for k in unknown)} (workers wear a hat, not a name: hat=plan|build|review|qa|analyst; see `bin/hw help`)")
     conn = db()
     require_lock()
     t = get_task(conn, tid)
@@ -1392,6 +1401,7 @@ def cmd_spawn(args):
     if missing:
         die(f"brief {brief.name} lacks {', '.join(missing)} (templates/brief.md); no worker starts without a plan")
     hat = kv.get("hat", "build")
+    analyst_paths = analyst_brief_paths(brief) if hat == hwlib.ANALYST_HAT else {}
     runtime = kv.get("runtime") or install_runtime()
     if runtime not in RUNTIMES:
         die(f"runtime={runtime} is not supported: {' or '.join(RUNTIMES)}")
@@ -1465,7 +1475,7 @@ def cmd_spawn(args):
 
     # 2. herdr workspace + agent CLI
     require_lock()
-    kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch)
+    kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch, analyst_paths)
     label = f"T{tid} {t['ticket'] or ''} {kv['repo']}".strip()
     ws = herdr_json(["workspace", "create", "--cwd", str(worktree), "--label", label, "--no-focus",
                      *[a for e in env for a in ("--env", e)]])["result"]
@@ -1521,7 +1531,7 @@ def cmd_spawn(args):
             f"{rules} your brief at {brief}, then "
             f"{PROFILE_DIR}/knowledge/repos/{kv['repo']}.md if it exists. "
             f"Your status file is {STATUS_DIR}/S{sid}.log (see 'Report status' in your rules). ")
-    text += hat_intro(conn, hat, tid, plan)
+    text += hat_intro(conn, hat, tid, plan, analyst_paths)
     if scratch:
         text += (f"Your scratch folder is {scratch}: keep every clone, download and temporary file there and nowhere "
                  f"else in the project; Herdwright deletes it when your session closes. ")
@@ -1542,11 +1552,27 @@ def cmd_spawn(args):
     return sid
 
 
+def analyst_brief_paths(brief):
+    """{"report": …, "evidence": …}: the report file and evidence folder an analyst's brief names (`## Report`), each
+    a plain path inside the profile; dies otherwise. Its guard lets it write there (hwdeny.PATH_PLACEHOLDERS)."""
+    text = brief.read_text()
+    paths = {"report": hwlib.brief_report_file(text), "evidence": hwlib.brief_evidence_folder(text)}
+    if None in paths.values():
+        die(f"refused: an analyst brief needs a '## Report' section with `- Report: `<file>`` and "
+            f"`- Evidence folder: `<folder>`` (templates/brief-analyst.md); {brief.name} has not")
+    profile = Path(os.path.realpath(PROFILE_DIR))
+    for what, path in paths.items():
+        real = Path(os.path.realpath(path))
+        if any(c in str(path) for c in "*?[{") or real == profile or profile not in real.parents:
+            die(f"refused: the analyst's {what} {path} must be a plain path inside the profile ({PROFILE_DIR})")
+    return paths
+
+
 def session_start_state(conn, hat, worktree, scratch):
     """What a session that must leave the code as it found it is held to at `finish`: a review or QA the committed
-    code its verdict is about, a plan session everything in the worktree but its scratch folder and those of the
-    other sessions on that checkout (it writes the plan file only). None for a build."""
-    if hat == hwlib.PLAN_HAT:
+    code its verdict is about, a plan session or an analyst everything in the worktree but its scratch folder and
+    those of the other sessions on that checkout (they write their plan, report and evidence only). None for a build."""
+    if hat in emp.UNCHANGED_WORKTREE:
         own = [scratch] if scratch else []  # its own row is written after this
         return hwlib.worktree_state(worktree, [*own, *hwlib.session_scratch(conn, worktree)])
     return hwlib.core_tree(worktree) if hat in hwgates.READER_HATS else None
@@ -1562,7 +1588,7 @@ def session_plan_path(hat, tid, sid, repo, brief):
     return hwlib.brief_plan_file(brief.read_text()) or PROFILE_DIR / "briefs" / f"T{tid}-{repo}-plan.md"
 
 
-def hat_intro(conn, hat, tid, plan=None):
+def hat_intro(conn, hat, tid, plan=None, analyst_paths=None):
     """The hat's paragraph of the first prompt: the hat, its skills, a review's or QA's own plan file, the task's plan
     for a plan session to write and for a build to follow from its first unticked step (never a ticked one again), and
     the findings drafts earlier sessions on this task left (a fix or a re-review starts from them, not from anyone's
@@ -1578,6 +1604,10 @@ def hat_intro(conn, hat, tid, plan=None):
     if hat == hwlib.PLAN_HAT and plan:
         text += (f"Your plan file is {plan}: write the task's plan there as the `plan-change` skill says. You change "
                  f"nothing else; a build follows it and ticks its steps. ")
+    if hat == hwlib.ANALYST_HAT and plan:
+        text += (f"Your plan file is {plan}: write your plan there first, in the shape the `analysis` skill gives, and tick "
+                 f"each step as it is done; your report is {analyst_paths['report']}, and your evidence goes in "
+                 f"{analyst_paths['evidence']}. You change nothing else. ")
     if hat == "build" and plan and (steps := hwlib.read_steps(plan)):
         text += plan_handover(plan, steps)
     findings = [r["text"] for r in conn.execute("SELECT text FROM events WHERE task_id=? AND kind='findings' ORDER BY id", (tid,))]
@@ -2295,6 +2325,9 @@ def record_block(conn, s, block, again=()):
         out.append(f"DONE with an incomplete plan: {problem}; send it back to finish the plan before review or QA")
     elif s["hat"] == hwlib.PLAN_HAT:
         out.append(f"Plan written: check it against the brief before the build (`bin/hw plan check T{tid}`)")
+    elif s["hat"] == hwlib.ANALYST_HAT:
+        out.append(f"Report: {emp.session_report(s)} — an analyst needs no review, QA or merge: read the report, then "
+                   f"`bin/hw close S{sid}`")
     for k in ("Follow-ups", "Learnings"):
         if f.get(k) and f[k].strip().lower() not in ("none", "-"):
             out.append(f"{k}: {f[k]}")
@@ -3572,16 +3605,18 @@ def cmd_help(args):
   task show <T> | task list [--all]
   log <T|-> <text...> [kind=note]
   q add <T|-> <question...> [session=S] | q answer <Q> <answer...> | q list
-  brief <T> repo= base= branch= [force]
+  brief <T> repo= base= branch= [hat=analyst] [force]
                                      scaffold the brief from the task, projects.json, repo notes and plan
-                                     block; leaves <FILL: …> for the model, which spawn refuses
+                                     block; leaves <FILL: …> for the model, which spawn refuses. hat=analyst: the
+                                     analyst brief (templates/brief-analyst.md: report and evidence folder, no PR or QA)
   spawn <T> repo= base= branch= brief=<file> [name=<agent>] [from=<start-ref, default origin/<base>, or <base> without an origin>]
         [model=] [effort=] [kind=]   model/effort come from the runtime's config file (`configure`), else
                                      Claude Code's own default applies; kind (default: the task's worktype) picks the
                                      effort by claude.json effort_by_kind; beyond max_running the task is queued (exit 75)
-        [hat=plan|build|review|qa]   the hat the session wears (default build); refused for a second writer on a
-                                     worktree, a build of a normal task before its plan is written and checked, or a
-                                     review/qa before the build's plan is done
+        [hat=plan|build|review|qa|analyst]  the hat the session wears (default build); refused for a second writer
+                                     on a worktree, a build of a normal task before its plan is written and checked, a
+                                     review/qa before the build's plan is done, or an analyst whose brief has no report
+                                     and evidence folder inside the profile
         [runtime=claude|opencode]    the install's runtime by default (`runtime`); opencode takes model and variant
                                      from config/opencode.json (model= overrides), no effort=
   session list | session set <S|agent> key=value... (status pr_url claude_session_id pane_id workspace_id base brief)

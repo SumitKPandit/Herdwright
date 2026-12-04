@@ -37,6 +37,28 @@ TEST_FIRST = """# Plan: T1 greeting
 """
 
 
+ANALYSIS = """# Plan: T1 why the guard refuses admins
+Mode: analysis
+
+## Questions
+1. Why does the guard refuse an admin?
+
+## Sources
+- guard.py and its git log
+
+## Evidence
+Each claim cites a file:line, a commit or a log line.
+
+## Out of scope
+- Fixing the guard.
+
+## Steps
+- [x] 1. Read guard.py. Done when: the refusing line is found. (~20 min) Evidence: guard.py:3
+- [ ] 2. Write the report. Done when: it answers question 1. (~20 min)
+- [ ] Run hw-employee finish and report (HW:DONE)
+"""
+
+
 class CheckTests(unittest.TestCase):
     """`hw-plan check`: what a plan must hold before a build may follow it."""
 
@@ -91,6 +113,36 @@ class CheckTests(unittest.TestCase):
                 self.assertEqual(r.returncode, code, r.stdout)
                 self.assertIn(said, r.stdout)
             self.assertEqual(subprocess.run([str(_load.HOME / "bin" / "hw-plan"), "lint", str(f)], capture_output=True).returncode, 0)
+
+    def hw_plan(self, text, *argv):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "T1-x-plan.md"
+            f.write_text(text)
+            return subprocess.run([str(_load.HOME / "bin" / "hw-plan"), *argv, str(f)], capture_output=True, text=True)
+
+    def test_check_holds_an_analyst_plan_to_its_own_sections_not_to_tests(self):
+        self.assertEqual(hwlib.analysis_plan_problems(ANALYSIS), [])
+        r = self.hw_plan(ANALYSIS, "check", "--hat", "analyst")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "T1-x-plan.md: ok"))
+        self.assertIn("no section '## Existing behaviour to protect'", self.hw_plan(ANALYSIS, "check").stdout)  # a build's check is unchanged
+        for title in ("Questions", "Sources", "Evidence", "Out of scope"):
+            missing = ANALYSIS.replace(f"## {title}\n", "## Other\n")
+            r = self.hw_plan(missing, "check", "--hat", "analyst")
+            self.assertEqual(r.returncode, 1, title)
+            self.assertIn(f"no section '## {title}'", r.stdout)
+        empty = ANALYSIS.replace("- Fixing the guard.\n", "")
+        self.assertIn("section '## Out of scope' is empty", "\n".join(hwlib.analysis_plan_problems(empty)))
+        unevidenced = ANALYSIS.replace(" Evidence: guard.py:3", "")
+        self.assertIn("step 1: ticked without 'Evidence:", "\n".join(hwlib.analysis_plan_problems(unevidenced)))
+        self.assertNotIn("names no tests", "\n".join(hwlib.analysis_plan_problems(ANALYSIS)))
+
+    def test_lint_accepts_an_analyst_plan_and_refuses_its_catch_all_tick(self):
+        self.assertEqual(self.hw_plan(ANALYSIS, "lint").returncode, 0)
+        lumped = ANALYSIS.replace("- [x] 1. Read guard.py.", "- [x] 1-2 done. Read guard.py.")
+        for argv in (("lint",), ("check", "--hat", "analyst")):
+            r = self.hw_plan(lumped, *argv)
+            self.assertEqual(r.returncode, 1, argv)
+            self.assertIn("catch-all tick", r.stdout, argv)
 
 
 class PlanTests(unittest.TestCase):

@@ -1061,6 +1061,44 @@ class HwTests(unittest.TestCase):
         with patch.object(self.z, "pr_snapshot", return_value=None):
             self.assertIn("PR state unknown", "\n".join(self.z.landed_blockers(conn, s())))
 
+    def test_a_clean_analyst_worktree_is_landed_and_closes(self):
+        """An analyst lands nothing: the worktree it read, left as it found it, with its plan ticked, is closed as landed."""
+        conn = self.session()
+        work, _ = self.git_worktree()
+        conn.execute("UPDATE sessions SET worktree=?, hat='analyst'", (str(work),))
+        conn.commit()
+        (self.root / "briefs").mkdir(exist_ok=True)
+        (self.root / "briefs" / "T1-scratch-plan.md").write_text(
+            "- [x] 1. Read. Done when: read (~5 min) Evidence: x\n- [x] 2. Run hw-employee finish and report (HW:DONE)\n")
+        s = lambda: conn.execute("SELECT * FROM sessions").fetchone()
+        self.assertEqual(self.z.landed_blockers(conn, s()), [])
+        (work / "notes.txt").write_text("left behind")
+        self.assertIn("1 uncommitted file(s): notes.txt", "\n".join(self.z.landed_blockers(conn, s())))
+
+    def test_an_analyst_brief_has_report_and_evidence_fields_and_no_pr_or_qa_lines(self):
+        self.session()
+        (self.root / "config").mkdir(exist_ok=True)
+        (self.root / "config" / "projects.json").write_text(json.dumps({
+            "worktree_root": str(self.root / "wt"), "repos": {"r": {"path": str(self.root / "r"), "role": "backend"}}}))
+        self.z.cmd_brief(["T1", "repo=r", "base=main", "branch=b", "hat=analyst"])
+        brief, profile = (self.root / "briefs" / "T1-r.md").read_text(), self.z.PROFILE_DIR
+        self.assertEqual(self.z.hwlib.brief_report_file(brief), profile / "briefs" / "T1-r-report.md")
+        self.assertEqual(self.z.hwlib.brief_evidence_folder(brief), profile / ".cache" / "evidence" / "T1")
+        self.assertEqual(self.z.hwlib.brief_plan_file(brief), profile / "briefs" / "T1-r-plan.md")
+        for heading in ("## Goal", "## Report", "## Plan", "## Definition of done"):
+            self.assertIn(heading, brief)
+        self.assertNotIn("{{", brief)
+        for absent in ("## QA", "PR", "pull request", "push", "test that pins", "must fail first"):
+            self.assertNotIn(absent, brief, absent)
+        self.assertIn("`analysis` skill", brief)
+        self.assertIn("brief takes hat=analyst or none", self.run_refused(["T1", "repo=r", "base=main", "branch=b", "hat=qa", "force"]))
+
+    def run_refused(self, args):
+        self.output.truncate(0)
+        with self.assertRaises(SystemExit):
+            self.z.cmd_brief(args)
+        return self.output.getvalue()
+
     def test_unpushed_count_ignores_an_upstream_that_is_the_base_branch(self):
         conn = self.session()
         work, env = self.git_worktree()

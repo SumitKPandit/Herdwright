@@ -24,6 +24,7 @@ SKILLS = {
     "build": ["implement", "plan-change", "code-rules", "completion-evidence", "raise-pr", "address-findings", "finish"],
     "review": ["review-maintainability", "code-rules", "completion-evidence", "finish"],
     "qa": ["qa-web", "bug-report", "completion-evidence", "finish"],
+    "analyst": ["analysis", "completion-evidence", "finish"],
 }
 RULE_COUNT = 21
 # the code rules a script can check on a diff, each with the words of its row and the `hw-review prep` fact that
@@ -93,6 +94,16 @@ class ListedAndShownTests(unittest.TestCase):
             self.assertEqual(emp.load_manifest(hat)["skills"], skills, hat)
             self.assertEqual(emp.validate_manifest(emp.load_manifest(hat), emp.HATS / hat), [], hat)
 
+    def test_the_analysis_skill_states_the_report_rules_and_plan_shape(self):
+        """An analyst's report rules and plan shape live in its hat's skill, read when it applies, never in always-loaded text."""
+        text = emp.skill_path("analysis", "analyst").read_text()
+        for rule in ("bottom line first", "file:line", "commit", "log", "proven", "inferred", "## not established",
+                     "more access should check", "## questions", "## sources", "## evidence", "## out of scope"):
+            self.assertIn(rule, text.lower(), rule)
+        home = Path(_load.HOME)
+        for always_loaded in (home / "AGENTS.md", home / "templates" / "worker-rules.md"):
+            self.assertNotIn("Not established", always_loaded.read_text(), always_loaded.name)
+
     def test_skill_list_and_show_print_each_one(self):
         for hat, skills in SKILLS.items():
             listed = run("skill", "list", "--hat", hat)[1].split()
@@ -119,6 +130,11 @@ class FirstPromptTests(assign.AssignCase):
         lines = emp.finish_lines(hat)  # the exact command, so no worker reads `finish --help`
         self.assertEqual(len(lines), 2 if hat in emp.VERDICT_HATS else 1, hat)
         self.assertIn("Before HW:DONE run " + " or ".join(f"`{line}`" for line in lines) + ". ", prompt, hat)
+
+    def setUp(self):
+        super().setUp()  # the brief every hat is spawned on names an analyst's report and evidence folder too
+        self.brief.write_text(self.brief.read_text() + f"\n## Report\n- Report: `{self.profile / 'briefs' / 'T20-api-report.md'}`\n"
+                              f"- Evidence folder: `{self.profile / '.cache' / 'evidence' / 'T20'}`\n")
 
     def test_claude_code(self):
         for hat in SKILLS:

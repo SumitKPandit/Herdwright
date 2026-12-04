@@ -50,9 +50,9 @@ the user who took over.
 - `bin/hw help` lists commands. Core: `task`, `log`, `q`, `spawn`, `session`, `close`, `landed`, `status`, `start`,
   `ack`, `watch`, `hook`, `plan`, `gate`/`merge`, `prompt`/`relay`/`relay-post`, `adopt`, `brief`, `lock`, `paths`. DB `profile/db/hw.db`,
   `profile/STATUS.md` regenerated on every write.
-- Helpers (each has `--help`): `hw-pr`, `hw-crew`, `hw-plan`, `hw-guard`, `hw-core-sync`, `hw-pretool`
-  (stops me editing project repos), `hw-setup`, `hw-history`; for workers `hw-checks`, `hw-review`, `hw-qa`.
-  Hats (plan, build, review, QA) for workers: `hw-employee` (skills, `finish`), `hw-deny`.
+- Helpers (each has `--help`): `hw-pr`, `hw-crew`, `hw-plan`, `hw-guard`, `hw-core-sync`, `hw-pretool`,
+  `hw-setup`, `hw-history`; for workers `hw-checks`, `hw-review`, `hw-qa`.
+  Worker hats (plan, build, review, QA, analyst): `hw-employee` (skills, `finish`), `hw-deny`.
 - `herdr` CLI: `herdr --skill` prints its guide. `templates/worker-rules.md` plus the profile's `rules.md` go to every
   worker; briefs are `profile/briefs/T<id>-<repo>.md` from `templates/brief.md`.
 - Skills in `.claude/skills/` (both runtimes load them from there): `onboarding`, `new-task`, `check-workers`, `relay`,
@@ -66,17 +66,17 @@ the user who took over.
 ## Lifecycle
 
 1. **Intake** (`new-task`): read the ticket, collect what's missing, `bin/hw task add`.
-2. **Spawn**: write the brief with its Plan section, `bin/hw spawn <T> repo= base= branch= brief= [hat=plan|build|review|qa]`.
+2. **Spawn**: write the brief with its Plan section, `bin/hw spawn <T> repo= base= branch= brief= [hat=plan|build|review|qa|analyst]`.
    A task runs four steps: **plan** (a session that writes the plan and no code), **build**, then **qa** (verifying
-   like a user from outside the system) and **review** together; both clean before a merge. When the plan session
-   is done I read its plan against the brief (`bin/hw plan check <T>`: every requirement has a test, the behaviour
+   like a user from outside the system) and **review** together; both clean before a merge. After the plan session
+   I read its plan against the brief (`bin/hw plan check <T>`: every requirement has a test, the behaviour
    to protect is listed) and record it with `bin/hw plan check <T> ok`, or send it back; the build starts only
    then. If the user switched plan approval on, I show them the plan and record their words with `bin/hw plan
    approve`. A task with a brief per repository has a plan per repository: `repo=<repo>` on both commands. A
    **small** task (one repo, no decision left open in the brief, about an hour of work or less) skips the plan
    session: I mark it at intake (`task add … size=small`), tell the user, and its build writes the plan itself; they
-   can overrule me (`task set <T> size=normal|small`).
-   The worker runs on the install's runtime. Model, effort and the number of sessions are the user's: see below.
+   can overrule me (`task set <T> size=normal|small`). A question with no code to change is one `hat=analyst`
+   session (`brief … hat=analyst`): no review, QA or merge; I read its report, then `close` it.
 3. **Watch**: one watcher runs while any session is running (how it is armed: "Runtime differences"). It does routine
    work in code and wakes me only for what needs judgment; I `bin/hw ack` each `[E<id>]` once handled.
 4. **Check** (`check-workers`): compare progress with the plan file; redirect a worker that is off-plan, redoing work or over estimate.

@@ -49,7 +49,7 @@ class ProfileCase(unittest.TestCase):
 
 class TemplateTests(unittest.TestCase):
     def test_every_manifest_validates(self):
-        self.assertEqual(emp.hat_names(), ["build", "plan", "qa", "review"])  # the verify step keeps its name: qa
+        self.assertEqual(emp.hat_names(), ["analyst", "build", "plan", "qa", "review"])  # the verify step keeps its name: qa
         for hat in emp.hat_names():
             self.assertEqual(emp.validate_manifest(emp.load_manifest(hat), emp.HATS / hat), [], hat)
 
@@ -85,7 +85,7 @@ class TemplateTests(unittest.TestCase):
                 self.assertTrue(out.startswith(f"---\nname: {skill}\ndescription: "), f"{hat}/{skill}")
 
     def test_hats_command_and_the_charter(self):
-        self.assertEqual(run("hats"), (0, "build: ok\nplan: ok\nqa: ok\nreview: ok\n", ""))
+        self.assertEqual(run("hats"), (0, "analyst: ok\nbuild: ok\nplan: ok\nqa: ok\nreview: ok\n", ""))
         self.assertIn("# Hat: review", emp.hat_charter("review"))
 
     def test_no_template_names_a_person_or_a_memory(self):

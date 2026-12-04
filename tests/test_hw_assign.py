@@ -506,6 +506,66 @@ class FourStepTests(AssignCase):
         self.assertNotIn("incomplete plan", text)
 
 
+class AnalystTests(AssignCase):
+    """hat=analyst: read-only like a review, writes its plan, report and evidence folder, needs no plan session and no
+    review, QA or merge after it."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("UPDATE tasks SET size='normal' WHERE id=20")
+        self.conn.commit()
+        self.briefs = self.profile / "briefs"
+        self.briefs.mkdir(exist_ok=True)
+        self.report, self.evidence = self.briefs / "T20-api-report.md", self.profile / ".cache" / "evidence" / "T20"
+        self.plan_file = self.briefs / "T20-api-plan.md"
+        self.brief.write_text(self.analyst_brief(self.report, self.evidence))
+
+    def analyst_brief(self, report, evidence):
+        return (f"# Brief\n\n## Report\n- Report: `{report}`\n- Evidence folder: `{evidence}`\n\n"
+                f"## Plan\n- The plan file is `{self.plan_file}`.\n\n## Definition of done\n- a report\n")
+
+    def test_an_analyst_needs_a_report_and_evidence_folder_inside_the_profile(self):
+        self.brief.write_text(BRIEF)
+        self.refused("analyst", "an analyst brief needs a '## Report' section")
+        self.brief.write_text(self.analyst_brief(self.report, self.evidence).replace("- Evidence folder", "- Evidence"))
+        self.refused("analyst", "an analyst brief needs a '## Report' section")
+        for report, evidence in ((self.root / "report.md", self.evidence), (self.report, self.root / "evidence"),
+                                 (self.briefs / "T20-*.md", self.evidence)):
+            self.brief.write_text(self.analyst_brief(report, evidence))
+            self.refused("analyst", "must be a plain path inside the profile")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
+
+    def test_an_analyst_starts_without_a_plan_session_and_is_told_its_report_and_evidence(self):
+        sid = self.spawn("analyst")  # a normal task: a build would wait for a plan session
+        s = self.session(sid)
+        self.assertEqual((s["hat"], s["agent"], s["plan"]), ("analyst", "analyst-t20", str(self.plan_file)))
+        self.assertEqual(s["core_start"], hwlib.worktree_state(self.worktree))
+        workspace = next(c for c in self.herdr_calls if c[:3] == ["herdr", "workspace", "create"])
+        env = [workspace[i + 1] for i, a in enumerate(workspace) if a == "--env"]
+        self.assertIn("HW_HAT=analyst", env)
+        self.assertIn("HW_REPORT=briefs/T20-api-report.md", env)
+        self.assertIn("HW_EVIDENCE=.cache/evidence/T20", env)
+        prompt = self.mock_prompt_worker.call_args.args[1]
+        for said in ("You wear the analyst hat.", f"Your plan file is {self.plan_file}", f"your report is {self.report}",
+                     f"your evidence goes in {self.evidence}", "`hw-employee finish`", "`analysis` skill"):
+            self.assertIn(said, prompt)
+        self.assertTrue(self.evidence.is_dir())  # made for it: its guard lets it write inside, not create the folder's parents
+
+    def test_an_analysts_done_names_the_report_and_needs_no_review_qa_or_merge(self):
+        sid = self.spawn("analyst")
+        self.plan_file.write_text("- [x] 1. Read. Done when: read (~5 min) Evidence: x\n- [x] 2. Run hw-employee finish and report (HW:DONE)\n")
+        done = {"kind": "DONE", "items": [], "text": "x", "fields": {"Summary": "answered", "PR": "not raised", "QA": "n/a"}}
+        text = self.z.record_block(self.conn, self.session(sid), done)
+        self.assertIn(f"Report: {self.report}", text)
+        self.assertIn(f"an analyst needs no review, QA or merge: read the report, then `bin/hw close S{sid}`", text)
+        self.assertNotIn("incomplete plan", text)
+
+    def test_status_names_an_analysts_plan(self):
+        sid = self.spawn("analyst")
+        self.plan_file.write_text("- [x] 1. Read. Done when: read (~5 min) Evidence: x\n- [ ] 2. Run hw-employee finish and report (HW:DONE)\n")
+        self.assertIn(f"S{sid} analyst plan `T20-api-plan.md`: 1/2", self.z.render_status(self.conn, live={}))
+
+
 class WatcherAndStartTests(AssignCase):
     DONE = {"kind": "DONE", "items": [], "text": "x", "fields": {"Summary": "built it", "PR": "none", "QA": "ran the tests"}}
 
