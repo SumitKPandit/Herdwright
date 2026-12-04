@@ -2111,6 +2111,8 @@ BLOCK_START = re.compile(r"^HW:(QUESTION|DONE|BLOCKED|WAITING)\s*$")  # WAITING:
 # what ends a block: a closing fence, or the CLI's chrome under a message. Claude Code: its rulers, prompt and footer.
 # OpenCode (v2.2.7): the line naming agent, model and time ("Build · <model> · 1.6s"), then the barred input box.
 BLOCK_END = re.compile(r"^(```|[─━╭╰❯⏵✻✢✽┃╹]|.*\besc to\b|\S+ · .+ · \d+(\.\d+)?(ms|s|m|h)\b)")
+MESSAGE_START = re.compile(r"^\s*[⏺●]")  # Claude Code starts each message and tool call with a bullet: a new one ends a block
+INPUT_BOX = re.compile(r"^[❯┃╹]")       # the input box: with the footer under it, all the screen shows after a turn's end
 BLOCK_MAX_LINES = 80           # a marker with more text than this after it is old output, not a final report
 DONE_FIELDS = ("Summary", "Branch", "PR", "QA", "Follow-ups", "Learnings")
 NO_QA = re.compile(r"^\W*(none|n/?a|not (run|done|tested)|skipped|no qa|-)?\W*$", re.I)
@@ -2126,23 +2128,28 @@ def is_young(s):
 
 def parse_block(screen):
     """The worker's last HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING block on its screen, or None:
-    {"kind", "text", "fingerprint", "items" (QUESTION) | "fields" (DONE)}."""
-    lines = [re.sub(r"^[\s⏺●│⎿]+", "", l).rstrip() for l in (screen or "").splitlines()]
+    {"kind", "text", "fingerprint", "trailing", "items" (QUESTION) | "fields" (DONE)}. `trailing` is whether a later
+    turn printed output after the block (anything but chrome before the input box), so the block is not this turn's."""
+    raw = (screen or "").splitlines()
+    lines = [re.sub(r"^[\s⏺●│⎿]+", "", l).rstrip() for l in raw]
     starts = [i for i, l in enumerate(lines) if BLOCK_START.match(l)]
     if not starts:
         return None
     i = starts[-1]
-    body = []
-    for l in lines[i + 1:]:
-        if BLOCK_END.match(l):
+    body, end = [], len(lines)
+    for j in range(i + 1, len(lines)):
+        if BLOCK_END.match(lines[j]) or MESSAGE_START.match(raw[j]):
+            end = j
             break
-        body.append(l)
+        body.append(lines[j])
+    box = max([j for j in range(end, len(lines)) if INPUT_BOX.match(lines[j])], default=len(lines))
+    trailing = any((l and not BLOCK_END.match(l)) or MESSAGE_START.match(r) for l, r in zip(lines[end:box], raw[end:box]))
     while body and not body[-1]:
         body.pop()
     if len(body) > BLOCK_MAX_LINES:
         return None
     kind = BLOCK_START.match(lines[i]).group(1)
-    block = {"kind": kind, "text": "\n".join(body), "items": [], "fields": {}}
+    block = {"kind": kind, "text": "\n".join(body), "trailing": trailing, "items": [], "fields": {}}
     block["fingerprint"] = f"{kind}:{block['text'][:200]}"
     if kind == "DONE":
         field = None
@@ -2303,13 +2310,13 @@ def settle_turn(conn, s, screen, alerts, line, seq):
     logged and wakes nobody; `health_events` still raises STALL if it waits with no plan progress."""
     seen = alerts.setdefault(s["id"], {})
     block = parse_block(read_screen(s["agent"], "recent-unwrapped", 150) or screen)
-    if block and block["kind"] == "WAITING" and seen.get("block") != block["fingerprint"]:
+    if block and block["kind"] == "WAITING" and not block["trailing"]:  # this turn's wait, whatever its words
         seen.pop("lapse", None)
         seen["block"], seen["nudges"], seen["waiting"] = block["fingerprint"], 0, " ".join(block["text"].split())
         log_event(conn, s["task_id"], "waiting", f"S{s['id']} waiting: {seen['waiting']}")
         return None
-    seen.pop("waiting", None)  # this turn did not end with a new wait: an old one still on screen is over
-    if block and seen.get("block") != block["fingerprint"]:
+    seen.pop("waiting", None)  # this turn did not end with a wait: an old one still on screen is over
+    if block and block["kind"] != "WAITING" and seen.get("block") != block["fingerprint"]:
         seen["block"], seen["nudges"] = block["fingerprint"], 0
         seen.pop("lapse", None)
         again = asked_again(conn, s, block, seen, from_status=False)
