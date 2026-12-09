@@ -467,6 +467,11 @@ class StartTests(CoordinatorCase):
         self.assertEqual(self.output.getvalue().strip(), f"NEW USER: there is no profile at {self.profile}. Run the `onboarding` "
                                                          "skill and do nothing else until it is done.")
 
+    def test_no_main_warning_when_profile_is_outside_the_checkout(self):
+        self.settings({"runtime": "claude"})
+        self.start(env={"CLAUDE_CODE_SESSION_ID": "c1", "HW_PROFILE_DIR": str(self.profile)}, branch="main")
+        self.assertNotIn("ON `main`: it holds core only.", self.output.getvalue())
+
     CLAUDE = {"CLAUDE_CODE_SESSION_ID": "c1"}
 
     def test_the_session_start_hook_runs_start_for_a_known_user_under_the_session_claude_code_names(self):
