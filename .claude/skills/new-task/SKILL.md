@@ -47,7 +47,9 @@ description: Intake a new piece of work from the user, record it, write a brief 
 4. `bin/hw spawn <T> repo=<repo> base=<base> branch=<branch per profile/rules.md> brief=profile/briefs/T<id>-<repo>.md hat=plan`
    (branch description: short kebab-case; confirm with the user if it isn't obvious). It picks the
    model from the runtime's config file, the step's own when one is set; its output says which and why.
-   A small task starts with `hat=build` instead. After the plan session: `bin/hw plan check <T>`, read the plan
+   A small task starts with `hat=build` instead. A task that only answers a question (root cause, readiness,
+   estimate, comparison, a check) and changes no code is one `hat=analyst` session: scaffold its brief with
+   `hat=analyst` in step 3; it writes its own plan and a report, and needs no plan check, review, QA or merge. After the plan session: `bin/hw plan check <T>`, read the plan
    against the brief, record `bin/hw plan check <T> ok` (and the user's approval, when they switched it on; with a brief
    per repo, each plan on its own: `repo=<repo>`), then
    spawn `hat=build`; after the build, `hat=qa` and `hat=review` together.

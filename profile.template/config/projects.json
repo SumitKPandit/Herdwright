@@ -6,7 +6,10 @@
       "role": "what this repo is",
       "host": "github",
       "dev_base": "main",
+      "node": "optional: the node version `hw-checks run --clone` takes from nvm; without it, the repo's .nvmrc",
       "checks": {
+        "deps": {"cmd": "optional: a step to skip while its lockfile is unchanged, e.g. npm ci",
+                 "skip_unchanged": "package-lock.json"},
         "lint": "what lints this repo, e.g. npm run lint",
         "types": "what type-checks it, e.g. npx tsc --noEmit",
         "test": "what runs its tests, e.g. npm test"

@@ -169,7 +169,9 @@ class OldNamesInACheckout(LoopCase):
     def setUp(self):
         super().setUp()
         self.checkout = self.w.root / "checkout"
-        tracked = subprocess.run(["git", "-C", str(HOME), "ls-files", "-z"], capture_output=True, text=True, check=True).stdout
+        # core only: on a profile branch `profile/` is tracked too, and a copy holding it would always have a profile
+        tracked = subprocess.run(["git", "-C", str(HOME), "ls-files", "-z", "--", ".", ":(exclude)profile"],
+                                 capture_output=True, text=True, check=True).stdout
         for name in filter(None, tracked.split("\0")):
             if (HOME / name).is_file():
                 (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)

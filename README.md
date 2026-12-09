@@ -57,13 +57,22 @@ assistant, not a team server: one profile, one coordinator.
   question, because only a reader can tell that two wordings mean the same; a waiting worker is told to repeat its
   question word for word.
   <!-- test: test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged; test_e2e_loop.py::Relay.test_an_answer_is_relayed_verbatim_and_recorded_and_a_working_worker_is_not_interrupted; test_e2e_loop.py::Answers.test_a_worker_that_asked_and_kept_working_reads_its_answer_without_being_interrupted; test_e2e_loop.py::Answers.test_an_answer_a_busy_worker_did_not_read_is_prompted_once_when_it_is_idle; test_e2e_loop.py::Answers.test_a_question_asked_again_is_answered_from_the_record_and_not_put_to_the_user_again; test_hw.py::HwTests.test_a_question_that_is_still_open_and_asked_again_in_the_same_words_is_no_new_question; test_hw_repo_instructions.py::ToolInsideItselfTests.test_a_worker_that_still_waits_is_told_to_end_its_turn_with_the_same_question_word_for_word -->
-- **Workers wear a hat: plan, build, review or qa.** Only a build session may change the code; one build session writes a
+- **Workers wear a hat: plan, build, review, qa or analyst.** Only a build session may change the code; one build session writes a
   worktree at a time; a review or QA that changed the code gives no verdict.
-  <!-- test: test_hw_deny.py::DecideTests.test_only_build_edits_the_worktree_and_the_profile_config; test_hw_assign.py::SpawnTests.test_a_build_is_refused_while_a_reader_is_open_and_readers_may_share; test_hw_finish.py::FinishTests.test_a_review_that_changed_the_code_is_its_author_and_gives_no_verdict; test_e2e_loop.py::Merge.test_a_reviewer_that_changed_the_code_gives_no_verdict -->
+  <!-- test: test_hw_employee.py::TemplateTests.test_every_manifest_validates; test_hw_deny.py::DecideTests.test_only_build_edits_the_worktree_and_the_profile_config; test_hw_assign.py::SpawnTests.test_a_build_is_refused_while_a_reader_is_open_and_readers_may_share; test_hw_finish.py::FinishTests.test_a_review_that_changed_the_code_is_its_author_and_gives_no_verdict; test_e2e_loop.py::Merge.test_a_reviewer_that_changed_the_code_gives_no_verdict -->
 - **A task runs in four steps: plan, build, qa and review**, each a session of its own. The plan session writes the
   plan file and changes no code, committed or not. The build follows that plan. QA verifies the result like a user from outside the
   system, and review reads the code; the two run side by side after the build, and both must be clean before a merge.
   <!-- test: test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges; test_hw_finish.py::FinishTests.test_a_plan_session_that_changed_the_code_is_refused; test_hw_finish.py::FinishTests.test_a_plan_session_that_left_an_uncommitted_or_untracked_change_is_refused; test_hw_assign.py::FourStepTests.test_a_plan_session_may_write_its_plan_and_nothing_in_the_worktree; test_hw_assign.py::FourStepTests.test_review_and_qa_open_together_after_the_build -->
+- **A question to answer, not code to change, is one analyst session.** `bin/hw brief <T> … hat=analyst` writes a
+  brief with a report file and an evidence folder in the profile and no PR or QA lines; `spawn hat=analyst` refuses
+  one without them, starts without a plan session, and its guard lets it write only its plan, that report, that
+  folder and its status log. Its plan holds questions, sources, evidence and what is out of scope instead of tests
+  (`hw-plan check --hat analyst`), and the report follows the `analysis` skill: bottom line first, every claim cited,
+  proven and inferred apart, a "Not established" section. `hw-employee finish` refuses it without that report and
+  section, or when the worktree changed. Nothing lands, so no review, QA or merge follows: the watcher says so, and
+  `close` takes the clean worktree as landed.
+  <!-- test: test_hw.py::HwTests.test_an_analyst_brief_has_report_and_evidence_fields_and_no_pr_or_qa_lines; test_hw_assign.py::AnalystTests.test_an_analyst_needs_a_report_and_evidence_folder_inside_the_profile; test_hw_assign.py::AnalystTests.test_an_analyst_starts_without_a_plan_session_and_is_told_its_report_and_evidence; test_hw_deny.py::DecideTests.test_an_analyst_writes_only_its_plan_report_evidence_and_status_log; test_hw_deny.py::DecideTests.test_an_analyst_may_not_edit_the_worktree_commit_or_post; test_hw_plan.py::CheckTests.test_check_holds_an_analyst_plan_to_its_own_sections_not_to_tests; test_hw_worker_skills.py::ListedAndShownTests.test_the_analysis_skill_states_the_report_rules_and_plan_shape; test_hw_finish.py::FinishTests.test_an_analyst_report_without_not_established_is_refused; test_hw_finish.py::FinishTests.test_an_analyst_that_changed_the_worktree_is_refused; test_hw_assign.py::AnalystTests.test_an_analysts_done_names_the_report_and_needs_no_review_qa_or_merge; test_hw.py::HwTests.test_a_clean_analyst_worktree_is_landed_and_closes -->
 - **The cache folders of test runs do not stall a task**, also when your `.gitignore` does not name them. A
   `__pycache__`, `.pytest_cache`, `.mypy_cache` or `.ruff_cache` folder that holds no tracked file is not a change: a
   plan session finishes with it there, and a worktree whose work has landed is removed with it. Workers and Herdwright's
@@ -436,10 +445,11 @@ exists only on your profile branch. The hooks refuse a commit on `main` that tou
 | `templates/` | The worker rules and the brief skeleton |
 | `bin/hw` | The task database and herdr session driver (`bin/hw help`) |
 | `bin/hw-setup` | Prerequisite check, git guard hooks (`hooks/`), runtime |
-| `bin/hw-employee`, `bin/hw-deny` | Hats for workers (plan, build, review, qa): `hw spawn hat=`, `hw-employee finish`, each hat's deny policy |
+| `bin/hw-employee`, `bin/hw-deny` | Hats for workers (plan, build, review, qa, analyst): `hw spawn hat=`, `hw-employee finish`, each hat's deny policy |
 | `templates/hats/`, `templates/skills/` | Each hat's charter, deny policy and skills. A worker's first prompt names its hat's skills on either runtime, and `hw-employee skill show <name>` prints one |
 | `bin/hw-review` | The mechanical facts of a review and the check on its findings draft: `check-draft` refuses a review blocker that names no ground (`requirement`, `bug` or `rule <n>`) |
 | `bin/hw-core-sync` | Carries core improvements from your profile branch to `main` |
+| `bin/hw-public-push` | Refuses a push to a public remote that would publish a term from your deny-list |
 | `profile.template/` | The skeleton onboarding copies to `profile/` |
 
 <!-- test: test_readme_claims.py::ReadmeClaims.test_every_path_the_table_names_exists; test_hw_repo_instructions.py::ToolInsideItselfTests.test_one_manual_serves_both_runtimes; test_hw_worker_skills.py::FirstPromptTests.test_claude_code; test_hw_worker_skills.py::FirstPromptTests.test_opencode; test_hw_review.py::DraftTests.test_a_blocker_names_an_objective_ground; test_hw_gates.py::CoreSyncCheckTests.test_check_lists_unsynced_core_commits_and_exits_1 -->
@@ -449,7 +459,7 @@ Your profile holds `profile.md`, `rules.md` (your rules for workers), `lessons.m
 example a throwaway one for testing.
 <!-- test: test_hw_setup.py::SetupCase.test_a_profile_kept_elsewhere_is_found_through_its_variable -->
 
-In `config/settings.json`: `runtime` (`claude` or `opencode`), `guard` (protected branches, commit format) and
+In `config/settings.json`: `runtime` (`claude` or `opencode`), `guard` (protected branches, commit format, public remotes) and
 `worker.deny_tools`, the tool names workers may not call. Replace the template's list with your own connectors' write
 tools.
 <!-- test: test_hw_coordinator.py::RuntimeTests.test_one_key_names_the_runtime_and_another_value_is_refused; test_hw_guard.py::HookTests.test_profile_settings_drive_branches_and_format; test_hw_assign.py::RenderedPolicyTests.test_claude_settings_deny_the_tools_the_profile_names -->
@@ -472,6 +482,37 @@ herdr, the runtimes and `gh` (`tests/fakes/`) and a throwaway profile: they need
   cherry-picks it onto `main`. To get others' improvements, update `main` (`git fetch && git branch -f main
   origin/main`, or pull in a separate worktree), then `git merge main` on your profile branch.
   <!-- test: test_hw_gates.py::CoreSyncCheckTests.test_check_lists_unsynced_core_commits_and_exits_1; test_hw_gates.py::MergeHookTests.test_merging_main_into_the_profile_branch_is_not_gated -->
+
+## Public remotes
+
+A public repository should hold nothing about your company or projects. List the remotes that are public as globs
+matched against the remote's push URL, in `guard.public_remotes` of `config/settings.json` (default: none), for
+example `["https://example.com/acme/*"]` (an SSH remote needs its own pattern; `*` also matches `/`, so that one
+covers deeper paths too). A push to one of them is scanned first and refused when what it adds names a term from your
+deny-list, `config/public-deny-list.txt` in your profile. Each hit is named by commit, place and term; the list itself
+is never printed.
+<!-- test: test_hw_public_push.py::Check.test_a_term_in_an_added_line_is_refused_with_commit_file_line_and_term; test_hw_public_push.py::Check.test_a_term_in_a_commit_message_is_refused; test_hw_public_push.py::Check.test_a_term_in_the_author_or_committer_is_refused; test_hw_public_push.py::Check.test_a_clean_push_passes; test_hw_public_push.py::Check.test_a_remote_that_is_not_public_is_not_scanned; test_hw_public_push.py::Check.test_an_invalid_regex_refuses_and_names_its_line_only -->
+
+The deny-list has one term per line, matched without regard to case: a plain line is literal text (`acme`, `repo-a`),
+a line starting `re:` is a regular expression (`re:acme-\d+`). Blank lines and lines starting `#` are skipped. With a
+public remote configured, a missing list or one without terms refuses every push to it. Keep the list in your profile
+only: pushed to a public remote, it would refuse itself.
+<!-- test: test_hw_public_push.py::DenyList.test_terms_are_case_insensitive_and_re_lines_are_regexes; test_hw_public_push.py::Check.test_a_missing_or_empty_list_refuses_a_public_push; test_hooks.py::PrePush.test_a_push_to_a_public_remote_is_scanned_like_the_manual_check -->
+
+What is scanned is what the push adds: the commits on none of the remote's refs this clone knows (fetch first for
+an exact answer), with their messages, author and committer names and emails, added lines and the paths they add, and
+the name of the pushed branch.
+<!-- test: test_hw_public_push.py::Check.test_only_commits_the_remote_does_not_have_are_scanned; test_hw_public_push.py::Check.test_a_term_in_the_path_of_a_new_empty_or_binary_file_is_refused -->
+
+Where it runs: the pre-push hook in `hooks/` (which `bin/hw-setup` installs in your Herdwright checkout, so it covers
+the checkout you push `main` from and every worker worktree of it), the pre-push hook `bin/hw-guard` installs in
+worker worktrees of your other repositories, and `bin/hw-core-sync --push`, which checks before it pushes `main`. Run
+it by hand before a push with `bin/hw-public-push check <remote> [<branch>]`; it gives the hook's verdict.
+<!-- test: test_hooks.py::PrePush.test_a_push_to_a_public_remote_is_scanned_like_the_manual_check; test_hw_guard.py::HookTests.test_a_push_to_a_public_remote_with_a_deny_listed_term_is_refused; test_hw_gates.py::CoreSyncCheckTests.test_push_to_a_public_remote_is_refused_on_a_deny_listed_term -->
+
+It is a check, not a seal: `git push --no-verify` skips the hooks, the message of an annotated tag and the content of
+binary files are not scanned, and a push by URL instead of a remote name scans the whole history.
+<!-- note: the stated limit of the check -->
 
 ## Upgrading
 
@@ -520,7 +561,7 @@ migrated or refused, never silently used. `profile/employees/`, the `employees`,
 - Git guard hooks installed in worktrees by the old code (`zed-hooks`) are not migrated: `bin/hw-guard audit` lists
   those worktrees.
   <!-- test: test_hw_guard.py::HookTests.test_audit_worktree_findings -->
-- **Hats, not names.** Workers wear a hat (`spawn hat=plan|build|review|qa`, default build); `spawn employee=` is refused.
+- **Hats, not names.** Workers wear a hat (`spawn hat=plan|build|review|qa|analyst`, default build); `spawn employee=` is refused.
   Whether a reviewer or QA authored the code is checked when the session finishes, not when it is assigned.
   <!-- test: test_hw_assign.py::SpawnTests.test_hat_defaults_to_build_and_a_review_takes_hat_only; test_hw_assign.py::SpawnTests.test_the_arguments_of_removed_features_are_refused_not_ignored; test_hw_finish.py::FinishTests.test_a_review_that_changed_the_code_is_its_author_and_gives_no_verdict -->
 - A hat session is known by the herdr pane that hosts its process (found through the process tree, not from

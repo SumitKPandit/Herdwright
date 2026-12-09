@@ -17,6 +17,8 @@ tests, with the coordinator and the workers on Claude Code, then on OpenCode.
 | A new worker that is idle without a report raises nothing         | Watch.test_a_new_worker_idle_without_a_report_raises_nothing         |
 | ... and is nudged once it is no longer new                        | Watch.test_a_worker_idle_without_a_report_is_nudged_once_it_is_no_   |
 |                                                                   | longer_new                                                           |
+| A worker waiting on its own background run is neither nudged nor | Watch.test_a_worker_waiting_on_its_own_run_is_neither_nudged_nor_    |
+| reported, and is not asked for a question                         | reported                                                             |
 | The watcher reports a block once                                  | Watch.test_a_block_is_reported_once                                  |
 | The watcher reports a DONE once and closes the finished session   | Watch.test_a_done_is_reported_once_and_the_session_closed            |
 | The watcher reports a permission prompt once                      | Watch.test_a_permission_prompt_is_reported_once                      |
@@ -48,6 +50,7 @@ tests, with the coordinator and the workers on Claude Code, then on OpenCode.
 | A small task's build finishes only on a test-first plan           | FourSteps.test_a_small_tasks_build_finishes_only_on_a_test_first_    |
 |                                                                   | plan                                                                 |
 """
+import json
 import subprocess
 import unittest
 
@@ -275,7 +278,20 @@ class Watch(LoopCase):
         self.assertNotIn("[E", self.w.watch_ticks(2))  # a first nudge does not wake the coordinator
         self.assertEqual(self.w.events("auto"), ["S1 idle with no HW block; sent the standard nudge"])
         self.assertEqual(self.w.agent(s["agent"])["prompts"][1:],
-                         ["Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED."])
+                         ["Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING."])
+
+    def test_a_worker_waiting_on_its_own_run_is_neither_nudged_nor_reported(self):
+        """It ended its turn while its test run went on in the background. The nudge asked for a block, so it wrote an
+        HW:QUESTION that only said it was waiting, which woke the coordinator for nothing."""
+        self.w.watch_ticks(1)
+        s = self.w.started(BRANCH, turns=[[{"block": "WAITING", "text": "the full test suite, in the background"}]])
+        self.w.age_sessions()  # no longer new: an idle worker with no block would be nudged
+        self.assertNotIn("[E", self.w.watch_ticks(3))
+        alerts = json.loads((self.w.profile / ".cache" / "watch-alerts.json").read_text())
+        self.assertNotIn("lapse", alerts[str(s["session"]).lstrip("S")])  # no nudge is pending either
+        self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 1)  # the brief only
+        self.assertEqual((self.w.wakes(), self.w.rows("SELECT id FROM questions")), ([], []))
+        self.assertEqual(self.w.events("waiting"), ["S1 waiting: the full test suite, in the background"])
 
     def test_a_block_is_reported_once(self):
         reason = "No access to the staging database; I need a login."

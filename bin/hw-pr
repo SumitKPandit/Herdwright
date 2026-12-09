@@ -6,9 +6,12 @@ outward actions stay with the worker or the user.
 firstmate: Copyright (c) 2026 Kun Chen, MIT licence, see THIRD_PARTY_LICENSES.md.
 
 Usage
-  hw-pr state <pr-url> [--json]
-      one verdict line plus its blockers. Verdicts: merged | closed | ci-failing | conflicts |
-      changes-requested | ci-pending | ci-none | green
+  hw-pr state <pr-url|session> [--json]
+      one verdict line plus its blockers, then the review decision, whether it can merge (yes | no | unknown, with
+      GitHub's merge state), the head commit, the merge commit once merged, and each reviewer's latest review
+      (login, verdict, when). A session is S12, 12 or its agent name: its recorded PR. --json gives all of it as
+      fields (reviews, review_decision, mergeable, merge_state, merge_commit, head, checks, ...).
+      Verdicts: merged | closed | ci-failing | conflicts | changes-requested | ci-pending | ci-none | green
   hw-pr wait <pr-url> [--timeout 540] [--interval 20] [--json]
       ONE blocking command that returns when CI has settled (no sleep-then-check turns).
       exit 0 green · 1 failing/conflicts/changes-requested/closed · 3 still pending at the timeout · 2 usage or lookup error
@@ -22,12 +25,14 @@ Waiting never exceeds the Bash tool's 600 s limit with the default --timeout.
 import argparse
 import json
 import re
+import sqlite3
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import hwlib  # noqa: E402
+import hwpr  # noqa: E402
 
 TITLE_PATTERN = r"^[A-Z][A-Z0-9]*-\d+ \| \S.*"   # default title rule: `TICKET-ID | Description`
 PASS_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
@@ -68,10 +73,16 @@ def summarize_github_checks(rollup):
     return {"passing": passing, "failing": sorted(failing), "pending": sorted(pending)}
 
 
+def latest_reviews(j):
+    """Each reviewer's latest review as {login, verdict, at}, newest first."""
+    out = [{"login": (r.get("author") or {}).get("login") or "?", "verdict": r.get("state") or "?", "at": r.get("submittedAt") or ""}
+           for r in j.get("latestReviews") or []]
+    return sorted(out, key=lambda r: r["at"], reverse=True)
+
+
 def fetch(url):
     require_github_pr_url(url)
-    fields = "state,isDraft,title,baseRefName,headRefOid,mergeable,reviewDecision,statusCheckRollup,reviewRequests,latestReviews,author"
-    r = hwlib.run_bounded(["gh", "pr", "view", url, "--json", fields], timeout=60)
+    r = hwlib.run_bounded(hwpr.view_command(url), timeout=60)
     if not r.ok:
         raise PrLookupError(f"gh pr view failed: {(r.stderr or r.stdout).strip()[:300]}")
     j = json.loads(r.stdout)
@@ -82,7 +93,10 @@ def fetch(url):
             "conflicts": {"CONFLICTING": True, "MERGEABLE": False}.get(j.get("mergeable")),
             "changes_requested": j.get("reviewDecision") == "CHANGES_REQUESTED",
             "checks": summarize_github_checks(j.get("statusCheckRollup")),
-            "reviewers": sorted(set(requested + reviewed) - {""})}
+            "reviewers": sorted(set(requested + reviewed) - {""}),
+            "reviews": latest_reviews(j), "review_decision": j.get("reviewDecision") or None,
+            "mergeable": j.get("mergeable"), "merge_state": j.get("mergeStateStatus"),
+            "merge_commit": (j.get("mergeCommit") or {}).get("oid")}
 
 
 def verdict(pr):
@@ -117,11 +131,38 @@ def render_state(pr):
         lines.append(f"  merge conflicts with {pr['base']}")
     if pr["state"] == "OPEN" and pr["changes_requested"]:
         lines.append("  changes requested by a reviewer")
+    merge = f" ({pr['merge_state'].lower()})" if pr.get("merge_state") not in (None, "UNKNOWN") else ""
+    lines.append(f"  review {hwpr.decision_word(pr.get('review_decision'))} · mergeable {hwpr.mergeable_word(pr.get('mergeable'))}{merge}"
+                 f" · head {(pr['head'] or '?')[:7]}")
+    if pr.get("merge_commit"):
+        lines.append(f"  merged as {pr['merge_commit'][:7]}")
+    if pr.get("reviews"):
+        lines.append("  reviews: " + "; ".join(f"{r['login']} {hwpr.decision_word(r['verdict'])} {r['at']}" for r in pr["reviews"]))
     return hwlib.cap_lines(lines, limit=12)
 
 
+def resolve(target):
+    """A PR URL as given, or the PR of a session named by `S12`, `12` or its agent name (read from the task DB)."""
+    if "://" in target:
+        return target
+    conn = hwlib.db_readonly()
+    if conn is None:
+        raise PrLookupError(f"no session {target}: there is no task database")
+    try:
+        row = hwlib.session_by_ref(conn, target)
+    except sqlite3.Error as e:
+        raise PrLookupError(f"read session {target}: {e}")
+    finally:
+        conn.close()
+    if row is None:
+        raise PrLookupError(f"no session {target}")
+    if not row["pr_url"]:
+        raise PrLookupError(f"S{row['id']} has no PR recorded")
+    return row["pr_url"]
+
+
 def cmd_state(a, fetcher=fetch):
-    pr = fetcher(a.url)
+    pr = fetcher(resolve(a.url))
     pr["verdict"] = verdict(pr)
     hwlib.emit(pr, a.json, render_state)
     return 0
@@ -203,7 +244,7 @@ def build_parser():
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("state", "wait", "ready-check"):
         p = sub.add_parser(name)
-        p.add_argument("url")
+        p.add_argument("url", metavar="pr-url|session" if name == "state" else "pr-url")
         p.add_argument("--json", action="store_true")
         if name == "wait":
             p.add_argument("--timeout", type=float, default=540)

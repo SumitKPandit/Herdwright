@@ -186,6 +186,12 @@ class ToolInsideItselfTests(AssignCase):
         self.assertLess(manual.index("nothing below applies to you"), you_are)
         self.assertIn('Your name is the one in the\nprofile: `bin/hw start` prints it ("Herdwright" when none is set)', manual)
 
+    def test_a_worker_that_waits_on_its_own_run_ends_with_hw_waiting_not_a_question(self):
+        """Waiting workers ended their turns with an HW:QUESTION that asked nothing and woke the coordinator."""
+        rules = " ".join((HOME / "templates" / "worker-rules.md").read_text().split())
+        self.assertIn("HW:WAITING <what you wait on, in one line>", rules)
+        self.assertNotIn("end your turn with HW:QUESTION saying what you're waiting for", rules)
+
     def test_one_manual_serves_both_runtimes(self):
         # OpenCode reads AGENTS.md and never CLAUDE.md; Claude Code reads CLAUDE.md, which only imports the manual from
         # inside the repo (an import from inside the repo raises no dialog; tests/smoke_opencode.py and a Claude Code

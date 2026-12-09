@@ -6,19 +6,45 @@ No model. Needs a `checks` block (ordered name -> command) on the repo in projec
 
   "checks": {"lint": "npm run lint", "types": "npx tsc --noEmit", "test": "npm test -- --run"}
 
-A value may also be {"cmd": "...", "cwd": "subfolder", "timeout": 900}. Commands run through the shell in the repo's
-folder, or in --dir (a worktree of it).
+A value may also be {"cmd": "...", "cwd": "subfolder", "timeout": 900, "skip_unchanged": "package-lock.json"}.
+Commands run through the shell in the repo's folder, or in --dir (a worktree of it), each in its own process group
+with no input; stdout and stderr are read together, and anything a check leaves running is stopped when it ends.
+
+skip_unchanged (a file or a list, relative to the check's folder) is for a step such as an install: once the check has
+passed in a folder, later runs in that folder print `SKIP <name>: <files> unchanged since it last passed here` and do
+not run it until its command or the content of one of those files changes (or one is missing). A step that changes
+one of those files is never skipped (use a frozen install such as npm ci). The stamp is kept outside the folder, in
+the profile's .cache/hw-checks/stamps/; it knows nothing else (a deleted node_modules, another node on PATH), so to
+force the step, delete its stamp or that folder. A clone is a new folder, so there it always runs.
+
+--clone checks a commit without touching any checkout: it clones the repo's folder (or --dir) into a new hw-checks-*
+folder in $HW_SCRATCH (else the system temp folder), checks out --ref (default HEAD) detached, and removes the clone
+afterwards unless --keep. In a node repo (it has package.json) the clone gets the node version from the repo's
+optional "node" value in projects.json (e.g. "node": "22.23.2"), else its .nvmrc; nvm must have that version
+installed (never downloaded, never guessed), and its bin/ goes first on PATH. Then an `install` row installs from the
+lockfile: pnpm-lock.yaml -> pnpm install --frozen-lockfile (through corepack when packageManager pins pnpm and that
+node has corepack), package-lock.json -> npm ci. It gets the longest timeout of the checks when that is longer than
+--timeout. A failed install skips the checks. Repos without package.json skip node and install.
 
 Usage
-  hw-checks run <repo> [--dir PATH] [--only NAME[,NAME]] [--keep-going] [--tail N] [--timeout SEC] [--json]
-      exit 0 all passed · 1 a check failed (stops at the first failure unless --keep-going) · 2 unknown repo,
-      no `checks` block or bad usage
+  hw-checks run <repo> [--dir PATH] [--clone [--ref REF] [--keep]] [--only NAME[,NAME]] [--keep-going] [--tail N]
+                [--timeout SEC] [--json]
+      exit 0 all passed · 1 a check (or the install) failed (stops at the first failure unless --keep-going) ·
+      2 unknown repo, no `checks` block, bad usage (--ref without --clone), unknown ref, a package.json that is not a
+      JSON object, or no usable node version
   hw-checks show <repo> [--json]
       the configured checks, without running them
 """
 import argparse
+import contextlib
+import hashlib
+import json
 import os
+import shutil
+import signal
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -26,6 +52,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import hwlib  # noqa: E402
 
 DEFAULT_TIMEOUT = 600  # per check; the Bash tool's own limit is the same
+STATE_DIR = hwlib.PROFILE_DIR / ".cache" / "hw-checks"  # stamps of `skip_unchanged` checks
+NVM_TIMEOUT = 60  # for nvm to name the node a version resolves to; it reads, never downloads
 
 
 class ChecksError(Exception):
@@ -45,38 +73,214 @@ def configured(repo, repos=None):
         spec = {"cmd": spec} if isinstance(spec, str) else dict(spec)
         if not spec.get("cmd"):
             raise ChecksError(f"check '{name}' of '{repo}' has no command")
-        out.append({"name": name, "cmd": spec["cmd"], "cwd": spec.get("cwd"), "timeout": spec.get("timeout")})
+        check = {"name": name, "cmd": spec["cmd"], "cwd": spec.get("cwd"), "timeout": spec.get("timeout")}
+        if "skip_unchanged" in spec:
+            files = spec["skip_unchanged"]
+            files = [files] if isinstance(files, str) else files
+            if not files or not isinstance(files, list) or not all(isinstance(f, str) and f for f in files):
+                raise ChecksError(f"check '{name}' of '{repo}': skip_unchanged must name a file or a list of files")
+            check["skip_unchanged"] = files
+        out.append(check)
     return out
 
 
-def run_check(check, base, default_timeout, tail):
-    cwd = Path(base) / check["cwd"] if check["cwd"] else Path(base)
+def check_folder(check, base):
+    return Path(base) / check["cwd"] if check["cwd"] else Path(base)
+
+
+def stamp_path(check, base):
+    """Where the stamp of a `skip_unchanged` check in this folder is kept: outside the folder, which it must not change."""
+    key = f"{check_folder(check, base).resolve()}\0{check['name']}"
+    return STATE_DIR / "stamps" / hashlib.sha256(key.encode()).hexdigest()
+
+
+def stamp(check, base):
+    """A hash of the check's command and its `skip_unchanged` files; None when one of the files is missing."""
+    digest = hashlib.sha256(check["cmd"].encode())
+    for name in check["skip_unchanged"]:
+        path = check_folder(check, base) / name
+        if not path.is_file():
+            return None
+        digest.update(f"\0{name}\0".encode() + path.read_bytes())
+    return digest.hexdigest()
+
+
+def run_or_skip(check, base, default_timeout, tail, env, stamps):
+    """run_check, except that a `skip_unchanged` check (outside a clone) is skipped while its stamp is the one it left
+    when it last passed in this folder."""
+    if not (stamps and check.get("skip_unchanged")):
+        return run_check(check, base, default_timeout, tail, env)
+    now, path = stamp(check, base), stamp_path(check, base)
+    if now and path.is_file() and path.read_text() == now:
+        return {"name": check["name"], "cmd": check["cmd"], "ok": True, "unchanged": True, "exit": None, "seconds": 0,
+                "tail": [f"{', '.join(check['skip_unchanged'])} unchanged since it last passed here"]}
+    res = run_check(check, base, default_timeout, tail, env)
+    path.unlink(missing_ok=True)
+    if res["ok"] and now and now == stamp(check, base):  # the files the check itself changed are not the ones it ran for
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(now)
+    return res
+
+
+def run_check(check, base, default_timeout, tail, env=None):
+    cwd = check_folder(check, base)
     started = time.monotonic()
     if not cwd.is_dir():
         return {"name": check["name"], "cmd": check["cmd"], "ok": False, "seconds": 0, "exit": None,
                 "tail": [f"working directory not found: {cwd}"]}
-    r = hwlib.run_bounded(["/bin/sh", "-c", check["cmd"]], timeout=check["timeout"] or default_timeout, cwd=cwd,
-                          env=os.environ | hwlib.NO_BYTECODE)  # a check leaves no `__pycache__/` in the worktree it checks
-    lines = (r.stdout + ("\n" if r.stdout and r.stderr else "") + r.stderr).strip().splitlines()
-    note = [f"timed out after {check['timeout'] or default_timeout}s"] if r.timed_out else []
-    return {"name": check["name"], "cmd": check["cmd"], "ok": r.ok, "exit": r.returncode,
-            "seconds": round(time.monotonic() - started, 1), "tail": note + lines[-tail:]}
+    code, output, timed_out = run_shell(check["cmd"], cwd, check["timeout"] or default_timeout,
+                                        (env or os.environ) | hwlib.NO_BYTECODE)  # a check leaves no `__pycache__/` in the worktree it checks
+    note = [f"timed out after {check['timeout'] or default_timeout}s"] if timed_out else []
+    return {"name": check["name"], "cmd": check["cmd"], "ok": code == 0, "exit": code,
+            "seconds": round(time.monotonic() - started, 1), "tail": note + output.strip().splitlines()[-tail:]}
 
 
-def run_all(checks, base, default_timeout=DEFAULT_TIMEOUT, tail=15, keep_going=False):
+def run_shell(cmd, cwd, timeout, env):
+    """(exit code, stdout and stderr together, timed out). The shell runs in its own process group, killed when the
+    shell ends or times out (or this run is stopped), and writes to a file, not a pipe: a child a check leaves running,
+    such as a test runner's worker, can neither keep the check from ending nor outlive it."""
+    with tempfile.TemporaryFile() as out:
+        proc = subprocess.Popen(["/bin/sh", "-c", cmd], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out,
+                                stderr=subprocess.STDOUT, start_new_session=True)
+        timed_out = False
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out, code = True, 124
+        finally:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+        out.seek(0)
+        return code, out.read().decode(errors="replace"), timed_out
+
+
+def run_all(checks, base, default_timeout=DEFAULT_TIMEOUT, tail=15, keep_going=False, env=None, install=None,
+            stamps=True):
+    """`install` runs first as its own row; when it fails, no check runs. `stamps`: whether `skip_unchanged` applies
+    (not in a clone, a new folder every time)."""
     results = []
+    if install:
+        res = run_check(install, base, default_timeout, tail, env)
+        results.append(res)
+        if not res["ok"]:
+            return {"passed": False, "results": results, "skipped": [c["name"] for c in checks]}
     for check in checks:
-        res = run_check(check, base, default_timeout, tail)
+        res = run_or_skip(check, base, default_timeout, tail, env, stamps)
         results.append(res)
         if not res["ok"] and not keep_going:
             break
-    skipped = [c["name"] for c in checks[len(results):]]
+    ran = len(results) - (1 if install else 0)
+    skipped = [c["name"] for c in checks[ran:]]
     return {"passed": all(r["ok"] for r in results) and not skipped, "results": results, "skipped": skipped}
+
+
+def resolve_ref(source, ref):
+    r = hwlib.git(source, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    if not r.ok:
+        raise ChecksError(f"no commit '{ref}' in {source}")
+    return r.stdout.strip()
+
+
+def make_clone(source, sha):
+    """A new clone of `source` at `sha`, detached, in $HW_SCRATCH or the temp folder. --shared reads the source's
+    objects in place (no copy, and any commit the source has, remote-tracking ones included) and writes nothing to it."""
+    folder = Path(tempfile.mkdtemp(prefix="hw-checks-", dir=os.environ.get("HW_SCRATCH") or None))
+    for args in (["clone", "--shared", "--no-checkout", "--quiet", str(source), str(folder)],
+                 ["-C", str(folder), "checkout", "--detach", "--quiet", sha]):
+        r = hwlib.run_bounded(["git", *args], timeout=DEFAULT_TIMEOUT)
+        if not r.ok:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise ChecksError(f"git {args[0] if args[0] != '-C' else args[2]} failed: {(r.stderr or r.stdout).strip()}")
+    return folder
+
+
+def node_version(folder, repo_conf):
+    """(version, where it came from): the repo's `node` value first, then .nvmrc."""
+    if repo_conf.get("node"):
+        return str(repo_conf["node"]).strip(), "the repo's `node` value in projects.json"
+    nvmrc = folder / ".nvmrc"
+    if nvmrc.is_file() and nvmrc.read_text().strip():
+        return nvmrc.read_text().strip(), ".nvmrc"
+    raise ChecksError("this is a node repo (package.json) but no node version is set: add a `node` value to the repo "
+                      "in projects.json, or an .nvmrc to the repo")
+
+
+def nvm_node_bin(version, source):
+    """The bin/ folder of the node nvm resolves `version` to; nvm's own rules apply, nothing is downloaded."""
+    nvm_dir = hwlib.expand(os.environ.get("NVM_DIR") or "~/.nvm")
+    if not (nvm_dir / "nvm.sh").is_file():
+        raise ChecksError(f"needs node {version} (from {source}) but nvm is not installed ({nvm_dir}/nvm.sh not "
+                          f"found): install nvm (https://github.com/nvm-sh/nvm), then run: nvm install {version}")
+    r = hwlib.run_bounded(["bash", "-c", '. "$NVM_DIR/nvm.sh" --no-use >/dev/null 2>&1; nvm which "$1"', "hw-checks",
+                           version], timeout=NVM_TIMEOUT, env=os.environ | {"NVM_DIR": str(nvm_dir)})
+    node = Path(r.stdout.strip().splitlines()[-1]) if r.ok and r.stdout.strip() else None
+    if not node or not node.is_file():
+        raise ChecksError(f"node {version} (from {source}) is not installed in nvm; run: nvm install {version}")
+    return node.parent
+
+
+def package_json(folder, sha):
+    """The clone's package.json as a dict; an empty file counts as {}."""
+    text = (folder / "package.json").read_text(errors="replace")
+    try:
+        data = json.loads(text) if text.strip() else {}
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise ChecksError(f"package.json at {sha[:12]} is not a JSON object: fix it, then run again")
+    return data
+
+
+def install_command(folder, node_bin, package):
+    if (folder / "pnpm-lock.yaml").is_file():
+        pinned = str(package.get("packageManager", ""))
+        corepack = pinned.startswith("pnpm@") and (node_bin / "corepack").is_file()
+        return ("corepack " if corepack else "") + "pnpm install --frozen-lockfile"
+    if (folder / "package-lock.json").is_file():
+        return "npm ci"
+    raise ChecksError("node repo without pnpm-lock.yaml or package-lock.json: nothing to install from frozen")
+
+
+def prepare_node(folder, sha, repo_conf, checks, default_timeout):
+    """(env, install check) for a clone: node from nvm first on PATH, the frozen install. (None, None) without package.json.
+    The install gets the largest timeout of the run's checks when that is longer than the run's own (--timeout)."""
+    if not (folder / "package.json").is_file():
+        return None, None
+    package = package_json(folder, sha)
+    node_bin = nvm_node_bin(*node_version(folder, repo_conf))
+    env = os.environ | {"PATH": f"{node_bin}{os.pathsep}{os.environ.get('PATH', '')}"}
+    longest = max((c["timeout"] or 0 for c in checks), default=0)
+    return env, {"name": "install", "cmd": install_command(folder, node_bin, package), "cwd": None,
+                 "timeout": longest if longest > default_timeout else None}
+
+
+def run_in_clone(source, sha, checks, repo_conf, timeout, tail, keep_going=False, keep=False):
+    folder = make_clone(source, sha)
+    reported = False
+    try:
+        env, install = prepare_node(folder, sha, repo_conf, checks, timeout)
+        report = run_all(checks, folder, timeout, tail, keep_going, env=env, install=install, stamps=False)
+        report["ref"] = sha
+        if keep:
+            report["clone"] = str(folder)  # `render` prints it
+            reported = True
+        return report
+    finally:
+        if not keep:
+            shutil.rmtree(folder, ignore_errors=True)
+        elif not reported:
+            print(f"hw-checks: clone of {sha[:12]} kept at {folder}", file=sys.stderr)
 
 
 def render(report):
     lines = []
+    if report.get("ref"):
+        lines.append(f"checked a clone at {report['ref']}" + (f", kept at {report['clone']}" if report.get("clone") else ""))
     for r in report["results"]:
+        if r.get("unchanged"):
+            lines.append(f"SKIP {r['name']}: {r['tail'][0]}")
+            continue
         lines.append(f"{'PASS' if r['ok'] else 'FAIL'} {r['name']} ({r['seconds']}s): {r['cmd']}")
         if not r["ok"]:
             lines += ["    " + ln for ln in r["tail"]]
@@ -92,6 +296,9 @@ def build_parser():
     run = sub.add_parser("run")
     run.add_argument("repo")
     run.add_argument("--dir")
+    run.add_argument("--clone", action="store_true")
+    run.add_argument("--ref")
+    run.add_argument("--keep", action="store_true")
     run.add_argument("--only")
     run.add_argument("--keep-going", action="store_true")
     run.add_argument("--tail", type=int, default=15)
@@ -103,13 +310,22 @@ def build_parser():
     return ap
 
 
+def stop_on_sigterm(*_):
+    sys.exit(143)  # unwinds the `finally`s: the running check's process group is killed and the clone removed
+
+
 def main(argv=None):
     a = build_parser().parse_args(argv)
+    signal.signal(signal.SIGTERM, stop_on_sigterm)
     try:
         checks = configured(a.repo)
         if a.cmd == "show":
             hwlib.emit(checks, a.json, lambda d: [f"{c['name']}: {c['cmd']}" + (f"  (in {c['cwd']})" if c["cwd"] else "") for c in d])
             return 0
+        if a.ref and not a.clone:
+            raise ChecksError("--ref needs --clone: a check never changes a checkout's HEAD")
+        if a.keep and not a.clone:
+            raise ChecksError("--keep needs --clone")
         if a.only:
             wanted = a.only.split(",")
             unknown = [w for w in wanted if w not in {c["name"] for c in checks}]
@@ -119,8 +335,17 @@ def main(argv=None):
     except ChecksError as e:
         print(f"hw-checks: {e}", file=sys.stderr)
         return 2
-    base = Path(a.dir).expanduser() if a.dir else hwlib.expand(hwlib.projects()[a.repo]["path"])
-    report = run_all(checks, base, a.timeout, a.tail, a.keep_going)
+    repo_conf = hwlib.projects()[a.repo]
+    source = Path(a.dir).expanduser() if a.dir else hwlib.expand(repo_conf["path"])
+    try:
+        if a.clone:
+            report = run_in_clone(source, resolve_ref(source, a.ref or "HEAD"), checks, repo_conf, a.timeout, a.tail,
+                                  a.keep_going, a.keep)
+        else:
+            report = run_all(checks, source, a.timeout, a.tail, a.keep_going)
+    except ChecksError as e:
+        print(f"hw-checks: {e}", file=sys.stderr)
+        return 2
     hwlib.emit(report, a.json, render)
     return 0 if report["passed"] else 1
 

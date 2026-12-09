@@ -621,6 +621,40 @@ class CoreSyncCheckTests(unittest.TestCase):
             self.assertIn("cherry-picked 2 commit(s) onto main", r.stdout)
             self.assertEqual(git("log", "--format=%s", "main").stdout.split("\n")[:2], ["core after", "core before"])
 
+    def test_push_to_a_public_remote_is_refused_on_a_deny_listed_term(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True)
+            repo.mkdir()
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "t@t")
+            git("config", "user.name", "t")
+            (repo / "bin").mkdir()
+            (repo / "bin" / "hw-core-sync").write_text((HOME / "bin" / "hw-core-sync").read_text())
+            (repo / "bin" / "hw-public-push").symlink_to(HOME / "bin" / "hw-public-push")
+            (repo / "a").write_text("1\n")
+            git("add", ".")
+            git("commit", "-qm", "init")
+            git("init", "-q", "--bare", str(root / "public.git"))
+            git("remote", "add", "public", str(root / "public.git"))
+            git("push", "-q", "public", "main")
+            git("checkout", "-qb", "profile/me")
+            (repo / "core.txt").write_text("for acme\n")
+            git("add", "core.txt")
+            git("commit", "-qm", "core change")
+            profile = root / "profile"
+            (profile / "config").mkdir(parents=True)
+            (profile / "config" / "settings.json").write_text(json.dumps({"guard": {"public_remotes": ["*/public.git"]}}))
+            (profile / "config" / "public-deny-list.txt").write_text("acme\n")
+            pushed_before = git("ls-remote", "public", "main").stdout
+            env = {**os.environ, "HW_PROFILE_DIR": str(profile)}
+            r = subprocess.run(["python3", str(repo / "bin" / "hw-core-sync"), "--apply", "--push", "--remote", "public"],
+                               capture_output=True, text=True, cwd=repo, env=env)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            self.assertIn("core.txt:1: matches 'acme'", r.stderr)
+            self.assertEqual(git("ls-remote", "public", "main").stdout, pushed_before)
+
     def test_check_exits_2_off_a_profile_branch_so_callers_can_tell_it_from_waiting_commits(self):
         with tempfile.TemporaryDirectory() as tmp:
             git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True, capture_output=True, text=True)

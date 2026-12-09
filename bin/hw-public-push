@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""hw-public-push — refuse a push to a public remote when what it adds names a term from the profile's deny-list.
+
+Public remotes: `guard.public_remotes` in the profile's config/settings.json, globs matched against the remote's
+push URL (default none). Terms: the profile's config/public-deny-list.txt, one per line, case-insensitive; a line
+`re:<regex>` is a regular expression; blank lines and `#` comments are skipped. A public remote with the list missing
+or empty is refused. Scanned: the commits the push adds (those on none of the remote's known refs): their messages,
+author and committer names and emails, added lines, the paths they add, and the pushed ref's name.
+
+Usage
+  hw-public-push check <remote> [<ref>]   scan what pushing <ref> (default HEAD) to <remote> would add, before pushing;
+                                           exit 0 clean or not public, 1 refused, 2 no such remote or ref
+  hw-public-push hook <remote> <url>      git's pre-push hook (reads its stdin); called by hooks/pre-push and hw-guard
+"""
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import hwlib  # noqa: E402
+import hwpublic  # noqa: E402
+
+PROG = "hw-public-push"
+
+
+def report(remote, url, problems):
+    for line in hwpublic.refusal(remote, url, problems):
+        print(f"{PROG}: {line}", file=sys.stderr)
+    return 1
+
+
+def cmd_check(a):
+    repo = Path.cwd()
+    url = hwlib.git(repo, "remote", "get-url", "--push", a.remote)
+    if not url.ok:
+        print(f"{PROG}: no remote '{a.remote}' here: {url.stderr.strip()}", file=sys.stderr)
+        return 2
+    url = url.stdout.strip()
+    if not hwpublic.is_public(url):
+        print(f"'{a.remote}' ({url}) is not public: not scanned")
+        return 0
+    sha = hwlib.git(repo, "rev-parse", "--verify", "--quiet", f"{a.ref}^{{commit}}")
+    if not sha.ok:
+        print(f"{PROG}: '{a.ref}' is not a commit here", file=sys.stderr)
+        return 2
+    name = a.ref if a.ref != "HEAD" else hwlib.git(repo, "branch", "--show-current").stdout.strip() or "HEAD"
+    problems = hwpublic.push_problems(repo, a.remote, url, [(sha.stdout.strip(), name, hwpublic.ZERO)])
+    return report(a.remote, url, problems) if problems else 0
+
+
+def cmd_hook(a):
+    updates = [(local_sha, remote_ref, remote_sha) for _, local_sha, remote_ref, remote_sha
+               in (ln.split() for ln in sys.stdin.read().splitlines() if len(ln.split()) == 4)]
+    problems = hwpublic.push_problems(Path.cwd(), a.remote, a.url, updates)
+    return report(a.remote, a.url, problems) if problems else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog=PROG, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("check")
+    c.add_argument("remote")
+    c.add_argument("ref", nargs="?", default="HEAD")
+    h = sub.add_parser("hook")
+    h.add_argument("remote")
+    h.add_argument("url")
+    a = ap.parse_args(argv)
+    return {"check": cmd_check, "hook": cmd_hook}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -693,6 +693,22 @@ class HwTests(unittest.TestCase):
         code, _ = self.hook("arm", watch=lambda args: 1 / 0)
         self.assertEqual(code, 1)
 
+    def test_a_watcher_being_started_never_shows_a_half_written_pid_file(self):
+        """`start` read watch.pid while a new watcher wrote it, and died on the empty file ("invalid JSON")."""
+        z, seen = self.z, []
+
+        class Writing(type(z.WATCHER_PID_PATH)):
+            def write_text(self, data, *args, **kwargs):
+                self.open("w").close()  # the moment between a write's truncate and its data
+                seen.append(z.watcher_alive())
+                return super().write_text(data, *args, **kwargs)
+
+        with patch.object(z, "WATCHER_PID_PATH", Writing(z.WATCHER_PID_PATH)):
+            self.assertTrue(z.claim_watcher())
+            self.addCleanup(z._watcher_lock.close)
+            self.assertEqual(json.loads(z.WATCHER_PID_PATH.read_text())["pid"], os.getpid())
+        self.assertEqual(seen, [-1])  # a watcher holds the claim and has not named itself yet
+
     def test_one_watcher_at_a_time(self):
         self.assertIsNone(self.z.watcher_alive())
         self.assertTrue(self.z.claim_watcher())
@@ -726,6 +742,128 @@ class HwTests(unittest.TestCase):
         with patch.object(self.z, "read_screen", return_value="HW:QUESTION\n1. Another?"):
             self.assertIsNone(self.z.scan_working(conn, s, alerts))  # throttled by WORKING_SCAN
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0], 1)
+
+    def test_a_worker_waiting_on_its_own_run_is_still_caught_when_it_stalls(self):
+        """A worker that ends its turn with HW:WAITING is idle and is not nudged: STALL is what catches one that waits
+        with no plan progress. An idle worker that is not waiting is left to the nudge."""
+        conn = self.session()
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        alerts = {}
+        with patch.object(self.z, "output_files_since", return_value=0), patch.object(self.z, "note_session_id"):
+            self.assertEqual(self.z.health_events(conn, s, None, "idle", alerts), [])
+            stalled = self.z.health_events(conn, s, None, "working", {})
+            self.assertEqual(len(stalled), 1)
+            self.assertIn("STALL: no plan file yet for ", stalled[0])
+            with patch.object(self.z, "read_screen", return_value="HW:WAITING\nthe full test suite"):
+                self.assertIsNone(self.z.settle_turn(conn, s, "", alerts, "S1 T1 qa → idle", 4))
+            again = "HW:WAITING\nthe full test suite\n\n⏺ Run 1 passed.\n\nHW:WAITING\nthe full test suite"
+            with patch.object(self.z, "read_screen", return_value=again):  # run 2, waited on in the same words
+                self.assertIsNone(self.z.settle_turn(conn, s, "", alerts, "S1 T1 qa → idle", 5))
+            self.assertNotIn("lapse", alerts[s["id"]])
+            line, = self.z.health_events(conn, s, None, "idle", alerts)
+            self.assertIn("STALL: waiting on the full test suite, no plan file yet for ", line)
+            self.assertEqual(self.z.health_events(conn, s, None, "idle", alerts), [])  # once
+            with patch.object(self.z, "read_screen", return_value="HW:QUESTION\n1. Which greeting?"):
+                self.z.settle_turn(conn, s, "", alerts, "S1 T1 qa → idle", 6)
+            self.assertNotIn("waiting", alerts[s["id"]])  # a later block ends the wait
+
+    def test_a_turn_after_a_wait_that_ends_with_no_block_is_a_lapse(self):
+        """The HW:WAITING of the turn before is still on screen; the new turn ended with no block of its own, so the
+        worker is nudged as any lapse is, and is no longer taken for waiting."""
+        waited = "HW:WAITING\nthe full test suite\n────────────"
+        alerts = {}
+        self.assertIsNone(self.settle(waited, alerts)[0])
+        self.assertNotIn("lapse", alerts[1])
+        line, s = self.settle(waited + "\nThe suite passed.\nNext step.", alerts)
+        self.assertIsNone(line)
+        self.assertIn("lapse", alerts[s["id"]])
+        self.assertNotIn("waiting", alerts[s["id"]])
+        self.assertEqual([r[0] for r in self._conn.execute("SELECT text FROM events WHERE kind='waiting'")],
+                         ["S1 waiting: the full test suite"])  # logged once
+
+    # What a turn that ends with HW:WAITING leaves on a Claude Code screen: the block, then the input box and footer.
+    WAIT = "⏺ Started the run in the background.\n\n  HW:WAITING\n  the full test suite\n"
+    INPUT_BOX = "\n────────────\n❯ \n────────────\n  my status line\n  ⏵⏵ auto mode on · 1 background task\n"
+
+    def turn(self, screen, alerts, seq):
+        """A turn ends (idle) with `screen` on the worker's screen, then the watcher's lapse tick runs, past its grace.
+        Returns the settle line, the tick and the prompts sent to the worker."""
+        conn = self.session() if not hasattr(self, "_conn") else self._conn
+        self._conn = conn
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        with patch.object(self.z, "read_screen", return_value=screen), patch.object(self.z, "LAPSE_GRACE", 0), \
+                patch.object(self.z, "is_young", return_value=False), patch.object(self.z, "run") as run:
+            line = self.z.settle_turn(conn, s, screen, alerts, "S1 T1 qa → idle", seq)
+            tick = self.z.lapse_tick(s, "idle", seq, alerts)
+        return line, tick, [c.args[0] for c in run.call_args_list]
+
+    def waits_logged(self):
+        return [r[0] for r in self._conn.execute("SELECT text FROM events WHERE kind='waiting' ORDER BY id")]
+
+    def test_a_new_wait_in_the_same_words_is_still_a_wait(self):
+        """Runs 1, 2 and 3 of a suite, each waited on with the same words: each wait is this turn's last output, so it
+        is a wait, not a lapse, whatever its words; the earlier block above it does not make it stale."""
+        alerts = {}
+        screen = self.WAIT
+        for seq, run_no in ((4, 1), (5, 2), (6, 3)):
+            if run_no > 1:
+                screen += f"\n⏺ Run {run_no - 1} passed. Starting run {run_no}.\n\n" + self.WAIT
+            self.assertEqual(self.turn(screen + self.INPUT_BOX, alerts, seq), (None, None, []), f"run {run_no}")
+            self.assertEqual(alerts[1]["waiting"], "the full test suite")
+        self.assertEqual(self.waits_logged(), ["S1 waiting: the full test suite"] * 3)
+        self.assertNotIn("lapse", alerts[1])
+
+    def test_a_turn_after_a_wait_on_a_real_screen_is_a_lapse(self):
+        """Row 1 on a Claude Code screen: the next turn's output follows the wait, then the input box. Nudged once, then
+        a second lapse wakes the coordinator."""
+        alerts = {}
+        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
+        later = self.WAIT + "\n⏺ The suite passed.\n\n⏺ Next step done." + self.INPUT_BOX
+        line, tick, prompts = self.turn(later, alerts, 5)
+        self.assertEqual((line, tick[0]), (None, "nudge"))
+        self.assertNotIn("waiting", alerts[1])
+        self.assertEqual(self.turn(later + "\n⏺ Still nothing.", alerts, 6)[1][0], "wake")
+
+    def test_a_new_wait_in_other_words_replaces_the_old_one(self):
+        alerts = {}
+        self.turn("HW:WAITING\nsuite run 1" + self.INPUT_BOX, alerts, 4)
+        screen = "HW:WAITING\nsuite run 1\n\n⏺ Run 1 passed.\n\nHW:WAITING\nsuite run 2" + self.INPUT_BOX
+        self.assertEqual(self.turn(screen, alerts, 5), (None, None, []))
+        self.assertEqual(alerts[1]["waiting"], "suite run 2")
+        self.assertEqual(self.waits_logged(), ["S1 waiting: suite run 1", "S1 waiting: suite run 2"])
+
+    def test_a_done_after_a_wait_is_reported_and_ends_it(self):
+        alerts = {}
+        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
+        screen = self.WAIT + "\n⏺ All three runs passed.\n\n  HW:DONE\n  Summary: Suite green\n  QA: ran it" + self.INPUT_BOX
+        line, tick, prompts = self.turn(screen, alerts, 5)
+        self.assertIn("HW:DONE · Suite green", line)
+        self.assertEqual((tick, prompts), (None, []))
+        self.assertNotIn("waiting", alerts[1])
+        self.assertEqual(self._conn.execute("SELECT status FROM sessions").fetchone()[0], "finished")
+
+    def test_a_question_after_a_wait_is_reported_and_ends_it(self):
+        alerts = {}
+        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
+        screen = self.WAIT + "\n⏺ The run failed.\n\n  HW:QUESTION\n  1. Which greeting?" + self.INPUT_BOX
+        line, tick, prompts = self.turn(screen, alerts, 5)
+        self.assertIn("Q1: Which greeting?", line)
+        self.assertEqual((tick, prompts), (None, []))
+        self.assertNotIn("waiting", alerts[1])
+
+    def test_parse_block_tells_a_blocks_own_turn_from_output_after_it(self):
+        """A block is this turn's when nothing but chrome follows it: the input box and the footer under it, whatever
+        that footer says. On Claude Code a new message bullet ends a block, so the next turn is not read as its text."""
+        fresh = self.z.parse_block("earlier\n" + self.WAIT + self.INPUT_BOX)
+        self.assertEqual((fresh["text"], fresh["trailing"]), ("the full test suite", False))
+        stale = self.z.parse_block(self.WAIT + "\n⏺ The suite passed.\n  ⎿  862 tests OK\n" + self.INPUT_BOX)
+        self.assertEqual((stale["text"], stale["trailing"]), ("the full test suite", True))
+        self.assertTrue(self.z.parse_block(self.WAIT + "────────────\nThe suite passed.")["trailing"])  # no input box
+        opencode_box = "\n  ┃\n  ┃  Build auto · Some Model · low\n  ╹▀▀▀▀▀▀▀▀\n  /…/work  10.6K (1%) · $0.00  ctrl+p commands\n"
+        waited = "     HW:WAITING\n     the full test suite\n\n     Build · Some Model · 2m 13s\n"
+        self.assertFalse(self.z.parse_block(waited + opencode_box)["trailing"])
+        after = waited + "\n  ┃  The run finished.\n\n     Run 1 passed.\n\n     Build · Some Model · 1.6s\n" + opencode_box
+        self.assertTrue(self.z.parse_block(after)["trailing"])
 
     def test_watch_reports_a_block_from_a_working_worker(self):
         conn = self.session()
@@ -923,6 +1061,44 @@ class HwTests(unittest.TestCase):
         with patch.object(self.z, "pr_snapshot", return_value=None):
             self.assertIn("PR state unknown", "\n".join(self.z.landed_blockers(conn, s())))
 
+    def test_a_clean_analyst_worktree_is_landed_and_closes(self):
+        """An analyst lands nothing: the worktree it read, left as it found it, with its plan ticked, is closed as landed."""
+        conn = self.session()
+        work, _ = self.git_worktree()
+        conn.execute("UPDATE sessions SET worktree=?, hat='analyst'", (str(work),))
+        conn.commit()
+        (self.root / "briefs").mkdir(exist_ok=True)
+        (self.root / "briefs" / "T1-scratch-plan.md").write_text(
+            "- [x] 1. Read. Done when: read (~5 min) Evidence: x\n- [x] 2. Run hw-employee finish and report (HW:DONE)\n")
+        s = lambda: conn.execute("SELECT * FROM sessions").fetchone()
+        self.assertEqual(self.z.landed_blockers(conn, s()), [])
+        (work / "notes.txt").write_text("left behind")
+        self.assertIn("1 uncommitted file(s): notes.txt", "\n".join(self.z.landed_blockers(conn, s())))
+
+    def test_an_analyst_brief_has_report_and_evidence_fields_and_no_pr_or_qa_lines(self):
+        self.session()
+        (self.root / "config").mkdir(exist_ok=True)
+        (self.root / "config" / "projects.json").write_text(json.dumps({
+            "worktree_root": str(self.root / "wt"), "repos": {"r": {"path": str(self.root / "r"), "role": "backend"}}}))
+        self.z.cmd_brief(["T1", "repo=r", "base=main", "branch=b", "hat=analyst"])
+        brief, profile = (self.root / "briefs" / "T1-r.md").read_text(), self.z.PROFILE_DIR
+        self.assertEqual(self.z.hwlib.brief_report_file(brief), profile / "briefs" / "T1-r-report.md")
+        self.assertEqual(self.z.hwlib.brief_evidence_folder(brief), profile / ".cache" / "evidence" / "T1")
+        self.assertEqual(self.z.hwlib.brief_plan_file(brief), profile / "briefs" / "T1-r-plan.md")
+        for heading in ("## Goal", "## Report", "## Plan", "## Definition of done"):
+            self.assertIn(heading, brief)
+        self.assertNotIn("{{", brief)
+        for absent in ("## QA", "PR", "pull request", "push", "test that pins", "must fail first"):
+            self.assertNotIn(absent, brief, absent)
+        self.assertIn("`analysis` skill", brief)
+        self.assertIn("brief takes hat=analyst or none", self.run_refused(["T1", "repo=r", "base=main", "branch=b", "hat=qa", "force"]))
+
+    def run_refused(self, args):
+        self.output.truncate(0)
+        with self.assertRaises(SystemExit):
+            self.z.cmd_brief(args)
+        return self.output.getvalue()
+
     def test_unpushed_count_ignores_an_upstream_that_is_the_base_branch(self):
         conn = self.session()
         work, env = self.git_worktree()
@@ -977,18 +1153,121 @@ class HwTests(unittest.TestCase):
         close_ws.assert_called_once()
         self.assertTrue(work.exists())
 
+    def test_close_refuses_a_session_that_reported_done_before_it_ran_finish(self):
+        """T312: a build printed HW:DONE without `hw-employee finish`; closing it (keep-worktree, as every hat session is
+        closed) left the finish line unticked, so review and QA were refused until a new build ran only `finish`."""
+        conn = self.session()
+        conn.execute("UPDATE sessions SET hat='build', status='finished'")
+        conn.commit()
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "project", return_value={}), \
+                patch.object(self.z, "close_workspace") as close_ws:
+            for extra in ([], ["keep-worktree"], ["keep-worktree", "force"]):
+                with self.assertRaises(SystemExit):
+                    self.z.cmd_close(["1", *extra])
+            close_ws.assert_not_called()
+            refusal = self.output.getvalue()
+            self.assertIn("S1 reported HW:DONE but has not run `hw-employee finish`", refusal)
+            self.assertIn("force-unfinished", refusal)
+            self.assertEqual(conn.execute("SELECT status FROM sessions").fetchone()[0], "finished")
+            conn.execute("INSERT INTO events(task_id,ts,kind,text) VALUES (1,'now','finish','S1 build')")
+            conn.commit()
+            self.z.cmd_close(["1", "keep-worktree"])
+            close_ws.assert_called_once()
+            conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,hat,status,"
+                         "created_at,updated_at) VALUES (1,'scratch','main','b',?,'b2','b2-ws','b2:p1','build','finished',"
+                         "'2000-01-01 00:00','2000-01-01 00:00')", (str(self.root),))
+            conn.commit()
+            self.z.cmd_close(["2", "keep-worktree", "force-unfinished"])
+        self.assertEqual([r[0] for r in conn.execute("SELECT status FROM sessions ORDER BY id")], ["closed", "closed"])
+
+    def test_close_refuses_an_analyst_that_reported_done_before_it_ran_finish(self):
+        """An analyst's `finish` is what checks its report: closing on its DONE alone would skip that check."""
+        conn = self.session()
+        conn.execute("UPDATE sessions SET hat='analyst', status='finished'")
+        conn.commit()
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "project", return_value={}), \
+                patch.object(self.z, "close_workspace") as close_ws:
+            with self.assertRaises(SystemExit):
+                self.z.cmd_close(["1", "keep-worktree"])
+            close_ws.assert_not_called()
+            self.assertIn("S1 reported HW:DONE but has not run `hw-employee finish`", self.output.getvalue())
+            conn.execute("INSERT INTO events(task_id,ts,kind,text) VALUES (1,'now','finish','S1 analyst')")
+            conn.commit()
+            self.z.cmd_close(["1", "keep-worktree"])
+            close_ws.assert_called_once()
+        self.assertEqual(conn.execute("SELECT status FROM sessions").fetchone()[0], "closed")
+
     def test_pr_snapshot_reads_github_only(self):
         gh = json.dumps({"state": "OPEN", "reviews": [{}], "comments": [{}, {}],
                          "statusCheckRollup": [{"conclusion": "SUCCESS"}, {"conclusion": "FAILURE"}]})
         with patch.object(self.z, "run", return_value=subprocess.CompletedProcess([], 0, gh, "")):
             self.assertEqual(self.z.pr_snapshot("https://github.com/o/r/pull/1"),
-                             {"state": "open", "reviews": 3, "checks": "failing"})
+                             {"state": "open", "reviews": 3, "checks": "failing", "review_decision": None, "mergeable": None})
         with patch.object(self.z, "run", return_value=subprocess.CompletedProcess([], 1, "", "no")):
             self.assertIsNone(self.z.pr_snapshot("https://github.com/o/r/pull/1"))
         with patch.object(self.z, "run") as run:
             for other in ("https://example.com/x", "https://bitbucket.org/ws/repo/pull-requests/7"):
                 self.assertIsNone(self.z.pr_snapshot(other))
             run.assert_not_called()
+
+    def test_status_reads_pr_data_without_calling_gh(self):
+        conn = self.session()
+        conn.execute("UPDATE sessions SET pr_url='https://github.com/acme/web-app/pull/1', status='finished'")
+        conn.commit()
+
+        def no_gh(cmd, *a, **kw):
+            if cmd and cmd[0] == "gh":
+                raise AssertionError("status called gh")
+            return subprocess.CompletedProcess(cmd, 1, "", "")
+        with patch.object(self.z, "run", side_effect=no_gh), patch.object(self.z.hwlib, "run_bounded", side_effect=no_gh):
+            self.assertIn("PR https://github.com/acme/web-app/pull/1", self.z.render_status(conn, live={}))
+
+    def test_pr_snapshot_and_hw_pr_ask_gh_the_same_fields(self):
+        asked = []
+
+        def gh(cmd, *a, **kw):
+            asked.append(cmd[cmd.index("--json") + 1])
+            return subprocess.CompletedProcess(cmd, 1, "", "no")
+        with patch.object(self.z, "run", side_effect=gh):
+            self.z.pr_snapshot("https://github.com/acme/web-app/pull/1")
+        pr = _load.load("hw-pr")
+        with patch.object(pr.hwlib, "run_bounded", side_effect=lambda cmd, **kw: (gh(cmd), pr.hwlib.Result(1, "", "no"))[1]):
+            with self.assertRaises(pr.PrLookupError):
+                pr.fetch("https://github.com/acme/web-app/pull/1")
+        self.assertEqual(len(asked), 2)
+        self.assertEqual(asked[0], asked[1])
+
+    def test_pr_poll_stores_what_status_shows(self):
+        conn = self.session()
+        conn.execute("UPDATE sessions SET pr_url='https://github.com/acme/web-app/pull/1', status='finished'")
+        conn.commit()
+        s = lambda: conn.execute("SELECT * FROM sessions").fetchone()
+        snap = {"state": "open", "reviews": 1, "checks": "failing", "review_decision": "APPROVED", "mergeable": "CONFLICTING"}
+        with patch.object(self.z, "PR_POLL_SECONDS", 0), patch.object(self.z, "pr_snapshot", return_value=snap):
+            self.z.pr_events(conn, s(), {})
+        seen = json.loads(s()["pr_seen"])
+        self.assertEqual({k: seen[k] for k in ("checks", "review_decision", "mergeable")},
+                         {"checks": "failing", "review_decision": "APPROVED", "mergeable": "CONFLICTING"})
+        self.assertTrue(seen["at"])
+        with patch.object(self.z, "PR_POLL_SECONDS", 0), \
+                patch.object(self.z, "pr_snapshot", return_value=dict(snap, state="merged", checks="passing")):
+            self.z.pr_events(conn, s(), {})
+        self.assertEqual(json.loads(s()["pr_seen"])["checks"], "passing")  # the last look, at the merge, is kept
+
+    def test_status_shows_one_pr_line_per_session(self):
+        conn = self.session()
+        conn.execute("UPDATE sessions SET pr_url='https://github.com/acme/web-app/pull/1', status='finished'")
+        conn.commit()
+        self.assertIn("- S1 PR state unknown · not polled yet", self.z.render_status(conn, live={}))
+        seen = {"checks": "failing", "review_decision": "CHANGES_REQUESTED", "mergeable": "CONFLICTING", "at": "2026-12-03 10:00"}
+        conn.execute("UPDATE sessions SET pr_state='open', pr_seen=?", (json.dumps(seen),))
+        status = self.z.render_status(conn, live={})
+        self.assertIn("- S1 PR open · checks failing · review changes-requested · mergeable no · polled 2026-12-03 10:00", status)
+        self.assertEqual(status.count("- S1 PR "), 1)
+        conn.execute("UPDATE sessions SET pr_seen=NULL, external=1")
+        self.assertIn("- S1 PR open · not polled (external session)", self.z.render_status(conn, live={}))
+        conn.execute("UPDATE sessions SET pr_url=NULL")
+        self.assertNotIn("- S1 PR ", self.z.render_status(conn, live={}))
 
     def test_pr_polling_reports_merge_new_reviews_and_failing_checks_only(self):
         conn = self.session()

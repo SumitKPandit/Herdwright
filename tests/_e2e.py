@@ -164,7 +164,9 @@ class World:
         return pid
 
     def stop_watcher(self, sig=signal.SIGTERM):
-        """End the profile's watcher, if one runs, and wait until it is gone."""
+        """End the profile's watcher, if one runs, and wait until it is gone. The daemon `start` leaves leads a
+        process group of its own: the whole group is ended, so no child of it still writes into the world's folder
+        when the folder is removed."""
         pid, deadline = self.watcher_pid(), time.time() + 10
         while pid and self.watcher_pid() == pid:
             try:
@@ -172,6 +174,13 @@ class World:
             except OSError:
                 break
             self.case.assertLess(time.time(), deadline, "the watcher did not stop")
+            time.sleep(0.02)
+        while pid:
+            try:
+                os.killpg(pid, sig)
+            except OSError:  # no group led by it, or none of it left
+                break
+            self.case.assertLess(time.time(), deadline, "the watcher's processes did not stop")
             time.sleep(0.02)
 
     def coordinator(self, name):
@@ -343,7 +352,11 @@ class World:
     def wakes(self):
         """The wake queue: every event the watcher has raised for the coordinator."""
         path = self.profile / ".cache" / "wake-queue.json"
-        return json.loads(path.read_text())["events"] if path.exists() else []
+        if not path.exists():
+            return []
+        with open(path.with_suffix(".guard"), "a") as guard:  # as bin/hw reads it: the watcher rewrites it under this lock
+            fcntl.flock(guard, fcntl.LOCK_EX)
+            return json.loads(path.read_text())["events"]
 
     def agent(self, name):
         """The fake agent's state (None once its pane is gone or the CLI quit)."""

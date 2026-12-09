@@ -16,7 +16,7 @@ The script is the JSON file $FAKE_AGENT_SCRIPT: {"<agent name>" or "*": {"start"
 
 Acts, one key each:
   {"say": text}                       print text
-  {"block": KIND, "text": text}       print a `HW:<KIND>` block (QUESTION, DONE, BLOCKED)
+  {"block": KIND, "text": text}       print a `HW:<KIND>` block (QUESTION, DONE, BLOCKED, WAITING)
   {"status": line}                    append a line to the status file named in the first prompt
   {"plan": [step, ..]}                write the plan file the first prompt names, else the brief's: those steps, then the finish line;
                                       with "test_first": true, as a plan session writes it (the two test sections, tests on each step)

@@ -124,6 +124,16 @@ def hat_charter(hat):
 
 VERDICTS = ["clean", "blockers"]
 VERDICT_HATS = ("review", "qa")
+
+
+def finish_lines(hat):
+    """The exact `hw-employee finish` command(s) a session of `hat` runs before HW:DONE, as its first prompt shows them:
+    one per verdict for a review or qa (`blockers` with its findings draft), the bare command for the others."""
+    if hat not in VERDICT_HATS:
+        return ["hw-employee finish"]
+    return [f"hw-employee finish --verdict {v}" + (" --draft <findings file>" if v == "blockers" else "") for v in VERDICTS]
+
+
 NOGIT_PREFIX = "nogit:"
 
 
@@ -154,7 +164,7 @@ def stop_problem(session=None):
     if not log.is_file() or not re.search(r"^done:", log.read_text(errors="replace"), re.M):
         return None
     with database() as conn:
-        if conn.execute("SELECT 1 FROM events WHERE kind='finish' AND text LIKE ?", (f"S{sid} %",)).fetchone():
+        if hwlib.finish_ran(conn, sid):
             return None
     return (f"S{sid} reported done but `hw-employee finish` has not run: run it (it ticks the plan's last step "
             "and records a verdict), then print your HW:DONE block")
@@ -287,16 +297,40 @@ def target_session(conn, session=None, as_hw=False, env=None):
     return caller
 
 
-def finish(session, *, verdict=None, draft=None, today=None):
+def session_leftovers(worktree, scratch, start, since):
+    """What appeared untracked in the worktree since the session started (a tool's output folder, say): the untracked
+    paths written since `since` (a timestamp), when removing them alone returns the worktree to `start` (a plan session's `core_start`), else
+    nothing. The time only picks them; the state proves it: a path that lay there at the start is part of `start`, so
+    removing it never restores it, and a tracked file is never one of them."""
+    left_out = hwlib.left_out_entries(worktree, scratch)
+    new = [path for code, path in hwlib.uncommitted(worktree)
+           if code == "??" and not hwlib.is_cache_leftover(code, path) and Path(path).parts[0] not in left_out
+           and os.lstat(Path(worktree) / path).st_mtime >= since]
+    return new if new and hwlib.worktree_state(worktree, scratch, without=new) == start else []
+
+
+def remove_paths(worktree, paths):
+    for path in paths:
+        target = Path(worktree) / path
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+
+
+def finish(session, *, verdict=None, draft=None, today=None, remove_untracked=False):
     """End a hat session, no model. Refuses (FinishRefused) before changing anything unless: a review/qa has a
     verdict (and a findings draft when it is `blockers`), a build or plan has no verdict, a plan session wrote a plan a
     build can follow (hwlib.plan_check_problems) and left the worktree as it found it (uncommitted and untracked files
-    too: hwlib.worktree_state), the build of a task with a size followed such a plan (a small task's build wrote it
-    itself, to the same rules; a task from before the four steps has no size), any other session's own plan has every
+    too: hwlib.worktree_state), an analyst left it so too, wrote a plan of its own shape (hwlib.analysis_plan_problems)
+    and the report its brief names with a "Not established" section (hwlib.report_problems), the build of a task with
+    a size followed such a plan (a small task's build wrote it itself, to the same rules; a task from before the four steps has no size), any other session's own plan has every
     step ticked but the merge/push/raise-PR ones and the final "finish / report" step (which `finish` then ticks
     itself), a review/qa wrote the own plan file it was given, a review/qa left the code as it found it (one that changed it is an author and gives no verdict), and
     the session was not finished before. Then the verdict is stored with the core-tree hash it is about, and the
-    findings draft is recorded for whoever fixes. Who may finish which session is `target_session`'s rule.
+    findings draft is recorded for whoever fixes. Who may finish which session is `target_session`'s rule. With
+    remove_untracked a plan or analyst session in a worktree of its own first removes what appeared untracked since it
+    started, when that alone restores the worktree (`session_leftovers`).
     Returns the report lines."""
     today = today or date.today().isoformat()
     sid = session_number(session)
@@ -305,27 +339,19 @@ def finish(session, *, verdict=None, draft=None, today=None):
         if not s or not s["hat"]:
             raise FinishRefused(f"S{sid} is not a hat session")
         tid, hat, repo = s["task_id"], s["hat"], s["repo"]
-        if conn.execute("SELECT 1 FROM events WHERE kind='finish' AND text LIKE ?", (f"S{sid} %",)).fetchone():
+        if hwlib.finish_ran(conn, sid):
             raise FinishRefused(f"S{sid} is already finished")
         if hat in VERDICT_HATS:
             if verdict not in VERDICTS:
                 raise FinishRefused(f"a {hat} session needs --verdict {'|'.join(VERDICTS)}")
         elif verdict:
             raise FinishRefused(f"--verdict is for {' and '.join(VERDICT_HATS)} sessions; this one wore {hat}")
-        if hat == hwlib.PLAN_HAT and s["core_start"]:
-            scratch = hwlib.session_scratch(conn, s["worktree"])
-            state = hwlib.worktree_state(s["worktree"], scratch)
-            if state is None:
-                raise FinishRefused(f"could not read the state of {s['worktree']} (git failed there): a plan session finishes "
-                                    "on a worktree that is as it found it. Run `git status` there, then finish again")
-            if state != s["core_start"]:
-                uncommitted = hwlib.changes(s["worktree"], hwlib.left_out_entries(s["worktree"], scratch))
-                raise FinishRefused(f"the code of {s['worktree']} changed during this plan session: a plan session writes the "
-                                    "plan file only. Revert an edit you made; a file that should not be there is removed by a "
-                                    "build session or the user (this session's guard lets it delete nothing there). If the "
-                                    "code does need the change, ask Herdwright for a build. "
-                                    + (f"Uncommitted there now: {', '.join(uncommitted[:5])}{' …' if len(uncommitted) > 5 else '.'}"
-                                       if uncommitted else "Nothing is uncommitted there: the change is committed."))
+        if remove_untracked and hat not in UNCHANGED_WORKTREE:
+            raise FinishRefused(f"--remove-untracked is for a {' or '.join(UNCHANGED_WORKTREE)} session; this one wore {hat}")
+        if remove_untracked and in_place_project(repo):
+            raise FinishRefused("--remove-untracked is for a worktree of its own: this checkout is shared with other "
+                                "sessions, so what is untracked there may be theirs. Ask Herdwright to remove it")
+        removed = worktree_unchanged(conn, s, remove_untracked) if hat in UNCHANGED_WORKTREE and s["core_start"] else []
         if hat in VERDICT_HATS and (plan := hwlib.session_plan(s)) and not plan.is_file():
             raise FinishRefused(f"S{sid}'s own plan {plan} does not exist: write your plan there first, tick each step as it "
                                 "is done, then finish")  # a missing file reads as no steps, so it would pass unchecked
@@ -337,6 +363,13 @@ def finish(session, *, verdict=None, draft=None, today=None):
         held = plan and (hwlib.task_size(conn, tid) or hwlib.is_test_first_plan(text))
         if hat == "build" and held and (problems := hwlib.plan_check_problems(text)):
             raise FinishRefused(f"S{sid}'s plan ({plan.name}): " + "; ".join(problems[:6]))
+        report = None
+        if hat == hwlib.ANALYST_HAT:
+            if problems := hwlib.analysis_plan_problems(text):
+                raise FinishRefused(f"S{sid}'s plan ({plan.name if plan else 'none recorded'}): " + "; ".join(problems[:6]))
+            report = session_report(s)
+            if problems := hwlib.report_problems(report):
+                raise FinishRefused(f"S{sid}: " + "; ".join(problems))
         if draft:
             draft = str(Path(draft).expanduser().resolve())
             if not Path(draft).is_file():
@@ -351,6 +384,7 @@ def finish(session, *, verdict=None, draft=None, today=None):
         elif verdict and s["core_start"] and tree != s["core_start"]:
             raise FinishRefused(f"the code of {s['worktree']} changed during this {hat} session: whoever changes it is its author "
                                 "and cannot give the verdict. Ask Herdwright for a fresh session")
+        remove_paths(s["worktree"], removed)
         if hat != hwlib.PLAN_HAT and (step := hwlib.finish_step(hwlib.read_steps(plan))):  # a plan's last line is its build's
             hwlib.tick_step(plan, step)
         done, total = plan_progress(s)
@@ -367,4 +401,47 @@ def finish(session, *, verdict=None, draft=None, today=None):
              f"  plan {done}/{total} steps ticked" + ("" if done == total else " (only merge/push/raise-PR steps open)")]
     if verdict:
         lines.append(f"  verdict {verdict}" + (f", findings {draft}" if draft else ""))
+    if removed:
+        lines.append("  removed what appeared untracked since the session started: " + ", ".join(removed))
+    if report:
+        lines.append(f"  report {report}")
     return lines
+
+
+# Hats that leave the worktree as they found it, uncommitted and untracked files too: `finish` holds them to the
+# state spawn recorded (sessions.core_start, hwlib.worktree_state)
+UNCHANGED_WORKTREE = {hwlib.PLAN_HAT: "a plan session writes the plan file only",
+                      hwlib.ANALYST_HAT: "an analyst writes its plan, report and evidence only"}
+
+
+def worktree_unchanged(conn, s, remove_untracked=False):
+    """Refuse (FinishRefused) when the session's worktree is not in the state spawn recorded for it. With
+    remove_untracked, the untracked paths that alone make the difference (`session_leftovers`) are returned for
+    `finish` to remove once nothing else refuses, instead of refusing."""
+    hat, worktree = s["hat"], s["worktree"]
+    scratch = hwlib.session_scratch(conn, worktree)
+    state = hwlib.worktree_state(worktree, scratch)
+    who = UNCHANGED_WORKTREE[hat].split(" writes")[0]  # "a plan session", "an analyst"
+    if state is None:
+        raise FinishRefused(f"could not read the state of {worktree} (git failed there): {who} finishes "
+                            "on a worktree that is as it found it. Run `git status` there, then finish again")
+    if state == s["core_start"]:
+        return []
+    if remove_untracked:
+        started = datetime.strptime(s["created_at"], "%Y-%m-%d %H:%M").timestamp()
+        if removed := session_leftovers(worktree, scratch, s["core_start"], started):
+            return removed
+    uncommitted = hwlib.changes(worktree, hwlib.left_out_entries(worktree, scratch))
+    raise FinishRefused(f"the code of {worktree} changed during this {hat} session: "
+                        f"{UNCHANGED_WORKTREE[hat]}. Revert an edit you made; a file that should not be there is removed by a "
+                        "build session or the user; one that appeared untracked since the session started goes with "
+                        "`hw-employee finish --remove-untracked` (it removes only what restores the worktree as the session "
+                        "found it). If the code does need the change, ask Herdwright for a build. "
+                        + (f"Uncommitted there now: {', '.join(uncommitted[:5])}{' …' if len(uncommitted) > 5 else '.'}"
+                           if uncommitted else "Nothing is uncommitted there: the change is committed."))
+
+
+def session_report(s):
+    """The report an analyst session's brief names (sessions.brief), or None: read from the brief, never the environment."""
+    brief = Path(s["brief"]) if "brief" in s.keys() and s["brief"] else None
+    return hwlib.brief_report_file(brief.read_text()) if brief and brief.is_file() else None

@@ -27,8 +27,8 @@ Where the repository has tests, work test first:
    fix the test. A test that already passes: the requirement is met or the test is wrong; find out which.
 3. **Change the code.** Before adding a function, search the repo for one that already does it and reuse it. Write the
    least code that makes the step's tests pass, under the `code-rules` skill.
-4. Run the step's tests, then tick the step in the plan file and say where its evidence is:
-   `- [x] … Evidence: <test name or commit>`. Do not start the next step until they pass. A session that takes over
+4. Run the step's tests, then tick the step and say where its evidence is:
+   `hw-plan tick <plan> <n> --evidence "<test name or commit>"` (not sed or an editor). Do not start the next step until they pass. A session that takes over
    starts from the ticks.
 
 Never edit, skip or loosen an existing test to make it pass, unless the brief says its assertion must change. Where

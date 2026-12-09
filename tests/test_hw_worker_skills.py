@@ -24,6 +24,7 @@ SKILLS = {
     "build": ["implement", "plan-change", "code-rules", "completion-evidence", "raise-pr", "address-findings", "finish"],
     "review": ["review-maintainability", "code-rules", "completion-evidence", "finish"],
     "qa": ["qa-web", "bug-report", "completion-evidence", "finish"],
+    "analyst": ["analysis", "completion-evidence", "finish"],
 }
 RULE_COUNT = 21
 # the code rules a script can check on a diff, each with the words of its row and the `hw-review prep` fact that
@@ -93,6 +94,17 @@ class ListedAndShownTests(unittest.TestCase):
             self.assertEqual(emp.load_manifest(hat)["skills"], skills, hat)
             self.assertEqual(emp.validate_manifest(emp.load_manifest(hat), emp.HATS / hat), [], hat)
 
+    def test_the_analysis_skill_states_the_report_rules_and_plan_shape(self):
+        """An analyst's report rules and plan shape live in its hat's skill, read when it applies, never in always-loaded text."""
+        text = emp.skill_path("analysis", "analyst").read_text()
+        for rule in ("bottom line first", "file:line", "commit", "log", "proven", "inferred", "## not established",
+                     "more access should check", "## questions", "## sources", "## evidence", "## out of scope",
+                     "## verifying a report", "confirmed", "not confirmed"):
+            self.assertIn(rule, text.lower(), rule)
+        home = Path(_load.HOME)
+        for always_loaded in (home / "AGENTS.md", home / "templates" / "worker-rules.md"):
+            self.assertNotIn("Not established", always_loaded.read_text(), always_loaded.name)
+
     def test_skill_list_and_show_print_each_one(self):
         for hat, skills in SKILLS.items():
             listed = run("skill", "list", "--hat", hat)[1].split()
@@ -116,6 +128,14 @@ class FirstPromptTests(assign.AssignCase):
     def assert_names_the_skills(self, hat, prompt):
         self.assertIn(f"You wear the {hat} hat. Skills load when they apply (`hw-employee skill show <name>`): "
                       f"{', '.join(SKILLS[hat])}. ", prompt, hat)
+        lines = emp.finish_lines(hat)  # the exact command, so no worker reads `finish --help`
+        self.assertEqual(len(lines), 2 if hat in emp.VERDICT_HATS else 1, hat)
+        self.assertIn("Before HW:DONE run " + " or ".join(f"`{line}`" for line in lines) + ". ", prompt, hat)
+
+    def setUp(self):
+        super().setUp()  # the brief every hat is spawned on names an analyst's report and evidence folder too
+        self.brief.write_text(self.brief.read_text() + f"\n## Report\n- Report: `{self.profile / 'briefs' / 'T20-api-report.md'}`\n"
+                              f"- Evidence folder: `{self.profile / '.cache' / 'evidence' / 'T20'}`\n")
 
     def test_claude_code(self):
         for hat in SKILLS:
@@ -162,7 +182,7 @@ class GuaranteeTests(unittest.TestCase):
 
     def test_one_plan_the_file_the_brief_names(self):
         self.assert_says("implement", "build", "Write the plan file the brief names", "`hw-plan lint` must pass",
-                         "It\n   is the only plan", "tick the step in the plan file")
+                         "It\n   is the only plan", "tick the step and say where its evidence is")
 
     def test_the_plan_and_the_build_work_test_first_from_one_plan(self):
         """The plan lists what the build then adds first: the tests that protect, and the tests that must fail."""
@@ -170,12 +190,12 @@ class GuaranteeTests(unittest.TestCase):
             self.assert_says("plan-change", hat, "**Existing behaviour to protect.**", "every \"no test\" row gets a test to add that passes on today's code",
                              "**New tests.** One row per requirement or scenario of the brief", "why it fails today",
                              "`- [ ] 1. <step> — done when <check>. Tests: <names>.\n   ~<time>`", "`Tests: none`",
-                             "`hw-plan check <plan file>` must pass", "`- [x] … Evidence: <test name or commit>`")
+                             "`hw-plan check <plan file>` must pass", "`hw-plan tick <plan> <n> --evidence \"<test name or commit>\"`", "`- [x] … Evidence: …`")
         self.assertEqual(skill_text("plan-change", "plan"), skill_text("plan-change", "build"))
         self.assert_says("implement", "build", "A plan session wrote the file the brief names: read it and follow it.",
                          "a ticked step is done and its evidence is on its line, so do not redo it",
                          "Add the tests the plan lists under \"Existing behaviour to protect\"",
-                         "The tests the plan lists under \"New tests\"", "`- [x] … Evidence: <test name or commit>`")
+                         "The tests the plan lists under \"New tests\"", "`hw-plan tick <plan> <n> --evidence \"<test name or commit>\"`")
         self.assertIn("You decide nothing the brief leaves open.", emp.hat_charter("plan"))
         brief = (_load.HOME / "templates" / "brief.md").read_text()
         self.assertIn("A plan session writes it and a build follows it; the build of a small task\n  writes it itself", brief)
@@ -268,7 +288,7 @@ class UnfinishedWorkTests(unittest.TestCase):
 
 
 def own_change(repo, bases=BASE_BRANCHES):
-    """The diff of the checkout's own change: its working tree against where it forked from the first base branch
+    """The diff of the checkout's own core change (`profile/` left out): its working tree against where it forked from the first base branch
     found (None when there is none). Once the change is merged HEAD is that fork point, so the diff would be empty and
     prove nothing: the last change merged (from HEAD's first parent) is read instead. A root commit has no first
     parent and so no change to read: None, so the caller skips rather than passes on an empty diff."""
@@ -282,7 +302,7 @@ def own_change(repo, bases=BASE_BRANCHES):
         if parent.returncode:
             return None
         fork = parent.stdout.strip()
-    return git("diff", fork).stdout
+    return git("diff", fork, "--", ".", ":(exclude)profile").stdout  # core's change: a profile branch also tracks profile/
 
 
 class OwnDiffTests(unittest.TestCase):

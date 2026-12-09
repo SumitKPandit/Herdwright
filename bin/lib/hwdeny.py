@@ -64,10 +64,21 @@ def glob_regex(pattern):
     return re.compile(out + r"\Z")
 
 
+# What spawn hands an analyst (profile-relative paths from its brief): `{report}` and `{evidence}` in a pattern
+PATH_PLACEHOLDERS = {"{report}": "HW_REPORT", "{evidence}": "HW_EVIDENCE"}
+
+
 def path_matches(p, pattern, worktree, profile):
     """Whether the resolved path `p` matches `pattern`: one beginning `profile/` is relative to the profile folder, any
-    other to the worktree. `{session}` in a pattern is this session's id (HW_SESSION)."""
+    other to the worktree. `{session}` in a pattern is this session's id (HW_SESSION); `{report}` and `{evidence}`
+    are the paths spawn gave an analyst (PATH_PLACEHOLDERS), and a pattern naming one that is unset matches nothing."""
     pattern = pattern.replace("{session}", os.environ.get("HW_SESSION", "-"))
+    for placeholder, name in PATH_PLACEHOLDERS.items():
+        if placeholder in pattern:
+            value = os.environ.get(name, "").strip("/")
+            if not value or any(c in value for c in "*?") or ".." in value.split("/"):  # a glob or `..` would widen it
+                return False
+            pattern = pattern.replace(placeholder, value)
     base, rel_pattern = (Path(profile), pattern[len("profile/"):]) if pattern.startswith("profile/") else (Path(worktree), pattern)
     base = Path(os.path.realpath(base))
     if hwshell.case_blind(base):  # the disk takes `WT` and `wt` for one folder: so does the guard

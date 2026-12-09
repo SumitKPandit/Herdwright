@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hwlib  # noqa: E402
 
 FINISH_WAIT = 60  # seconds a DONE session may wait for its `hw-employee finish` before Herdwright is told
 
@@ -28,8 +29,7 @@ def finished_sessions(conn):
     A finish event also means the plan was complete: `finish` refuses otherwise."""
     done, waiting = [], []
     for s in conn.execute("SELECT * FROM sessions WHERE status='finished' AND external=0 AND hat IS NOT NULL ORDER BY id"):
-        ran = conn.execute("SELECT 1 FROM events WHERE kind='finish' AND text LIKE ?", (f"S{s['id']} %",)).fetchone()
-        (done if ran else waiting).append(s)
+        (done if hwlib.finish_ran(conn, s["id"]) else waiting).append(s)
     return done, waiting
 
 

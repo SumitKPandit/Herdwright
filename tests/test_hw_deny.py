@@ -106,6 +106,55 @@ class DecideTests(unittest.TestCase):
                     self.assertIn("denied", self.bash(hat, f"echo x > {refused}"), (hat, refused))
             self.assertIsNone(self.call("build", "Edit", file_path=str(briefs / "T28-hw.md")))  # build is not limited
 
+    ANALYST_ENV = {"HW_SESSION": "S5", "HW_REPORT": "briefs/T20-api-report.md", "HW_EVIDENCE": ".cache/evidence/T20"}
+
+    def test_an_analyst_may_not_edit_the_worktree_commit_or_post(self):
+        with mock.patch.dict(os.environ, self.ANALYST_ENV):
+            self.assertIn("denied", self.call("analyst", "Edit", file_path=str(self.wt / "src" / "a.py")))
+            self.assertIn("denied", self.bash("analyst", "echo x > src/a.py"))
+            self.assertIn("denied", self.bash("analyst", "git commit -am x"))
+            self.assertIn("denied", self.bash("analyst", f"git -C {self.wt} add ."))
+            for command in ("gh pr create --draft", "gh pr comment 1 -b x", "gh pr review 1 --approve"):
+                self.assertIn("denied to this hat", self.bash("analyst", command), command)
+            self.assertIsNone(self.bash("analyst", "git log --oneline -3"))
+            self.assertIsNone(self.call("analyst", "Write", file_path=str(self.evidence / "notes.md")))  # outside both
+
+    def test_an_analyst_writes_only_its_plan_report_evidence_and_status_log(self):
+        briefs, cache = self.profile / "briefs", self.profile / ".cache"
+        with mock.patch.dict(os.environ, self.ANALYST_ENV):
+            for allowed in (briefs / "T20-api-plan.md", briefs / "T20-api-report.md", cache / "status" / "S5.log",
+                            cache / "evidence" / "T20" / "log.txt", cache / "evidence" / "T20" / "sub" / "dump.json"):
+                self.assertIsNone(self.call("analyst", "Write", file_path=str(allowed)), allowed)
+                self.assertIsNone(self.bash("analyst", f"echo x >> {allowed}"), allowed)
+            for refused in (briefs / "T20-api.md", briefs / "T21-api-report.md", briefs / "T20-api-findings.md",
+                            cache / "status" / "S1.log", cache / "evidence" / "T21" / "log.txt", cache / "evidence" / "T200" / "x",
+                            self.profile / "lessons.md"):
+                self.assertIn("denied", self.call("analyst", "Write", file_path=str(refused)), refused)
+                self.assertIn("denied", self.bash("analyst", f"echo x > {refused}"), refused)
+
+    def test_an_analyst_without_report_or_evidence_variables_writes_neither(self):
+        briefs, cache = self.profile / "briefs", self.profile / ".cache"
+        with mock.patch.dict(os.environ, {"HW_SESSION": "S5"}):
+            for k in ("HW_REPORT", "HW_EVIDENCE"):
+                os.environ.pop(k, None)
+            for refused in (briefs / "T20-api-report.md", cache / "evidence" / "T20" / "log.txt", self.profile / "x.md",
+                            self.profile / "-", cache / "-" / "x"):
+                self.assertIn("denied", self.call("analyst", "Write", file_path=str(refused)), refused)
+            self.assertIsNone(self.call("analyst", "Write", file_path=str(briefs / "T20-api-plan.md")))
+        with mock.patch.dict(os.environ, {"HW_SESSION": "S5", "HW_REPORT": "", "HW_EVIDENCE": ""}):
+            self.assertIn("denied", self.call("analyst", "Write", file_path=str(self.profile / "x.md")))
+            self.assertIn("denied", self.call("analyst", "Write", file_path=str(cache / "x" / "y")))
+
+    def test_a_session_placeholder_names_only_this_sessions_file(self):
+        status = self.profile / ".cache" / "status"
+        with mock.patch.dict(os.environ, {"HW_SESSION": "S7"}):
+            self.assertIsNone(self.call("review", "Write", file_path=str(status / "S7.log")))
+            for other in ("S70.log", "S1.log", "S7.log.bak", "-.log"):
+                self.assertIn("denied", self.call("review", "Write", file_path=str(status / other)), other)
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("HW_SESSION", None)
+            self.assertIn("denied", self.call("review", "Write", file_path=str(status / "S7.log")))
+
     def test_a_read_only_hat_may_not_commit_in_the_checkout_holding_the_profile(self):
         home = self.profile.parent
         for hat in ("review", "qa"):

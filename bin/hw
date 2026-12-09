@@ -46,6 +46,7 @@ import hwdeny  # noqa: E402
 import hwemployee as emp  # noqa: E402
 import hwgates  # noqa: E402
 import hwlib  # noqa: E402
+import hwpr  # noqa: E402
 
 HW_HOME = Path(__file__).resolve().parent.parent
 PROFILE_DIR = Path(os.environ.get("HW_PROFILE_DIR") or HW_HOME / "profile").expanduser().resolve()
@@ -76,7 +77,7 @@ MODEL_CONFIG = {"claude": (CLAUDE_CONFIG_PATH, ("model", "effort")), "opencode":
 # The four steps of a task, each a hat, and the coordinator: the user may set a model and an effort or variant for
 # each (`configure --step`), kept under "steps" in the runtime's config file. What a step lacks falls back to what is
 # set for every session.
-STEPS = ("plan", "build", "qa", "review", "coordinator")
+STEPS = ("plan", "build", "qa", "review", "analyst", "coordinator")
 COORDINATOR = STEPS[-1]
 # Claude Code's coordinator is the `claude` the user starts in Herdwright's home: its own choice reaches it through
 # the project's local settings, which Claude Code reads at start. `max` is an effort of one session there, never a setting.
@@ -171,6 +172,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   effort TEXT,
   brief TEXT,
   pr_state TEXT,  -- open | merged | closed, as last polled by the watcher
+  pr_seen TEXT,  -- JSON {checks, review_decision, mergeable, at}: the watcher's last look at the PR, for `status`
   scratch TEXT,  -- per-session scratch folder in an in-place (non-git) project; removed on close
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -347,7 +349,7 @@ def db():
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)")]
     # migrate DBs created before these columns existed
     for col, decl in [("external", "INTEGER NOT NULL DEFAULT 0"), ("model", "TEXT"), ("effort", "TEXT"), ("brief", "TEXT"), ("pr_state", "TEXT"),
-                      ("scratch", "TEXT")]:
+                      ("scratch", "TEXT"), ("pr_seen", "TEXT")]:
         if col not in cols:
             conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {decl}")
     hwlib.ensure_session_schema(conn)
@@ -841,6 +843,16 @@ def live_agents():
     return herdr_agents() or {}
 
 
+def pr_line(s):
+    """A session's PR as the watcher's poll last saw it (sessions.pr_seen): no network call."""
+    head = f"- S{s['id']} PR {s['pr_state'] or 'state unknown'}"
+    seen = json.loads(s["pr_seen"]) if s["pr_seen"] else None
+    if not seen:
+        return f"{head} · " + ("not polled (external session)" if s["external"] else "not polled yet")
+    return (f"{head} · checks {seen.get('checks') or 'none'} · review {hwpr.decision_word(seen.get('review_decision'))}"
+            f" · mergeable {hwpr.mergeable_word(seen.get('mergeable'))} · polled {seen.get('at') or '?'}")
+
+
 def render_status(conn, live=None):
     live = live if live is not None else live_agents()
     ledger = spend_rows()
@@ -875,6 +887,8 @@ def render_status(conn, live=None):
             u = claude_usage(s["worktree"], s["claude_session_id"])
             usage = f" · {fmt_usage(u)}" if u else ""
             out.append(f"- S{s['id']}{ext} `{s['agent']}` {s['repo']} `{s['branch']}` ← `{s['base']}` · {state}{rt}{usage}{pr}")
+            if s["pr_url"]:
+                out.append(pr_line(s))
         for plan in plan_files(conn, t["id"]):
             done, todo = plan_progress(plan)
             out.append(f"- plan `{plan.name}`: {done}/{done + todo} steps done{awaiting_note([plan])}")
@@ -1103,7 +1117,7 @@ def claude_launch(agent, model, effort, kit):
             "--settings", str(kit["claude_settings"])]
 
 
-def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None):
+def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None):
     """What a hat session starts with, written under profile/.cache/hats/: the rules (worker rules and the hat's
     charter) and the hat's deny policy (bin/hw-deny as a Claude hook, or as an OpenCode plugin when `runtime` is
     opencode). Returns the kit for claude_launch or start_opencode, plus the env that identifies the session to its
@@ -1119,6 +1133,10 @@ def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None):
                 "HW_PROFILE_DIR": str(PROFILE_DIR)}  # so hw-employee and hw-deny find this profile, wherever it is
     if scratch:  # a project without worktrees: the folder in the project folder where the hat's guard lets it write (hwdeny.scratch_folder)
         identity["HW_SCRATCH"] = str(scratch)
+    for key, path in (analyst_paths or {}).items():  # an analyst's report and evidence folder, where its guard lets it write
+        identity[hwdeny.PATH_PLACEHOLDERS["{" + key + "}"]] = os.path.relpath(os.path.realpath(path), os.path.realpath(PROFILE_DIR))
+    if analyst_paths:
+        Path(analyst_paths["evidence"]).mkdir(parents=True, exist_ok=True)  # the guard lets it write inside, not make it
     env = [f"{k}={v}" for k, v in (identity | hwlib.NO_BYTECODE).items()]  # no `__pycache__/` from a worker's test runs
     deny_tools = (hwlib.settings().get("worker") or {}).get("deny_tools") or []
     if runtime == "opencode":
@@ -1308,15 +1326,18 @@ def knowledge_qa_notes(repo, limit=30):
 
 
 def cmd_brief(args):
-    """brief <T> repo= base= branch= [force] — scaffold profile/briefs/T<id>-<repo>.md from the task, projects.json,
-    the repo's knowledge file and the plan block. The model writes only what is marked <FILL: …>."""
+    """brief <T> repo= base= branch= [hat=analyst] [force] — scaffold profile/briefs/T<id>-<repo>.md from the task,
+    projects.json, the repo's knowledge file and the plan block (hat=analyst: templates/brief-analyst.md, with the
+    report file and evidence folder, and no QA or delivery lines). The model writes only what is marked <FILL: …>."""
     if not args:
-        die("brief <T> repo=<repo> base=<branch> branch=<branch> [force]")
+        die("brief <T> repo=<repo> base=<branch> branch=<branch> [hat=analyst] [force]")
     tid = task_number(args[0])
     kv = parse_kv([a for a in args[1:] if a != "force"])
     for k in ("repo", "base", "branch"):
         if k not in kv:
             die(f"brief needs {k}=")
+    if kv.get("hat", hwlib.ANALYST_HAT) != hwlib.ANALYST_HAT:
+        die(f"brief takes hat=analyst or none, not hat={kv['hat']}: every other hat reads the build's brief")
     conn = db()
     t = get_task(conn, tid)
     p = project(kv["repo"])
@@ -1327,8 +1348,10 @@ def cmd_brief(args):
     values = {"TASK": tid, "TICKET_ID": t["ticket"] or "no ticket", "TITLE": t["title"], "REPO": kv["repo"],
               "ROLE": p.get("role", "-"), "WORKTREE": worktree, "BRANCH": kv["branch"], "BASE": kv["base"],
               "TICKET_LINE": f"{t['ticket']} — read it for full details; ask Herdwright if you can't reach it" if t["ticket"] else "none",
-              "QA_ENV": knowledge_qa_notes(kv["repo"]), "PLAN_FILE": PROFILE_DIR / "briefs" / f"T{tid}-{kv['repo']}-plan.md"}
-    text = (HW_HOME / "templates" / "brief.md").read_text()
+              "QA_ENV": knowledge_qa_notes(kv["repo"]), "PLAN_FILE": PROFILE_DIR / "briefs" / f"T{tid}-{kv['repo']}-plan.md",
+              "REPORT_FILE": PROFILE_DIR / "briefs" / f"T{tid}-{kv['repo']}-report.md",
+              "EVIDENCE_DIR": PROFILE_DIR / ".cache" / "evidence" / f"T{tid}"}
+    text = (HW_HOME / "templates" / ("brief-analyst.md" if "hat" in kv else "brief.md")).read_text()
     for k, v in values.items():
         text = text.replace("{{" + k + "}}", str(v))
     if t["description"]:
@@ -1348,7 +1371,7 @@ SPAWN_KEYS = {"repo", "base", "branch", "brief", "name", "model", "effort", "kin
 def cmd_spawn(args):
     """spawn <task-id> repo=<repo> base=<branch> branch=<branch> brief=<path> [name=<agent>]
     [model=] [effort=] [kind=<worktype|investigation|design…>] [from=<start point>]
-    [hat=plan|build|review|qa]   the hat the session wears (default build)
+    [hat=plan|build|review|qa|analyst]   the hat the session wears (default build)
     [runtime=claude|opencode]   the install's runtime by default. Model and effort come from config/claude.json, on
                                 OpenCode model and variant from config/opencode.json (model= overrides the model; no
                                 effort=). What is set in neither place is not passed: Claude Code then runs its own default; OpenCode
@@ -1362,7 +1385,7 @@ def cmd_spawn(args):
         if k not in kv:
             die(f"spawn needs {k}=")
     if unknown := sorted(set(kv) - SPAWN_KEYS):
-        die(f"spawn does not take {', '.join(k + '=' for k in unknown)} (workers wear a hat, not a name: hat=plan|build|review|qa; see `bin/hw help`)")
+        die(f"spawn does not take {', '.join(k + '=' for k in unknown)} (workers wear a hat, not a name: hat=plan|build|review|qa|analyst; see `bin/hw help`)")
     conn = db()
     require_lock()
     t = get_task(conn, tid)
@@ -1378,6 +1401,7 @@ def cmd_spawn(args):
     if missing:
         die(f"brief {brief.name} lacks {', '.join(missing)} (templates/brief.md); no worker starts without a plan")
     hat = kv.get("hat", "build")
+    analyst_paths = analyst_brief_paths(brief) if hat == hwlib.ANALYST_HAT else {}
     runtime = kv.get("runtime") or install_runtime()
     if runtime not in RUNTIMES:
         die(f"runtime={runtime} is not supported: {' or '.join(RUNTIMES)}")
@@ -1451,7 +1475,7 @@ def cmd_spawn(args):
 
     # 2. herdr workspace + agent CLI
     require_lock()
-    kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch)
+    kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch, analyst_paths)
     label = f"T{tid} {t['ticket'] or ''} {kv['repo']}".strip()
     ws = herdr_json(["workspace", "create", "--cwd", str(worktree), "--label", label, "--no-focus",
                      *[a for e in env for a in ("--env", e)]])["result"]
@@ -1507,7 +1531,7 @@ def cmd_spawn(args):
             f"{rules} your brief at {brief}, then "
             f"{PROFILE_DIR}/knowledge/repos/{kv['repo']}.md if it exists. "
             f"Your status file is {STATUS_DIR}/S{sid}.log (see 'Report status' in your rules). ")
-    text += hat_intro(conn, hat, tid, plan)
+    text += hat_intro(conn, hat, tid, plan, analyst_paths)
     if scratch:
         text += (f"Your scratch folder is {scratch}: keep every clone, download and temporary file there and nowhere "
                  f"else in the project; Herdwright deletes it when your session closes. ")
@@ -1528,11 +1552,31 @@ def cmd_spawn(args):
     return sid
 
 
+def analyst_brief_paths(brief):
+    """{"report": …, "evidence": …}: the report file and evidence folder an analyst's brief names (`## Report`), each
+    a plain path inside the profile; dies otherwise. Its guard lets it write there (hwdeny.PATH_PLACEHOLDERS)."""
+    text = brief.read_text()
+    paths = {"report": hwlib.brief_report_file(text), "evidence": hwlib.brief_evidence_folder(text)}
+    if None in paths.values():
+        die(f"refused: an analyst brief needs a '## Report' section with `- Report: `<file>`` and "
+            f"`- Evidence folder: `<folder>`` (templates/brief-analyst.md); {brief.name} has not")
+    profile = Path(os.path.realpath(PROFILE_DIR))
+    for what, path in paths.items():
+        real = Path(os.path.realpath(path))
+        if any(c in str(path) for c in "*?[{") or real == profile or profile not in real.parents:
+            die(f"refused: the analyst's {what} {path} must be a plain path inside the profile ({PROFILE_DIR})")
+    # its guard opens everything below the evidence folder: a task's own folder, never briefs/, config/ or all evidence
+    if profile / ".cache" / "evidence" not in Path(os.path.realpath(paths["evidence"])).parents:
+        die(f"refused: the analyst's evidence {paths['evidence']} must be a folder under .cache/evidence/ in the profile "
+            f"(e.g. .cache/evidence/T<id>), so its guard opens that task's evidence only")
+    return paths
+
+
 def session_start_state(conn, hat, worktree, scratch):
     """What a session that must leave the code as it found it is held to at `finish`: a review or QA the committed
-    code its verdict is about, a plan session everything in the worktree but its scratch folder and those of the
-    other sessions on that checkout (it writes the plan file only). None for a build."""
-    if hat == hwlib.PLAN_HAT:
+    code its verdict is about, a plan session or an analyst everything in the worktree but its scratch folder and
+    those of the other sessions on that checkout (they write their plan, report and evidence only). None for a build."""
+    if hat in emp.UNCHANGED_WORKTREE:
         own = [scratch] if scratch else []  # its own row is written after this
         return hwlib.worktree_state(worktree, [*own, *hwlib.session_scratch(conn, worktree)])
     return hwlib.core_tree(worktree) if hat in hwgates.READER_HATS else None
@@ -1548,7 +1592,7 @@ def session_plan_path(hat, tid, sid, repo, brief):
     return hwlib.brief_plan_file(brief.read_text()) or PROFILE_DIR / "briefs" / f"T{tid}-{repo}-plan.md"
 
 
-def hat_intro(conn, hat, tid, plan=None):
+def hat_intro(conn, hat, tid, plan=None, analyst_paths=None):
     """The hat's paragraph of the first prompt: the hat, its skills, a review's or QA's own plan file, the task's plan
     for a plan session to write and for a build to follow from its first unticked step (never a ticked one again), and
     the findings drafts earlier sessions on this task left (a fix or a re-review starts from them, not from anyone's
@@ -1557,13 +1601,17 @@ def hat_intro(conn, hat, tid, plan=None):
             f"Skills load when they apply (`hw-employee skill show <name>`): {', '.join(emp.load_manifest(hat)['skills'])}. "
             f"Herdwright's scripts (`hw-employee`, `hw-checks`, ...) are in {HW_HOME / 'bin'}: call them by that path when they are "
             f"not on your PATH. "
-            f"Before HW:DONE run `hw-employee finish`. ")
+            f"Before HW:DONE run {' or '.join(f'`{line}`' for line in emp.finish_lines(hat))}. ")
     if hat in ("review", "qa") and plan:
         text += (f"Your plan file is {plan}, your own: write your plan there, not in the file the brief's Plan section "
                  f"names, which is the build's. ")
     if hat == hwlib.PLAN_HAT and plan:
         text += (f"Your plan file is {plan}: write the task's plan there as the `plan-change` skill says. You change "
                  f"nothing else; a build follows it and ticks its steps. ")
+    if hat == hwlib.ANALYST_HAT and plan:
+        text += (f"Your plan file is {plan}: write your plan there first, in the shape the `analysis` skill gives, and tick "
+                 f"each step as it is done; your report is {analyst_paths['report']}, and your evidence goes in "
+                 f"{analyst_paths['evidence']}. You change nothing else. ")
     if hat == "build" and plan and (steps := hwlib.read_steps(plan)):
         text += plan_handover(plan, steps)
     findings = [r["text"] for r in conn.execute("SELECT text FROM events WHERE task_id=? AND kind='findings' ORDER BY id", (tid,))]
@@ -1903,11 +1951,12 @@ def close_workspace(ws_id):
 
 
 def pr_snapshot(url):
-    """State of a PR as {"state": open|merged|closed, "reviews": n (reviews + comments), "checks": failing|passing|pending|None},
-    or None if it can't be read. GitHub through `gh`; no model tokens."""
+    """State of a PR as {"state": open|merged|closed, "reviews": n (reviews + comments), "checks": failing|passing|pending|None,
+    "review_decision": GitHub's or None, "mergeable": GitHub's or None}, or None if it can't be read. GitHub through `gh`
+    (hwpr, the same command as bin/hw-pr); no model tokens."""
     try:
         if "github.com" in url:
-            r = run(["gh", "pr", "view", url, "--json", "state,reviews,comments,statusCheckRollup"], check=False)
+            r = run(hwpr.view_command(url), check=False)
             if r.returncode:
                 return None
             d = json.loads(r.stdout)
@@ -1917,7 +1966,7 @@ def pr_snapshot(url):
                       "failing" if any(x in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR", "STARTUP_FAILURE") for x in results) else
                       "pending" if any(x in ("", "PENDING", "IN_PROGRESS", "QUEUED", "EXPECTED") for x in results) else "passing")
             return {"state": d["state"].lower(), "reviews": len(d.get("reviews") or []) + len(d.get("comments") or []),
-                    "checks": checks}
+                    "checks": checks, "review_decision": d.get("reviewDecision") or None, "mergeable": d.get("mergeable")}
     except (ValueError, KeyError, OSError):
         pass
     return None
@@ -1994,10 +2043,11 @@ def own_scratch(s):
 
 
 def cmd_close(args):
-    """close <S|agent> [keep-worktree] [keep-scratch] [force] — stop the worker, close its herdr workspace, then remove
-    its scratch folder and its worktree unless they hold unique work (the landed-work test; see scratch_unique_work)."""
+    """close <S|agent> [keep-worktree] [keep-scratch] [force] [force-unfinished] — stop the worker, close its herdr workspace,
+    then remove its scratch folder and its worktree unless they hold unique work (the landed-work test; see
+    scratch_unique_work). A hat session that reported DONE is closed only once it has run `hw-employee finish`."""
     if not args:
-        die("close <S|agent> [keep-worktree] [keep-scratch] [force]")
+        die("close <S|agent> [keep-worktree] [keep-scratch] [force] [force-unfinished]")
     conn = db()
     require_lock()
     ref = session_ref(args[0])
@@ -2010,6 +2060,9 @@ def cmd_close(args):
         write_status(conn)
         print(f"untracked S{s['id']} (external session left running)")
         return
+    if s["hat"] and s["status"] == "finished" and not hwlib.finish_ran(conn, s["id"]) and "force-unfinished" not in args:
+        die(f"S{s['id']} reported HW:DONE but has not run `hw-employee finish` (nothing checked its plan, verdict or report, "
+            "and its plan's last line is not ticked, so a review or QA after it is refused): wait for it, send it back to run finish, or pass 'force-unfinished'")
     wt = Path(s["worktree"])
     in_place = project(s["repo"]).get("worktrees") is False
     if in_place:
@@ -2092,16 +2145,18 @@ def limit_line(screen, last=25):
 
 # ---------------------------------------------------------------- worker reports
 
-BLOCK_START = re.compile(r"^HW:(QUESTION|DONE|BLOCKED)\s*$")
+BLOCK_START = re.compile(r"^HW:(QUESTION|DONE|BLOCKED|WAITING)\s*$")  # WAITING: on its own run, nothing to decide
 # what ends a block: a closing fence, or the CLI's chrome under a message. Claude Code: its rulers, prompt and footer.
 # OpenCode (v2.2.7): the line naming agent, model and time ("Build · <model> · 1.6s"), then the barred input box.
 BLOCK_END = re.compile(r"^(```|[─━╭╰❯⏵✻✢✽┃╹]|.*\besc to\b|\S+ · .+ · \d+(\.\d+)?(ms|s|m|h)\b)")
+MESSAGE_START = re.compile(r"^\s*[⏺●]")  # Claude Code starts each message and tool call with a bullet: a new one ends a block
+INPUT_BOX = re.compile(r"^[❯┃╹]")       # the input box: with the footer under it, all the screen shows after a turn's end
 BLOCK_MAX_LINES = 80           # a marker with more text than this after it is old output, not a final report
 DONE_FIELDS = ("Summary", "Branch", "PR", "QA", "Follow-ups", "Learnings")
 NO_QA = re.compile(r"^\W*(none|n/?a|not (run|done|tested)|skipped|no qa|-)?\W*$", re.I)
 WORKING_SCAN = 10              # seconds between looks at a working worker's screen for a new HW block
 LAPSE_GRACE = 30               # seconds a worker must stay idle without an HW block before it is nudged
-LAPSE_NUDGE = "Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED."
+LAPSE_NUDGE = "Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING."
 YOUNG_SECONDS = 180            # a worker this new may be idle only because it has not started on its brief yet
 
 
@@ -2110,24 +2165,29 @@ def is_young(s):
 
 
 def parse_block(screen):
-    """The worker's last HW:QUESTION / HW:DONE / HW:BLOCKED block on its screen, or None:
-    {"kind", "text", "fingerprint", "items" (QUESTION) | "fields" (DONE)}."""
-    lines = [re.sub(r"^[\s⏺●│⎿]+", "", l).rstrip() for l in (screen or "").splitlines()]
+    """The worker's last HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING block on its screen, or None:
+    {"kind", "text", "fingerprint", "trailing", "items" (QUESTION) | "fields" (DONE)}. `trailing` is whether a later
+    turn printed output after the block (anything but chrome before the input box), so the block is not this turn's."""
+    raw = (screen or "").splitlines()
+    lines = [re.sub(r"^[\s⏺●│⎿]+", "", l).rstrip() for l in raw]
     starts = [i for i, l in enumerate(lines) if BLOCK_START.match(l)]
     if not starts:
         return None
     i = starts[-1]
-    body = []
-    for l in lines[i + 1:]:
-        if BLOCK_END.match(l):
+    body, end = [], len(lines)
+    for j in range(i + 1, len(lines)):
+        if BLOCK_END.match(lines[j]) or MESSAGE_START.match(raw[j]):
+            end = j
             break
-        body.append(l)
+        body.append(lines[j])
+    box = max([j for j in range(end, len(lines)) if INPUT_BOX.match(lines[j])], default=len(lines))
+    trailing = any((l and not BLOCK_END.match(l)) or MESSAGE_START.match(r) for l, r in zip(lines[end:box], raw[end:box]))
     while body and not body[-1]:
         body.pop()
     if len(body) > BLOCK_MAX_LINES:
         return None
     kind = BLOCK_START.match(lines[i]).group(1)
-    block = {"kind": kind, "text": "\n".join(body), "items": [], "fields": {}}
+    block = {"kind": kind, "text": "\n".join(body), "trailing": trailing, "items": [], "fields": {}}
     block["fingerprint"] = f"{kind}:{block['text'][:200]}"
     if kind == "DONE":
         field = None
@@ -2273,6 +2333,9 @@ def record_block(conn, s, block, again=()):
         out.append(f"DONE with an incomplete plan: {problem}; send it back to finish the plan before review or QA")
     elif s["hat"] == hwlib.PLAN_HAT:
         out.append(f"Plan written: check it against the brief before the build (`bin/hw plan check T{tid}`)")
+    elif s["hat"] == hwlib.ANALYST_HAT:
+        out.append(f"Report: {emp.session_report(s)} — an analyst needs no review, QA or merge: read the report, then "
+                   f"`bin/hw close S{sid}`")
     for k in ("Follow-ups", "Learnings"):
         if f.get(k) and f[k].strip().lower() not in ("none", "-"):
             out.append(f"{k}: {f[k]}")
@@ -2284,10 +2347,17 @@ def settle_turn(conn, s, screen, alerts, line, seq):
     """A worker's turn ended (idle/done). Returns the event text for Herdwright, or None when the watcher
     dealt with it: a new HW block is recorded and surfaced; a usage limit wakes Herdwright once; no block at all is a
     protocol lapse, nudged by `lapse_tick` after a grace period (so a just-spawned worker that is idle only until it
-    reads its brief raises nothing)."""
+    reads its brief raises nothing). HW:WAITING (on its own background run, which starts its next turn when it ends) is
+    logged and wakes nobody; `health_events` still raises STALL if it waits with no plan progress."""
     seen = alerts.setdefault(s["id"], {})
     block = parse_block(read_screen(s["agent"], "recent-unwrapped", 150) or screen)
-    if block and seen.get("block") != block["fingerprint"]:
+    if block and block["kind"] == "WAITING" and not block["trailing"]:  # this turn's wait, whatever its words
+        seen.pop("lapse", None)
+        seen["block"], seen["nudges"], seen["waiting"] = block["fingerprint"], 0, " ".join(block["text"].split())
+        log_event(conn, s["task_id"], "waiting", f"S{s['id']} waiting: {seen['waiting']}")
+        return None
+    seen.pop("waiting", None)  # this turn did not end with a wait: an old one still on screen is over
+    if block and block["kind"] != "WAITING" and seen.get("block") != block["fingerprint"]:
         seen["block"], seen["nudges"] = block["fingerprint"], 0
         seen.pop("lapse", None)
         again = asked_again(conn, s, block, seen, from_status=False)
@@ -2314,7 +2384,7 @@ def scan_working(conn, s, alerts):
         return None
     seen["scan_at"] = time.time()
     block = parse_block(read_screen(s["agent"], "recent-unwrapped", 150))
-    if not block or block["fingerprint"] == seen.get("block"):
+    if not block or block["kind"] == "WAITING" or block["fingerprint"] == seen.get("block"):  # a wait ends a turn
         seen.pop("pending", None)
         return None
     if seen.get("pending") != block["fingerprint"]:
@@ -2323,6 +2393,7 @@ def scan_working(conn, s, alerts):
     seen["block"], seen["nudges"] = block["fingerprint"], 0
     seen.pop("pending")
     seen.pop("lapse", None)
+    seen.pop("waiting", None)
     again = asked_again(conn, s, block, seen, from_status=False)
     if block_known(conn, s, block):
         return None
@@ -2345,6 +2416,9 @@ def pr_events(conn, s, alerts):
     if snap is None:
         return []
     before, seen["pr"] = seen.get("pr"), snap
+    conn.execute("UPDATE sessions SET pr_seen=? WHERE id=?", (json.dumps(
+        {"checks": snap["checks"], "review_decision": snap.get("review_decision"), "mergeable": snap.get("mergeable"),
+         "at": now()}), s["id"]))
     tag = f"S{s['id']} T{s['task_id']} {s['agent']} · PR {s['pr_url']}"
     out = []
     if snap["state"] != "open":
@@ -2585,7 +2659,9 @@ def claim_watcher():
         f.close()
         return False
     _watcher_lock = f
-    WATCHER_PID_PATH.write_text(json.dumps({"pid": os.getpid(), "started": now()}))
+    tmp = WATCHER_PID_PATH.with_suffix(".tmp")  # renamed into place: `watcher_alive` never reads it half written
+    tmp.write_text(json.dumps({"pid": os.getpid(), "started": now()}))
+    os.replace(tmp, WATCHER_PID_PATH)
     atexit.register(lambda: WATCHER_PID_PATH.unlink(missing_ok=True))
     return True
 
@@ -2797,12 +2873,14 @@ def hw_cli(args):
 
 
 def health_events(conn, s, a, state, alerts):
-    """Deterministic checks the watcher runs on every live session: no plan progress, token use, long blocks."""
+    """Deterministic checks the watcher runs on every live session: no plan progress (while working, or idle waiting
+    on its own run: HW:WAITING), token use, long blocks."""
     out, seen = [], alerts.setdefault(s["id"], {})
     tag = f"S{s['id']} T{s['task_id']} {s['agent']}"
     now = datetime.now()
     started = datetime.strptime(s["created_at"], "%Y-%m-%d %H:%M")
-    if state == "working":
+    waiting = state in ("idle", "done") and seen.get("waiting")
+    if state == "working" or waiting:
         plans = session_plan_files(s)
         last = max([started] + [datetime.fromtimestamp(p.stat().st_mtime) for p in plans])
         idle = int((now - last).total_seconds() // 60)
@@ -2810,7 +2888,8 @@ def health_events(conn, s, a, state, alerts):
         producing = idle >= STALL_MINUTES and output_files_since(s["worktree"], time.time() - STALL_MINUTES * 60) > 0
         if idle >= STALL_MINUTES and not producing and seen.get("stall") != last.isoformat():
             seen["stall"] = last.isoformat()
-            out.append(f"{tag} · STALL: {what} for {idle} min while working (check for re-tooling or repeated work)")
+            out.append(f"{tag} · STALL: waiting on {waiting}, {what} for {idle} min (read its screen: is that still running?)"
+                       if waiting else f"{tag} · STALL: {what} for {idle} min while working (check for re-tooling or repeated work)")
     if state == "blocked":
         since = datetime.fromisoformat(seen.setdefault("blocked_since", now.isoformat()))
         if (now - since).total_seconds() >= 300 and not seen.get("block_reminded"):
@@ -3534,23 +3613,26 @@ def cmd_help(args):
   task show <T> | task list [--all]
   log <T|-> <text...> [kind=note]
   q add <T|-> <question...> [session=S] | q answer <Q> <answer...> | q list
-  brief <T> repo= base= branch= [force]
+  brief <T> repo= base= branch= [hat=analyst] [force]
                                      scaffold the brief from the task, projects.json, repo notes and plan
-                                     block; leaves <FILL: …> for the model, which spawn refuses
+                                     block; leaves <FILL: …> for the model, which spawn refuses. hat=analyst: the
+                                     analyst brief (templates/brief-analyst.md: report and evidence folder, no PR or QA)
   spawn <T> repo= base= branch= brief=<file> [name=<agent>] [from=<start-ref, default origin/<base>, or <base> without an origin>]
         [model=] [effort=] [kind=]   model/effort come from the runtime's config file (`configure`), else
                                      Claude Code's own default applies; kind (default: the task's worktype) picks the
                                      effort by claude.json effort_by_kind; beyond max_running the task is queued (exit 75)
-        [hat=plan|build|review|qa]   the hat the session wears (default build); refused for a second writer on a
-                                     worktree, a build of a normal task before its plan is written and checked, or a
-                                     review/qa before the build's plan is done
+        [hat=plan|build|review|qa|analyst]  the hat the session wears (default build); refused for a second writer
+                                     on a worktree, a build of a normal task before its plan is written and checked, a
+                                     review/qa before the build's plan is done, or an analyst whose brief has no report
+                                     and evidence folder inside the profile
         [runtime=claude|opencode]    the install's runtime by default (`runtime`); opencode takes model and variant
                                      from config/opencode.json (model= overrides), no effort=
   session list | session set <S|agent> key=value... (status pr_url claude_session_id pane_id workspace_id base brief)
-  close <S|agent> [keep-worktree] [keep-scratch] [force]
+  close <S|agent> [keep-worktree] [keep-scratch] [force] [force-unfinished]
                                      (external sessions are only untracked; the landed-work test below
                                      must pass before the worktree is removed; the session's scratch
-                                     folder is removed too unless it holds unique work)
+                                     folder is removed too unless it holds unique work; a hat session
+                                     that reported DONE waits for its `hw-employee finish`)
   landed <S|agent>                   landed-work test: pushed, nothing uncommitted, PR merged/closed, plan
                                      complete, no open questions; prints exactly what blocks closing
   prompt <S|agent> [--redirect] <text | --file F>

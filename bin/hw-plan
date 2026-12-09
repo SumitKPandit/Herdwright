@@ -3,16 +3,27 @@
 
 The plan file (profile/briefs/T<id>-<repo>-plan.md) is a checklist of steps, each with a "done when" and a
 rough time (worker rules: "Work to a plan"). Ported from the heading-reader and definition-of-done checks in
-firstmate's fm-brief-heading-lib / fm-dod-lib. Read-only.
+firstmate's fm-brief-heading-lib / fm-dod-lib. Read-only, but for `tick`.
 firstmate: Copyright (c) 2026 Kun Chen, MIT licence, see THIRD_PARTY_LICENSES.md.
 
 Usage
   hw-plan lint <plan-file|T<id>> [--json]
       structure problems: no steps, a step without a 'done when', a step without a time estimate (~40 min, 40 min, 1.5 h),
       duplicate or out-of-order numbers, a catch-all tick that covers several steps ('1-5 done'). exit 0 clean, 1 problems, 2 no such plan
+  hw-plan check <plan-file|T<id>> [--hat analyst] [--json]
+      lint, plus the plan's own sections: a build's test sections and `Tests:` on each step (hwlib.plan_check_problems);
+      with --hat analyst (the default in an analyst session, from HW_HAT) its Questions, Sources, Evidence and Out of
+      scope instead (hwlib.analysis_plan_problems). Every ticked step says where its evidence is. Exit codes as lint
   hw-plan progress <plan-file|T<id>> [--json]
       steps done/total (open merge/push/raise-PR steps are counted apart as 'awaiting'), the next step, estimated minutes remaining, and whether the current step has run past
       twice its estimate since the plan was last updated (the rule that says stop and tell Herdwright). exit 0 on track, 1 overrun
+  hw-plan tick <plan-file|T<id>> <step> [<step>...] --evidence "<where>"
+      tick the named steps and append ` Evidence: <where>` to each one's line, then lint the result. A step is named by
+      its leading number ("3." is step 3) or, if unnumbered, by its 1-based position in the checklist; a number a step
+      carries wins over a position. Refuses, changing nothing: a step that does not exist or is already ticked, a
+      range, list or "all" (one number per step), empty evidence, and the `Run hw-employee finish and report
+      (HW:DONE)` line (`hw-employee finish` ticks it). Writes the file atomically; nothing outside the ticked lines
+      changes. exit 0 ticked and clean · 1 refused, or ticked with lint problems · 2 no such plan
   hw-plan split <design.md> [--out DIR] [--json]
       turn a design assignment's plan into one brief skeleton per build unit. A unit is a heading
       `### Unit <id>: <title>` (any level 2-4; id like A, 3 or 1.2) followed by `- Label: value` lines:
@@ -23,9 +34,11 @@ Usage
       exit 0 ok (warnings allowed) · 1 problems, nothing written · 2 no such file
 """
 import argparse
+import os
 import re
 import sqlite3
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -212,6 +225,77 @@ def cmd_split(a):
     return 1 if problems else 0
 
 
+def tick_problems(steps, refs):
+    """(the steps the refs name, why they cannot be ticked): one problem per ref that is not a single, open, ordinary step."""
+    chosen, problems, seen = [], [], set()
+    for ref in refs:
+        if not re.fullmatch(r"\d+", ref):
+            problems.append(f"'{ref}': one number per step (no range, list or 'all'), e.g. `tick <plan> 3 4`")
+            continue
+        n = int(ref)
+        if n in seen:
+            problems.append(f"step {n} is named twice")
+            continue
+        seen.add(n)
+        named = [s for s in steps if s["n"] == n and s["numbered"]] or [s for s in steps if s["n"] == n]
+        if not named:
+            ns = [s["n"] for s in steps]
+            have = f"{ns[0]} to {ns[-1]}" if len(ns) > 2 and ns == list(range(ns[0], ns[0] + len(ns))) else ", ".join(map(str, ns)) or "none"
+            problems.append(f"no step {n}: the plan's steps are {have}")
+        elif len(named) > 1:
+            problems.append(f"step {n} is numbered {len(named)} times: number the plan's steps once each")
+        elif named[0]["done"]:
+            problems.append(f"step {n} is already ticked")
+        elif hwlib.is_finish_step(named[0]):
+            problems.append(f"step {n} is the finish line: only `hw-employee finish` ticks it")
+        else:
+            chosen.append(named[0])
+    return chosen, problems
+
+
+def ticked(text, steps, evidence):
+    """The text with each step's box ticked and ` Evidence: <evidence>` at the end of its line (before a CR)."""
+    for st in sorted(steps, key=lambda s: s["box"], reverse=True):
+        end = st["end"] - (text[st["end"] - 1] == "\r")
+        text = text[:st["box"]] + "x" + text[st["box"] + 1:end].rstrip(" \t") + f" Evidence: {evidence}" + text[end:]
+    return text
+
+
+def write_atomically(path, data):
+    """Replace the file's bytes in one step (a temporary file beside it, then a rename), keeping its mode."""
+    path = path.resolve()
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, path.stat().st_mode & 0o7777)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def cmd_tick(a):
+    path = find_plan(a.plan)
+    if not path:
+        print(f"hw-plan: no plan file for {a.plan}", file=sys.stderr)
+        return 2
+    text = path.read_bytes().decode()
+    evidence = " ".join(a.evidence.split())
+    chosen, problems = tick_problems(hwlib.parse_plan_steps(text), a.steps)
+    if not evidence:
+        problems.append("--evidence is empty: say where the step's evidence is (a test name, a commit, a file)")
+    if problems:
+        print(f"hw-plan: {path.name}: nothing ticked\n" + "\n".join("  - " + p for p in problems), file=sys.stderr)
+        return 1
+    text = ticked(text, chosen, evidence)
+    write_atomically(path, text.encode())
+    lint = hwlib.plan_lint(parse(text))
+    print("\n".join([f"{path.name}: ticked " + ", ".join(f"step {s['n']}" for s in chosen),
+                     f"{path.name}: " + (f"{len(lint)} problem(s)" if lint else "ok")] + ["  - " + p for p in hwlib.cap_lines(lint, 20)]))
+    return 1 if lint else 0
+
+
 def load(ref):
     p = find_plan(ref)
     if not p:
@@ -227,6 +311,14 @@ def main(argv=None):
         p = sub.add_parser(n)
         p.add_argument("plan")
         p.add_argument("--json", action="store_true")
+        if n == "check":
+            p.add_argument("--hat", default=os.environ.get("HW_HAT") or "build",
+                           help="whose plan: an analyst's has questions, sources and evidence instead of tests "
+                                "(default: HW_HAT, else a build's)")
+    tick = sub.add_parser("tick")
+    tick.add_argument("plan")
+    tick.add_argument("steps", nargs="+")
+    tick.add_argument("--evidence", required=True)
     split = sub.add_parser("split")
     split.add_argument("design")
     split.add_argument("--out")
@@ -234,11 +326,14 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == "split":
         return cmd_split(a)
+    if a.cmd == "tick":
+        return cmd_tick(a)
     path, steps = load(a.plan)
     if path is None:
         return 2
     if a.cmd in ("lint", "check"):
-        problems = hwlib.plan_check_problems(path.read_text()) if a.cmd == "check" else hwlib.plan_lint(steps)
+        check = hwlib.analysis_plan_problems if getattr(a, "hat", None) == hwlib.ANALYST_HAT else hwlib.plan_check_problems
+        problems = check(path.read_text()) if a.cmd == "check" else hwlib.plan_lint(steps)
         hwlib.emit({"plan": str(path), "problems": problems}, a.json,
                     lambda d: [f"{path.name}: " + ("ok" if not problems else f"{len(problems)} problem(s)")] + ["  - " + p for p in hwlib.cap_lines(problems, 20)])
         return 1 if problems else 0

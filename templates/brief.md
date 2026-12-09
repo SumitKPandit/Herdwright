@@ -28,7 +28,7 @@
   merge / push / raise-PR steps may stay open when you hand over to review and QA (start their title with the
   action, or put `[after-review]` in it). End the plan with the fixed line
   `- [ ] Run hw-employee finish and report (HW:DONE)`: `hw-employee finish` ticks exactly that line itself.
-- Follow it. Tick each step as soon as it's done, with where its evidence is. Change the plan only for a concrete reason, and
+- Follow it. Tick each step as soon as it's done, with where its evidence is (`hw-plan tick`). Change the plan only for a concrete reason, and
   record the reason in the file. Herdwright tracks progress from this file.
 
 ## Definition of done
