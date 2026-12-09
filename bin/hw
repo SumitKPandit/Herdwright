@@ -3467,7 +3467,9 @@ def cmd_start(args, from_hook=False):
         print(old_coordinator_note(holder))
         return
     notes = migrate_old_names()
-    if hwlib.git(HW_HOME, "branch", "--show-current").stdout.strip() == "main":
+    own_profile = (HW_HOME / "profile").resolve()
+    external_profile = bool(os.environ.get("HW_PROFILE_DIR")) and PROFILE_DIR != own_profile
+    if hwlib.git(HW_HOME, "branch", "--show-current").stdout.strip() == "main" and not external_profile:
         notes.append("ON `main`: it holds core only. Herdwright runs on the profile's branch; switch before any commit.")
     if non_interactive():
         notes.append("NON-INTERACTIVE RUN (`claude -p`): it takes no lock. Read-only: no watcher, no prompting workers, no commits.")
