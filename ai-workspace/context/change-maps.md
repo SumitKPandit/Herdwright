@@ -117,7 +117,8 @@ ReadmeTests` — `README_SENTENCES`; `tests/test_hw_pretool.py: test_the_command
 `docs/reference.md` by path (`test_readme_claims.py: USER_DOCS`). Pointers to reference sections: `bin/lib/hwpublic.py: ScanError` message, `profile.template/profile.md`, `manual.md`,
 docstrings in `bin/lib/hwdeny.py` and `bin/lib/hwemployee.py`.
 A tool's install command lives twice: `docs/reference.md` "Install" step 1 and `bin/hw-setup: install_command` (macOS;
-`install_line` prints it, and setup runs the same command after the user's yes);
+`install_line` prints it, and setup runs the same command after the user's yes; Homebrew's it runs in two steps from
+`homebrew_installer`, download then run, since `bash -c "$(curl ...)"` exits 0 on a failed download);
 `tests/test_hw_setup.py: test_each_missing_tool_is_named_with_its_install_line_and_fails_the_run` (the four tools),
 `test_one_runtime_is_enough_and_none_fails_the_run` (claude, opencode) and
 `test_without_homebrew_it_is_installed_first_under_the_same_yes` (Homebrew) fail when they differ.

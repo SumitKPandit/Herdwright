@@ -282,6 +282,26 @@ class SetupCase(unittest.TestCase):
         self.assertEqual(self.installs(), ["brew install gh", self.HERDR])
         self.assertRegex(r.stdout, r"(?m)^ok +gh$")
 
+    def test_a_failed_homebrew_download_is_reported_as_failed_and_its_tools_are_not_installed(self):
+        r = self.in_a_terminal("y\n", missing=["gh"], homebrew=False, failing=["brew"])
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, rf"(?m)^FAILED +Homebrew \(exit 22\): {re.escape(self.HOMEBREW)}$")
+        self.assertIn("boom", r.stdout + r.stderr)
+        self.assertNotIn("not on PATH", r.stdout)
+
+    def test_a_failed_runtime_download_is_reported_as_failed(self):
+        for runtime, line in (("claude", "https://claude.ai/install.sh"), ("opencode", "https://opencode.ai/v2/install")):
+            with self.subTest(runtime):
+                r = self.in_a_terminal(f"{runtime}\ny\n\n", runtimes=(), failing=[runtime])  # the last Enter: bin/hw runtime asks
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertRegex(r.stdout, rf"(?m)^FAILED +{runtime} \(exit 22\): curl -fsSL {re.escape(line)} \| bash$")
+
+    def test_an_unknown_runtime_answer_is_said_and_installs_nothing(self):
+        r = self.in_a_terminal("Claude\n\n", runtimes=())  # the second Enter: bin/hw runtime asks
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"(?m)^ +no runtime chosen: install one with a line above$")
+        self.assertEqual(self.installs(), [])
+
     def test_an_install_that_is_not_on_path_says_open_a_new_terminal(self):
         r = self.in_a_terminal("y\n", missing=["herdr"], off_path=["herdr"])
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)

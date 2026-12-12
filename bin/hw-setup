@@ -21,6 +21,7 @@ darwin=; [ "$(uname -s)" = Darwin ] && darwin=1
 # Without Apple's command line tools, macOS's git and python3 are stubs that only open Apple's install dialog.
 apple_tools=1
 [ -n "$darwin" ] && ! xcode-select -p >/dev/null 2>&1 && apple_tools=
+homebrew_installer=https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh
 # The command that installs a tool on macOS: the one docs/reference.md#install gives, and the one setup runs.
 install_command() {
   case "$1" in
@@ -30,7 +31,7 @@ install_command() {
     python3) echo 'brew install python@3.14';;
     claude) echo 'curl -fsSL https://claude.ai/install.sh | bash';;
     opencode) echo 'curl -fsSL https://opencode.ai/v2/install | bash';;
-    brew) echo '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"';;
+    brew) echo "/bin/bash -c \"\$(curl -fsSL $homebrew_installer)\"";;
   esac
 }
 # The line that installs a tool: on macOS its command, with the step left for the person after it; elsewhere, untried, its site.
@@ -79,7 +80,12 @@ install_tool() {
   echo "install  $name: $command"
   path=$PATH
   case "$1" in gh|python3) brew=$(homebrew) && path="$(dirname "$brew"):$PATH";; esac
-  PATH=$path /bin/sh -c "set -o pipefail; $command"
+  if [ "$1" = brew ]; then
+    # Homebrew's line runs `bash -c "$(curl ...)"`, which exits 0 when the download fails: download first.
+    script=$(curl -fsSL "$homebrew_installer") && /bin/bash -c "$script"
+  else
+    PATH=$path /bin/sh -c "set -o pipefail; $command"
+  fi
   status=$?
   if [ "$status" -ne 0 ]; then
     echo "FAILED   $name (exit $status): $command"
@@ -95,6 +101,7 @@ install_tool() {
 
 missing=0
 todo=
+runtime_login=
 for tool in herdr git gh python3; do
   if present "$tool"; then
     echo "ok       $tool"
@@ -118,7 +125,10 @@ if [ "$runtimes" -eq 0 ]; then
   if [ -n "$asking" ]; then
     printf 'Which runtime should setup install (claude or opencode)? ' >&2
     read -r runtime
-    case "$runtime" in claude|opencode) todo="$todo $runtime";; esac
+    case "$runtime" in
+      claude|opencode) todo="$todo $runtime";;
+      *) echo "         no runtime chosen: install one with a line above";;
+    esac
   fi
 fi
 brewed=
@@ -130,7 +140,7 @@ if [ -n "$asking" ] && [ -n "$todo" ]; then
   printf 'Install what is missing now, with the lines above? [y/N] ' >&2
   read -r answer
   case "$answer" in
-    y|Y|yes|Yes)
+    y|Y|yes|Yes|YES)
       for tool in git brew gh python3 herdr claude opencode; do
         case " $todo " in *" $tool "*) ;; *) continue;; esac
         # Homebrew needs Apple's command line tools: its installs wait for the rerun after Apple's dialog.
@@ -150,16 +160,16 @@ if present gh; then
 fi
 
 # Without git (or with Apple's stub, which only opens its dialog again) the hooks wait for the rerun.
-current=$(present git && git config --get core.hooksPath)
-if ! present git; then
-  :
-elif [ -n "$current" ] && [ "$current" != hooks ]; then
-  echo "WARNING  core.hooksPath is '$current'; not changing it. Herdwright's guard hooks are in hooks/." >&2
-else
-  for h in .git/hooks/*; do
-    case "$h" in *.sample|'.git/hooks/*') ;; *) [ -f "$h" ] && echo "note     $h will no longer run (core.hooksPath=hooks)";; esac
-  done
-  git config core.hooksPath hooks && echo "ok       git guard hooks installed (core.hooksPath=hooks)"
+if present git; then
+  current=$(git config --get core.hooksPath)
+  if [ -n "$current" ] && [ "$current" != hooks ]; then
+    echo "WARNING  core.hooksPath is '$current'; not changing it. Herdwright's guard hooks are in hooks/." >&2
+  else
+    for h in .git/hooks/*; do
+      case "$h" in *.sample|'.git/hooks/*') ;; *) [ -f "$h" ] && echo "note     $h will no longer run (core.hooksPath=hooks)";; esac
+    done
+    git config core.hooksPath hooks && echo "ok       git guard hooks installed (core.hooksPath=hooks)"
+  fi
 fi
 
 profile="${HW_PROFILE_DIR:-$PWD/profile}"  # where bin/hw looks for it
