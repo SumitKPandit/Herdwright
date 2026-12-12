@@ -183,8 +183,10 @@ Your profile needs to know no repository yet. Then:
 1. Ask for something small, for example: "In `<repo>`, add a line to the README that says who maintains it. Base
    branch `main`." A repository the profile does not know yet: the coordinator asks for its path and base branch and
    records it (`bin/hw repo add`). The first one puts worktrees in a `.worktrees` folder beside it; it says so and
-   names the command that moves them, `bin/hw repo worktrees --set <path>`.
-   <!-- test: test_hw.py::RepoAddTests.test_a_repo_is_recorded_with_its_path_and_base; test_hw.py::RepoAddTests.test_the_first_repo_puts_worktrees_beside_it_and_names_the_command_to_change_it; test_hw.py::RepoAddTests.test_the_worktree_folder_changes_with_one_command; test_hw_repo_instructions.py::ToolInsideItselfTests.test_new_task_records_an_unknown_repo_with_repo_add; test_e2e_loop.py::FirstRun.test_an_empty_profile_reaches_a_first_spawned_worker -->
+   names the command that moves them, `bin/hw repo worktrees --set <path>`. On the first task for a repository it
+   also asks, once, what a new worktree needs before it runs (copy `.env`, install dependencies, pick ports), offering
+   a draft from what it knows, and records your answer: `bin/hw repo setup <repo> "<command>"`, or `none`.
+   <!-- test: test_hw.py::RepoAddTests.test_a_recipe_is_recorded_for_a_repo; test_hw.py::RepoAddTests.test_none_records_that_the_repo_needs_no_recipe; test_hw.py::RepoAddTests.test_a_recipe_for_an_unknown_repo_is_refused; test_hw_repo_instructions.py::ToolInsideItselfTests.test_new_task_asks_a_repos_recipe_once; test_hw.py::RepoAddTests.test_a_repo_is_recorded_with_its_path_and_base; test_hw.py::RepoAddTests.test_the_first_repo_puts_worktrees_beside_it_and_names_the_command_to_change_it; test_hw.py::RepoAddTests.test_the_worktree_folder_changes_with_one_command; test_hw_repo_instructions.py::ToolInsideItselfTests.test_new_task_records_an_unknown_repo_with_repo_add; test_e2e_loop.py::FirstRun.test_an_empty_profile_reaches_a_first_spawned_worker -->
 2. The coordinator records a task and writes a brief with a plan section; it asks you for anything the brief needs and
    does not have.
    <!-- test: test_e2e_loop.py::Record.test_a_task_is_recorded; test_hw.py::HwTests.test_brief_scaffold_and_spawn_refuses_placeholders -->
@@ -192,8 +194,13 @@ Your profile needs to know no repository yet. Then:
    the worker gets its brief as its first prompt. The branch starts from the base branch on `origin`, fetched first;
    a repository without an `origin` remote needs none: the branch starts from its local base branch. The worker starts
    once the new pane's shell has finished starting up; a shell that is still busy after 30 s ends the spawn with a
-   message, its workspace closed and no session left behind.
-   <!-- test: test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief; test_e2e_loop.py::Spawn.test_with_an_origin_the_branch_starts_from_its_base_freshly_fetched; test_e2e_loop.py::Spawn.test_a_repo_without_an_origin_remote_gets_a_worktree_from_its_local_base; test_e2e_loop.py::Spawn.test_without_an_origin_and_without_the_base_branch_spawn_says_what_to_do; test_e2e_loop.py::Spawn.test_a_worker_starts_on_a_pane_whose_shell_is_still_starting; test_e2e_loop.py::Spawn.test_a_pane_that_never_becomes_available_leaves_no_half_made_session -->
+   message, its workspace closed and no session left behind. A repository with a setup recipe (`"setup"` in
+   `config/projects.json`: a shell command, or `{"cmd", "timeout"}`, 600 s by default) gets it run in each worktree
+   spawn makes, before the worker starts, with `HW_REPO_PATH` (the main checkout) and `HW_TASK` (the task's number,
+   to pick ports from) set. A recipe that fails stops the spawn with its command, exit code and last 15 lines: no
+   worker starts, the worktree is kept, and the next spawn runs the recipe again. Once it succeeds it does not run
+   again; a repository without a recipe, or run in place, spawns as before.
+   <!-- test: test_hw_assign.py::SpawnTests.test_a_repo_recipe_runs_in_the_new_worktree_before_the_worker_starts; test_hw_assign.py::SpawnTests.test_the_recipe_is_told_the_task_number_and_the_main_checkout; test_hw_assign.py::SpawnTests.test_a_worktree_set_up_once_is_not_set_up_again; test_hw_assign.py::SpawnTests.test_a_failing_recipe_stops_the_spawn_and_names_the_command_exit_and_output; test_hw_assign.py::SpawnTests.test_a_recipe_that_outlasts_its_timeout_fails_the_spawn; test_hw_assign.py::SpawnTests.test_after_a_failed_recipe_the_next_spawn_runs_it_again; test_hw_assign.py::SpawnTests.test_a_repo_without_a_recipe_spawns_as_before; test_hw_assign.py::SpawnTests.test_a_project_run_in_place_never_runs_a_recipe; test_hw_assign.py::SpawnTests.test_a_worktree_spawn_did_not_create_is_not_set_up; test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief; test_e2e_loop.py::Spawn.test_with_an_origin_the_branch_starts_from_its_base_freshly_fetched; test_e2e_loop.py::Spawn.test_a_repo_without_an_origin_remote_gets_a_worktree_from_its_local_base; test_e2e_loop.py::Spawn.test_without_an_origin_and_without_the_base_branch_spawn_says_what_to_do; test_e2e_loop.py::Spawn.test_a_worker_starts_on_a_pane_whose_shell_is_still_starting; test_e2e_loop.py::Spawn.test_a_pane_that_never_becomes_available_leaves_no_half_made_session -->
 4. The worker writes its plan file first and works through it (a task this small has no plan session of its own;
    a larger one starts with a plan session, and the coordinator checks its plan before the build). If it asks something, the coordinator puts the question
    to you with a number (`Q1`); answer in your own words.

@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 import warnings
@@ -288,6 +289,92 @@ class SpawnTests(AssignCase):
         self.finish(self.spawn("review"))
         self.spawn("build")
         self.assertIn("/tmp/findings.md", self.mock_prompt_worker.call_args.args[1])
+
+    # A worktree setup recipe: `"setup"` on the repo in projects.json, run by spawn in a worktree it creates (T379)
+    def recipe(self, setup, fresh=True, **entry):
+        """Give repo api the recipe `setup`; `fresh`: remove the fixture's worktree so spawn creates it."""
+        (self.profile / "config" / "projects.json").write_text(json.dumps({"worktree_root": str(self.wt_root), "repos": {
+            "api": {"path": str(self.repo), "dev_base": "main", **({"setup": setup} if setup is not None else {}), **entry}}}))
+        if fresh:
+            hwlib.git(self.repo, "worktree", "remove", "--force", str(self.worktree))
+
+    def spawn_failing(self, hat="build"):
+        self.output.seek(0)
+        self.output.truncate(0)
+        with self.assertRaises(SystemExit) as e:
+            self.spawn(hat)
+        self.assertEqual(e.exception.code, 1)
+        return self.output.getvalue()
+
+    def test_a_repo_recipe_runs_in_the_new_worktree_before_the_worker_starts(self):
+        (self.repo / ".env.example").write_text("PORT=3000\n")
+        self.recipe('cp "$HW_REPO_PATH/.env.example" .env && echo ok > setup-ran')
+        seen = []
+        real = self.mock_herdr_json.side_effect
+        self.mock_herdr_json.side_effect = lambda args: seen.append((self.worktree / "setup-ran").exists()) or real(args)
+        self.spawn("build")
+        self.assertEqual((self.worktree / ".env").read_text(), "PORT=3000\n")
+        self.assertEqual(seen[0], True)  # ran before `workspace create`, the first herdr call
+        self.assertRegex(self.output.getvalue(), r"setup: ran cp \"\$HW_REPO_PATH/.env.example\" .env && echo ok > setup-ran \(\d+ s\)")
+
+    def test_the_recipe_is_told_the_task_number_and_the_main_checkout(self):
+        self.recipe('echo "$HW_TASK $HW_REPO_PATH" > task-number')
+        self.spawn("build")
+        self.assertEqual((self.worktree / "task-number").read_text(), f"20 {self.repo}\n")
+
+    def test_a_worktree_set_up_once_is_not_set_up_again(self):
+        runs = self.root / "runs"
+        self.recipe(f"echo x >> {runs}")
+        self.finish(self.spawn("build"))
+        self.spawn("review")
+        self.assertEqual(runs.read_text(), "x\n")
+
+    def test_a_failing_recipe_stops_the_spawn_and_names_the_command_exit_and_output(self):
+        self.recipe("echo boom >&2; exit 3")
+        out = self.spawn_failing()
+        self.assertIn("setup failed: echo boom >&2; exit 3 exited 3", out)
+        self.assertIn("boom", out)
+        self.assertEqual(self.herdr_calls, [])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
+        event = self.conn.execute("SELECT text FROM events WHERE task_id=20 AND kind='spawn'").fetchone()
+        self.assertIn("setup failed", event["text"])
+        self.assertTrue(self.worktree.is_dir())
+
+    def test_a_recipe_that_outlasts_its_timeout_fails_the_spawn(self):
+        self.recipe({"cmd": "sleep 30", "timeout": 1})
+        start = time.monotonic()
+        self.assertIn("timed out after 1s", self.spawn_failing())
+        self.assertLess(time.monotonic() - start, 10)
+
+    def test_after_a_failed_recipe_the_next_spawn_runs_it_again(self):
+        self.recipe("exit 1")
+        self.spawn_failing()
+        self.recipe("echo ok > setup-ran", fresh=False)
+        sid = self.spawn("build")
+        self.assertTrue((self.worktree / "setup-ran").exists())
+        self.assertEqual(self.session(sid)["status"], "running")
+
+    def test_a_repo_without_a_recipe_spawns_as_before(self):
+        for setup in (None, ""):
+            with self.subTest(setup=setup):
+                self.recipe(setup)
+                self.output.seek(0)
+                self.output.truncate(0)
+                self.finish(self.spawn("build"))
+                self.assertNotIn("setup", self.output.getvalue())
+                self.conn.execute("UPDATE sessions SET status='closed'")
+                self.conn.commit()
+
+    def test_a_project_run_in_place_never_runs_a_recipe(self):
+        self.recipe("echo ok > setup-ran", fresh=False, worktrees=False)
+        self.spawn("qa")
+        self.assertFalse((self.repo / "setup-ran").exists())
+        self.assertNotIn("setup", self.output.getvalue())
+
+    def test_a_worktree_spawn_did_not_create_is_not_set_up(self):
+        self.recipe("echo ok > setup-ran", fresh=False)
+        self.spawn("build")
+        self.assertFalse((self.worktree / "setup-ran").exists())
 
 
 PLAN = ("## Existing behaviour to protect\nNone: the repository has no tests for this code\n\n## New tests\n"

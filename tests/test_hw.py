@@ -2315,6 +2315,22 @@ class RepoAddTests(unittest.TestCase):
         self.assertEqual(self.projects()["worktree_root"], str(self.root / "wt"))
         self.assertEqual(self.z.worktree_path("app", "feat/x"), self.root / "wt" / "app" / "x")
 
+    def test_a_recipe_is_recorded_for_a_repo(self):
+        self.run_repo("add", "app", f"path={self.app}", "base=main")
+        recipe = 'npm ci && cp "$HW_REPO_PATH/.env" .'
+        self.assertIn(f"recorded the setup of app: {recipe}", self.run_repo("setup", "app", recipe))
+        self.assertEqual(self.projects()["repos"]["app"], {"path": str(self.app), "dev_base": "main", "setup": recipe})
+
+    def test_none_records_that_the_repo_needs_no_recipe(self):
+        self.run_repo("add", "app", f"path={self.app}", "base=main")
+        self.assertIn("recorded that app needs no setup", self.run_repo("setup", "app", "none"))
+        self.assertEqual(self.projects()["repos"]["app"]["setup"], "")
+
+    def test_a_recipe_for_an_unknown_repo_is_refused(self):
+        self.run_repo("add", "app", f"path={self.app}", "base=main")
+        self.refused(["setup", "nosuch", "x"], "unknown repo 'nosuch'. Known: app")
+        self.refused(["setup", "app"], "hw repo setup <name> <command>|none")
+
 
 if __name__ == "__main__":
     unittest.main()

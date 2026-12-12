@@ -139,3 +139,15 @@ Find all: `grep -rn "profile.md\").exists\|require_profile()\|first_run\|setup_p
 Checked by: `tests/test_hw_coordinator.py: StartTests`, `tests/test_hw.py: FirstRunTests, RepoAddTests`,
 `tests/test_hw_worker_rules.py: FirstRunRulesTests`, `tests/test_e2e_loop.py: FirstRun`,
 `tests/test_hw_rename.py: OldNamesInACheckout`, `tests/test_hw_setup.py`
+
+## Worktree setup recipe
+A repo's `"setup"` in `projects.json` (a shell command, or `{"cmd", "timeout"}`; `""` = asked, none needed) runs once in
+each worktree spawn creates, after the git guard and before the workspace, with `HW_REPO_PATH` and `HW_TASK`. A failure
+stops the spawn (event, no session, worktree kept); the marker `hw-setup-pending` in the worktree's git dir makes the
+next spawn retry. A worktree spawn did not create, or a project run in place, never runs it. Asked once by new-task.
+Lives in: `bin/hw: setup_worktree, cmd_spawn` (step 1), `cmd_repo` (`repo setup`); runs through
+`bin/hw-checks: run_shell`; `.claude/skills/new-task/SKILL.md` (repo bullet), `profile.template/config/projects.json`,
+`docs/reference.md` "Your first task" 1 and 3.
+Find all: `grep -rn "setup_worktree\|WORKTREE_SETUP_PENDING\|repo setup" bin .claude docs`
+Checked by: `tests/test_hw_assign.py: SpawnTests` (recipe tests), `tests/test_hw.py: RepoAddTests`,
+`tests/test_hw_repo_instructions.py: ToolInsideItselfTests.test_new_task_asks_a_repos_recipe_once`

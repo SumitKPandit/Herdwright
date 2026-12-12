@@ -17,7 +17,11 @@ description: Intake a new piece of work from the user, record it, write a brief 
    - Repo(s) involved and, per repo, the base branch. Defaults from `profile/config/projects.json` and
      `profile/knowledge/` are *suggestions*: state them and get a yes. A repo not in `profile/config/projects.json`:
      ask the user for its path and base branch only, then `bin/hw repo add <name> path=<path> base=<branch>` and tell
-     them what it printed (the first repo also sets where worktrees go). Follow any base-branch rules in
+     them what it printed (the first repo also sets where worktrees go). A repo whose entry has no `setup` key: ask
+     once what a new worktree needs before it runs (copy `.env` from `$HW_REPO_PATH`, install, ports from `$HW_TASK`;
+     commands, or "none"), offering a draft from the repo's knowledge file and README for a yes, then
+     `bin/hw repo setup <name> "<command>"` or `bin/hw repo setup <name> none`. First run and onboarding never ask it.
+     Follow any base-branch rules in
      `profile/lessons.md` (e.g. release branches that change — check recent PRs and confirm).
    - Goal and acceptance criteria (read the ticket yourself to avoid asking what's already written;
      ask only about real gaps).

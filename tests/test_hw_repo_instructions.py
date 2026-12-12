@@ -302,6 +302,14 @@ class ToolInsideItselfTests(AssignCase):
         self.assertIn("A repo not in `profile/config/projects.json`: ask the user for its path and base branch only, then "
                       "`bin/hw repo add <name> path=<path> base=<branch>`", text)
 
+    def test_new_task_asks_a_repos_recipe_once(self):
+        text = self.flat(".claude/skills/new-task/SKILL.md")
+        for part in ("A repo whose entry has no `setup` key: ask once what a new worktree needs before it runs",
+                     "offering a draft from the repo's knowledge file and README",
+                     "`bin/hw repo setup <name> \"<command>\"` or `bin/hw repo setup <name> none`",
+                     "First run and onboarding never ask it"):
+            self.assertIn(part, text)
+
     def test_onboarding_ends_setup_pending_and_new_task_checks_a_needed_account(self):
         onboarding = self.flat(".claude/skills/onboarding/SKILL.md")
         self.assertIn("`bin/hw setup-done`", onboarding[onboarding.index("6. **Wrap up.**"):])

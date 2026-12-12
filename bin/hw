@@ -779,15 +779,22 @@ def cmd_setup_done(args):
 def cmd_repo(args):
     """repo add <name> path=<git repo> base=<branch> — record a repo a task names in config/projects.json; the first
     one, while no worktree folder is set, puts worktrees in a `.worktrees` folder beside it.
-    repo worktrees --set <path> — where every repo's worktrees go."""
+    repo worktrees --set <path> — where every repo's worktrees go.
+    repo setup <name> <command>|none — the recipe spawn runs in each new worktree of the repo (`none`: it needs none)."""
     require_profile()
     known = read_json(PROJECTS_PATH, {}) or {}
     if args[:2] == ["worktrees", "--set"] and len(args) == 3:
         root = str(expand(args[2]).resolve())
         store_config(PROJECTS_PATH, {"worktree_root": root})
         return print(f"worktrees go in {root}")
+    if args[:1] == ["setup"] and len(args) == 3:
+        name, recipe = args[1], "" if args[2] == "none" else args[2]
+        entry = project(name)  # dies naming the known repos
+        store_config(PROJECTS_PATH, {"repos": known["repos"] | {name: entry | {"setup": recipe}}})
+        return print(f"recorded the setup of {name}: {recipe}" if recipe else f"recorded that {name} needs no setup")
     if args[:1] != ["add"] or len(args) < 2 or set(kv := parse_kv(args[2:])) != {"path", "base"}:
-        die("usage: hw repo add <name> path=<git repo> base=<branch>, or hw repo worktrees --set <path>")
+        die("usage: hw repo add <name> path=<git repo> base=<branch>, or hw repo worktrees --set <path>, "
+            "or hw repo setup <name> <command>|none")
     name, path, base = args[1], expand(kv["path"]).resolve(), kv["base"]
     if entry := known.get("repos", {}).get(name):
         die(f"repo '{name}' is already recorded: {entry['path']}, base {entry.get('dev_base')}")
@@ -1829,6 +1836,30 @@ def worktree_path(repo, branch):
     return expand(projects()["worktree_root"]) / repo / slugify(branch.split("/")[-1], 60)
 
 
+WORKTREE_SETUP_PENDING = "hw-setup-pending"  # in a worktree's git dir: its recipe has not succeeded yet, so the next spawn retries
+SETUP_TIMEOUT = 600  # hw-checks' DEFAULT_TIMEOUT, for the same kind of command
+
+
+def setup_worktree(p, repo_path, worktree, tid, created):
+    """Run the repo's recipe (its `"setup"`: a shell command, or {"cmd", "timeout"} as a check) in a worktree spawn
+    created, until it succeeds once; None, or what failed. It runs in the worktree, told the main checkout
+    (HW_REPO_PATH, to copy files from) and the task's number (HW_TASK, to pick its own ports)."""
+    recipe = p.get("setup") or ""
+    cmd, timeout = (recipe.get("cmd", ""), recipe.get("timeout", SETUP_TIMEOUT)) if isinstance(recipe, dict) else (recipe, SETUP_TIMEOUT)
+    pending = Path(hwlib.git(worktree, "rev-parse", "--path-format=absolute", "--git-path", WORKTREE_SETUP_PENDING).stdout.strip())
+    if not cmd or not (created or pending.exists()):
+        return None
+    pending.touch()
+    start = time.monotonic()
+    code, out, timed_out = load_sibling("hw-checks").run_shell(
+        cmd, worktree, timeout, os.environ | {"HW_REPO_PATH": str(repo_path), "HW_TASK": str(tid)})
+    if code == 0:
+        pending.unlink()
+        return print(f"setup: ran {cmd} ({round(time.monotonic() - start)} s)")
+    tail = "\n".join(out.splitlines()[-15:])
+    return f"setup failed: {cmd} " + (f"timed out after {timeout}s" if timed_out else f"exited {code}") + (f"\n{tail}" if tail else "")
+
+
 FILL = re.compile(r"<FILL\b[^>\n]*>")  # what `hw brief` leaves for the model to write; spawn refuses it
 
 
@@ -1995,11 +2026,13 @@ def cmd_spawn(args):
     worktree = worktree_path(kv["repo"], kv["branch"])
 
     # 1. worktree (projects with "worktrees": false, e.g. plain doc folders, run in place)
+    created = False
     if p.get("worktrees") is False:
         worktree = repo_path
     elif worktree.exists():
         print(f"reusing existing worktree {worktree}")
     else:
+        created = True
         worktree.parent.mkdir(parents=True, exist_ok=True)
         branch_exists = run(["git", "-C", str(repo_path), "rev-parse", "--verify", "--quiet", kv["branch"]], check=False).returncode == 0
         if branch_exists:
@@ -2017,6 +2050,12 @@ def cmd_spawn(args):
                      "--base", kv["base"], "--gate", *(["--ticket", t["ticket"]] if t["ticket"] else ["--no-commit-format"])], check=False)
         if guard.returncode and "already pointing" not in guard.stderr:  # a reused worktree keeps its guard
             die(f"could not install the git guard in {worktree}; no worker started:\n{guard.stderr.strip() or guard.stdout.strip()}")
+        if failure := setup_worktree(p, repo_path, worktree, tid, created):
+            log_event(conn, tid, "spawn", f"{agent} on {kv['repo']} {kv['branch']} ({worktree}); {failure.splitlines()[0]}")
+            touch_task(conn, tid)
+            conn.commit()
+            die(f"{failure}\nNo worker started; the worktree {worktree} is kept. Fix the recipe (bin/hw repo setup "
+                f"{kv['repo']} ...) or the worktree, then spawn again: the recipe runs again")
 
     scratch = None
     if p.get("worktrees") is False:  # in-place project: the worker's scratch goes in its own folder, removed on close
