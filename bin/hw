@@ -1284,9 +1284,12 @@ def needs_item(t, kind, url=None):
 
 def plan_awaits_approval(conn, tid):
     """Whether the user switched plan approval on and the task's latest written plan was checked but not approved:
-    the wait `hwlib.build_wait_problem` reports."""
+    the wait `hwlib.build_wait_problem` reports. Not while a plan session writes that plan again: its new plan is
+    checked afresh (T389), and a build spawn is refused meanwhile as one writer per worktree."""
     plans = hwlib.written_plans(conn, tid)
-    if not hwlib.plan_approval() or not plans:
+    if not hwlib.plan_approval() or not plans or conn.execute(
+            "SELECT 1 FROM sessions WHERE task_id=? AND hat=? AND plan=? AND status IN ('running','waiting_user')",
+            (tid, hwlib.PLAN_HAT, plans[0]["plan"])).fetchone():
         return False
     return hwlib.plan_recorded(conn, tid, plans[0], "plan-check") and not hwlib.plan_recorded(conn, tid, plans[0], "plan-approve")
 

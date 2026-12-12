@@ -142,7 +142,7 @@ Checked by: `tests/test_hw_coordinator.py: StartTests`, `tests/test_hw.py: First
 
 ## What waits on the user
 Rule: an open question, and a task in `waiting_user` with no open question, wait on the user. The board adds a plan
-awaiting the user's approval and a task in `pr_open`.
+awaiting the user's approval (not while a plan session writes that plan again) and a task in `pr_open`.
 Lives in: `bin/hw: render_digest` — `status`'s "Waiting on you"; `bin/hw: needs_input, plan_awaits_approval` — the
 board's Needs input strip; `bin/lib/hwlib.py: plan_recorded` — a plan's check or approval since it was written, shared
 with `build_wait_problem`.

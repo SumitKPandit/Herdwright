@@ -162,6 +162,17 @@ class BoardColumnTests(BoardCase):
         self.event(t, "plan-approve", hwlib.plan_event_text("/w/plan.md", 'approved: "ok"'))
         self.assertEqual(self.needs(), [])
 
+    def test_a_plan_being_rewritten_awaits_no_approval_until_checked_again(self):
+        self.settings({"plan_approval": True})
+        t = self.planned_and_checked()
+        s = self.session(t, "plan", plan="/w/plan.md")  # sent back: a new plan session writes it again
+        self.assertEqual(self.needs(), [])
+        self.conn.execute("UPDATE sessions SET status='finished' WHERE id=?", (s["id"],))
+        self.event(t, "finish", hwlib.finish_event_text(s["id"], "plan"))
+        self.assertEqual(self.needs(), [], "the new plan is not checked yet")
+        self.event(t, "plan-check", hwlib.plan_event_text("/w/plan.md", "checked"))
+        self.assertEqual([(i["task"], i["kind"]) for i in self.needs()], [(f"T{t}", "plan awaiting approval")])
+
     def test_a_checked_plan_needs_no_input_when_approval_is_off(self):
         self.planned_and_checked()
         self.assertEqual(self.needs(), [])
