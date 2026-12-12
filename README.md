@@ -44,7 +44,7 @@ recorded, the [shot-by-shot script](docs/demo-script.md) says what it shows.
 Everything else is in the [reference](docs/reference.md): [what you need](docs/reference.md#what-you-need),
 [your first task](docs/reference.md#your-first-task), [troubleshooting](docs/reference.md#troubleshooting) and
 [what the guards are not](docs/reference.md#what-the-guards-are-and-what-they-are-not). Every statement there and here
-names the test behind it, and `tests/test_readme_claims.py` fails when one has none.
+names its test, and `tests/test_readme_claims.py` fails when one has none.
 <!-- test: test_readme_claims.py::ReadmeClaims.test_every_block_is_backed_by_a_test_or_says_what_else_it_is; test_readme_claims.py::ReadmeClaims.test_every_link_in_the_user_docs_resolves -->
 
 Apache License 2.0, see the [licence](docs/reference.md#licence).
