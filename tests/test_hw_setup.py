@@ -95,6 +95,9 @@ class SetupCase(unittest.TestCase):
         self.assertRegex(r.stdout, r"(?m)^MISSING +a runtime: claude \(Claude Code\) or opencode \(OpenCode\)\n"
                                    r" +install: `curl -fsSL https://claude\.ai/install\.sh \| bash`, then run `claude` once to log in\n"
                                    r" +or: `curl -fsSL https://opencode\.ai/v2/install \| bash`$")
+        reference = (HOME / "docs" / "reference.md").read_text()
+        for line in re.findall(r"(?m)^ +(?:install|or): (.+)$", r.stdout):
+            self.assertIn(line, reference)  # each runtime's macOS line, word for word as the reference gives it
         self.assertRegex(r.stdout, r"(?m)^MISSING +the runtime: Neither Claude Code nor OpenCode is installed, and an install uses one\. "
                                    r"Choose it: bin/hw-setup --runtime claude\|opencode$")
 
