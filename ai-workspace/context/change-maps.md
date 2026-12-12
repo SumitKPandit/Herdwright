@@ -140,6 +140,23 @@ Checked by: `tests/test_hw_coordinator.py: StartTests`, `tests/test_hw.py: First
 `tests/test_hw_worker_rules.py: FirstRunRulesTests`, `tests/test_e2e_loop.py: FirstRun`,
 `tests/test_hw_rename.py: OldNamesInACheckout`, `tests/test_hw_setup.py`
 
+## What waits on the user
+Rule: an open question, and a task in `waiting_user` with no open question, wait on the user. The board adds a plan
+awaiting the user's approval and a task in `pr_open`.
+Lives in: `bin/hw: render_digest` — `status`'s "Waiting on you"; `bin/hw: needs_input, plan_awaits_approval` — the
+board's Needs input strip; `bin/lib/hwlib.py: plan_recorded` — a plan's check or approval since it was written, shared
+with `build_wait_problem`.
+Find all: `grep -n "waiting_user\|plan_recorded\|plan_awaits_approval" bin/hw bin/lib/hwlib.py`
+Checked by: `tests/test_hw.py: HwTests.test_status_prints_one_line_per_task_with_a_session_count`, `tests/test_hw_board.py: BoardColumnTests`
+
+## Board stage columns
+Rule: each open task sits in one stage column, from its state and its sessions' hats; the page draws the columns in
+the order `/board.json` lists them.
+Lives in: `bin/hw: BOARD_COLUMNS, HAT_COLUMNS, NOT_STARTED, DONE_CARDS, board_column` — the rule; `board/index.html`
+— names no column. A new hat (`bin/lib/hwemployee.py: hat_names`) needs a `HAT_COLUMNS` entry.
+Find all: `grep -n "HAT_COLUMNS\|BOARD_COLUMNS" bin/hw`
+Checked by: `tests/test_hw_board.py: BoardColumnTests`
+
 ## Worktree setup recipe
 A repo's `"setup"` in `projects.json` (a shell command, or `{"cmd", "timeout"}`; `""` = asked, none needed) runs once in
 each worktree spawn creates, after the git guard and before the workspace, with `HW_REPO_PATH` and `HW_TASK`. A failure

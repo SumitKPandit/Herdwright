@@ -211,6 +211,28 @@ Your profile needs to know no repository yet. Then:
    memory.
    <!-- test: test_hw.py::HwTests.test_brief_status_is_bounded_and_start_prints_a_digest; test_hw_assign.py::WatcherAndStartTests.test_the_digest_and_status_show_each_session_with_its_own_plan_and_hat -->
 
+## The board
+
+`bin/hw start` starts the board and prints its link, `board: http://127.0.0.1:8378/`. Open it in a browser: it reads
+the database again every 3 s, so it shows each change without a reload. A second start reuses the board that runs.
+<!-- test: test_hw_board.py::BoardStartTests.test_start_starts_the_board_and_prints_its_link; test_hw_board.py::BoardStartTests.test_a_second_start_reuses_the_running_board; test_hw_board.py::BoardServerTests.test_the_board_follows_each_write; test_hw_board.py::BoardPageTests.test_the_page_refreshes_its_data_on_a_timer -->
+
+- **Needs input**, pinned across the top: open questions, tasks waiting on you, plans awaiting your approval (when
+  plan approval is on) and tasks ready for your review, with the PR's link.
+  <!-- test: test_hw_board.py::BoardColumnTests.test_a_task_with_an_open_question_needs_input_and_keeps_its_stage; test_hw_board.py::BoardColumnTests.test_a_task_waiting_on_the_user_needs_input; test_hw_board.py::BoardColumnTests.test_a_general_question_needs_input; test_hw_board.py::BoardColumnTests.test_a_plan_awaiting_approval_needs_input_until_approved; test_hw_board.py::BoardColumnTests.test_a_checked_plan_needs_no_input_when_approval_is_off; test_hw_board.py::BoardColumnTests.test_a_task_with_an_open_pr_needs_input_as_ready_for_review -->
+- **The columns**: Backlog, Planning, Building, Verifying, Reviewing and Done, each task in the step it is in or last
+  reached; Done shows the newest 10 and counts the rest. Cancelled tasks are not shown. Each card shows the task's
+  tokens so far, all four kinds summed, with no hats, sessions or plan steps.
+  <!-- test: test_hw_board.py::BoardColumnTests.test_an_empty_board_has_every_column_empty_in_order; test_hw_board.py::BoardColumnTests.test_not_started_and_parked_tasks_are_in_the_backlog; test_hw_board.py::BoardColumnTests.test_a_running_step_puts_its_task_in_that_steps_column; test_hw_board.py::BoardColumnTests.test_between_steps_a_task_stays_in_its_last_steps_column; test_hw_board.py::BoardColumnTests.test_done_shows_the_newest_ten_and_counts_the_rest; test_hw_board.py::BoardColumnTests.test_a_cancelled_task_is_hidden; test_hw_board.py::BoardCostTests.test_each_task_carries_its_total_tokens; test_hw_board.py::BoardHidesDetailTests.test_the_board_hides_hats_sessions_plans_and_events -->
+- **It stays on this machine and only reads**: it listens on 127.0.0.1, refuses a request that names another host,
+  and answers nothing but the page, its data and its bundled fonts. It loads nothing from the network.
+  <!-- test: test_hw_board.py::BoardServerTests.test_the_board_listens_on_this_machine_only; test_hw_board.py::BoardServerTests.test_a_request_for_another_host_is_refused; test_hw_board.py::BoardServerTests.test_the_board_only_serves_reads; test_hw_board.py::BoardServerTests.test_the_board_serves_its_bundled_fonts_only; test_hw_board.py::BoardPageTests.test_the_board_needs_no_node_at_run_time -->
+- **Light or dark**: the page follows your system setting until you press its switch; your browser remembers the choice.
+  <!-- test: test_hw_board.py::BoardPageTests.test_the_page_has_a_remembered_light_and_dark_switch -->
+- **Another port**: set `"board_port": <port>` in `config/settings.json`. When the port is taken, `start` says so in one
+  line and goes on without the board.
+  <!-- test: test_hw_board.py::BoardStartTests.test_the_board_port_defaults_to_8378_and_follows_board_port; test_hw_board.py::BoardStartTests.test_start_says_when_the_board_did_not_start -->
+
 ## Model, effort and sessions
 
 Herdwright ships no model, no effort and no variant, and never picks one for you.

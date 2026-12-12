@@ -680,6 +680,13 @@ def plan_event_text(plan, said):
     return f"{Path(plan).name} {said}"
 
 
+def plan_recorded(conn, task_id, planned, kind):
+    """Whether a `kind` event (`plan-check`, `plan-approve`) about the plan `planned` (a `written_plans` entry) was
+    recorded after its plan session finished it."""
+    return any(r["text"].startswith(plan_event_text(planned["plan"], "")) for r in conn.execute(
+        "SELECT text FROM events WHERE task_id=? AND kind=? AND id>?", (task_id, kind, planned["finished"])))
+
+
 def build_wait_problem(conn, task_id, plan):
     """Why a build may not start on `plan` (the plan file it will follow) yet, or None: on a `normal` task a plan
     session must have finished on that file, then Herdwright recorded its check of that plan against the brief, then
@@ -694,8 +701,7 @@ def build_wait_problem(conn, task_id, plan):
                 f"A small task skips it (`bin/hw task set T{task_id} size=small`): its build writes the plan itself")
     which = f"T{task_id}" + (f" repo={planned['repo']}" if len(plans) > 1 else "")
     def recorded(kind):
-        return any(r["text"].startswith(plan_event_text(plan, "")) for r in conn.execute(
-            "SELECT text FROM events WHERE task_id=? AND kind=? AND id>?", (task_id, kind, planned["finished"])))
+        return plan_recorded(conn, task_id, planned, kind)
     if not recorded("plan-check"):
         return (f"the plan {Path(plan).name} of S{planned['id']} has not been checked against the brief: read both, then "
                 f"`bin/hw plan check {which} ok`")

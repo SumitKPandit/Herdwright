@@ -11,6 +11,9 @@ long-lived watcher `start` arms looks every 0.1 s instead of 3 s (WATCH_SECONDS)
 waits little. Every other wait is
 the product's own.
 
+`start` starts no board server: a real one would hold a port on this machine and outlive the world (tests/test_hw_board.py
+starts and stops its own).
+
 With FAKE_NO_WATCHER set, `start` and `spawn` on OpenCode start no long-lived watcher: a test that is not about that
 watcher looks through one of its own, and a profile has one watcher at a time. Starting it and stopping it again
 would let it look first, and be stopped half-way through reporting what it saw.
@@ -33,6 +36,7 @@ loader.exec_module(hw)
 hw.PANE_SHELL_SECONDS = 2  # still above the 1 s a test's two busy answers take
 hw.SPAWN_SHELL_SECONDS = 0
 hw.WATCH_SECONDS = float(os.environ.get("FAKE_WATCH_SECONDS", 0.1))  # a test that needs the user's 3 s says so
+hw.board_line = lambda: "board: (not started in the fake world)"  # a real one would hold a port and outlive the world
 if os.environ.get("FAKE_NO_WATCHER"):
     hw.arm_watcher = lambda: None
 hw.main(sys.argv[1:])

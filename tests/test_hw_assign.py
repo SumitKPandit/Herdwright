@@ -84,6 +84,7 @@ class AssignCase(unittest.TestCase):
 
         for target, kwargs in (("run", {"side_effect": fake_run}), ("herdr_json", {"side_effect": fake_herdr_json}),
                                ("require_lock", {}), ("require_capacity", {}),
+                               ("board_line", {"return_value": "board: (not started in tests)"}),  # test_hw_board starts it
                                ("prompt_worker", {"return_value": (True, "")})):
             patcher = patch.object(self.z.hwrunner if target == "run" else self.z, target, **kwargs)
             setattr(self, f"mock_{target}", patcher.start())

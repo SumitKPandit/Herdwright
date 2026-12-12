@@ -29,6 +29,7 @@ class HwTests(unittest.TestCase):
         with patch.dict(os.environ, {"HW_PROFILE_DIR": str(self.root)}):
             exec(compile((HOME / "bin/hw").read_text(), self.z.__file__, "exec"), self.z.__dict__)
         (self.root / "profile.md").write_text("# Throwaway test profile\n")
+        self.z.board_line = lambda: "board: (not started in tests)"  # test_hw_board starts it
         self.output = io.StringIO()
         self.enterContext(contextlib.redirect_stdout(self.output))
         self.enterContext(contextlib.redirect_stderr(self.output))
