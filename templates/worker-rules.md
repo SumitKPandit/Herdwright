@@ -53,12 +53,12 @@ A task runs in four steps, each a session with its own hat: plan, build, qa (ver
 system) and review. A plan session writes the plan file the brief names and nothing else; the build follows it from
 its first unticked step and never redoes a ticked one. On a small task there is no plan session: the build writes
 that plan first. A review's or QA's plan is its own, named
-in its first prompt (a checklist of steps, each with a "done when" and a rough time). Work through it in order and tick steps as they finish; Herdwright reads progress from
+in its first prompt (a checklist of steps, each with a "done when" and a rough time). Work through it in order, ticking each finished step with `hw-plan tick <plan> <n> --evidence <where>`; Herdwright reads progress from
 it. If you must change it, write down why. A step taking twice its estimate is a reason to stop and
 tell Herdwright, not to keep going.
 
 One checklist line per step, each with its own "done when" and time; never a catch-all tick like
-"- [x] 1-5 done" (`hw-plan lint` rejects it and it counts as unticked). Review and QA start only when
+"- [x] 1-5 done" (it counts as unticked). Review and QA start only when
 every step of the build's plan is ticked, and `hw-employee finish` accepts any hat only when every step of
 its own plan is ticked; `finish` ticks the plan's last line itself when it is exactly `- [ ] Run hw-employee finish and report (HW:DONE)` (any other wording is an ordinary step you tick). The one exception: a step
 about merging, pushing or raising a PR may stay open, because it happens after review and QA. Mark it by
@@ -137,25 +137,6 @@ download and temporary file there and nowhere else. Herdwright deletes it when y
 if it holds nothing unique (a clone with uncommitted changes or commits no remote has is kept), so
 commit and push anything that must survive.
 
-## Before every PR
-0. Once the PR is open, `bin/hw-pr ready-check <pr-url>` must pass before you mark it ready
-   (CI green, no conflicts, title format, base branch, reviewers requested).
-
-1. **QA like a tester.** Anything with a UI is checked in a real browser (use the browser tool the
-   user's rules name; if none is named or available, ask Herdwright). Work without a UI is exercised for
-   real (run the CLI, call the API, run the job). Cover the happy path, the task's edge cases and
-   nearby regressions, and record what you verified. A PR without QA is not done.
-2. **Self-review** for clean, readable, maintainable code that follows existing patterns; no debug
-   leftovers or dead code; tests where the repo has them. Run lint, type check and tests.
-
-Helpers that do the mechanical part without a model (each has `--help`; use them before doing it by hand):
-- `bin/hw-checks run <repo> [--dir <worktree>]` runs the repo's lint, type check and tests from its `checks`
-  block in `config/projects.json`; if the repo has none, say so to Herdwright and run its own commands.
-- `bin/hw-review prep <pr-url>` (or `--dir <worktree> --base <branch>`) lists debug leftovers, source files
-  without a test change, new dependencies, migrations and secret-looking lines in a diff: run it on your own diff
-  before raising a PR. `hw-review check-draft <file>` checks a review draft.
-- `bin/hw-qa plan <T-id>` gives the QA case skeleton for your task; `hw-qa report-check <dir>` checks a QA report.
-
 ## Git safety
 
 Commit only on your own branch. Never push to, commit to, or rebase base/release/deploy branches,
@@ -194,6 +175,11 @@ HW:BLOCKED
 <what is blocking you and what you need — credentials, access, a failing environment, etc.>
 ```
 
+```
+HW:WAITING
+<what you wait on, in one line>
+```
+
 Ask only through these blocks. Don't use your CLI's built-in ask-the-user tool or question dialog,
 and never switch on an autonomous / autopilot mode: in those modes questions get answered with a
 guess, which breaks the no-assumption rule.
@@ -203,5 +189,5 @@ relevant code or ticket text, and keep them short. Batch questions, and keep wor
 that don't depend on the answers if you can — but still end the turn with the block once you
 have nothing left to do without them.
 
-If you are waiting for something slow (e.g. CI checks) and have nothing else to do, end your
-turn with HW:QUESTION saying what you're waiting for, so Herdwright can tell the user and nudge you later.
+Waiting only on your own background run, which starts your next turn when it ends? End with HW:WAITING: it
+wakes no one. CI: use `hw-pr wait`.

@@ -12,11 +12,17 @@ tests, with the coordinator and the workers on Claude Code, then on OpenCode.
 | A brief without a plan is refused                                 | Brief.test_no_worker_starts_on_a_brief_without_a_plan                |
 | A worker starts in its own worktree and is handed its brief once  | Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief        |
 | The folder-trust dialog of a new worktree does not stop the start | Spawn.test_the_trust_dialog_of_a_new_worktree_is_accepted            |
+| A worker starts on a pane whose shell is still starting           | Spawn.test_a_worker_starts_on_a_pane_whose_shell_is_still_starting   |
+| A pane that never becomes available leaves no half-made session   | Spawn.test_a_pane_that_never_becomes_available_leaves_no_half_made_  |
+|                                                                   | session                                                              |
+| Only a busy pane is waited for: another start error fails at once | Spawn.test_a_start_error_other_than_a_busy_pane_is_not_retried       |
 | The watcher reports a question once, until acknowledged           | Watch.test_a_question_is_reported_once_until_acknowledged            |
 | ... also one a new worker has only on its screen                  | Watch.test_a_question_on_the_screen_of_a_new_worker_is_reported_once |
 | A new worker that is idle without a report raises nothing         | Watch.test_a_new_worker_idle_without_a_report_raises_nothing         |
 | ... and is nudged once it is no longer new                        | Watch.test_a_worker_idle_without_a_report_is_nudged_once_it_is_no_   |
 |                                                                   | longer_new                                                           |
+| A worker waiting on its own background run is neither nudged nor | Watch.test_a_worker_waiting_on_its_own_run_is_neither_nudged_nor_    |
+| reported, and is not asked for a question                         | reported                                                             |
 | The watcher reports a block once                                  | Watch.test_a_block_is_reported_once                                  |
 | The watcher reports a DONE once and closes the finished session   | Watch.test_a_done_is_reported_once_and_the_session_closed            |
 | The watcher reports a permission prompt once                      | Watch.test_a_permission_prompt_is_reported_once                      |
@@ -47,11 +53,18 @@ tests, with the coordinator and the workers on Claude Code, then on OpenCode.
 |                                                                   | leaves_no_file_behind                                                |
 | A small task's build finishes only on a test-first plan           | FourSteps.test_a_small_tasks_build_finishes_only_on_a_test_first_    |
 |                                                                   | plan                                                                 |
+| An empty profile reaches a first spawned worker: no interview, no | FirstRun.test_an_empty_profile_reaches_a_first_spawned_worker        |
+| account check, no push; on OpenCode across the coordinator restart|                                                                      |
 """
+import json
+import os
+import re
+import shutil
 import subprocess
+import sys
 import unittest
 
-from _e2e import BASE, REPO, RUN_HW, LoopCase, ask, done, per_runtime
+from _e2e import BASE, FILL, HOME, MODELS, REPO, RUN_HW, LoopCase, ask, done, per_runtime, store
 
 BRANCH = "task/demo"
 FINISH = {"run": ["{bin}/hw-employee", "finish"]}
@@ -209,6 +222,47 @@ class Spawn(LoopCase):
         self.assertEqual(len(agent["prompts"]), 1)
         self.assertEqual(self.w.session(s["session"])["status"], "running")
 
+    def claude_start_only(self):
+        if self.RUNTIME != "claude":
+            self.skipTest("an OpenCode worker starts through `pane run`, which herdr queues: no `agent start` to refuse")
+
+    def test_a_worker_starts_on_a_pane_whose_shell_is_still_starting(self):
+        self.claude_start_only()
+        (self.w.herdr / "herdr-busy").write_text("2\n")
+        s = self.w.started(BRANCH)
+        self.assertEqual(len(self.w.herdr_calls("agent", "start")), 3)
+        self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 1)
+        self.assertEqual(self.w.session(s["session"])["status"], "running")
+        self.assertEqual(len(self.w.events("spawn")), 1)
+
+    def test_a_pane_that_never_becomes_available_leaves_no_half_made_session(self):
+        self.claude_start_only()
+        (self.w.herdr / "herdr-busy").write_text("forever\n")
+        tid = self.w.task()
+        self.w.brief(tid, BRANCH)
+        self.w.script(default={"turns": []})
+        r = self.w.spawn(tid, BRANCH, check=False)
+        start = self.w.herdr_calls("agent", "start")[-1]
+        pane = start[start.index("--pane") + 1]
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(f"FAILED to start: the shell of pane {pane} never became available", r.stderr)
+        self.assertNotIn(pane, store.read(self.w.herdr)["panes"])  # its workspace was closed
+        self.assertEqual(self.w.rows("SELECT id FROM sessions"), [])
+        [event] = self.w.events("spawn")
+        self.assertIn(f"FAILED to start: the shell of pane {pane} never became available", event)
+        self.assertTrue((self.w.worktrees / REPO / "demo").is_dir())
+
+    def test_a_start_error_other_than_a_busy_pane_is_not_retried(self):
+        self.claude_start_only()
+        (self.w.herdr / "herdr-refuses").write_text("agent start\n")
+        tid = self.w.task()
+        self.w.brief(tid, BRANCH)
+        self.w.script(default={"turns": []})
+        r = self.w.spawn(tid, BRANCH, check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("agent start did not report ready", r.stderr)
+        self.assertEqual(len(self.w.herdr_calls("agent", "start")), 1)
+
 
 class Watch(LoopCase):
     def reported_once(self, first, *needles):
@@ -252,6 +306,15 @@ class Watch(LoopCase):
         self.assertNotIn("[E", self.w.watch_ticks(2))
         self.assertEqual(len(self.w.rows("SELECT id FROM questions")), 1)
 
+    def test_a_question_whose_screen_copy_is_reworded_is_reported_once(self):
+        """Workers sum a question up in their status line and say it at length in the block; the screen also drops
+        code marks and wraps long lines. The block is the same asking, not a second question."""
+        self.w.started(BRANCH, turns=[[{"status": "needs-decision: Red or blue? I recommend red."},
+                                       {"block": "QUESTION", "text": "1. Should the `button` be red or blue? I would go with red,\n"
+                                                                     "   as the home page uses it already."}]])
+        self.reported_once(self.w.watch_once().stdout, "HW:QUESTION", "Q1: Red or blue? I recommend red.")
+        self.assertEqual(self.w.rows("SELECT question FROM questions"), [{"question": "Red or blue? I recommend red."}])
+
     def new_idle_worker(self):
         """A worker under three minutes old that is idle with nothing to report, as one that has not started on its
         brief yet is; a watcher was already running when it started, and has seen it idle."""
@@ -275,7 +338,20 @@ class Watch(LoopCase):
         self.assertNotIn("[E", self.w.watch_ticks(2))  # a first nudge does not wake the coordinator
         self.assertEqual(self.w.events("auto"), ["S1 idle with no HW block; sent the standard nudge"])
         self.assertEqual(self.w.agent(s["agent"])["prompts"][1:],
-                         ["Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED."])
+                         ["Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING."])
+
+    def test_a_worker_waiting_on_its_own_run_is_neither_nudged_nor_reported(self):
+        """It ended its turn while its test run went on in the background. The nudge asked for a block, so it wrote an
+        HW:QUESTION that only said it was waiting, which woke the coordinator for nothing."""
+        self.w.watch_ticks(1)
+        s = self.w.started(BRANCH, turns=[[{"block": "WAITING", "text": "the full test suite, in the background"}]])
+        self.w.age_sessions()  # no longer new: an idle worker with no block would be nudged
+        self.assertNotIn("[E", self.w.watch_ticks(3))
+        alerts = json.loads((self.w.profile / ".cache" / "watch-alerts.json").read_text())
+        self.assertNotIn("lapse", alerts[str(s["session"]).lstrip("S")])  # no nudge is pending either
+        self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 1)  # the brief only
+        self.assertEqual((self.w.wakes(), self.w.rows("SELECT id FROM questions")), ([], []))
+        self.assertEqual(self.w.events("waiting"), ["S1 waiting: the full test suite, in the background"])
 
     def test_a_block_is_reported_once(self):
         reason = "No access to the staging database; I need a login."
@@ -295,6 +371,15 @@ class Watch(LoopCase):
         self.assertIsNone(self.w.agent(s["agent"]))
         self.assertEqual(len(self.w.herdr_calls("workspace", "close")), 1)
         self.assertTrue((self.w.worktrees / REPO / "demo").is_dir())  # kept: review and QA read it
+
+    def test_a_screen_done_after_a_status_done_still_reports_its_learnings(self):
+        """A DONE is not paired with its status line: only the screen copy carries Follow-ups and Learnings."""
+        self.w.started(BRANCH, turns=[[{"status": "done: Added the greeting; pr=none; qa=ran the page"},
+                                       {"block": "DONE", "text": "Summary: Added a greeting to the home page\nPR: not raised\n"
+                                                                 "QA: ran the page, saw hello\nLearnings: run make before the tests"}]])
+        out = self.w.watch_ticks(2)
+        self.assertIn("status file: HW:DONE", out)
+        self.assertIn("Learnings: run make before the tests", out)
 
     def test_a_permission_prompt_is_reported_once(self):
         s = self.w.started(BRANCH, turns=[[{"pause": True}, {"dialog": PERMISSION_PROMPT}]])
@@ -463,6 +548,24 @@ class Answers(LoopCase):
         self.assertEqual(self.w.events("auto"), ["S1 asked Q1 again; the user has answered: the answer goes to it again from the record"])
         self.assertNotIn("[E", self.w.watch_ticks(3))
         self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 3)
+
+    def next_turn(self, *acts):
+        """Q1 asked in the worker's first turn, answered and prompted to it; its next turn does `acts`, and what the
+        watcher reports of that turn is returned."""
+        s = self.asked(ask("Red or blue?"), [{"say": "Thanks."}, {"pause": True}, *acts])
+        self.assertIn("recorded Q1", self.relay())
+        self.w.watch_ticks(1)
+        self.w.advance(s["agent"])
+        return self.w.watch_ticks(3)
+
+    def test_a_new_question_in_the_next_turn_is_recorded(self):
+        self.assertIn("Q2: Round or square corners?", self.next_turn(*ask("Round or square corners?")))
+        self.assertEqual(self.w.rows("SELECT id, status FROM questions"), [{"id": 1, "status": "answered"}, {"id": 2, "status": "open"}])
+
+    def test_a_screen_only_question_after_a_status_asked_turn_is_recorded(self):
+        out = self.next_turn({"block": "QUESTION", "text": "1. Round or square corners?"})
+        self.assertIn("Q2: Round or square corners?", out)
+        self.assertEqual(len(self.w.rows("SELECT id FROM questions")), 2)
 
 
 class Close(LoopCase):
@@ -742,7 +845,72 @@ class FourSteps(LoopCase):
         self.assertEqual(s["results"][-1]["rc"], 1)
         self.assertIn("no section '## Existing behaviour to protect'; no section '## New tests'", s["results"][-1]["out"])
 
-per_runtime(globals(), Record, Brief, Spawn, Watch, Relay, Answers, Close, Lock, Merge, FourSteps)
+class FirstRun(LoopCase):
+    """A newcomer's first run, in a throwaway copy of this checkout (core only, on `main`) with no profile: `first-run`
+    switches the copy's branch, never this one's. On OpenCode the first run ends by quitting and running
+    `bin/hw coordinator` again: the walk opens a new coordinator session (`World.coordinator`) as that run leaves it."""
+
+    def setUp(self):
+        super().setUp()
+        self.checkout = self.w.root / "checkout"
+        tracked = subprocess.run(["git", "-C", str(HOME), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
+                                  ".", ":(exclude)profile"],
+                                 capture_output=True, text=True, check=True).stdout
+        for name in filter(None, tracked.split("\0")):
+            if (HOME / name).is_file():
+                (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(HOME / name, self.checkout / name)
+        for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "Start"]):
+            self.w.git(*args, cwd=self.checkout)
+        self.profile = self.checkout / "profile"
+        (self.profile / "config").mkdir(parents=True)
+        (self.profile / "config" / "settings.json").write_text(json.dumps({"runtime": self.RUNTIME}))  # what bin/hw-setup writes
+        if self.RUNTIME == "opencode":
+            (self.profile / "config" / "opencode.json").write_text(json.dumps(MODELS["opencode"]))
+        self.checks = self.w.root / "account-checks.log"
+        shims = self.w.root / "shims"  # an account check or a push would be logged here
+        shims.mkdir()
+        for tool in ("gh", self.RUNTIME):
+            (shims / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> {self.checks}\nexec {HOME / "tests" / "fakes" / "bin" / tool} "$@"\n')
+            (shims / tool).chmod(0o755)
+        self.env = self.w.env() | {"HW_PROFILE_DIR": str(self.profile), "PATH": f"{shims}{os.pathsep}{self.w.env()['PATH']}"}
+
+    def hw(self, *args):
+        r = subprocess.run([sys.executable, str(self.checkout / "tests" / "fakes" / "run_hw.py"), *args], env=self.env,
+                           capture_output=True, text=True, timeout=90, cwd=self.w.root)
+        self.assertEqual(r.returncode, 0, f"bin/hw {' '.join(args)}\n{r.stdout}{r.stderr}")
+        return r.stdout
+
+    def test_an_empty_profile_reaches_a_first_spawned_worker(self):
+        origin_before = self.w.git("ls-remote", "origin").stdout
+        self.assertIn("FIRST RUN", self.hw("start"))
+        made = self.hw("first-run", "sam")
+        if self.RUNTIME == "opencode":
+            self.assertIn("quit and run `bin/hw coordinator` again", made)
+            self.env |= self.w.coordinator("restarted")
+        self.assertIn("lock: held by this session", self.hw("start"))
+        self.hw("repo", "add", REPO, f"path={self.w.repo}", f"base={BASE}")
+        tid = int(self.hw("task", "add", "title=Add a maintainer line", "size=small").strip().lstrip("T"))
+        self.hw("brief", f"T{tid}", f"repo={REPO}", f"base={BASE}", "branch=docs/maintainer-line", "force")
+        brief = self.profile / "briefs" / f"T{tid}-{REPO}.md"
+        brief.write_text(FILL.sub("none", brief.read_text()))
+        self.w.script(default={"turns": []})
+        out = self.hw("spawn", f"T{tid}", f"repo={REPO}", f"base={BASE}", "branch=docs/maintainer-line", f"brief={brief}", "hat=build")
+        started = json.loads(next(line for line in out.splitlines() if line.startswith("{")))
+        worktree = self.w.repo.parent / ".worktrees" / REPO / "maintainer-line"
+        self.assertEqual(started["worktree"], str(worktree))
+        self.assertEqual(self.w.git("branch", "--show-current", cwd=worktree).stdout.strip(), "docs/maintainer-line")
+        self.assertEqual(len(self.w.herdr_calls("agent", "start")), 1)
+        self.assertEqual(self.w.git("branch", "--show-current", cwd=self.checkout).stdout.strip(), "profile/sam")
+        calls = self.checks.read_text().splitlines()
+        worker = {"claude": r"^claude .*-n build-t", "opencode": r"^opencode --server \S+ (--auto )?--session "}[self.RUNTIME]
+        self.assertTrue(any(re.search(worker, c) for c in calls), calls)  # the shims saw the worker start
+        one_shot = {"claude": r"(^| )-p( |$)", "opencode": r"^opencode (run|auth)( |$)"}[self.RUNTIME]
+        self.assertEqual([c for c in calls if c.startswith("gh ") or re.search(one_shot, c)], [])  # no `gh auth`, no one-shot run
+        self.assertEqual(self.w.git("ls-remote", "origin").stdout, origin_before)  # nothing pushed
+
+
+per_runtime(globals(), Record, Brief, Spawn, Watch, Relay, Answers, Close, Lock, Merge, FourSteps, FirstRun)
 
 if __name__ == "__main__":
     unittest.main()

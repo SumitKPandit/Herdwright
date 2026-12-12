@@ -3,6 +3,6 @@
   "skills": ["implement", "plan-change", "code-rules", "completion-evidence", "raise-pr", "address-findings", "finish"],
   "deny": {"edit": [], "commands": ["gh pr review", "gh pr comment"],
            "gated": ["gh pr create"]},
-  "subagents": "none",
+  "subagents": "free",
   "kind": "implementation"
 }

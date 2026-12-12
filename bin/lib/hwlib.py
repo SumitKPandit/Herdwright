@@ -126,9 +126,19 @@ def db_readonly():
     return conn
 
 
+def session_by_ref(conn, ref):
+    """The session named by `S12`, `12` or its agent name (the latest with that name); None when there is none.
+    A database error (locked, or from before the sessions table) is the caller's to report."""
+    sid = ref[1:] if ref[:1] == "S" and ref[1:].isdigit() else ref
+    if sid.isdigit():
+        return conn.execute("SELECT * FROM sessions WHERE id=?", (int(sid),)).fetchone()
+    return conn.execute("SELECT * FROM sessions WHERE agent=? ORDER BY id DESC", (ref,)).fetchone()
+
+
 def live_agents():
     """herdr agents by pane id; {} when herdr is unavailable."""
-    r = run_bounded(["herdr", "agent", "list"], timeout=10)
+    import hwrunner  # here, not at the top: hwrunner imports this module
+    r = hwrunner.list_agents_bounded()
     if not r.ok:
         return {}
     try:
@@ -152,6 +162,8 @@ def ensure_session_schema(conn):
     tasks = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
     if tasks and "size" not in tasks:  # a task from before the four steps has none: it keeps the flow it started in
         conn.execute("ALTER TABLE tasks ADD COLUMN size TEXT")
+    if tasks and "token_cap" not in tasks:  # no cap: NULL, as for every task until the user sets one
+        conn.execute("ALTER TABLE tasks ADD COLUMN token_cap INTEGER")
     asked = {r[1] for r in conn.execute("PRAGMA table_info(questions)")}
     if asked and "delivered_at" not in asked:
         conn.execute("ALTER TABLE questions ADD COLUMN delivered_at TEXT")
@@ -168,9 +180,43 @@ def take_answers(conn, sid, stamp):
             if conn.execute("UPDATE questions SET delivered_at=? WHERE id=? AND delivered_at IS NULL", (stamp, r["id"])).rowcount]
 
 
+def task_answers(conn, task_id, sid):
+    """The user's answers to questions that sessions on task `task_id` before session `sid` asked (all of them when
+    `sid` is None: a session not yet recorded), oldest first: rows of (id, session_id, question, answer). Read only:
+    nothing is marked given."""
+    return conn.execute("SELECT id, session_id, question, answer FROM questions WHERE task_id=? AND (? IS NULL OR session_id < ?) "
+                        "AND status='answered' ORDER BY id", (task_id, sid, sid)).fetchall()
+
+
 def answer_line(q, answer=None):
     """How an answer is handed to the worker that asked: its question's id and first line, then the answer verbatim."""
     return f"Answer from the user to your question Q{q['id']} ({q['question'].splitlines()[0][:120]}): {q['answer'] if answer is None else answer}"
+
+
+# AI-DLC: a repository runs on the five lifecycle skills wherever all five are installed, at user level or in the
+# repository; its hats then follow them in place of Herdwright's overlapping skills (hwemployee.AIDLC_HAT_SKILLS).
+AIDLC_SKILLS = ("plan-change", "implement-change", "review-change", "verify-change", "maintain-context")
+USER_SKILLS = Path.home() / ".claude" / "skills"  # OpenCode reads Claude Code's user-level skills too, so one folder serves both runtimes
+REPO_SKILL_FOLDERS = (".claude/skills", ".opencode/skills", ".agents/skills")
+AIDLC_CONTEXT = "ai-workspace/context"  # the repository's context, which an AI-DLC plan session may write with its plan
+
+
+def plan_session_writes(plan, worktree):
+    """What a plan session may leave in its worktree, relative to it: an AI-DLC change folder plan there and the
+    repository's context; nothing for a plan in the profile."""
+    plan, worktree = Path(plan) if plan else None, Path(worktree)
+    if not plan or worktree not in plan.parents:
+        return []
+    return [str(plan.relative_to(worktree)), AIDLC_CONTEXT]
+
+
+def aidlc_skills(worktree):
+    """{skill: its SKILL.md} for the five AI-DLC skills when every one is installed, each from the first of the
+    user-level folder and the repository's skill folders that has it (the user-level copy is the one Claude Code loads),
+    or None: the repository is not AI-DLC and Herdwright's own skills apply."""
+    folders = [USER_SKILLS, *(Path(worktree) / f for f in REPO_SKILL_FOLDERS)] if worktree else [USER_SKILLS]
+    found = {name: next((d / name / "SKILL.md" for d in folders if (d / name / "SKILL.md").is_file()), None) for name in AIDLC_SKILLS}
+    return found if all(found.values()) else None
 
 
 PROFILE_ENTRY = "profile"  # the top-level directory holding a profile inside a Herdwright checkout
@@ -247,11 +293,12 @@ def changes(worktree, left_out=()):
             if not is_cache_leftover(code, path) and Path(path).parts[0] not in left_out]
 
 
-def worktree_state(worktree, scratch=()):
+def worktree_state(worktree, scratch=(), without=()):
     """A hash of what lies in the worktree apart from the profile, committed or not: `core_tree` of HEAD with every
     uncommitted change and untracked file (ignored files excepted, the cache folders test runs leave behind, see
     `cache_leftovers`, and the folders `scratch` at its top: the scratch
-    folders of the sessions recorded on it, see `session_scratch`; a folder merely named like one is not left out). A
+    folders of the sessions recorded on it, see `session_scratch`; a folder merely named like one is not left out; and
+    the paths `without`, as if they were not there). A
     plan session is held to it, because it writes the plan file only. The tree is written from a copy of the index
     into an object store of its own, so the checkout's index and objects stay as they are. None when the worktree is
     not a git checkout."""
@@ -267,7 +314,7 @@ def worktree_state(worktree, scratch=()):
             shutil.copy2(index.stdout.strip(), env["GIT_INDEX_FILE"])
         added = run_bounded(["git", "-C", str(worktree), "add", "-A", "--", ".",
                              *[f":(exclude){name}" for name in left_out_entries(worktree, scratch)],
-                             *[f":(exclude,literal){path}" for path in cache_leftovers(worktree)]], env=env)
+                             *[f":(exclude,literal){path.rstrip('/')}" for path in [*cache_leftovers(worktree), *without]]], env=env)
         tree = run_bounded(["git", "-C", str(worktree), "write-tree"], env=env)
     if not (added.ok and tree.ok):
         return None
@@ -305,13 +352,15 @@ def emit(data, as_json, render):
 
 
 def parse_plan_steps(text):
-    """The plan file's checklist: [{'n': int, 'done': bool, 'text': str, 'line': str}], in order."""
+    """The plan file's checklist: [{'n': int, 'numbered': bool, 'done': bool, 'text': str, 'line': str, 'box': int,
+    'end': int}], in order. `n` is the step's own leading "N." or, without one, its 1-based position; `box` is the offset
+    of the character between the brackets and `end` that of the line's end."""
     steps = []
     for m in re.finditer(r"^\s*- \[([ xX])\]\s*(.*)$", text, re.M):
         body = m.group(2)
         n = re.match(r"(\d+)\.", body)
-        steps.append({"n": int(n.group(1)) if n else len(steps) + 1, "done": m.group(1) != " ",
-                      "text": body, "line": m.group(0)})
+        steps.append({"n": int(n.group(1)) if n else len(steps) + 1, "numbered": bool(n), "done": m.group(1) != " ",
+                      "text": body, "line": m.group(0), "box": m.start(1), "end": m.end()})
     return steps
 
 
@@ -370,6 +419,7 @@ def plan_steps_full(text):
 
 
 DONE_WHEN = re.compile(r"done when", re.I)
+VERIFY = re.compile(r"\bVerify:\s*\S")  # how an AI-DLC plan's step says when it is done
 # "~40 min", "(40 min)", "~2 h", "1.5 hours": the brief asks only for "a rough time", so the "~" is optional. A step's
 # text may name other times ("cache for 24 h"): a "~" estimate wins, else the last one (the estimate ends the line).
 ESTIMATE = re.compile(r"(~\s*)?\b(\d+(?:\.\d+)?)\s*(min|mins|minutes?|m|h|hr|hrs|hours?)\b", re.I)
@@ -384,9 +434,9 @@ def estimate_minutes(text):
     return int(n * 60) if m.group(3).lower().startswith("h") else int(n)
 
 
-def plan_lint(steps):
+def plan_lint(steps, aidlc=False):
     """What is wrong with the structure of a plan's steps (`plan_steps_full`), empty when nothing is: numbered in
-    order and once, a "done when" and a time estimate on each, no catch-all tick."""
+    order and once, a "done when" (an AI-DLC plan's `Verify:` too) and a time estimate on each, no catch-all tick."""
     problems = []
     if not steps:
         return ["no checklist steps found ('- [ ] 1. ...')"]
@@ -400,7 +450,9 @@ def plan_lint(steps):
         seen.add(st["n"])
         if st["n"] != i:
             problems.append(f"step {st['n']}: out of order (expected {i})")
-        if not DONE_WHEN.search(st["full"]) and not fixed_last:
+        if aidlc and not (DONE_WHEN.search(st["full"]) or VERIFY.search(st["full"])) and not fixed_last:
+            problems.append(f"step {st['n']}: no 'Verify:' or 'done when'")
+        elif not aidlc and not DONE_WHEN.search(st["full"]) and not fixed_last:
             problems.append(f"step {st['n']}: no 'Done when'")
         if step_catch_all(st):
             problems.append(f"step {st['n']}: a catch-all tick ('1-5 done'): one checklist line per step, each with its own 'Done when'")
@@ -414,6 +466,17 @@ def plan_lint(steps):
 PLAN_TEST_SECTIONS = ("Existing behaviour to protect", "New tests")
 STEP_TESTS = re.compile(r"\bTests:\s*\S", re.I)
 STEP_EVIDENCE = re.compile(r"\bEvidence:\s*\S", re.I)
+
+
+RULES_HATS_MARKER = re.compile(r"^(## [^\n]*\n)<!-- hats: ([^>]*?) -->\n", re.M)
+
+
+def profile_rules_for(hat, text):
+    """The profile's rules.md as a session of `hat` loads it: a `## ` section whose next line is
+    `<!-- hats: build qa -->` only for the hats it names, without that line; an unmarked section for every hat (T350)."""
+    sections = re.split(r"(?m)^(?=## )", text)
+    kept = [s for s in sections if (m := RULES_HATS_MARKER.match(s)) is None or hat in m.group(2).split()]
+    return RULES_HATS_MARKER.sub(r"\1", "".join(kept))
 
 
 def plan_section(text, title):
@@ -433,19 +496,46 @@ def is_test_first_plan(text):
     return plan_section(text, PLAN_TEST_SECTIONS[0]) is not None
 
 
+# An AI-DLC plan (the plan-change skill's template) keeps its tests in its stories: each scenario names its `Test:`,
+# and the behaviour to protect is a table of its own; its steps say `Verify:` and carry no finish line.
+AIDLC_STORIES = "User stories and tests"
+SCENARIO = re.compile(r"^[ \t]*Scenario:[ \t]*(.+)$", re.M)
+SCENARIO_TEST = re.compile(r"^[ \t]*Test:[ \t]*(\S.*)$", re.M)
+
+
+def is_aidlc_plan(text):
+    return plan_section(text, AIDLC_STORIES) is not None and plan_section(text, PLAN_TEST_SECTIONS[1]) is None
+
+
+def plan_scenarios(text):
+    """[(name, its lines)] of the scenarios in an AI-DLC plan's `## User stories and tests`, in order."""
+    part = re.search(rf"^##[ \t]+{AIDLC_STORIES}[ \t]*$(.*?)(?=^##[ \t]|\Z)", text, re.M | re.S | re.I)
+    body = part.group(1) if part else ""
+    found = list(SCENARIO.finditer(body))
+    ends = [m.start() for m in found[1:]] + [len(body)]
+    return [(m.group(1).strip(), re.split(r"^#", body[m.start():end], maxsplit=1, flags=re.M)[0]) for m, end in zip(found, ends)]
+
+
+def aidlc_plan_problems(text):
+    """Why an AI-DLC plan is not one a build can follow (empty: it is): a scenario at least, each naming its test,
+    the behaviour to protect listed, well-formed steps (`plan_lint`) and evidence on each tick."""
+    scenarios, steps = plan_scenarios(text), plan_steps_full(text)
+    problems = section_problems(text, PLAN_TEST_SECTIONS[:1])
+    problems += [] if scenarios else [f"no scenario in '## {AIDLC_STORIES}': one per requirement, each with its 'Test:'"]
+    problems += [f"scenario '{name}' names no 'Test:'" for name, lines in scenarios if not SCENARIO_TEST.search(lines)]
+    return problems + plan_lint(steps, aidlc=True) + unevidenced_ticks(steps)
+
+
 def plan_check_problems(text):
     """Why a plan file is not a test-first plan a build can follow (empty: it is): each test section is there and says
     something ("None: the repository has no tests" says something), its steps are well formed (`plan_lint`), every
     step but the merge/push/raise-PR ones and the finish line names its tests (`Tests: …`, or `Tests: none`), and
     every ticked one says where its evidence is (`Evidence: <test name or commit>`), so a later session does not redo
-    it to find out. The one check of a plan: `hw-plan check`, a plan session's `finish` and `bin/hw plan check`."""
-    problems = []
-    for title in PLAN_TEST_SECTIONS:
-        body = plan_section(text, title)
-        if body is None:
-            problems.append(f"no section '## {title}'")
-        elif not section_rows(body):
-            problems.append(f"section '## {title}' is empty: list its rows, or say \"None\" and why")
+    it to find out. An AI-DLC plan is held to its own shape (`aidlc_plan_problems`). The one check of a plan:
+    `hw-plan check`, a plan session's `finish` and `bin/hw plan check`."""
+    if is_aidlc_plan(text):
+        return aidlc_plan_problems(text)
+    problems = section_problems(text, PLAN_TEST_SECTIONS)
     steps = plan_steps_full(text)
     problems += plan_lint(steps)
     for st in steps:
@@ -458,16 +548,84 @@ def plan_check_problems(text):
     return problems
 
 
+def section_problems(text, titles):
+    """Each `## <title>` of `titles` that the plan lacks or leaves empty."""
+    problems = []
+    for title in titles:
+        body = plan_section(text, title)
+        if body is None:
+            problems.append(f"no section '## {title}'")
+        elif not section_rows(body):
+            problems.append(f"section '## {title}' is empty: list its rows, or say \"None\" and why")
+    return problems
+
+
+def unevidenced_ticks(steps):
+    """A problem for each ticked step (not the finish line) that does not say where its evidence is."""
+    return [f"step {st['n']}: ticked without 'Evidence: <test name or commit>'"
+            for st in steps if st["done"] and not is_finish_step(st) and not STEP_EVIDENCE.search(st["full"])]
+
+
+ANALYST_HAT = "analyst"  # answers questions by reading and ends in a report: changes no code, lands nothing
+# What an analyst's plan holds before its steps (templates/hats/analyst/skills/analysis): no tests, nothing is built.
+ANALYSIS_PLAN_SECTIONS = ("Questions", "Sources", "Evidence", "Out of scope")
+NOT_ESTABLISHED = re.compile(r"^#{2,4}\s+Not established\b", re.M | re.I)
+
+
+def analysis_plan_problems(text):
+    """Why a plan file is not an analyst's plan (empty: it is): each of ANALYSIS_PLAN_SECTIONS says something, its
+    steps are well formed (`plan_lint`, which refuses a catch-all tick) and every ticked one says where its evidence
+    is. `hw-plan check --hat analyst` and an analyst's `finish`."""
+    steps = plan_steps_full(text)
+    return section_problems(text, ANALYSIS_PLAN_SECTIONS) + plan_lint(steps) + unevidenced_ticks(steps)
+
+
+def report_problems(path):
+    """Why an analyst's report is not one to hand over (empty: it is): it exists, says something and has a
+    `## Not established` section."""
+    if path is None:
+        return ["its brief names no report ('## Report' with '- Report: `<file>`')"]
+    path = Path(path)
+    if not path.is_file():
+        return [f"report {path} does not exist"]
+    text = path.read_text()
+    if not text.strip():
+        return [f"report {path} is empty"]
+    unfenced = re.sub(r"^(```|~~~).*?^\1[^\n]*$", "", text, flags=re.M | re.S)  # a quoted template is no section
+    return [] if NOT_ESTABLISHED.search(unfenced) else [f"report {path} has no '## Not established' section: say what you could not settle"]
+
+
 def first_open_step(steps):
     """The first step a build still has to do (never a merge/push/raise-PR step or the finish line), or None."""
     return next((s for s in plan_open(steps)[0] if not is_finish_step(s)), None)
 
 
+CHANGE_FOLDER_PLAN = r"ai-workspace/changes/[^/`\s]+/plan\.md"  # an AI-DLC change's plan, relative to its worktree
+
+
 def brief_plan_file(brief_text):
-    """The plan file a brief tells its worker to write (the first `...-plan.md` in its '## Plan' section), or None."""
+    """The plan file a brief tells its worker to write (the first `...-plan.md`, or AI-DLC change folder plan
+    `ai-workspace/changes/<change>/plan.md`, in its '## Plan' section), or None. The second is relative to the worktree."""
     section = re.search(r"^## Plan\b(.*?)(?=^## |\Z)", brief_text, re.M | re.S)
-    m = re.search(r"`([^`\s]+-plan\.md)`", section.group(1)) if section else None
+    m = re.search(rf"`([^`\s]+-plan\.md|{CHANGE_FOLDER_PLAN})`", section.group(1)) if section else None
     return Path(m.group(1)) if m else None
+
+
+def brief_field(brief_text, section, label):
+    """The path in the brief's `## <section>` line `- <label>: `<path>``, or None. A relative path is the profile's."""
+    body = re.search(rf"^## {re.escape(section)}\b(.*?)(?=^## |\Z)", brief_text, re.M | re.S)
+    m = re.search(rf"^\s*-\s*{re.escape(label)}:\s*`([^`\n]+)`", body.group(1), re.M) if body else None
+    return PROFILE_DIR / Path(m.group(1).strip()).expanduser() if m else None
+
+
+def brief_report_file(brief_text):
+    """The report an analyst's brief tells it to write (`## Report`, `- Report: `<file>``), or None."""
+    return brief_field(brief_text, "Report", "Report")
+
+
+def brief_evidence_folder(brief_text):
+    """The folder an analyst's brief gives it for evidence (`## Report`, `- Evidence folder: `<folder>``), or None."""
+    return brief_field(brief_text, "Report", "Evidence folder")
 
 
 READER_PLAN = re.compile(r"T\d+-(review|qa)-S\d+-plan\.md")  # the file name `reader_plan_name` builds
@@ -500,6 +658,11 @@ def finish_event_text(sid, hat, verdict=None):
     return f"S{sid} {hat}" + (f" {verdict}" if verdict else "")
 
 
+def finish_ran(conn, sid):
+    """Whether session `sid` has run `hw-employee finish` (its `finish` event; `finish` refuses an incomplete plan)."""
+    return bool(conn.execute("SELECT 1 FROM events WHERE kind='finish' AND text LIKE ?", (f"S{sid} %",)).fetchone())
+
+
 def written_plans(conn, task_id):
     """The task's plans that a plan session finished, latest first: per plan file the `sessions` row (a dict) of the
     latest plan session that wrote it, with `finished`, the id of its `finish` event. A task has one per brief."""
@@ -517,6 +680,13 @@ def plan_event_text(plan, said):
     return f"{Path(plan).name} {said}"
 
 
+def plan_recorded(conn, task_id, planned, kind):
+    """Whether a `kind` event (`plan-check`, `plan-approve`) about the plan `planned` (a `written_plans` entry) was
+    recorded after its plan session finished it."""
+    return any(r["text"].startswith(plan_event_text(planned["plan"], "")) for r in conn.execute(
+        "SELECT text FROM events WHERE task_id=? AND kind=? AND id>?", (task_id, kind, planned["finished"])))
+
+
 def build_wait_problem(conn, task_id, plan):
     """Why a build may not start on `plan` (the plan file it will follow) yet, or None: on a `normal` task a plan
     session must have finished on that file, then Herdwright recorded its check of that plan against the brief, then
@@ -531,8 +701,7 @@ def build_wait_problem(conn, task_id, plan):
                 f"A small task skips it (`bin/hw task set T{task_id} size=small`): its build writes the plan itself")
     which = f"T{task_id}" + (f" repo={planned['repo']}" if len(plans) > 1 else "")
     def recorded(kind):
-        return any(r["text"].startswith(plan_event_text(plan, "")) for r in conn.execute(
-            "SELECT text FROM events WHERE task_id=? AND kind=? AND id>?", (task_id, kind, planned["finished"])))
+        return plan_recorded(conn, task_id, planned, kind)
     if not recorded("plan-check"):
         return (f"the plan {Path(plan).name} of S{planned['id']} has not been checked against the brief: read both, then "
                 f"`bin/hw plan check {which} ok`")

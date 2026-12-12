@@ -1,0 +1,173 @@
+# Change maps
+
+## AI-DLC repository
+Rule: where all five lifecycle skills are installed, plan, build, review and qa follow them, the plan is the change
+folder plan in the worktree, and the worker's rules carry the layer.
+Lives in: `bin/lib/hwlib.py: AIDLC_SKILLS, USER_SKILLS, aidlc_skills` — detection; `bin/lib/hwemployee.py:
+AIDLC_HAT_SKILLS, hat_skills, skill_path, skill_names` — skills per hat; `bin/hw: plan_place_problem,
+session_plan_path, hat_kit` — plan place, `HW_PLAN`, the layer; `bin/hw: cmd_brief` and `templates/brief.md` —
+the plan file and plan shape a new brief names; `bin/lib/hwdeny.py: own_plan` — the plan session's
+writes; `bin/lib/hwlib.py: plan_session_writes` and `bin/lib/hwemployee.py: worktree_unchanged` — its finish;
+`templates/aidlc-layer.md` — the overrides; `tests/_load.py` — tests see no installed skills.
+Find all: `grep -rln "aidlc\|AIDLC\|HW_PLAN\|plan_session_writes\|USER_SKILLS" bin tests/_load.py; ls templates/aidlc-layer.md`
+Checked by: `tests/test_hw_aidlc.py`
+
+## Plan shape
+Rule: a plan a build can follow; a Herdwright plan and an AI-DLC plan each have their own checks.
+Lives in: `bin/lib/hwlib.py: plan_check_problems, aidlc_plan_problems, plan_lint` — the checks; `bin/hw-plan:
+cmd_tick, main` — lint after a tick; `bin/hw: plan_shown` — what `bin/hw plan check` prints.
+Find all: `grep -rn "plan_lint\|plan_check_problems\|is_aidlc_plan" bin`
+Checked by: `tests/test_hw_plan.py`, `tests/test_hw_aidlc.py: PlanShapeTests`
+
+## Token cap hold
+Rule: a task at its token cap (cap set, caps not lifted, total reached) gets no new session and no prompt.
+Lives in: `bin/hw: token_cap_hold` — the rule; `cmd_spawn`, `send_prompt`, `deliver_answers`, `cmd_relay` — each
+refuses or skips a held task; `token_cap_check` — the watcher's question and stop prompt, once per crossing (a new cap, a cap holding again after a lift, or its question answered).
+Find all: `grep -n "token_cap_hold\|task_over_cap" bin/hw`
+Checked by: `tests/test_hw_tokens.py`
+
+## The coordinator's always-loaded context
+Rule: the coordinator, and no worker, gets `manual.md`, `profile.md` and `lessons.md` at every session start; together
+they have a word budget. `AGENTS.md` is not among them: it is the repo file, under maintain-context's own budget.
+Lives in: `bin/hw: manual_file, manual_parts, start_reading, session_start_hook` — Claude Code, one hook per manual
+part and per start file; `.claude/settings.json` SessionStart — those hooks, one entry each; `bin/hw: coordinator_kit`
+— OpenCode's `instructions`; `bin/hw: context_words` — the budget; `hooks/pre-commit` — the files whose commit runs it; `bin/hw: cmd_tidy` and
+`bin/lib/hwtidy.py` — what could be pruned, suggested by `context_line` from 90% of the budget.
+Find all: `grep -rln 'manual_file\|manual_parts\|start_reading\|context_words\|session-start\|manual\\\.md' bin .claude/settings.json hooks`
+Checked by: `tests/test_hw_coordinator.py: StartTests, KitTests`, `tests/test_hw.py: test_context_budget_check`,
+`tests/test_hooks.py: test_the_always_loaded_files_have_a_word_budget`, `tests/test_hw_tidy.py`
+
+## Worker rules kit
+Rule: a worker loads core rules, the profile sections for its hat and its charter before its brief; the rest is in
+skills it reads on demand (T350). A profile `## ` section with `<!-- hats: ... -->` on its next line loads only for
+those hats. The PR checklist is in build's `raise-pr` skill; the helper scripts are in the shared `helpers` skill
+(review, qa) and in `raise-pr` (build). A charter stays under 150 words (`hwemployee.validate_manifest`).
+Lives in: `bin/hw: worker_rules_text, hat_kit` — the kit; `bin/lib/hwlib.py: profile_rules_for` — the filter;
+`templates/worker-rules.md`, `templates/hats/<hat>/hat.md`, `templates/hats/build/skills/raise-pr/SKILL.md`,
+`templates/skills/helpers/SKILL.md`; skill lists `templates/hats/<hat>/capabilities.json` and
+`bin/lib/hwemployee.py: AIDLC_HAT_SKILLS`; `profile.template/rules.md` — the marker's note; the user's map of
+sections to hats: `profile/bin/check-worker-rules` (profile).
+Find all: `grep -rln "profile_rules_for\|worker_rules_text\|hats: " bin templates profile.template`
+Checked by: `tests/test_hw_worker_rules.py`, `tests/test_hw_worker_skills.py`, `profile/bin/check-worker-rules`
+
+## A task's expected tokens
+Rule: the first `spawn` of a task (no session of it yet) prints `expected tokens for T<id>: … (pass this on to the user
+with the start)` before its JSON line:
+the 25th-75th percentile of the totals of the other `done` tasks of the same `tasks.size` whose every session is
+counted; with fewer than `EXPECTED_MIN_TASKS` (5) such tasks "no history yet (n …; 5 needed)", with no size "no
+range, the task has no size". Reads the token index as it is (no refresh). The ready message repeats it (T380). A
+queued first spawn started by the watcher carries the line in its started wake entry (T386).
+Lives in: `bin/hw: expected_tokens, EXPECTED_MIN_TASKS, cmd_spawn, ready_message`, `bin/lib/hwconductor.py: start_waiting`; the line itself tells the coordinator to pass it on (no `manual.md` line: its word budget, E7).
+Find all: `grep -n "expected_tokens\|EXPECTED_MIN_TASKS" bin/hw`
+Checked by: `tests/test_hw_expected_tokens.py: ExpectedTokensTests`, `tests/test_hw_ready.py: ReadyMessageTests`, `tests/test_hw_conductor.py: FreedSlotTests`
+
+## A finished task's ready message
+Rule: `bin/hw ready T<id>` prints, after its title, a tokens line (the task total by `fmt_usage`, "none counted" and
+sessions not counted as the digest says, then its expected tokens; the token index is refreshed first, T380), then four parts from records only, the latest round of each hat ("round N of M"): what
+changed (build's summary; files from read-only git, in the worktree or, once removed, Herdwright's checkout: the
+merge commit the task's `merge` event names, else branch against base), how QA proved it (QA verdict and `done` summary), what review found (verdict, finding count,
+findings file), then up to three lines worth the user's eyes: review finding lines, QA report cases `skipped` or
+`blocked`, `follow-ups` events; "none recorded" / "nothing flagged" when a record is missing. A session's summary is
+`sessions.summary` (set by `record_block`); a `done` event names no session, so for sessions recorded before that
+column it is the last `done` between the session's own `spawn` and `close` that no other session's `close` followed
+(a done may come before its `finish`, T342). Changes no record (T375); the index refresh writes only the history cache.
+Lives in: `bin/hw: cmd_ready, ready_message, session_records, changed_files, merge_commit, qa_gaps`; `record_block` —
+`sessions.summary` and the `follow-ups` event.
+Find all: `grep -n "def cmd_ready\|def session_records\|def changed_files\|def qa_gaps\|'follow-ups'" bin/hw`
+Checked by: `tests/test_hw_ready.py: ReadyMessageTests`
+
+## Queue order
+Rule: queued spawns start moved first (latest move first), then tasks with a ticket (`tasks.ticket` not blank), then
+the rest, queue order within each; a move or drop is a `conductor` event and lasts until the wait ends.
+Lives in: `bin/lib/hwconductor.py: waiting_for_slot, move_to_head, drop_wait, start_waiting`; `bin/hw: require_capacity`
+— queues; `cmd_queue` — list, first, drop.
+Find all: `grep -rn "waiting_for_slot\|move_to_head\|drop_wait\|cmd_queue" bin`
+Checked by: `tests/test_hw_conductor.py: FreedSlotTests`, `tests/test_hw.py: QueueCommandTests`
+
+## A worker's turn end, as the watcher reports it
+Rule: each look reads a session's status file first, then judges its herdr state; a status-file report wins and the
+screen only adds what the file lacks (`block_known`). A QUESTION or BLOCKED the status file asked this turn makes the
+screen's next block of that kind, with no more items, its copy, whatever its words (`status_copy`: workers summarise
+the status line, the screen drops code marks and wraps); a turn end clears it, and a line read after its turn was
+settled counts for no turn (it would swallow the next turn's block). DONE is not paired: only its screen
+copy carries Follow-ups and Learnings (T370); `record_block` keeps Follow-ups as a `follow-ups` event `S<sid>: <text>` ("none", "None.", "-", "N/A" are not kept) and the
+Summary on `sessions.summary` (T375). Every agent's state is taken once at the top of a look
+(`live_agents`) and its screen is read later, so before judging an idle/done turn from the screen the look takes
+the state again: if `state_change_seq` moved during the screen reads, it judges nothing and leaves the change to the
+next look (T364). The Claude Code transcript's last text (`turn_text`, which `turn_wait` uses to tell this turn's
+HW:WAITING) is read with the screen, before that re-check, and passed in: read later, a turn that ended in between
+would be judged by the next turn's text (T371). `cmd_spawn` commits the session row as `running` before it hands over the brief, so a look can
+see a worker idle before its first prompt; that raises nothing (`is_young`).
+Lives in: `bin/hw: cmd_watch` — the look; `status_events, new_status_lines, status_blocks` — the status file;
+`settle_turn, turn_text, turn_wait, scan_working, parse_block, status_copy, block_known, record_block` — the screen at a turn's end; `lapse_tick, is_young` — no block;
+`cmd_spawn` — the row, then the brief.
+Find all: `grep -n "def cmd_watch\|def settle_turn\|def new_status_lines\|def lapse_tick\|INSERT INTO sessions" bin/hw`
+Checked by: `tests/test_hw.py: HwTests.test_watch_reports_fast_turns_once_and_records_first_idle,
+test_a_first_turn_ending_mid_look_is_reported_from_the_status_file, test_a_later_turn_ending_mid_look_is_reported_from_the_status_file,
+test_a_reworded_screen_copy_of_a_status_question_is_no_second_question,
+test_a_status_question_read_after_its_turn_was_settled_does_not_swallow_the_next_turns_question,
+test_a_turn_is_judged_by_its_own_text_when_the_next_turn_ends_after_the_recheck`, `tests/test_e2e_wake.py`,
+`tests/test_e2e_loop.py: test_a_question_whose_screen_copy_is_reworded_is_reported_once`
+
+## What the README says
+Rule: every block of the README and `docs/reference.md` names what backs it, and some tests hold its exact sentences and commands.
+Lives in: `tests/test_readme_claims.py: ReadmeClaims` — markers, table paths, stated limits; `tests/test_hw_worker_skills.py:
+ReadmeTests` — `README_SENTENCES`; `tests/test_hw_pretool.py: test_the_commands_the_coordinators_own_documents_name_keep_to_the_grammar`
+— its commands; `tests/test_hw_repo_instructions.py: test_no_shipped_file_calls_agents_md_the_manual`. Each opens `README.md` and
+`docs/reference.md` by path (`test_readme_claims.py: USER_DOCS`). Pointers to reference sections: `bin/lib/hwpublic.py: ScanError` message, `profile.template/profile.md`, `manual.md`,
+docstrings in `bin/lib/hwdeny.py` and `bin/lib/hwemployee.py`.
+A tool's install command lives twice: `docs/reference.md` "Install" step 1 and `bin/hw-setup: install_command` (macOS;
+`install_line` prints it, and setup runs the same command after the user's yes; Homebrew's it runs in two steps from
+`homebrew_installer`, download then run, since `bash -c "$(curl ...)"` exits 0 on a failed download);
+`tests/test_hw_setup.py: test_each_missing_tool_is_named_with_its_install_line_and_fails_the_run` (the four tools),
+`test_one_runtime_is_enough_and_none_fails_the_run` (claude, opencode) and
+`test_without_homebrew_it_is_installed_first_under_the_same_yes` (Homebrew) fail when they differ.
+Find all: `grep -rn "README" tests/*.py bin manual.md profile.template | grep -v write`
+
+## A new user (no profile): the first run
+Rule: no `profile.md` in the profile folder means a first run: `start` asks for one thing, a name, and
+`bin/hw first-run <name>` makes branch `profile/<name>` from `main` and a minimal profile on it (no template
+`projects.json`; `rules.md` from `templates/first-run-rules.md`; `setup_pending` in `config/settings.json`), committed
+and not pushed. With no git identity it stops before changing anything and names the two `git config` commands to run. Repos are added when a task names one (`bin/hw repo add`, a repo's top folder and a plain name only); the first sets `worktree_root` beside it.
+`start` shows SETUP PENDING from the first task until onboarding runs `bin/hw setup-done`. Onboarding runs on request.
+Lives in: `bin/hw: cmd_start` — `first_run_note`, no lock, and the SETUP PENDING line; `cmd_first_run`, `cmd_setup_done`,
+`cmd_repo`; `session_start_hook` — no start files; `require_profile` — guards `db`, `cmd_lock`, `cmd_ack`,
+`cmd_configure`, `cmd_name --set`, `cmd_repo`; `old_profile_variable_note` — an upgrade is not a new user;
+`coordinator_kit` — a temporary folder on OpenCode; `step_choice` seed, `store_config` seed and `install_runtime` —
+template settings before a profile; `projects` — no `config/projects.json`; `bin/hw-setup` — the "no profile yet" note;
+`manual.md` (session start), `.claude/skills/onboarding/SKILL.md` (description, step 3, wrap-up),
+`.claude/skills/new-task/SKILL.md` (branch naming, unknown repo, a needed account), README "Quick start", "Install" 5,
+"Your first task".
+Find all: `grep -rn "profile.md\").exists\|require_profile()\|first_run\|setup_pending\|FIRST RUN" bin; grep -n "first-run\|onboard" manual.md README.md bin/hw-setup`
+Checked by: `tests/test_hw_coordinator.py: StartTests`, `tests/test_hw.py: FirstRunTests, RepoAddTests`,
+`tests/test_hw_worker_rules.py: FirstRunRulesTests`, `tests/test_e2e_loop.py: FirstRun`,
+`tests/test_hw_rename.py: OldNamesInACheckout`, `tests/test_hw_setup.py`
+
+## What waits on the user
+Rule: an open question, and a task in `waiting_user` with no open question, wait on the user. The board adds a plan
+awaiting the user's approval (not while a plan session writes that plan again) and a task in `pr_open`.
+Lives in: `bin/hw: render_digest` — `status`'s "Waiting on you"; `bin/hw: needs_input, plan_awaits_approval` — the
+board's Needs input strip; `bin/lib/hwlib.py: plan_recorded` — a plan's check or approval since it was written, shared
+with `build_wait_problem`.
+Find all: `grep -n "waiting_user\|plan_recorded\|plan_awaits_approval" bin/hw bin/lib/hwlib.py`
+Checked by: `tests/test_hw.py: HwTests.test_status_prints_one_line_per_task_with_a_session_count`, `tests/test_hw_board.py: BoardColumnTests`
+
+## Board stage columns
+Rule: each open task sits in one stage column, from its state and its sessions' hats; the page draws the columns in
+the order `/board.json` lists them.
+Lives in: `bin/hw: BOARD_COLUMNS, HAT_COLUMNS, NOT_STARTED, DONE_CARDS, board_column` — the rule; `board/index.html`
+— names no column. A new hat (`bin/lib/hwemployee.py: hat_names`) needs a `HAT_COLUMNS` entry.
+Find all: `grep -n "HAT_COLUMNS\|BOARD_COLUMNS" bin/hw`
+Checked by: `tests/test_hw_board.py: BoardColumnTests`
+
+## Worktree setup recipe
+A repo's `"setup"` in `projects.json` (a shell command, or `{"cmd", "timeout"}`; `""` = asked, none needed) runs once in
+each worktree spawn creates, after the git guard and before the workspace, with `HW_REPO_PATH` and `HW_TASK`. A failure
+stops the spawn (event, no session, worktree kept); the marker `hw-setup-pending` in the worktree's git dir makes the
+next spawn retry. A worktree spawn did not create, or a project run in place, never runs it. Asked once by new-task.
+Lives in: `bin/hw: setup_worktree, cmd_spawn` (step 1), `cmd_repo` (`repo setup`); runs through
+`bin/hw-checks: run_shell`; `.claude/skills/new-task/SKILL.md` (repo bullet), `profile.template/config/projects.json`,
+`docs/reference.md` "Your first task" 1 and 3.
+Find all: `grep -rn "setup_worktree\|WORKTREE_SETUP_PENDING\|repo setup" bin .claude docs`
+Checked by: `tests/test_hw_assign.py: SpawnTests` (recipe tests), `tests/test_hw.py: RepoAddTests`,
+`tests/test_hw_repo_instructions.py: ToolInsideItselfTests.test_new_task_asks_a_repos_recipe_once`

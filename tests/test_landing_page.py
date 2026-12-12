@@ -1,0 +1,304 @@
+"""The public landing page (docs/index.html, served by GitHub Pages from docs/ on main) claims only what is tested.
+
+A block of the page is each <p>, <li> and <h1>. Like README.md, each carries a marker comment inside it or right
+after it: `<!-- test: file.py::Class.test_name; ... -->`, `<!-- steps -->` or `<!-- note: ... -->`. Every feature in
+FEATURES (the plan's inventory, ai-workspace/changes/t388-landing-page/plan.md D1) is on one element as
+`data-feature="<id>"` with a block inside naming its test. The page loads nothing from the network and refers to its
+own files by relative paths, so it opens from GitHub Pages, a static server or the file system alike."""
+import json
+import re
+import struct
+import unittest
+from html.parser import HTMLParser
+from pathlib import Path
+
+from test_readme_claims import HOME, KINDS, MARKER, PROMISE, TESTS, tests_in
+
+SITE = HOME / "docs"
+PAGE = SITE / "index.html"
+REPOSITORY = "https://github.com/SumitKPandit/Herdwright"
+REFERENCE = f"{REPOSITORY}/blob/main/docs/reference.md"
+CLONE = f"git clone {REPOSITORY}.git"
+DOMAIN = "hw.sumitkpandit.com"
+SITE_URL = f"https://{DOMAIN}/"
+APACHE = "https://www.apache.org/licenses/LICENSE-2.0"
+BLOCKS = {"p", "li", "h1"}
+VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+OUTSIDE = re.compile(r"^([a-z][a-z0-9+.-]*:|//)", re.I)  # a URL with a scheme, or protocol-relative
+CSS_URL = re.compile(r"""url\(\s*['"]?([^'")]+)""")
+CSS_IMPORT = re.compile(r"""@import\s+['"]([^'"]+)""")
+FONT_FACE = re.compile(r"@font-face\s*{([^}]*)}")
+
+FEATURES = {  # the features on the page (plan D1 after D11); the rest are in docs/reference.md
+    "promise": "test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges",
+    "one-coordinator": "test_e2e_loop.py::Record.test_a_task_is_recorded",
+    "brief-and-worktree": "test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief",
+    "question-once": "test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged",
+    "four-steps": "test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges",
+    "test-first-plan": "test_hw_plan.py::CheckTests.test_a_plan_without_the_behaviour_to_protect_or_the_new_tests_is_refused",
+    "hats": "test_hw_finish.py::FinishTests.test_a_review_that_changed_the_code_is_its_author_and_gives_no_verdict",
+    "complete-before-review": "test_hw_assign.py::FourStepTests.test_review_and_qa_wait_for_a_build_on_a_normal_task",
+    "merge-gate": "test_hooks.py::ReferenceTransaction.test_unreviewed_work_is_not_merged",
+    "coordinator-hands-off": "test_hw_pretool.py::PretoolTests.test_only_git_reads_run_in_a_project_repo",
+    "no-outward-posting": "test_hw_deny.py::DecideTests.test_outward_commands_are_denied_by_prefix_whatever_the_program_path_or_env",
+    "public-push-check": "test_hw_public_push.py::Check.test_a_term_in_an_added_line_is_refused_with_commit_file_line_and_term",
+    "live-board": "test_hw_board.py::BoardStartTests.test_start_starts_the_board_and_prints_its_link",
+    "board-local": "test_hw_board.py::BoardServerTests.test_the_board_listens_on_this_machine_only",
+    "tokens": "test_hw_tokens.py::TokenTests.test_status_reads_each_transcript_at_most_once",
+    "two-runtimes": "test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run",
+    "model-per-step": "test_hw_configure.py::OnClaudeCode.test_each_step_runs_on_its_own_model_and_effort_and_what_it_lacks_is_what_holds_for_every_session",
+    "session-limit-queue": "test_hw.py::HwTests.test_max_running_counts_only_herdwrights_own_sessions_and_queues_the_rest",
+    "setup-check": "test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool",
+    "every-claim-tested": "test_readme_claims.py::ReadmeClaims.test_every_block_is_backed_by_a_test_or_says_what_else_it_is",
+    "licence": "test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text",
+}
+
+
+class Page(HTMLParser):
+    """One read of a page: its blocks with their markers, its elements in order, its links and its inline CSS."""
+
+    def __init__(self, html):
+        super().__init__(convert_charrefs=True)
+        self.blocks = []  # {"tag", "line", "text", "markers", "features"}
+        self.elements = []  # (tag, attrs dict, position, ancestors' tags and ids), in document order
+        self.css, self.json_ld = [], []
+        self.open, self.open_blocks, self.last_closed = [], [], None
+        self.in_style = False
+        self.feed(html)
+        self.close()
+
+    def features(self):
+        return {attrs["data-feature"] for tag, attrs, _ in self.open if "data-feature" in attrs}
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        self.last_closed = None
+        self.elements.append((tag, attrs, self.getpos(), [(t, a.get("id")) for t, a, _ in self.open]))
+        if tag not in VOID:
+            self.open.append((tag, attrs, self.getpos()))
+        if tag in BLOCKS:
+            self.open_blocks.append({"tag": tag, "line": self.getpos()[0], "text": "", "markers": [],
+                                     "features": self.features()})
+        self.in_style = tag == "style"
+
+    def handle_startendtag(self, tag, attrs):
+        self.elements.append((tag, dict(attrs), self.getpos(), [(t, a.get("id")) for t, a, _ in self.open]))
+        self.last_closed = None
+
+    def handle_endtag(self, tag):
+        self.in_style = False
+        while self.open and self.open[-1][0] != tag and tag in {t for t, _, _ in self.open}:
+            self.open.pop()  # an element closed implicitly, as <p> by its parent's end
+        if self.open and self.open[-1][0] == tag:
+            self.open.pop()
+        if tag in BLOCKS and self.open_blocks and self.open_blocks[-1]["tag"] == tag:
+            self.last_closed = self.open_blocks.pop()
+            self.blocks.append(self.last_closed)
+
+    def handle_data(self, data):
+        if self.open and self.open[-1][0] == "script" and self.open[-1][1].get("type") == "application/ld+json":
+            self.json_ld.append(data)
+        if self.in_style:
+            self.css.append(data)
+        for block in self.open_blocks:
+            block["text"] += data
+        if data.strip():
+            self.last_closed = None
+
+    def handle_comment(self, data):
+        markers = MARKER.findall(f"<!--{data}-->")
+        for block in self.open_blocks:
+            block["markers"] += markers
+        if not self.open_blocks and self.last_closed is not None and not self.last_closed["markers"]:
+            self.last_closed["markers"] += markers  # a comment right after a block backs it
+
+
+def test_refs(block):
+    return [ref.strip() for kind, body in block["markers"] if kind in KINDS for ref in body.split(";") if ref.strip()]
+
+
+def problems(html, tests_dir=TESTS):
+    """Why a page is not fully backed: one line per block without a marker and per reference that names no test."""
+    found, known = [], {}
+    for block in Page(html).blocks:
+        where = f"line {block['line']}"
+        if not block["markers"]:
+            found.append(f"{where}: nothing backs this block: {' '.join(block['text'].split())[:80]}")
+        for ref in test_refs(block):
+            name, _, test = ref.partition("::")
+            path = tests_dir / name
+            if not name.startswith("test_") or not path.is_file():
+                found.append(f"{where}: `{ref}` names no test_*.py file in tests/")
+            elif test not in known.setdefault(name, tests_in(path)):
+                found.append(f"{where}: `{ref}`: {name} has no such test")
+    return found
+
+
+def stylesheets(page, html_path=PAGE):
+    """The local CSS files a page links."""
+    return [(html_path.parent / attrs["href"]).resolve() for tag, attrs, _, _ in page.elements
+            if tag == "link" and "stylesheet" in attrs.get("rel", "") and not OUTSIDE.match(attrs.get("href", ""))]
+
+
+def css_files(page):
+    """(the file a URL in it is relative to, CSS text) for the page's inline CSS and each stylesheet it links."""
+    return [(PAGE, css) for css in page.css] + [(css, css.read_text()) for css in stylesheets(page) if css.is_file()]
+
+
+class LandingPageTests(unittest.TestCase):
+    @property
+    def html(self):
+        self.assertTrue(PAGE.is_file(), f"{PAGE.relative_to(HOME)} does not exist")
+        return PAGE.read_text()
+
+    @property
+    def page(self):
+        return Page(self.html)
+
+    def test_every_feature_in_the_inventory_has_its_place_and_its_test(self):
+        places = [attrs["data-feature"] for _, attrs, _, _ in self.page.elements if "data-feature" in attrs]
+        self.assertEqual(sorted(places), sorted(FEATURES), "each feature on exactly one element")
+        for feature, test in FEATURES.items():
+            with self.subTest(feature):
+                named = {ref for block in self.page.blocks if feature in block["features"] for ref in test_refs(block)}
+                self.assertIn(test, named)
+
+    def test_the_page_opens_on_the_promise_and_ends_on_how_to_start(self):
+        order = {tag: n for n, (tag, attrs, _, _) in reversed(list(enumerate(self.page.elements)))}
+        h1 = [b for b in self.page.blocks if b["tag"] == "h1"]
+        self.assertEqual([" ".join(b["text"].split()) for b in h1], [PROMISE])
+        start = next(n for n, (_, attrs, _, _) in enumerate(self.page.elements) if attrs.get("id") == "start")
+        features = [n for n, (_, attrs, _, ancestors) in enumerate(self.page.elements) if "data-feature" in attrs
+                    and ("section", "start") not in ancestors and not any(t == "footer" for t, _ in ancestors)]
+        self.assertEqual(order["h1"], min(features), "the page opens on the promise")
+        self.assertLess(max(features), start, "the feature sections come before Start")
+        self.assertLess(start, order["footer"], "Start comes before the footer")
+        steps = [n for n, (tag, _, _, ancestors) in enumerate(self.page.elements)
+                 if tag == "li" and ("section", "start") in ancestors]
+        self.assertEqual(len(steps), 3, "the three steps of README.md Start")
+        footer = [attrs.get("href") for n, (tag, attrs, _, _) in enumerate(self.page.elements)
+                  if tag == "a" and n > order["footer"]]
+        self.assertIn(REFERENCE, footer)
+        self.assertIn("Apache License 2.0", " ".join(b["text"] for b in self.page.blocks))
+
+    def test_the_call_to_action_links_to_the_repository(self):
+        self.assertRegex(self.html, rf'<a [^>]*href="{re.escape(REPOSITORY)}"[^>]*>\s*Get started on GitHub\s*</a>')
+        self.assertIn(CLONE, " ".join(self.html.split()))
+
+    def test_every_claim_is_backed_by_a_test_that_exists(self):
+        self.assertEqual(problems(self.html), [])
+
+    def test_a_claim_without_a_test_and_a_test_that_does_not_exist_are_both_caught(self):
+        here = "test_landing_page.py::LandingPageTests.test_every_claim_is_backed_by_a_test_that_exists"
+        backed = f"<h1>Title<!-- note: a title --></h1>\n<p>It does a thing.</p>\n<!-- test: {here} -->\n" \
+                 f"<ul><li>Another. <!-- test: {here} --></li></ul>\n"
+        self.assertEqual(problems(backed), [])
+        self.assertEqual(problems(backed + "<p>It also makes coffee.</p>\n"),
+                         ["line 5: nothing backs this block: It also makes coffee."])
+        self.assertEqual(problems(f"<p>It flies.</p><!-- test: {here}_not -->"),
+                         [f"line 1: `{here}_not`: test_landing_page.py has no such test"])
+        self.assertEqual(problems("<p>It flies.<!-- test: test_missing.py::A.test_b --></p>"),
+                         ["line 1: `test_missing.py::A.test_b` names no test_*.py file in tests/"])
+
+    def loaded(self):
+        """(file, reference) for everything the page and its CSS load: src, <link href>, url(...), @import."""
+        page = self.page
+        found = [(PAGE, attrs[key]) for tag, attrs, _, _ in page.elements for key in ("src", "href")
+                 if key in attrs and (key == "src" or (tag == "link" and attrs.get("rel") != "canonical"))]  # canonical names, never loads
+        return found + [(file, ref) for file, css in css_files(page) for ref in CSS_URL.findall(css) + CSS_IMPORT.findall(css)]
+
+    def test_the_page_loads_nothing_from_the_network(self):
+        self.assertEqual([ref for _, ref in self.loaded() if OUTSIDE.match(ref.strip())], [])
+
+    def test_every_local_file_the_page_refers_to_exists_by_a_relative_path(self):
+        links = [(PAGE, attrs["href"]) for tag, attrs, _, _ in self.page.elements if tag == "a" and "href" in attrs]
+        for file, ref in self.loaded() + links:
+            ref = ref.strip().split("#")[0].split("?")[0]
+            if not ref or OUTSIDE.match(ref):
+                continue
+            with self.subTest(ref):
+                self.assertFalse(ref.startswith("/"), "a leading / breaks under the file system")
+                self.assertTrue((file.parent / ref).resolve().is_file())
+
+    def test_every_font_the_page_loads_is_bundled_and_licensed(self):
+        faces = [(file, face) for file, css in css_files(self.page) for face in FONT_FACE.findall(css)]
+        self.assertTrue(faces, "the page bundles its fonts")
+        licences = (HOME / "THIRD_PARTY_LICENSES.md").read_text()
+        for file, face in faces:
+            for ref in CSS_URL.findall(face):
+                with self.subTest(ref):
+                    font = (file.parent / ref).resolve()
+                    self.assertTrue(font.is_file() and SITE in font.parents)
+                    self.assertIn(str(font.relative_to(HOME)), licences)
+
+    def test_github_pages_serves_the_site_as_it_is(self):
+        self.assertTrue((SITE / ".nojekyll").is_file())
+        self.assertEqual((SITE / "CNAME").read_text().strip(), DOMAIN)
+
+    def test_the_page_has_the_structure_a_screen_reader_needs(self):
+        tags = [tag for tag, _, _, _ in self.page.elements]
+        html = next(attrs for tag, attrs, _, _ in self.page.elements if tag == "html")
+        self.assertTrue(html.get("lang"))
+        self.assertEqual(tags.count("h1"), 1)
+        levels = [int(tag[1]) for tag in tags if re.fullmatch(r"h[1-6]", tag)]
+        self.assertEqual([b for a, b in zip(levels, levels[1:]) if b > a + 1], [], "heading levels never skip")
+        self.assertFalse({"img", "picture", "video"} & set(tags), "no photographs or screenshots (plan D5)")
+        self.assertIn("viewport", [attrs.get("name") for tag, attrs, _, _ in self.page.elements if tag == "meta"])
+
+    def test_the_animation_is_decorative_and_stops_for_reduced_motion(self):
+        page = self.page
+        canvases = [attrs for tag, attrs, _, _ in page.elements if tag == "canvas"]
+        self.assertTrue(canvases, "the page draws its graphics (plan D5)")
+        self.assertEqual([c for c in canvases if c.get("aria-hidden") != "true"], [], "graphics are decoration")
+        scripts = [(PAGE.parent / attrs["src"]).read_text() for tag, attrs, _, _ in page.elements
+                   if tag == "script" and attrs.get("src") and not OUTSIDE.match(attrs["src"])]
+        self.assertTrue(scripts and all("prefers-reduced-motion" in js for js in scripts))
+
+    def test_the_page_follows_the_system_light_or_dark_setting(self):
+        self.assertRegex("\n".join(css for _, css in css_files(self.page)), r"prefers-color-scheme:\s*dark")
+
+    def meta(self, page, key):
+        """The content of the <meta> whose name or property is key."""
+        return next((attrs.get("content") for tag, attrs, _, _ in page.elements
+                     if tag == "meta" and key in (attrs.get("name"), attrs.get("property"))), None)
+
+    def test_the_page_tells_search_engines_what_it_is(self):
+        page = self.page
+        title = re.search(r"<title>(.*?)</title>", self.html, re.S)
+        self.assertTrue(title and title.group(1).strip())
+        self.assertTrue(50 <= len(self.meta(page, "description") or "") <= 160)
+        canonical = [attrs.get("href") for tag, attrs, _, _ in page.elements if tag == "link" and attrs.get("rel") == "canonical"]
+        self.assertEqual(canonical, [SITE_URL])
+        for key in ("og:title", "og:description", "og:type", "og:image"):
+            with self.subTest(key):
+                self.assertTrue(self.meta(page, key))
+        self.assertEqual(self.meta(page, "og:url"), SITE_URL)
+        self.assertEqual(self.meta(page, "twitter:card"), "summary_large_image")
+
+    def test_the_structured_data_states_only_true_facts(self):
+        data = [json.loads(block) for block in self.page.json_ld]
+        self.assertEqual(len(data), 1)
+        self.assertEqual({k: v for k, v in data[0].items() if k != "applicationCategory"}, {
+            "@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Herdwright",
+            "description": PROMISE, "url": SITE_URL, "license": APACHE, "sameAs": REPOSITORY})
+
+    def test_robots_and_the_sitemap_point_at_the_site(self):
+        robots = (SITE / "robots.txt").read_text()
+        self.assertRegex(robots, r"User-agent: \*\s+Allow: /")
+        self.assertIn(f"Sitemap: {SITE_URL}sitemap.xml", robots)
+        self.assertIn(f"<loc>{SITE_URL}</loc>", (SITE / "sitemap.xml").read_text())
+
+    def test_the_share_image_is_bundled_and_the_size_link_previews_use(self):
+        image = self.meta(self.page, "og:image") or ""
+        self.assertTrue(image.startswith(SITE_URL), image)
+        png = (SITE / image[len(SITE_URL):]).read_bytes()
+        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(struct.unpack(">II", png[16:24]), (1200, 630))
+
+    def test_the_animation_never_holds_back_the_text(self):
+        scripts = [attrs for tag, attrs, _, _ in self.page.elements if tag == "script" and attrs.get("src")]
+        self.assertEqual([s["src"] for s in scripts if "defer" not in s and "async" not in s], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

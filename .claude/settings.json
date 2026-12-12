@@ -15,6 +15,12 @@
       "Bash(git commit:*)",
       "Bash(gh pr list:*)",
       "Bash(gh pr view:*)"
+    ],
+    "deny": [
+      "Read(./**/__pycache__/**)",
+      "Read(./**/.pytest_cache/**)",
+      "Read(./**/.mypy_cache/**)",
+      "Read(./**/.ruff_cache/**)"
     ]
   },
   "hooks": {
@@ -28,22 +34,22 @@
           },
           {
             "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/bin/hw hook session-start manual 1",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/bin/hw hook session-start manual 2",
+            "timeout": 15
+          },
+          {
+            "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/bin/hw hook session-start 1",
             "timeout": 15
           },
           {
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/bin/hw hook session-start 2",
-            "timeout": 15
-          },
-          {
-            "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/bin/hw hook session-start 3",
-            "timeout": 15
-          },
-          {
-            "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/bin/hw hook session-start 4",
             "timeout": 15
           }
         ]

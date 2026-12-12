@@ -1,6 +1,6 @@
 ---
 name: onboarding
-description: First run for a new user — interview them, create their profile from profile.template/, switch to their profile branch, connect and verify their accounts. Use when profile/profile.md doesn't exist, or when the user asks to redo or extend their setup.
+description: Set up a user's profile in full — interview them, create or fill their profile from profile.template/ on their profile branch, connect and verify their accounts. Use when the user asks to set up their profile (a first run made a minimal one with `bin/hw first-run`), or to redo or extend their setup.
 ---
 
 # Onboarding
@@ -35,7 +35,8 @@ The no-assumption rule applies in full: write down only what the user said or wh
      data must not go to a remote others can read (see `playbook.md`).
 
 3. **Create the profile branch and files.**
-   - `git switch main && git switch -c profile/<name>` (`<name>`: short, lowercase, e.g. first name).
+   - `git switch main && git switch -c profile/<name>` (`<name>`: short, lowercase, e.g. first name). A profile
+     `bin/hw first-run` made is already on its branch: stay on it and fill its files.
    - `cp -Rn profile.template/. profile/` (`-n`: a config file `bin/hw-setup` or `bin/hw coordinator` already
      wrote there stays; it exits 1 when it kept a file, which is expected), then fill `profile/profile.md`, `rules.md`,
      `knowledge/domain.md` (rename to the product if you like), `knowledge/people.md`,
@@ -69,4 +70,5 @@ The no-assumption rule applies in full: write down only what the user said or wh
    user's commit-message format in `profile.md` under "Herdwright housekeeping".
 
 6. **Wrap up.** Summarise what Herdwright now knows and what's still pending, and offer a small first task
-   to see the loop work end to end. From now on, keep learning with the `learn` skill.
+   to see the loop work end to end. Run `bin/hw setup-done` (it ends the SETUP PENDING reminder of a profile made by
+   `bin/hw first-run`). From now on, keep learning with the `learn` skill.

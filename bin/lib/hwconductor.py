@@ -4,11 +4,15 @@ The decisions are functions of the DB, so a crashed watcher loses nothing and a 
 effects are `bin/hw` commands run through `cli`, the same entry points a person uses, so every gate applies unchanged.
 A finished hat session is closed once it has run `hw-employee finish` (its herdr pane and spend are settled).
 """
+import hashlib
+import os
+import shlex
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hwlib  # noqa: E402
 
 FINISH_WAIT = 60  # seconds a DONE session may wait for its `hw-employee finish` before Herdwright is told
 
@@ -28,26 +32,132 @@ def finished_sessions(conn):
     A finish event also means the plan was complete: `finish` refuses otherwise."""
     done, waiting = [], []
     for s in conn.execute("SELECT * FROM sessions WHERE status='finished' AND external=0 AND hat IS NOT NULL ORDER BY id"):
-        ran = conn.execute("SELECT 1 FROM events WHERE kind='finish' AND text LIKE ?", (f"S{s['id']} %",)).fetchone()
-        (done if ran else waiting).append(s)
+        (done if hwlib.finish_ran(conn, s["id"]) else waiting).append(s)
     return done, waiting
+
+
+QUEUED_AS = "; queued as: spawn "
+
+
+def queue_text(hat, args):
+    """The `queued` event of a spawn refused for lack of a slot: what waits, the spawn's arguments exactly, and what its
+    brief and branch were then, so the conductor can start it later and refuses it when either has changed since."""
+    return f"{hat} waits for a slot{QUEUED_AS}{shlex.join(args)}; {_fingerprint(args)}"
+
+
+def _fingerprint(args):
+    kv = dict(a.split("=", 1) for a in args[1:] if "=" in a)
+    brief = Path(kv.get("brief", ""))
+    digest = hashlib.sha256(brief.read_bytes()).hexdigest()[:16] if brief.is_file() else "missing"
+    p = hwlib.projects().get(kv.get("repo")) or {}
+    tip = "none"  # no repo, or a project run in place: no branch of its own
+    if p and p.get("worktrees") is not False and kv.get("branch"):
+        r = hwlib.git(hwlib.expand(os.path.expandvars(p["path"])), "rev-parse", "--verify", "--quiet", f"refs/heads/{kv['branch']}")
+        tip = r.stdout.strip()[:12] if r.returncode == 0 else "new"
+    return f"brief {digest}; branch {tip}"
+
+
+def queued_spawn(text):
+    """A `queued` event's spawn arguments and None, or None and why it must not start: queued without its arguments,
+    or its brief or branch changed since."""
+    if QUEUED_AS not in text:
+        return None, "it was queued without its spawn arguments; spawn it again by hand"
+    command, then = text.split(QUEUED_AS, 1)[1].rsplit("; brief ", 1)
+    args = shlex.split(command)
+    (brief_then, branch_then), (brief_now, branch_now) = ("brief " + then).split("; "), _fingerprint(args).split("; ")
+    if brief_now != brief_then:
+        return None, "its brief changed since it was queued; spawn it again by hand if it still should start"
+    if branch_now != branch_then:
+        branch = next(a[7:] for a in args if a.startswith("branch="))
+        return None, f"its branch {branch} changed since it was queued; spawn it again by hand if it still should start"
+    return args, None
+
+
+END_OF_WAIT = ("(kind = 'spawn' AND text || ';' LIKE '%; wearing ' || {hat} || ';%') OR "
+               "(kind = 'conductor' AND text LIKE {hat} || ' no longer waits for a slot%')")
+MOVED = " moved to the head of the queue"
+
+
+def waiting_for_slot(conn):
+    """Spawns refused for lack of a slot (`queued` events, `<hat> waits for a slot`) on open tasks that nothing has ended
+    since: no later spawn of the same task and hat (its spawn event says `; wearing <hat>`) and no conductor event
+    `<hat> no longer waits for a slot`. (task id, hat, latest queued text), in the order they will start: waits moved to
+    the head (move_to_head) first, the latest move first; then waits of tasks with a ticket; then the rest. Within each,
+    oldest wait first; a retry refused again is named once, in its first place."""
+    hat = "substr(q.text, 1, instr(q.text, ' ') - 1)"
+    rows = conn.execute(
+        f"SELECT q.task_id, {hat} AS hat, q.text, TRIM(COALESCE(t.ticket, '')) != '' AS ticketed, "
+        f"(SELECT COALESCE(MAX(id), 0) FROM events WHERE task_id = q.task_id AND kind = 'conductor' AND text = {hat} || '{MOVED}') AS moved, "
+        f"COALESCE((SELECT MAX(id) FROM events WHERE task_id = q.task_id AND ({END_OF_WAIT.format(hat=hat)})), 0) AS ended "
+        "FROM events q JOIN tasks t ON t.id = q.task_id "
+        "WHERE q.kind = 'queued' AND t.status NOT IN ('done', 'cancelled') AND q.id > ended ORDER BY q.id").fetchall()
+    waits = {}
+    for tid, h, text, ticketed, moved, ended in rows:
+        rank = (-moved,) if moved > ended else (0, not ticketed)  # a move counts only for the wait it was made for
+        waits[(tid, h)] = (rank, text)  # keeps its first place, with the latest arguments
+    order = sorted(waits, key=lambda k: waits[k][0])  # stable: queue order within a rank
+    return [(tid, h, waits[(tid, h)][1]) for tid, h in order]
+
+
+def move_to_head(conn, tid, hats):
+    """Put the task's waits for these hats at the head of the queue, ahead of every earlier move. Recorded last hat
+    first, so the waits keep their order among themselves (the latest move ranks first)."""
+    for hat in reversed(hats):
+        _event(conn, tid, hat + MOVED)
+
+
+def drop_wait(conn, tid, hat):
+    """End a wait without starting it: the user dropped it."""
+    _event(conn, tid, f"{hat} no longer waits for a slot: dropped by the user")
+
+
+def start_waiting(conn, cli, closed):
+    """After `closed` freed slots: start the waiting spawns in waiting_for_slot's order, each through `bin/hw spawn` with
+    exactly the arguments it was queued with, so every gate and max_running apply as for a person. Exit 75 means no slot is left:
+    the rest keep waiting. One that is not started (refused, changed, failed) no longer waits, so it is reported once.
+    Returns one wake line, or none when nothing waited."""
+    waiting = waiting_for_slot(conn)
+    started, skipped, left = [], [], []
+    for i, (tid, hat, text) in enumerate(waiting):
+        args, why = queued_spawn(text)
+        if args:
+            rc, out = _run(conn, cli, ["spawn", *args])
+            if rc == 75:
+                left = [f"T{t} {h}" for t, h, _ in waiting[i:]]
+                break
+            if rc == 0:
+                tokens = [line for line in out.splitlines() if line.startswith("expected tokens for T")]  # a first spawn's (T380)
+                started.append(f"T{tid} {hat} (bin/hw spawn {shlex.join(args)})" + "".join(f" — {line}" for line in tokens))
+                continue
+            why = (out.strip().splitlines() or [f"spawn exited {rc}"])[-1]
+        _event(conn, tid, f"{hat} no longer waits for a slot: {why}")
+        skipped.append(f"T{tid} {hat} not started: {why}")
+    if not waiting:
+        return []
+    parts = ([f"started {', '.join(started)}"] if started else []) + skipped + (
+        [f"still waiting for a slot: {', '.join(left)}"] if left else [])
+    return [f"{', '.join(closed)} closed: a slot is free; " + "; ".join(parts)]
 
 
 def tick(conn, alerts, cli, clock=time.time):
     """One conductor pass for the watcher. Closes finished sessions that ran `finish` (keeping their worktree: review and
-    QA read it) and flags one that has not after FINISH_WAIT. Returns the lines that need Herdwright."""
+    QA read it) and flags one that has not after FINISH_WAIT. A close that frees a slot while a spawn waits for one wakes
+    starts the waiting spawns (start_waiting) and says what it did in one line. Returns the lines that need Herdwright."""
     mine = alerts.setdefault("conductor", {})
     waiting_since = mine.setdefault("finishing", {})
-    wakes = []
+    wakes, closed = [], []
     done, waiting = finished_sessions(conn)
     for s in done:
         waiting_since.pop(str(s["id"]), None)
         rc, out = _run(conn, cli, ["close", f"S{s['id']}", "keep-worktree"])
         if rc == 0:
             _event(conn, s["task_id"], f"S{s['id']} {s['hat']} finished: closed")
+            closed.append(f"S{s['id']}")
         elif mine.setdefault("close_failed", {}).get(str(s["id"])) != out:
             mine["close_failed"][str(s["id"])] = out
             wakes.append(f"S{s['id']} T{s['task_id']} finished but close failed: {out.strip().splitlines()[-1] if out.strip() else rc}")
+    if closed:
+        wakes += start_waiting(conn, cli, closed)
     live = {str(s["id"]) for s in waiting}
     for sid in [k for k in waiting_since if k not in live]:
         del waiting_since[sid]

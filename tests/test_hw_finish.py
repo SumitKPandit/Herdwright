@@ -4,10 +4,12 @@ import io
 import json
 import shutil
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,7 +20,7 @@ import hwlib
 from test_hw_employee import ProfileCase, run
 
 SESSIONS = """CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY, task_id INTEGER, repo TEXT, base TEXT, branch TEXT,
-  worktree TEXT, agent TEXT, pane_id TEXT, scratch TEXT, pr_url TEXT, pr_state TEXT, status TEXT DEFAULT 'running', created_at TEXT, updated_at TEXT);
+  worktree TEXT, agent TEXT, pane_id TEXT, scratch TEXT, brief TEXT, pr_url TEXT, pr_state TEXT, status TEXT DEFAULT 'running', created_at TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, title TEXT, status TEXT DEFAULT 'active');
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, task_id INTEGER, ts TEXT, kind TEXT, text TEXT);"""
 
@@ -263,6 +265,56 @@ class FinishTests(AssignDb):
         Path(wt, "gen/__pycache__/kept.py").write_text("x = 1\n")
         self.assertEqual(self.finish()[0], 0)
 
+    def test_a_plan_session_removes_the_untracked_files_it_left_with_remove_untracked(self):
+        """T314: a plan session's probe of `playwright-cli` left `.playwright-cli/` in the worktree; its guard may delete
+        nothing there, so `finish` refused until the user removed it."""
+        sid, wt, _ = self.planned()
+        Path(wt, ".playwright-cli").mkdir()
+        Path(wt, ".playwright-cli", "page.yml").write_text("probe\n")
+        Path(wt, "probe.log").write_text("probe\n")
+        refusal = self.finish()[2]
+        self.assertIn("changed during this plan session", refusal)
+        self.assertIn("--remove-untracked", refusal)  # the refusal says how the session clears it itself
+        code, out, err = self.finish("--remove-untracked")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("removed what appeared untracked since the session started: .playwright-cli/, probe.log", out)
+        self.assertFalse(Path(wt, ".playwright-cli").exists() or Path(wt, "probe.log").exists())
+        self.assertEqual(hwlib.worktree_state(wt), self.conn.execute("SELECT core_start FROM sessions WHERE id=?", (sid,)).fetchone()[0])
+
+    def test_remove_untracked_removes_nothing_unless_that_alone_restores_the_start(self):
+        sid, wt, _ = self.planned()
+        Path(wt, "seen.py").write_text("x = 1\n")
+        self.git(wt, "add", ".")
+        self.git(wt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "a file")
+        Path(wt, "before.txt").write_text("lay there when the session began\n")
+        os.utime(Path(wt, "before.txt"), (1e9, 1e9))  # written before the session started
+        self.conn.execute("UPDATE sessions SET core_start=?, created_at=? WHERE id=?",
+                          (hwlib.worktree_state(wt), datetime.now().strftime("%Y-%m-%d %H:%M"), sid))
+        self.conn.commit()
+        Path(wt, "new.txt").write_text("left by this session\n")
+        Path(wt, "seen.py").write_text("x = 2\n")  # a tracked file changed too: removing the untracked does not restore the start
+        code, _, err = self.finish("--remove-untracked")
+        self.assertEqual(code, 1)
+        self.assertIn("changed during this plan session", err)
+        self.assertTrue(Path(wt, "new.txt").exists() and Path(wt, "before.txt").exists())
+        self.assertEqual(Path(wt, "seen.py").read_text(), "x = 2\n")  # tracked code is never touched
+        Path(wt, "seen.py").write_text("x = 1\n")
+        Path(wt, "before.txt").unlink()  # the start's untracked file is gone: putting it back is not removing
+        self.assertEqual(self.finish("--remove-untracked")[0], 1)
+        self.assertTrue(Path(wt, "new.txt").exists())
+        Path(wt, "before.txt").write_text("lay there when the session began\n")
+        os.utime(Path(wt, "before.txt"), (1e9, 1e9))
+        (self.profile / "config").mkdir(exist_ok=True)  # an in-place project: other sessions share the checkout
+        (self.profile / "config" / "projects.json").write_text(json.dumps({"repos": {"api": {"path": wt, "worktrees": False}}}))
+        code, _, err = self.finish("--remove-untracked")
+        self.assertEqual(code, 1)
+        self.assertIn("--remove-untracked is for a worktree of its own", err)
+        self.assertTrue(Path(wt, "new.txt").exists() and Path(wt, "before.txt").exists())
+        (self.profile / "config" / "projects.json").write_text(json.dumps({"repos": {}}))
+        self.assertEqual(self.finish("--remove-untracked")[:3:2], (0, ""))
+        self.assertTrue(Path(wt, "before.txt").exists())
+        self.assertFalse(Path(wt, "new.txt").exists())
+
     def test_another_sessions_scratch_folder_does_not_hold_a_plan_session_back(self):
         sid, wt, _ = self.planned()
         own, other = Path(wt, "T20-plan-t20"), Path(wt, "T2-qa-t2")  # an in-place project: every session's scratch lies in the one checkout
@@ -362,6 +414,108 @@ class FinishTests(AssignDb):
         self.conn.commit()
         self.assertEqual(self.finish()[0], 0)
 
+    def test_a_build_plan_with_an_analyst_section_is_still_held_to_test_first(self):
+        """Which rules a plan is held to comes from the session's hat, never from the sections the plan carries."""
+        self.conn.execute("UPDATE tasks SET size='normal' WHERE id=20")
+        self.planned("build", "## Questions\n1. Why?\n\n## Sources\n- a.py\n\n## Evidence\nfile:line\n\n## Out of scope\nNone\n\n"
+                              "## Steps\n- [x] 1. Answer why. Done when: answered (~20 min) Evidence: notes\n"
+                              "- [ ] 2. Run hw-employee finish and report (HW:DONE)\n")
+        code, _, err = self.finish()
+        self.assertEqual(code, 1)
+        self.assertIn("S1's plan (T20-api-plan.md): no section '## Existing behaviour to protect'", err)
+
+    ANALYSIS = ("## Questions\n1. Why does the guard refuse admins?\n\n## Sources\n- guard.py\n\n"
+                "## Evidence\nfile:line for each claim\n\n## Out of scope\n- Fixing it\n\n## Steps\n"
+                "- [x] 1. Read guard.py. Done when: the line is found. (~20 min) Evidence: guard.py:1\n"
+                "- [x] 2. Write the report. Done when: it answers question 1. (~20 min) Evidence: the report\n"
+                "- [ ] 3. Run hw-employee finish and report (HW:DONE)\n")
+    REPORT = "# Why\n\n## Bottom line\nThe guard refuses admins (guard.py:1).\n\n## Not established\n- Nothing.\n"
+
+    def analysed(self, report=REPORT, plan=ANALYSIS):
+        """An analyst session on a real checkout whose brief names its report; `report` None: no report file written."""
+        sid = self.seed("analyst", plan="T20-api-plan.md")
+        wt = self.checkout(sid)
+        briefs = self.profile / "briefs"
+        briefs.mkdir(exist_ok=True)
+        report_file, brief = briefs / "T20-api-report.md", briefs / "T20-api.md"
+        brief.write_text(f"# Brief\n\n## Report\n- Report: `{report_file}`\n- Evidence folder: "
+                         f"`{self.profile / '.cache' / 'evidence' / 'T20'}`\n\n## Plan\n- `{briefs / 'T20-api-plan.md'}`\n")
+        self.conn.execute("UPDATE sessions SET core_start=?, brief=? WHERE id=?", (hwlib.worktree_state(wt), str(brief), sid))
+        self.conn.commit()
+        (briefs / "T20-api-plan.md").write_text(plan)
+        if report is not None:
+            report_file.write_text(report)
+        return sid, wt, report_file
+
+    def test_an_analyst_without_a_report_or_with_an_empty_one_is_refused(self):
+        _, _, report = self.analysed(report=None)
+        code, _, err = self.finish()
+        self.assertEqual(code, 1)
+        self.assertIn(f"report {report} does not exist", err)
+        report.write_text("  \n")
+        self.assertIn(f"report {report} is empty", self.finish()[2])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events").fetchone()[0], 0)
+
+    def test_an_analyst_report_without_not_established_is_refused(self):
+        _, _, report = self.analysed(report="# Why\n\nThe guard refuses admins (guard.py:1). Not established: nothing.\n")
+        code, _, err = self.finish()
+        self.assertEqual(code, 1)
+        self.assertIn("has no '## Not established' section", err)
+        report.write_text("# Why\n\nQuoting the template:\n\n```\n## Not established\n```\n")  # a quoted heading is no section
+        self.assertIn("has no '## Not established' section", self.finish()[2])
+        report.write_text(self.REPORT.replace("## Not established", "### Not established"))
+        self.assertEqual(self.finish()[0], 0)
+
+    def test_an_analyst_that_changed_the_worktree_is_refused(self):
+        _, wt, _ = self.analysed()
+        Path(wt, "x.txt").write_text("untracked\n")
+        self.assertIn("changed during this analyst session: an analyst writes its plan, report and evidence only", self.finish()[2])
+        Path(wt, "x.txt").unlink()
+        Path(wt, "fix.py").write_text("x = 1\n")
+        self.git(wt, "add", ".")
+        self.git(wt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "do it myself")
+        self.assertIn("changed during this analyst session", self.finish()[2])
+
+    def test_an_analyst_removes_what_appeared_untracked_with_remove_untracked(self):
+        _, wt, report = self.analysed()
+        Path(wt, ".playwright-cli").mkdir()
+        Path(wt, ".playwright-cli", "page.yml").write_text("probe\n")
+        self.assertIn("--remove-untracked", self.finish()[2])
+        code, out, err = self.finish("--remove-untracked")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("removed what appeared untracked since the session started: .playwright-cli/", out)
+        self.assertIn(f"  report {report}", out)
+        self.assertFalse(Path(wt, ".playwright-cli").exists())
+
+    def test_remove_untracked_is_refused_for_a_hat_that_may_change_or_judge_the_code(self):
+        for hat, verdict in (("build", ()), ("review", ("--verdict", "clean"))):
+            with self.subTest(hat=hat):
+                self.conn.execute("DELETE FROM sessions")
+                self.conn.commit()
+                self.n = 0
+                self.seed(hat)
+                code, _, err = self.finish("--remove-untracked", *verdict)
+                self.assertEqual(code, 1)
+                self.assertIn(f"--remove-untracked is for a plan or analyst session; this one wore {hat}", err)
+
+    def test_an_analyst_finishes_on_its_report_and_prints_the_report_line(self):
+        _, _, report = self.analysed(plan=self.ANALYSIS.replace(" Evidence: the report", ""))
+        self.assertIn("step 2: ticked without 'Evidence:", self.finish()[2])
+        (self.profile / "briefs" / "T20-api-plan.md").write_text(self.ANALYSIS.replace("- [x] 2.", "- [ ] 2."))
+        self.assertIn("step 2: Write the report", self.finish()[2])
+        (self.profile / "briefs" / "T20-api-plan.md").write_text(self.ANALYSIS.replace("## Sources", "## Reading"))
+        self.assertIn("no section '## Sources'", self.finish()[2])
+        (self.profile / "briefs" / "T20-api-plan.md").write_text(self.ANALYSIS)
+        code, out, err = self.finish()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(out.splitlines(), ["finished S1 (analyst, T20)", "  plan 3/3 steps ticked", f"  report {report}"])
+        self.assertIn("- [x] 3. Run hw-employee finish", (self.profile / "briefs" / "T20-api-plan.md").read_text())
+        self.assertIn(("finish", "S1 analyst"), [tuple(r) for r in self.conn.execute("SELECT kind, text FROM events")])
+
+    def test_an_analyst_takes_no_verdict(self):
+        self.analysed()
+        self.assertIn("--verdict is for review and qa sessions; this one wore analyst", self.finish("--verdict", "clean")[2])
+
     def test_the_lessons_and_memory_flags_are_gone(self):
         self.seed("build")
         for argv in (["--lesson", "x"], ["--none", "x"], ["--note", "x"], ["-e", "juno"]):
@@ -398,6 +552,27 @@ class FinishTests(AssignDb):
         self.assertEqual(code, 0)
         self.assertEqual(plan.read_text().count("- [x]"), 3)
         self.assertIn("plan 3/3 steps ticked", out)
+
+    def test_each_hats_finish_line_is_one_finish_accepts(self):
+        """The lines a worker's first prompt shows (emp.finish_lines) finish a ready session of that hat as they stand."""
+        draft = self.profile / "findings.md"
+        draft.write_text("finding\n")
+        ticked = "- [x] 1. Do it\n- [ ] 2. Run hw-employee finish and report (HW:DONE)\n"
+        for hat in emp.hat_names():
+            for line in emp.finish_lines(hat):
+                argv = shlex.split(line.replace("<findings file>", str(draft)))
+                self.assertEqual(argv[:2], ["hw-employee", "finish"], line)
+                if hat == "plan":
+                    sid, _, _ = self.planned()
+                elif hat == "analyst":
+                    sid, _, _ = self.analysed()
+                else:
+                    sid = self.seed(hat, plan=f"T20-{hat}-{self.n + 1}-plan.md")
+                    (self.profile / "briefs").mkdir(exist_ok=True)
+                    (self.profile / "briefs" / f"T20-{hat}-{sid}-plan.md").write_text(ticked)
+                    self.checkout(sid)
+                code, out, err = self.finish(*argv[2:], session=sid)
+                self.assertEqual((code, err), (0, ""), f"{hat}: {line}: {out}")
 
     def test_a_review_or_qa_that_never_wrote_its_own_plan_is_refused(self):
         """A missing own plan read as no open steps, so finish passed without any plan."""

@@ -17,7 +17,7 @@ depend on me. A new failure gets a row here and, where possible, a check in `bin
 | A merge or PR without clean review and QA by non-authors | Enforced: `bin/hw merge`, `gate check`, git hooks |
 | Closing a session with unpushed work | Enforced: the landed-work test (`bin/hw landed`, run by `close`) |
 | Two coordinators act at once; lost lock ignored | Enforced: profile lock; `LOCK LOST` stops the watcher |
-| Always-loaded files grow | Enforced: `start` prints the word count against the 4000 budget; prune or move content into a skill |
+| Always-loaded files grow | Enforced: `start` prints the word count against the 2500 budget; prune or move content into a skill |
 | Prompting a `working` worker derails it | Enforced: `bin/hw prompt` refuses without `--redirect` |
 | I do the work myself, or read long screens into my context | Practice: delegate anything beyond bookkeeping; `tail`/`grep` what I need |
 | A model does what a script could (publishing, checks, status) | Practice: before every brief list the deterministic steps and the access needed to script them |

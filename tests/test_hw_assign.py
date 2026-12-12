@@ -1,14 +1,19 @@
 """`bin/hw spawn hat=`: the one-writer rule, the plan gate, the files a hat session starts with and the model policy.
 herdr and the host load check are stubbed; git and the guard installation are real, in a throwaway repo and profile."""
 import contextlib
+import gc
 import io
 import json
 import os
 import re
+import sqlite3
 import subprocess
+import sys
 import tempfile
+import time
 import types
 import unittest
+import warnings
 from pathlib import Path
 from unittest.mock import patch
 
@@ -52,6 +57,9 @@ class AssignCase(unittest.TestCase):
         self.output = io.StringIO()
         self.enterContext(contextlib.redirect_stdout(self.output))
         self.enterContext(contextlib.redirect_stderr(self.output))
+        # warnings from garbage other tests leaked go to the real stderr, never into the output a test compares
+        self.enterContext(patch.object(warnings, "showwarning", lambda message, category, filename, lineno, file=None, line=None:
+                                       sys.__stderr__.write(warnings.formatwarning(message, category, filename, lineno, line))))
         self.conn = self.z.db()
         self.addCleanup(self.conn.close)
         ts = "2026-10-27 09:00"
@@ -76,8 +84,9 @@ class AssignCase(unittest.TestCase):
 
         for target, kwargs in (("run", {"side_effect": fake_run}), ("herdr_json", {"side_effect": fake_herdr_json}),
                                ("require_lock", {}), ("require_capacity", {}),
+                               ("board_line", {"return_value": "board: (not started in tests)"}),  # test_hw_board starts it
                                ("prompt_worker", {"return_value": (True, "")})):
-            patcher = patch.object(self.z, target, **kwargs)
+            patcher = patch.object(self.z.hwrunner if target == "run" else self.z, target, **kwargs)
             setattr(self, f"mock_{target}", patcher.start())
             self.addCleanup(patcher.stop)
         patcher = patch.object(self.z.time, "sleep")
@@ -108,7 +117,26 @@ class AssignCase(unittest.TestCase):
         return self.conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
 
 
+class CapturedOutputTests(AssignCase):
+    def test_a_warning_during_a_test_stays_out_of_the_output_it_reads(self):
+        real_stderr = io.StringIO()
+        with warnings.catch_warnings(), patch.object(sys, "__stderr__", real_stderr):
+            warnings.simplefilter("always", ResourceWarning)
+            sqlite3.connect(":memory:")  # dropped unclosed, as leaked connections are
+            gc.collect()
+        self.assertEqual(self.output.getvalue(), "")
+        self.assertIn("ResourceWarning: unclosed database", real_stderr.getvalue())
+
+
 class SpawnTests(AssignCase):
+    def test_spawn_on_an_unknown_repo_is_refused_naming_the_known_ones(self):
+        self.output.truncate(0)
+        with self.assertRaises(SystemExit) as e:
+            self.z.cmd_spawn(["20", "repo=web", "base=main", f"branch={self.branch}", f"brief={self.brief}", "hat=build"])
+        self.assertEqual(e.exception.code, 1)
+        self.assertIn("unknown repo 'web'. Known: api", self.output.getvalue())
+        self.assertEqual(self.herdr_calls, [])
+
     def test_build_records_the_session_and_writes_its_files(self):
         sid = self.spawn("build")
         s = self.session(sid)
@@ -262,6 +290,92 @@ class SpawnTests(AssignCase):
         self.finish(self.spawn("review"))
         self.spawn("build")
         self.assertIn("/tmp/findings.md", self.mock_prompt_worker.call_args.args[1])
+
+    # A worktree setup recipe: `"setup"` on the repo in projects.json, run by spawn in a worktree it creates (T379)
+    def recipe(self, setup, fresh=True, **entry):
+        """Give repo api the recipe `setup`; `fresh`: remove the fixture's worktree so spawn creates it."""
+        (self.profile / "config" / "projects.json").write_text(json.dumps({"worktree_root": str(self.wt_root), "repos": {
+            "api": {"path": str(self.repo), "dev_base": "main", **({"setup": setup} if setup is not None else {}), **entry}}}))
+        if fresh:
+            hwlib.git(self.repo, "worktree", "remove", "--force", str(self.worktree))
+
+    def spawn_failing(self, hat="build"):
+        self.output.seek(0)
+        self.output.truncate(0)
+        with self.assertRaises(SystemExit) as e:
+            self.spawn(hat)
+        self.assertEqual(e.exception.code, 1)
+        return self.output.getvalue()
+
+    def test_a_repo_recipe_runs_in_the_new_worktree_before_the_worker_starts(self):
+        (self.repo / ".env.example").write_text("PORT=3000\n")
+        self.recipe('cp "$HW_REPO_PATH/.env.example" .env && echo ok > setup-ran')
+        seen = []
+        real = self.mock_herdr_json.side_effect
+        self.mock_herdr_json.side_effect = lambda args: seen.append((self.worktree / "setup-ran").exists()) or real(args)
+        self.spawn("build")
+        self.assertEqual((self.worktree / ".env").read_text(), "PORT=3000\n")
+        self.assertEqual(seen[0], True)  # ran before `workspace create`, the first herdr call
+        self.assertRegex(self.output.getvalue(), r"setup: ran cp \"\$HW_REPO_PATH/.env.example\" .env && echo ok > setup-ran \(\d+ s\)")
+
+    def test_the_recipe_is_told_the_task_number_and_the_main_checkout(self):
+        self.recipe('echo "$HW_TASK $HW_REPO_PATH" > task-number')
+        self.spawn("build")
+        self.assertEqual((self.worktree / "task-number").read_text(), f"20 {self.repo}\n")
+
+    def test_a_worktree_set_up_once_is_not_set_up_again(self):
+        runs = self.root / "runs"
+        self.recipe(f"echo x >> {runs}")
+        self.finish(self.spawn("build"))
+        self.spawn("review")
+        self.assertEqual(runs.read_text(), "x\n")
+
+    def test_a_failing_recipe_stops_the_spawn_and_names_the_command_exit_and_output(self):
+        self.recipe("echo boom >&2; exit 3")
+        out = self.spawn_failing()
+        self.assertIn("setup failed: echo boom >&2; exit 3 exited 3", out)
+        self.assertIn("boom", out)
+        self.assertEqual(self.herdr_calls, [])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
+        event = self.conn.execute("SELECT text FROM events WHERE task_id=20 AND kind='spawn'").fetchone()
+        self.assertIn("setup failed", event["text"])
+        self.assertTrue(self.worktree.is_dir())
+
+    def test_a_recipe_that_outlasts_its_timeout_fails_the_spawn(self):
+        self.recipe({"cmd": "sleep 30", "timeout": 1})
+        start = time.monotonic()
+        self.assertIn("timed out after 1s", self.spawn_failing())
+        self.assertLess(time.monotonic() - start, 10)
+
+    def test_after_a_failed_recipe_the_next_spawn_runs_it_again(self):
+        self.recipe("exit 1")
+        self.spawn_failing()
+        self.recipe("echo ok > setup-ran", fresh=False)
+        sid = self.spawn("build")
+        self.assertTrue((self.worktree / "setup-ran").exists())
+        self.assertEqual(self.session(sid)["status"], "running")
+
+    def test_a_repo_without_a_recipe_spawns_as_before(self):
+        for setup in (None, ""):
+            with self.subTest(setup=setup):
+                self.recipe(setup)
+                self.output.seek(0)
+                self.output.truncate(0)
+                self.finish(self.spawn("build"))
+                self.assertNotIn("setup", self.output.getvalue())
+                self.conn.execute("UPDATE sessions SET status='closed'")
+                self.conn.commit()
+
+    def test_a_project_run_in_place_never_runs_a_recipe(self):
+        self.recipe("echo ok > setup-ran", fresh=False, worktrees=False)
+        self.spawn("qa")
+        self.assertFalse((self.repo / "setup-ran").exists())
+        self.assertNotIn("setup", self.output.getvalue())
+
+    def test_a_worktree_spawn_did_not_create_is_not_set_up(self):
+        self.recipe("echo ok > setup-ran", fresh=False)
+        self.spawn("build")
+        self.assertFalse((self.worktree / "setup-ran").exists())
 
 
 PLAN = ("## Existing behaviour to protect\nNone: the repository has no tests for this code\n\n## New tests\n"
@@ -506,6 +620,70 @@ class FourStepTests(AssignCase):
         self.assertNotIn("incomplete plan", text)
 
 
+class AnalystTests(AssignCase):
+    """hat=analyst: read-only like a review, writes its plan, report and evidence folder, needs no plan session and no
+    review, QA or merge after it."""
+
+    def setUp(self):
+        super().setUp()
+        self.conn.execute("UPDATE tasks SET size='normal' WHERE id=20")
+        self.conn.commit()
+        self.briefs = self.profile / "briefs"
+        self.briefs.mkdir(exist_ok=True)
+        self.report, self.evidence = self.briefs / "T20-api-report.md", self.profile / ".cache" / "evidence" / "T20"
+        self.plan_file = self.briefs / "T20-api-plan.md"
+        self.brief.write_text(self.analyst_brief(self.report, self.evidence))
+
+    def analyst_brief(self, report, evidence):
+        return (f"# Brief\n\n## Report\n- Report: `{report}`\n- Evidence folder: `{evidence}`\n\n"
+                f"## Plan\n- The plan file is `{self.plan_file}`.\n\n## Definition of done\n- a report\n")
+
+    def test_an_analyst_needs_a_report_and_evidence_folder_inside_the_profile(self):
+        self.brief.write_text(BRIEF)
+        self.refused("analyst", "an analyst brief needs a '## Report' section")
+        self.brief.write_text(self.analyst_brief(self.report, self.evidence).replace("- Evidence folder", "- Evidence"))
+        self.refused("analyst", "an analyst brief needs a '## Report' section")
+        for report, evidence in ((self.root / "report.md", self.evidence), (self.report, self.root / "evidence"),
+                                 (self.briefs / "T20-*.md", self.evidence)):
+            self.brief.write_text(self.analyst_brief(report, evidence))
+            self.refused("analyst", "must be a plain path inside the profile")
+        # an evidence folder opens everything below it to the analyst: only a task's own folder under .cache/evidence/
+        for evidence in (self.briefs, self.profile / ".cache" / "evidence"):
+            self.brief.write_text(self.analyst_brief(self.report, evidence))
+            self.refused("analyst", "must be a folder under .cache/evidence/")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
+
+    def test_an_analyst_starts_without_a_plan_session_and_is_told_its_report_and_evidence(self):
+        sid = self.spawn("analyst")  # a normal task: a build would wait for a plan session
+        s = self.session(sid)
+        self.assertEqual((s["hat"], s["agent"], s["plan"]), ("analyst", "analyst-t20", str(self.plan_file)))
+        self.assertEqual(s["core_start"], hwlib.worktree_state(self.worktree))
+        workspace = next(c for c in self.herdr_calls if c[:3] == ["herdr", "workspace", "create"])
+        env = [workspace[i + 1] for i, a in enumerate(workspace) if a == "--env"]
+        self.assertIn("HW_HAT=analyst", env)
+        self.assertIn("HW_REPORT=briefs/T20-api-report.md", env)
+        self.assertIn("HW_EVIDENCE=.cache/evidence/T20", env)
+        prompt = self.mock_prompt_worker.call_args.args[1]
+        for said in ("You wear the analyst hat.", f"Your plan file is {self.plan_file}", f"your report is {self.report}",
+                     f"your evidence goes in {self.evidence}", "`hw-employee finish`", "`analysis` skill"):
+            self.assertIn(said, prompt)
+        self.assertTrue(self.evidence.is_dir())  # made for it: its guard lets it write inside, not create the folder's parents
+
+    def test_an_analysts_done_names_the_report_and_needs_no_review_qa_or_merge(self):
+        sid = self.spawn("analyst")
+        self.plan_file.write_text("- [x] 1. Read. Done when: read (~5 min) Evidence: x\n- [x] 2. Run hw-employee finish and report (HW:DONE)\n")
+        done = {"kind": "DONE", "items": [], "text": "x", "fields": {"Summary": "answered", "PR": "not raised", "QA": "n/a"}}
+        text = self.z.record_block(self.conn, self.session(sid), done)
+        self.assertIn(f"Report: {self.report}", text)
+        self.assertIn(f"an analyst needs no review, QA or merge: read the report, then `bin/hw close S{sid}`", text)
+        self.assertNotIn("incomplete plan", text)
+
+    def test_status_names_an_analysts_plan(self):
+        sid = self.spawn("analyst")
+        self.plan_file.write_text("- [x] 1. Read. Done when: read (~5 min) Evidence: x\n- [ ] 2. Run hw-employee finish and report (HW:DONE)\n")
+        self.assertIn(f"S{sid} analyst plan `T20-api-plan.md`: 1/2", self.z.render_status(self.conn, live={}))
+
+
 class WatcherAndStartTests(AssignCase):
     DONE = {"kind": "DONE", "items": [], "text": "x", "fields": {"Summary": "built it", "PR": "none", "QA": "ran the tests"}}
 
@@ -729,6 +907,15 @@ class OpenCodeTests(AssignCase):
         self.refused("review", "agent start did not report ready", runtime="opencode")
         self.assertEqual(self.conn.execute("SELECT status FROM sessions").fetchone()[0], "failed")
         self.assertEqual(len(self.server.prompts()), 1)  # the canary only
+
+    def test_an_opencode_workers_kit_names_no_manual(self):
+        """The coordinator's manual reaches only the coordinator (its own config dir's instructions)."""
+        self.spawn("review", runtime="opencode")
+        first = (HOME / "manual.md").read_text().splitlines()[0]
+        for path in (p for p in self.kit_dir.rglob("*") if p.is_file()):
+            text = path.read_text(errors="replace")
+            self.assertNotIn("manual.md", text, path)
+            self.assertNotIn(first, text, path)
 
     def test_rules_reach_the_worker_through_its_config_dir_and_the_repos_agents_md_is_untouched(self):
         (self.worktree / "AGENTS.md").write_text("# The repository's own instructions\n")

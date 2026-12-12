@@ -140,6 +140,17 @@ class OnClaudeCode(ConfigureCase):
             self.finish(sid)
         self.assertIn("(claude.json, step plan)", self.conn.execute("SELECT text FROM events WHERE kind='spawn' ORDER BY id").fetchone()[0])
 
+    def test_the_analyst_step_takes_its_own_model(self):
+        self.configure("--model", "opus", "--effort", "high")
+        self.assertIn("step analyst  model fable, effort low", self.configure("--step", "analyst", "--model", "fable", "--effort", "low"))
+        report, evidence = self.profile / "briefs" / "T20-api-report.md", self.profile / ".cache" / "evidence" / "T20"
+        self.brief.write_text(f"# Brief\n\n## Report\n- Report: `{report}`\n- Evidence folder: `{evidence}`\n\n"
+                              "## Plan\n- one\n\n## Definition of done\n- done\n")
+        sid = self.spawn("analyst")
+        launch = self.launch()
+        self.assertEqual((launch[launch.index("--model") + 1], launch[launch.index("--effort") + 1]), ("fable", "low"))
+        self.assertEqual((self.session(sid)["model"], self.session(sid)["effort"]), ("fable", "low"))
+
     def test_a_step_with_nothing_set_anywhere_starts_without_model_or_effort(self):
         self.configure("--step", "plan", "--model", "fable")
         self.spawn("build")
@@ -153,8 +164,8 @@ class OnClaudeCode(ConfigureCase):
         self.assertNotIn("step qa", " ".join(self.configure()))
 
     def test_what_cannot_be_a_steps_choice_is_refused(self):
-        for text, args in (("--step takes one of plan, build, qa, review, coordinator, not 'verify'", ("--step", "verify", "--model", "opus")),
-                           ("--step takes one of plan, build, qa, review, coordinator, not 'once'", ("--step", "once", "--model", "opus")),
+        for text, args in (("--step takes one of plan, build, qa, review, analyst, coordinator, not 'verify'", ("--step", "verify", "--model", "opus")),
+                           ("--step takes one of plan, build, qa, review, analyst, coordinator, not 'once'", ("--step", "once", "--model", "opus")),
                            ("--step is given twice in one command: one step at a time", ("--step", "plan", "--step", "qa", "--model", "opus")),
                            ("--plan-approval holds for every build: it is not a step's (leave --step out)",
                             ("--step", "coordinator", "--plan-approval", "on")),

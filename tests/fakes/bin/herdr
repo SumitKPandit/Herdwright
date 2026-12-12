@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A fake `herdr`: the commands `bin/hw` and `bin/lib` use, answered from the world in `store.py`, in herdr's own JSON
-shapes and error words (`pane_not_found`, `workspace_not_found`, `agent_not_ready`, `agent_prompt_stalled`).
+shapes and error words (`pane_not_found`, `workspace_not_found`, `agent_not_ready`, `agent_pane_busy`,
+`agent_prompt_stalled`).
 
   workspace create --cwd D --label L [--no-focus] [--env K=V ..]   |  workspace close <id>
   pane get <pane>  |  pane list  |  pane process-info --pane <pane>  |  pane run <pane> <command line>
@@ -12,6 +13,9 @@ events reach the same executable (see agent.py). Nothing here waits: an agent is
 `pane run` types a command line into the pane's shell: it runs in the pane's folder and environment, and a server it
 leaves in the background (`opencode serve .. &`) is up when the command returns.
 A file `herdr-refuses` in the world's folder makes every command that starts with one of its lines fail (`refused`).
+A file `herdr-busy` holding a number N makes each new pane's shell busy for its first N `agent start` calls (`forever`:
+every call), as real herdr refuses an agent while the shell still runs its startup files: it answers `agent_pane_busy`
+and types nothing.
 """
 import json
 import os
@@ -45,8 +49,11 @@ def options(args, name):
 def workspace(args):
     if args[0] == "create":
         env = dict(e.split("=", 1) for e in options(args, "--env"))
+        busy = store.home() / "herdr-busy"
+        busy = busy.read_text().strip() if busy.exists() else 0
         with store.locked() as state:
-            ws, pane = store.new_pane(state, option(args, "--cwd", os.getcwd()), env, option(args, "--label", ""))
+            ws, pane = store.new_pane(state, option(args, "--cwd", os.getcwd()), env, option(args, "--label", ""),
+                                      busy=-1 if busy == "forever" else int(busy))
         return ok({"type": "workspace_created", "workspace": {"workspace_id": ws}, "root_pane": {"pane_id": pane}})
     if args[0] == "close":
         with store.locked() as state:
@@ -91,6 +98,9 @@ def agent(args):
         with store.locked() as state:
             if pane_id not in state["panes"]:
                 return fail("pane_not_found")
+            if state["panes"][pane_id]["busy"]:
+                state["panes"][pane_id]["busy"] -= state["panes"][pane_id]["busy"] > 0  # -1 stays busy
+                return fail("agent_pane_busy", f"agent target pane {pane_id} is not an available shell")
             state["panes"][pane_id]["agent"] = store.new_agent(name, option(args, "--kind"), args[args.index("--") + 1:])
         store.agent_event(pane_id, "start")
         return ready(name, "idle")

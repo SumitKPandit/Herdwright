@@ -1,0 +1,26 @@
+# Glossary
+
+| Term | Meaning | Code names | Where |
+|---|---|---|---|
+| hat | the role a worker session wears: plan, build, review, qa, analyst | `hat`, `HW_HAT` | `templates/hats/`, `bin/lib/hwemployee.py: hat_names` |
+| brief | what a worker is told about its task, with its Plan section | `brief`, `brief_plan_file` | `templates/brief.md`, `bin/lib/hwlib.py` |
+| runner | what workers run in (today herdr): starts, prompts, reads and closes them; only its module runs it | `hwrunner` | `bin/lib/hwrunner.py` |
+| plan file | the checklist a build follows and ticks | `sessions.plan`, `session_plan` | `bin/lib/hwlib.py` |
+| AI-DLC repository | one where all five lifecycle skills are installed; its hats follow them | `aidlc_skills`, `AIDLC_HAT_SKILLS` | `bin/lib/hwlib.py`, `bin/lib/hwemployee.py` |
+| change folder plan | an AI-DLC change's plan, `ai-workspace/changes/<change>/plan.md` in the worktree | `CHANGE_FOLDER_PLAN`, `HW_PLAN` | `bin/lib/hwlib.py`, `bin/lib/hwdeny.py: own_plan` |
+| finish | the end of a hat session: checks the plan, records a verdict | `finish` | `bin/lib/hwemployee.py` |
+| verdict | a review's or QA's result: `clean` or `blockers` | `VERDICTS` | `bin/lib/hwemployee.py` |
+| ready message | the short message on a finished task: what changed, how QA proved it, what review found, lines worth the user's eyes | `cmd_ready` | `bin/hw` |
+| core / profile | shared code on `main` / one user's data, never on `main` | `PROFILE_ENTRY`, `core_tree` | `bin/lib/hwlib.py` |
+| token figure | a session's, step's or task's tokens: input, output, cache-write, cache-read kept apart, then the total | `fmt_usage`, `TOKEN_PARTS`, `session_tokens`, `task_tokens` | `bin/hw`, `bin/hw-history` (the one transcript reader and its index) |
+| expected tokens | the token range a task will likely use: the middle half of the totals of past done, fully counted tasks of its size (at least 5), or why there is none; shown at its first spawn and in the ready message | `expected_tokens`, `EXPECTED_MIN_TASKS` | `bin/hw` |
+| token cap | tokens (all four kinds) a task may use before the watcher stops it and asks the user; per task, off until set, liftable for one or every task | `tasks.token_cap`, `token_caps` (settings), `token_cap_check`, `token_cap_hold` | `bin/hw` |
+| coordinator use | the coordinator session's own tokens, reported apart from every task | `coordinators.json`, `C<n>` index entries, `coordinator_tokens`, `coordinator_line` | `bin/hw-history`, `bin/hw: record_coordinator` |
+| tidy proposal | the numbered items `bin/hw tidy` prints (duplicate, enforced, stale), kept until `tidy apply` uses them once; a stale item is rewritten by hand, never applied | `hwtidy.proposals`, `.cache/tidy.json`, `tidy_apply` | `bin/lib/hwtidy.py`, `bin/hw: cmd_tidy` |
+| start | a session's first API call: the context it starts from, in tokens (input + cache write + cache read) | `token_rows` (`starts`) | `bin/hw-history: insights` |
+| re-read | a file read again within one transcript (by Read, or cat/head/tail/sed with a plain path word; not a redirection target or `sed -i`), in characters | `shell_read_paths`, `character_rows` (`re-reads`) | `bin/hw-history: insights` |
+| long output | a shell result over `LONG_OUTPUT_CHARS` (10,000) characters | `LONG_OUTPUT_CHARS`, `character_rows` | `bin/hw-history: insights` |
+| left out (core sync) | paths the core sync never carries to `main` but that do not stop it: change folders; a commit is picked without them | `LEFT_OUT`, `is_left_out`, `strip_left_out` | `bin/hw-core-sync` |
+| queued spawn | a spawn refused at max_running (exit 75), waiting for a slot; started by the watcher when one frees: moved ones first (latest move first), then tasks with a ticket, then the rest, queue order within each | `queued` events, `waiting_for_slot`, `move_to_head`, `drop_wait`, `bin/hw queue` | `bin/lib/hwconductor.py`, `bin/hw: require_capacity, cmd_queue` |
+| board | the read-only page on this machine that `bin/hw start` starts and links: a Needs input strip, then the stage columns (Backlog, Planning, Building, Verifying, Reviewing, Done) | `board_data`, `board_line`, `BOARD_COLUMNS`, `board_port` (settings) | `bin/hw`, `board/index.html` |
+| recipe (worktree setup) | the commands that make a new worktree of a repo ready to run (copy `.env`, install, ports); run by spawn | `"setup"` in `projects.json`, `setup_worktree`, `repo setup` | `bin/hw` |

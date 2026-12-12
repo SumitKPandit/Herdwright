@@ -7,6 +7,7 @@ in the background and a test acting in the foreground never tear it; `read()` on
   {"next": 1,                                  counter for workspace ids
    "workspaces": {id: {"pane": pane_id, "label": str}},
    "panes": {pane_id: {"workspace_id", "cwd", "env": {..}, "shell_pid": int|None, "foreground": [pid, ..],
+                       "busy": int,                  `agent start` calls its shell still refuses (-1: all)
                        "agent": None | {see new_agent},
                        "server": {"port", "pid"}, "opencode": {session id: {..}}}},   an OpenCode pane only (bin/opencode)
    "calls": [[argv..], ..]}                    every herdr command received, oldest first
@@ -64,14 +65,14 @@ def pane_env(pane_id, pane, env=None):
     return env | pane["env"] | {"HERDR_PANE_ID": pane_id, "FAKE_AGENT_PANE": pane_id}
 
 
-def new_pane(state, cwd, env=None, label="", shell_pid=None):
+def new_pane(state, cwd, env=None, label="", shell_pid=None, busy=0):
     """Add a workspace with its root pane; returns (workspace_id, pane_id)."""
     ws = f"w{state['next']}"
     state["next"] += 1
     pane = f"{ws}:p1"
     state["workspaces"][ws] = {"pane": pane, "label": label}
     state["panes"][pane] = {"workspace_id": ws, "cwd": str(cwd), "env": dict(env or {}), "shell_pid": shell_pid,
-                            "foreground": [], "agent": None}
+                            "foreground": [], "busy": busy, "agent": None}
     return ws, pane
 
 

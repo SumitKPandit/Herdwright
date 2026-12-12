@@ -1,6 +1,6 @@
-"""Every statement in README.md is tied to what backs it.
+"""Every statement in the user docs (README.md, the front page; docs/reference.md, the reference) is tied to what backs it.
 
-The README's source carries one HTML comment per block (a paragraph, a list item, a table), inside it or right after it:
+Each file's source carries one HTML comment per block (a paragraph, a list item, a table), inside it or right after it:
 
     <!-- test: test_file.py::Class.test_name; test_other.py::Class.test_name -->   automated tests in the default run
     <!-- smoke: smoke_opencode.py::Class.test_name -->                              the real-OpenCode smoke run
@@ -20,6 +20,15 @@ TESTS = HOME / "tests"
 MARKER = re.compile(r"<!--\s*(test|smoke|note|steps)\b:?\s*(.*?)\s*-->", re.S)
 ITEM = re.compile(r"(- |\d+\. )")
 KINDS = {"test": "test_", "smoke": "smoke_"}  # the file name each kind of reference starts with
+LINK = re.compile(r"\]\(([^)\s]+)\)")
+USER_DOCS = ["README.md", "docs/reference.md"]
+PROMISE = "Hand off a task and get back work that is already tested and reviewed."
+FRONT_PAGE_WORDS = 300  # about one screen
+
+
+def user_docs():
+    """The user docs' text, joined."""
+    return "\n".join((HOME / doc).read_text() for doc in USER_DOCS)
 
 
 def blocks(text):
@@ -50,6 +59,27 @@ def tests_in(path):
             for item in node.body if isinstance(item, ast.FunctionDef) and item.name.startswith("test_")}
 
 
+def anchor(heading):
+    """GitHub's anchor for a heading: lower case, punctuation other than - and _ dropped, spaces to -."""
+    return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+
+
+def broken_links(path):
+    """The relative links of a markdown file whose target file is missing or whose #anchor names no heading of it."""
+    found = []
+    for target in LINK.findall(path.read_text()):
+        if re.match(r"[a-z]+:", target):
+            continue  # a web address or mailto: not ours to check
+        name, _, fragment = target.partition("#")
+        file = (path.parent / name).resolve() if name else path
+        if not file.exists():
+            found.append(f"{path.name}: {target}: no such file")
+        elif fragment and file.suffix == ".md" and fragment not in {
+                anchor(line.lstrip("#")) for line in file.read_text().splitlines() if line.startswith("#")}:
+            found.append(f"{path.name}: {target}: no such heading")
+    return found
+
+
 def problems(text, tests_dir=TESTS):
     """Why a README is not fully backed: one line per block without a marker and per reference that names no test."""
     found, known = [], {}
@@ -74,7 +104,9 @@ def problems(text, tests_dir=TESTS):
 
 class ReadmeClaims(unittest.TestCase):
     def test_every_block_is_backed_by_a_test_or_says_what_else_it_is(self):
-        self.assertEqual(problems((HOME / "README.md").read_text()), [])
+        for doc in USER_DOCS:
+            with self.subTest(doc):
+                self.assertEqual(problems((HOME / doc).read_text()), [])
 
     def test_a_claim_without_a_test_and_a_test_that_does_not_exist_are_both_caught(self):
         here = "test_readme_claims.py::ReadmeClaims.test_every_path_the_table_names_exists"
@@ -92,15 +124,14 @@ class ReadmeClaims(unittest.TestCase):
         self.assertEqual(problems("One.\n<!-- note: a limit -->\n\nTwo.\n\n<!-- steps -->\n\n| a |\n|---|\n\n<!-- note: x -->\n"), [])
 
     def test_every_path_the_table_names_exists(self):
-        readme = (HOME / "README.md").read_text()
-        rows = [line for line in readme.splitlines() if line.startswith("| `")]
+        rows = [line for line in user_docs().splitlines() if line.startswith("| `")]
         self.assertGreater(len(rows), 8)
         for row in rows:
             for path in re.findall(r"`([^`]+)`", row.split("|")[1]):
                 self.assertTrue((HOME / path).exists(), path)
 
     def test_it_names_nobody_but_the_author_and_keeps_the_stated_limits(self):
-        readme = " ".join((HOME / "README.md").read_text().split())
+        readme = " ".join(user_docs().split())
         for said in ("**The guards are not a sandbox.** They stop ordinary commands and refuse what they cannot read; they are not proof against a "
                      "session that deliberately works around them, for example by writing a program and running it.",
                      "a write made by a program the guard does not know as a file writer (`python3 -c …`, `gzip`, `tar`, `uniq`, `awk`, "
@@ -111,6 +142,27 @@ class ReadmeClaims(unittest.TestCase):
                      "followed a strict five-step order in 2 of 3 runs", "Copyright 2026 Sumit Kumar Pandit"):
             self.assertIn(said, readme)
         self.assertIsNone(re.search(r"\b[A-Z]{2,}-\d+\b|@[a-z0-9-]+\.[a-z]{2,}", readme))  # no ticket key, no address
+
+    def test_every_link_in_the_user_docs_resolves(self):
+        self.assertEqual([problem for doc in USER_DOCS for problem in broken_links(HOME / doc)], [])
+        self.assertEqual(anchor("What the guards are, and what they are not"), "what-the-guards-are-and-what-they-are-not")
+
+    def test_the_front_page_fits_one_screen(self):
+        words = len(re.sub(r"<!--.*?-->", "", (HOME / "README.md").read_text(), flags=re.S).split())
+        self.assertLessEqual(words, FRONT_PAGE_WORDS)
+
+    def test_the_front_page_says_what_it_is_what_you_see_and_how_to_start(self):
+        readme = (HOME / "README.md").read_text()
+        start = re.search(r"^## Start\b.*?(?=^## |\Z)", readme, re.M | re.S)
+        self.assertIsNotNone(start, "a `## Start` section")
+        self.assertEqual(len(re.findall(r"^\d+\. ", start.group(0), re.M)), 3)  # exactly three steps
+        recording = [block for _, block in blocks(readme)
+                     if "](docs/demo-script.md)" in block and re.search(r"<!--\s*note:[^>]*recording", block)]
+        self.assertTrue(recording, "a recording slot: a block marked as a note about the recording, linking the script")
+        places = [readme.find(PROMISE), readme.find("\n## What you will see\n"), start.start(),
+                  readme.find(recording[0]), readme.find("](docs/reference.md")]
+        self.assertNotIn(-1, places)
+        self.assertEqual(places, sorted(places))  # in this order
 
 
 if __name__ == "__main__":

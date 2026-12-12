@@ -28,6 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import hwlib  # noqa: E402
+import hwrunner  # noqa: E402
 
 LIVE_STATUSES = ("running", "waiting_user", "finished")
 NO_PLAN_MINUTES = 10
@@ -186,7 +187,7 @@ def cmd_peek(a):
     if not sessions:
         print(f"hw-crew: no session {a.session}", file=sys.stderr)
         return 2
-    r = hwlib.run_bounded(["herdr", "agent", "read", sessions[0]["agent"], "--source", "recent-unwrapped", "--lines", str(a.lines)], timeout=15)
+    r = hwrunner.read_recent(sessions[0]["agent"], a.lines)
     if not r.ok:
         print(f"hw-crew: herdr read failed: {(r.stderr or r.stdout).strip()[:200]}", file=sys.stderr)
         return 2

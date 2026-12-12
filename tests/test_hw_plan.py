@@ -37,6 +37,28 @@ TEST_FIRST = """# Plan: T1 greeting
 """
 
 
+ANALYSIS = """# Plan: T1 why the guard refuses admins
+Mode: analysis
+
+## Questions
+1. Why does the guard refuse an admin?
+
+## Sources
+- guard.py and its git log
+
+## Evidence
+Each claim cites a file:line, a commit or a log line.
+
+## Out of scope
+- Fixing the guard.
+
+## Steps
+- [x] 1. Read guard.py. Done when: the refusing line is found. (~20 min) Evidence: guard.py:3
+- [ ] 2. Write the report. Done when: it answers question 1. (~20 min)
+- [ ] Run hw-employee finish and report (HW:DONE)
+"""
+
+
 class CheckTests(unittest.TestCase):
     """`hw-plan check`: what a plan must hold before a build may follow it."""
 
@@ -91,6 +113,36 @@ class CheckTests(unittest.TestCase):
                 self.assertEqual(r.returncode, code, r.stdout)
                 self.assertIn(said, r.stdout)
             self.assertEqual(subprocess.run([str(_load.HOME / "bin" / "hw-plan"), "lint", str(f)], capture_output=True).returncode, 0)
+
+    def hw_plan(self, text, *argv):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "T1-x-plan.md"
+            f.write_text(text)
+            return subprocess.run([str(_load.HOME / "bin" / "hw-plan"), *argv, str(f)], capture_output=True, text=True)
+
+    def test_check_holds_an_analyst_plan_to_its_own_sections_not_to_tests(self):
+        self.assertEqual(hwlib.analysis_plan_problems(ANALYSIS), [])
+        r = self.hw_plan(ANALYSIS, "check", "--hat", "analyst")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "T1-x-plan.md: ok"))
+        self.assertIn("no section '## Existing behaviour to protect'", self.hw_plan(ANALYSIS, "check").stdout)  # a build's check is unchanged
+        for title in ("Questions", "Sources", "Evidence", "Out of scope"):
+            missing = ANALYSIS.replace(f"## {title}\n", "## Other\n")
+            r = self.hw_plan(missing, "check", "--hat", "analyst")
+            self.assertEqual(r.returncode, 1, title)
+            self.assertIn(f"no section '## {title}'", r.stdout)
+        empty = ANALYSIS.replace("- Fixing the guard.\n", "")
+        self.assertIn("section '## Out of scope' is empty", "\n".join(hwlib.analysis_plan_problems(empty)))
+        unevidenced = ANALYSIS.replace(" Evidence: guard.py:3", "")
+        self.assertIn("step 1: ticked without 'Evidence:", "\n".join(hwlib.analysis_plan_problems(unevidenced)))
+        self.assertNotIn("names no tests", "\n".join(hwlib.analysis_plan_problems(ANALYSIS)))
+
+    def test_lint_accepts_an_analyst_plan_and_refuses_its_catch_all_tick(self):
+        self.assertEqual(self.hw_plan(ANALYSIS, "lint").returncode, 0)
+        lumped = ANALYSIS.replace("- [x] 1. Read guard.py.", "- [x] 1-2 done. Read guard.py.")
+        for argv in (("lint",), ("check", "--hat", "analyst")):
+            r = self.hw_plan(lumped, *argv)
+            self.assertEqual(r.returncode, 1, argv)
+            self.assertIn("catch-all tick", r.stdout, argv)
 
 
 class PlanTests(unittest.TestCase):
@@ -243,6 +295,119 @@ class SplitTests(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertFalse(out2.exists())
             self.assertEqual(subprocess.run([str(_load.HOME / "bin" / "hw-plan"), "split", d + "/nope"], capture_output=True).returncode, 2)
+
+
+HW_PLAN = str(_load.HOME / "bin" / "hw-plan")
+TICKABLE = """# plan
+Some prose that stays.
+
+- [x] 1. Triage. Done when: all rows. (~40 min) Evidence: notes.md
+- [ ] 2. Build lib
+  Done when: tests pass. (~1 h)
+- [ ] 3. Report. Done when: sent (~20 min)
+- [ ] Run hw-employee finish and report (HW:DONE)
+"""
+
+
+class TickTests(unittest.TestCase):
+    """`hw-plan tick`: a worker ticks steps by number with their evidence; nothing else in the file changes."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.plan = Path(self.dir.name) / "T1-x-plan.md"
+        self.plan.write_text(TICKABLE)
+
+    def tick(self, *args, env=None):
+        return subprocess.run([HW_PLAN, "tick", str(self.plan), *args], capture_output=True, text=True, env=env)
+
+    def assert_refused(self, r, said):
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(said, r.stderr)
+        self.assertEqual(self.plan.read_text(), TICKABLE)  # nothing changed
+
+    def test_tick_marks_the_named_steps_and_nothing_else(self):
+        r = self.tick("2", "3", "--evidence", "test_build  in\ntests/test_lib.py")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        expected = (TICKABLE.replace("- [ ] 2. Build lib", "- [x] 2. Build lib Evidence: test_build in tests/test_lib.py")
+                    .replace("- [ ] 3. Report. Done when: sent (~20 min)",
+                             "- [x] 3. Report. Done when: sent (~20 min) Evidence: test_build in tests/test_lib.py"))
+        self.assertEqual(self.plan.read_text(), expected)
+        self.assertIn("ticked step 2, step 3", r.stdout)
+
+    def test_tick_addresses_an_unnumbered_step_by_position(self):
+        self.plan.write_text("- [x] Plan it. Done when: written (~5 min) Evidence: this file\n"
+                             "- [ ] Build it. Done when: green (~10 min)\n"
+                             "- [ ] Run hw-employee finish and report (HW:DONE)\n")
+        r = self.tick("2", "--evidence", "commit abc123")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- [x] Build it. Done when: green (~10 min) Evidence: commit abc123\n", self.plan.read_text())
+
+    def test_tick_refuses_a_step_that_does_not_exist(self):
+        self.assert_refused(self.tick("9", "--evidence", "x"), "no step 9: the plan's steps are 1 to 4")
+
+    def test_tick_refuses_a_ticked_step_and_changes_nothing(self):
+        self.assert_refused(self.tick("2", "1", "--evidence", "x"), "step 1 is already ticked")
+
+    def test_tick_refuses_empty_evidence(self):
+        self.assert_refused(self.tick("2", "--evidence", "  "), "--evidence")
+        self.assertEqual(self.tick("2").returncode, 2)  # argparse: --evidence is required
+        self.assertEqual(self.plan.read_text(), TICKABLE)
+
+    def test_tick_refuses_a_range_or_all(self):
+        for ref in ("2-3", "all", "2,3", "2..3", "steps"):
+            self.assert_refused(self.tick(ref, "--evidence", "x"), "one number per step")
+        self.assert_refused(self.tick("2", "2", "--evidence", "x"), "step 2 is named twice")
+
+    def test_tick_refuses_the_finish_line(self):
+        self.assert_refused(self.tick("4", "--evidence", "x"), "hw-employee finish")
+
+    def test_tick_prefers_a_step_numbered_so_over_a_position(self):
+        # a plan numbered by hand around an unnumbered line: "2" is the step that says "2.", not the second line
+        text = ("- [x] 1. Build. Done when: y (~5 min) Evidence: a\n- [x] Run hw-employee finish and report (HW:DONE)\n"
+                "- [ ] 2. Fix. Done when: z (~5 min)\n")
+        self.plan.write_text(text)
+        r = self.tick("2", "--evidence", "b")
+        self.assertIn("ticked step 2", r.stdout)
+        self.assertIn("step 2: out of order", r.stdout)  # lint still says what is wrong with the numbering
+        self.assertEqual(self.plan.read_text(), text.replace("- [ ] 2. Fix. Done when: z (~5 min)", "- [x] 2. Fix. Done when: z (~5 min) Evidence: b"))
+
+    def test_tick_refuses_a_number_that_names_two_steps(self):
+        text = "- [ ] 1. Plan. Done when: x (~5 min)\n- [ ] 1. Build. Done when: y (~5 min)\n"
+        self.plan.write_text(text)
+        r = self.tick("1", "--evidence", "x")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("step 1 is numbered 2 times", r.stderr)
+        self.assertEqual(self.plan.read_text(), text)
+
+    def test_tick_runs_lint_on_the_result(self):
+        r = self.tick("2", "--evidence", "x")
+        self.assertIn("T1-x-plan.md: ok", r.stdout)
+        self.plan.write_text(TICKABLE.replace(" (~20 min)", ""))
+        r = self.tick("2", "--evidence", "x")
+        self.assertEqual(r.returncode, 1)  # ticked, but the plan has a lint problem: say so
+        self.assertIn("step 3: no time estimate", r.stdout)
+        self.assertIn("- [x] 2. Build lib Evidence: x", self.plan.read_text())
+
+    def test_tick_writes_atomically_and_keeps_line_endings(self):
+        self.plan.write_bytes(TICKABLE.replace("\n", "\r\n").encode())
+        self.plan.chmod(0o640)
+        r = self.tick("3", "--evidence", "x")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.plan.read_bytes(), TICKABLE.replace("- [ ] 3. Report. Done when: sent (~20 min)",
+                         "- [x] 3. Report. Done when: sent (~20 min) Evidence: x").replace("\n", "\r\n").encode())
+        self.assertEqual(self.plan.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(sorted(p.name for p in Path(self.dir.name).iterdir()), ["T1-x-plan.md"])  # no temp file left
+
+    def test_tick_takes_a_task_reference(self):
+        profile = Path(self.dir.name) / "profile"
+        (profile / "briefs").mkdir(parents=True)
+        self.plan = profile / "briefs" / "T7-repo-plan.md"
+        self.plan.write_text(TICKABLE)
+        env = {k: v for k, v in __import__("os").environ.items()} | {"HW_PROFILE_DIR": str(profile)}
+        r = subprocess.run([HW_PLAN, "tick", "T7", "2", "--evidence", "x"], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("- [x] 2. Build lib Evidence: x", self.plan.read_text())
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import _load
 
 import hwemployee as emp
 import hwlib
+import test_hw_assign as assign
 
 cli = _load.load("hw-employee")
 
@@ -49,7 +50,7 @@ class ProfileCase(unittest.TestCase):
 
 class TemplateTests(unittest.TestCase):
     def test_every_manifest_validates(self):
-        self.assertEqual(emp.hat_names(), ["build", "plan", "qa", "review"])  # the verify step keeps its name: qa
+        self.assertEqual(emp.hat_names(), ["analyst", "build", "plan", "qa", "review"])  # the verify step keeps its name: qa
         for hat in emp.hat_names():
             self.assertEqual(emp.validate_manifest(emp.load_manifest(hat), emp.HATS / hat), [], hat)
 
@@ -85,7 +86,7 @@ class TemplateTests(unittest.TestCase):
                 self.assertTrue(out.startswith(f"---\nname: {skill}\ndescription: "), f"{hat}/{skill}")
 
     def test_hats_command_and_the_charter(self):
-        self.assertEqual(run("hats"), (0, "build: ok\nplan: ok\nqa: ok\nreview: ok\n", ""))
+        self.assertEqual(run("hats"), (0, "analyst: ok\nbuild: ok\nplan: ok\nqa: ok\nreview: ok\n", ""))
         self.assertIn("# Hat: review", emp.hat_charter("review"))
 
     def test_no_template_names_a_person_or_a_memory(self):
@@ -131,6 +132,21 @@ class DbTests(ProfileCase):
         row = conn.execute("SELECT employee, verdict_sha, hat, verdict_tree FROM sessions").fetchone()
         self.assertEqual(row, ("juno", "abc", None, None))  # the old columns stay, unused; the old verdict matches no tree
 
+    def test_answers_task_prints_answers_given_to_earlier_sessions(self):
+        with emp.database() as conn:
+            conn.executescript(
+                "CREATE TABLE sessions (id INTEGER PRIMARY KEY, task_id INTEGER);"
+                "CREATE TABLE questions (id INTEGER PRIMARY KEY, task_id INTEGER, session_id INTEGER, question TEXT, answer TEXT,"
+                " status TEXT, asked_at TEXT, answered_at TEXT, delivered_at TEXT);"
+                "INSERT INTO sessions VALUES (7, 20), (8, 20), (9, 21);"
+                "INSERT INTO questions VALUES (1, 20, 7, 'Which file?\nmore', 'guard.py', 'answered', 'a', 'b', 'b'),"
+                " (2, 20, 7, 'Open?', NULL, 'open', 'a', NULL, NULL), (3, 21, 9, 'Other task?', 'no', 'answered', 'a', 'b', NULL),"
+                " (4, 20, 8, 'Mine?', 'yes', 'answered', 'a', 'b', NULL);")
+        self.assertEqual(emp.answers(8, task=True), ["Answer from the user to Q1, asked by S7 on this task (Which file?): guard.py"])
+        with emp.database() as conn:
+            self.assertIsNone(conn.execute("SELECT delivered_at FROM questions WHERE id=4").fetchone()[0])  # nothing marked read
+        self.assertEqual(emp.answers(7, task=True), ["no answers to earlier sessions on this task"])
+
 
 class OldDatabaseTests(unittest.TestCase):
     """A profile from before the rename to Herdwright still calls its database `zed.db` until `bin/hw start` renames it."""
@@ -147,6 +163,19 @@ class OldDatabaseTests(unittest.TestCase):
                 self.assertFalse(new.exists())
                 old.rename(new)  # what `start` does
                 emp.connect().close()
+
+
+class EarlierAnswersTests(assign.AssignCase):
+    def test_the_first_prompt_points_to_earlier_answers(self):
+        self.spawn("build")
+        self.assertNotIn("answers --task", self.mock_prompt_worker.call_args.args[1])
+        self.finish(1)
+        self.conn.execute("INSERT INTO questions(task_id, session_id, question, answer, status, asked_at, answered_at) "
+                          "VALUES (20, 1, 'Which?', 'This one', 'answered', 'x', 'y'), (20, 1, 'Still open?', NULL, 'open', 'x', NULL)")
+        self.conn.commit()
+        self.spawn("build")
+        self.assertIn("The user answered 1 question of earlier sessions on this task: read them with "
+                      "`hw-employee answers --task` before you ask again. ", self.mock_prompt_worker.call_args.args[1])
 
 
 if __name__ == "__main__":

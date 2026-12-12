@@ -1,0 +1,497 @@
+"""The board (T378, slice 1): a read-only page on this machine that `bin/hw start` starts, with a Needs input strip and
+the task stage columns, read from the database on every request."""
+import contextlib
+import fcntl
+import http.client
+import inspect
+import io
+import json
+import os
+import re
+import signal
+import socket
+import tempfile
+import threading
+import time
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import _load  # noqa: F401  (drops a worker session's HW_* variables; puts bin/lib on sys.path)
+
+import hwlib
+from test_hw_tokens import ONE, ONE_FIGURE, assistant
+
+HOME = Path(__file__).resolve().parents[1]
+COLUMNS = ["Backlog", "Planning", "Building", "Verifying", "Reviewing", "Done"]
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class BoardCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        (self.root / "config").mkdir()
+        for name, value in (("PROFILE_DIR", self.root), ("DB_PATH", self.root / "db" / "hw.db")):
+            self.enterContext(patch.object(hwlib, name, value))
+        self.home = self.root / "home"  # the user's home: ~/.claude/projects holds the transcripts
+        self.enterContext(patch.dict(os.environ, {"HOME": str(self.home)}))
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        self.z = types.ModuleType("hw")
+        self.z.__file__ = str(HOME / "bin/hw")
+        with patch.dict(os.environ, {"HW_PROFILE_DIR": str(self.root)}):
+            exec(compile((HOME / "bin/hw").read_text(), self.z.__file__, "exec"), self.z.__dict__)
+        (self.root / "profile.md").write_text("# Throwaway test profile\n")
+        self.output = io.StringIO()
+        self.enterContext(contextlib.redirect_stdout(self.output))
+        self.enterContext(contextlib.redirect_stderr(self.output))
+        self.conn = self.z.db()
+        self.addCleanup(self.conn.close)
+
+    # --- fixtures
+
+    def settings(self, data):
+        (self.root / "config" / "settings.json").write_text(json.dumps(data))
+
+    def task(self, status="active", title="Widget", updated="2026-12-12 10:00"):
+        cur = self.conn.execute("INSERT INTO tasks(title,status,created_at,updated_at) VALUES (?,?,?,?)",
+                                (title, status, updated, updated))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def session(self, task, hat="build", status="running", runtime_id=None, pr_url=None, plan=None):
+        cur = self.conn.execute(
+            "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,hat,status,claude_session_id,pr_url,plan,"
+            "created_at,updated_at) VALUES (?,'widget','main','feature/w',?,?,?,?,?,?,?,'now','now')",
+            (task, str(self.root / "worktrees" / f"t{task}-{hat}"), f"{hat}-t{task}", hat, status, runtime_id, pr_url,
+             plan))
+        self.conn.commit()
+        return self.conn.execute("SELECT * FROM sessions WHERE id=?", (cur.lastrowid,)).fetchone()
+
+    def question(self, task, text, asked="2026-12-12 09:00"):
+        cur = self.conn.execute("INSERT INTO questions(task_id,question,asked_at) VALUES (?,?,?)", (task, text, asked))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def event(self, task, kind, text):
+        cur = self.conn.execute("INSERT INTO events(task_id,ts,kind,text) VALUES (?,'2026-12-12 10:00',?,?)",
+                                (task, kind, text))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def transcript(self, s, *usages):
+        folder = self.home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", s["worktree"])
+        folder.mkdir(parents=True, exist_ok=True)
+        rid = s["claude_session_id"]
+        (folder / f"{rid}.jsonl").write_text(
+            "".join(json.dumps(assistant(f"{rid}-m{n}", u)) + "\n" for n, u in enumerate(usages)))
+
+    def board(self):
+        return self.z.board_data(self.conn)
+
+    def column(self, name, board=None):
+        return next(c for c in (board or self.board())["columns"] if c["name"] == name)
+
+    def where(self, task, board=None):
+        """The names of the columns the task's card is in."""
+        return [c["name"] for c in (board or self.board())["columns"] if any(card["task"] == f"T{task}" for card in c["cards"])]
+
+    def card(self, task, board=None):
+        return next(card for c in (board or self.board())["columns"] for card in c["cards"] if card["task"] == f"T{task}")
+
+    def needs(self, board=None):
+        return (board or self.board())["needs_input"]
+
+
+class BoardColumnTests(BoardCase):
+    def test_an_empty_board_has_every_column_empty_in_order(self):
+        self.conn.execute("DELETE FROM tasks")
+        board = self.board()
+        self.assertEqual(self.z.BOARD_COLUMNS, tuple(COLUMNS))
+        self.assertEqual(board["needs_input"], [])
+        self.assertEqual([c["name"] for c in board["columns"]], COLUMNS)
+        self.assertTrue(all(c["cards"] == [] for c in board["columns"]))
+
+    def test_the_page_draws_columns_in_the_order_given(self):
+        page = (HOME / "board" / "index.html").read_text()
+        for name in COLUMNS:
+            self.assertNotRegex(page, rf"\b{name}\b", "the page names no column: it draws what /board.json lists")
+        self.assertIn(".columns", page)
+
+    def test_a_task_with_an_open_question_needs_input_and_keeps_its_stage(self):
+        t = self.task()
+        self.session(t, "build")
+        q = self.question(t, "Which label?\nThe ticket says two things.")
+        board = self.board()
+        self.assertEqual(len(self.needs(board)), 1)
+        item = self.needs(board)[0]
+        self.assertEqual((item["task"], item["kind"]), (f"T{t}", "question"))
+        self.assertIn(f"Q{q} Which label? …", item["text"])
+        self.assertEqual(self.where(t, board), ["Building"])
+
+    def test_a_task_waiting_on_the_user_needs_input(self):
+        t = self.task("waiting_user")
+        self.session(t, "build", status="waiting_user")
+        self.assertEqual([(i["task"], i["kind"]) for i in self.needs()], [(f"T{t}", "waiting on you")])
+
+    def test_a_general_question_needs_input(self):
+        q = self.question(None, "Shall I tidy the profile?")
+        item = self.needs()[0]
+        self.assertEqual((item["task"], item["kind"]), (None, "question"))
+        self.assertIn(f"Q{q} Shall I tidy the profile?", item["text"])
+
+    def planned_and_checked(self):
+        t = self.task()
+        s = self.session(t, "plan", status="finished", plan="/w/plan.md")
+        self.event(t, "finish", hwlib.finish_event_text(s["id"], "plan"))
+        self.event(t, "plan-check", hwlib.plan_event_text("/w/plan.md", "checked"))
+        return t
+
+    def test_a_plan_awaiting_approval_needs_input_until_approved(self):
+        self.settings({"plan_approval": True})
+        t = self.planned_and_checked()
+        self.assertEqual([(i["task"], i["kind"]) for i in self.needs()], [(f"T{t}", "plan awaiting approval")])
+        self.assertEqual(self.where(t), ["Planning"])
+        self.event(t, "plan-approve", hwlib.plan_event_text("/w/plan.md", 'approved: "ok"'))
+        self.assertEqual(self.needs(), [])
+
+    def test_a_plan_being_rewritten_awaits_no_approval_until_checked_again(self):
+        self.settings({"plan_approval": True})
+        t = self.planned_and_checked()
+        s = self.session(t, "plan", plan="/w/plan.md")  # sent back: a new plan session writes it again
+        self.assertEqual(self.needs(), [])
+        self.conn.execute("UPDATE sessions SET status='finished' WHERE id=?", (s["id"],))
+        self.event(t, "finish", hwlib.finish_event_text(s["id"], "plan"))
+        self.assertEqual(self.needs(), [], "the new plan is not checked yet")
+        self.event(t, "plan-check", hwlib.plan_event_text("/w/plan.md", "checked"))
+        self.assertEqual([(i["task"], i["kind"]) for i in self.needs()], [(f"T{t}", "plan awaiting approval")])
+
+    def test_a_checked_plan_needs_no_input_when_approval_is_off(self):
+        self.planned_and_checked()
+        self.assertEqual(self.needs(), [])
+
+    def test_a_task_with_an_open_pr_needs_input_as_ready_for_review(self):
+        t = self.task("pr_open")
+        self.session(t, "build", status="closed", pr_url="https://github.com/o/r/pull/1")
+        self.session(t, "review", status="closed", pr_url="https://github.com/o/r/pull/7")
+        item = self.needs()[0]
+        self.assertEqual((item["task"], item["kind"], item["url"]), (f"T{t}", "ready for review", "https://github.com/o/r/pull/7"))
+        self.assertEqual(self.where(t), ["Reviewing"])
+
+    def test_not_started_and_parked_tasks_are_in_the_backlog(self):
+        intake, parked, active = self.task("intake"), self.task("parked"), self.task("active")
+        board = self.board()
+        self.assertEqual([c["task"] for c in self.column("Backlog", board)["cards"]], [f"T{intake}", f"T{parked}", f"T{active}"])
+        self.assertEqual(self.card(parked, board)["marks"], ["parked"])
+        self.assertEqual(self.card(intake, board)["marks"], [])
+
+    def test_a_running_step_puts_its_task_in_that_steps_column(self):
+        tasks = {hat: self.task() for hat in ("plan", "build", "qa", "review", None)}
+        for hat, t in tasks.items():
+            self.session(t, hat)
+        board = self.board()
+        self.assertEqual([self.where(t, board) for t in tasks.values()],
+                         [["Planning"], ["Building"], ["Verifying"], ["Reviewing"], ["Building"]])
+
+    def test_between_steps_a_task_stays_in_its_last_steps_column(self):
+        t = self.task()
+        self.session(t, "plan", status="closed")
+        self.session(t, "build", status="finished")
+        self.assertEqual(self.where(t), ["Building"])
+
+    def test_finished_tasks_are_done_newest_first(self):
+        old, new = self.task("done", updated="2026-12-01 10:00"), self.task("done", updated="2026-12-11 10:00")
+        done = self.column("Done")
+        self.assertEqual([c["task"] for c in done["cards"]], [f"T{new}", f"T{old}"])
+        self.assertEqual(done["more"], 0)
+
+    def test_the_done_column_is_marked_finished(self):
+        board = self.board()
+        self.assertEqual([c["name"] for c in board["columns"] if c["finished"]], ["Done"])  # the page sets it quieter
+
+    def test_a_card_says_whether_its_worker_runs_now(self):
+        t = self.task()
+        s = self.session(t, "build")
+        self.assertIs(self.card(t)["running"], True)
+        self.conn.execute("UPDATE sessions SET status='finished' WHERE id=?", (s["id"],))
+        self.conn.commit()
+        self.assertIs(self.card(t)["running"], False)
+        self.assertIs(self.card(self.task("intake"))["running"], False)
+
+    def test_done_shows_the_newest_ten_and_counts_the_rest(self):
+        tasks = [self.task("done", updated=f"2026-12-{day:02d} 10:00") for day in range(1, 13)]
+        done = self.column("Done")
+        self.assertEqual([c["task"] for c in done["cards"]], [f"T{t}" for t in reversed(tasks[2:])])
+        self.assertEqual(done["more"], 2)
+
+    def test_a_task_verified_and_reviewed_at_once_is_verifying_then_reviewing(self):
+        t = self.task()
+        qa = self.session(t, "qa")
+        self.session(t, "review")
+        self.assertEqual(self.where(t), ["Verifying"])
+        self.assertEqual(self.card(t)["marks"], ["review also running"])
+        self.conn.execute("UPDATE sessions SET status='closed' WHERE id=?", (qa["id"],))
+        self.conn.commit()
+        self.assertEqual(self.where(t), ["Reviewing"])
+        self.assertEqual(self.card(t)["marks"], [])
+
+    def test_an_analyst_task_is_building_marked_analysis(self):
+        t = self.task()
+        self.session(t, "analyst")
+        self.assertEqual(self.where(t), ["Building"])
+        self.assertEqual(self.card(t)["marks"], ["analysis"])
+
+    def test_a_cancelled_task_is_hidden(self):
+        t = self.task("cancelled")
+        self.question(t, "Still wanted?")
+        board = self.board()
+        self.assertEqual(self.where(t, board), [])
+        self.assertNotIn(f"T{t}", [i["task"] for i in self.needs(board)])
+
+    def test_an_in_review_task_without_sessions_is_reviewing(self):
+        t = self.task("in_review")
+        self.assertEqual(self.where(t), ["Reviewing"])
+
+
+class BoardCostTests(BoardCase):
+    def test_each_task_carries_its_total_tokens(self):
+        t = self.task()
+        self.transcript(self.session(t, "plan", status="closed", runtime_id="rid-1"), ONE[0])
+        self.transcript(self.session(t, "build", runtime_id="rid-2"), ONE[1])
+        card = self.card(t)
+        self.assertEqual((card["tokens"], card["not_counted"]), (ONE_FIGURE[4], ""))
+
+    def test_a_task_names_sessions_not_counted(self):
+        t = self.task()
+        self.transcript(self.session(t, "plan", status="closed", runtime_id="rid-1"), *ONE)
+        self.session(t, "build")
+        card = self.card(t)
+        self.assertEqual((card["tokens"], card["not_counted"]), (ONE_FIGURE[4], "1 session not counted"))
+
+    def test_a_task_without_sessions_has_no_cost(self):
+        t = self.task("intake")
+        card = self.card(t)
+        self.assertEqual((card["tokens"], card["not_counted"]), (None, ""))
+
+
+class BoardHidesDetailTests(BoardCase):
+    def test_the_board_hides_hats_sessions_plans_and_events(self):
+        t = self.task()
+        s = self.session(t, "build", plan="/w/T1-plan.md")
+        self.event(t, "spawn", "spawned the worker build-t1")
+        self.question(t, "Which label?")
+        text = json.dumps(self.board())
+        for detail in (f"S{s['id']}", '"build"', "build-t", "T1-plan.md", "spawned", "spawn", '"hat"'):
+            self.assertNotIn(detail, text)
+
+
+class BoardServerCase(BoardCase):
+    def setUp(self):
+        super().setUp()
+        self.server = self.z.board_server(0)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def request(self, method="GET", path="/board.json", host=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request(method, path, headers={"Host": host or f"127.0.0.1:{self.port}"})
+        r = conn.getresponse()
+        body = r.read()
+        conn.close()
+        return r.status, body
+
+
+class BoardServerTests(BoardServerCase):
+    def test_the_board_follows_each_write(self):
+        t = self.task()
+        self.session(t, "build")
+        status, body = self.request()
+        self.assertEqual(status, 200)
+        self.assertEqual(self.where(t, json.loads(body)), ["Building"])
+        with patch.object(self.z, "require_lock"):
+            self.z.cmd_task(["set", str(t), "status=pr_open"])
+        board = json.loads(self.request()[1])
+        self.assertEqual([(i["task"], i["kind"]) for i in board["needs_input"]], [(f"T{t}", "ready for review")])
+
+    def test_the_board_listens_on_this_machine_only(self):
+        self.assertEqual(self.server.server_address[0], "127.0.0.1")
+
+    def test_a_request_for_another_host_is_refused(self):
+        self.task()
+        for host in ("evil.example", f"evil.example:{self.port}", f"127.0.0.1.evil.example:{self.port}"):
+            status, body = self.request(host=host)
+            self.assertEqual(status, 403, host)
+            self.assertNotIn(b"Widget", body)
+        self.assertEqual(self.request(host=f"localhost:{self.port}")[0], 200)
+
+    def test_the_board_only_serves_reads(self):
+        for method in ("POST", "PUT", "DELETE", "PATCH"):
+            self.assertEqual(self.request(method)[0], 405, method)
+        self.assertEqual(self.request(path="/other")[0], 404)
+        self.assertEqual(self.request(path="/")[0], 200)
+        self.assertEqual(self.request("HEAD")[0], 200)
+
+    def test_the_board_serves_its_bundled_fonts_only(self):
+        font = next((HOME / "board" / "fonts").glob("*.ttf"))
+        status, body = self.request(path=f"/fonts/{font.name}")
+        self.assertEqual((status, body), (200, font.read_bytes()))
+        for path in ("/fonts/../hw", "/fonts/none.ttf", "/fonts/OFL-RedHat.txt", "/fonts/"):
+            self.assertEqual(self.request(path=path)[0], 404, path)
+
+
+class BoardPageTests(BoardCase):
+    def page(self):
+        return (HOME / "board" / "index.html").read_text()
+
+    def test_the_page_refreshes_its_data_on_a_timer(self):
+        page = self.page()
+        self.assertIn("/board.json", page)
+        self.assertRegex(page, r"setInterval\([^)]*3000\s*\)")
+
+    def test_the_page_has_a_remembered_light_and_dark_switch(self):
+        page = self.page()
+        self.assertRegex(page, r'<button[^>]*id="theme"[^>]*aria-pressed')  # a real button: keyboard-reachable
+        self.assertIn("localStorage", page)  # the choice is remembered in the browser
+        self.assertIn('matchMedia("(prefers-color-scheme: dark)")', page)  # it starts from the system setting
+        self.assertIn(':root[data-theme="dark"]', page)
+
+    def test_the_columns_are_equal_whatever_they_hold(self):
+        page = self.page()
+        self.assertRegex(page, r"\.columns \{[^}]*grid-auto-columns: minmax\(\d+rem, 1fr\)")
+        self.assertNotRegex(page, r"\.column[^{]*\{[^}]*\bflex(-grow|-basis)?:", "no column sizes itself to its cards")
+
+    def test_a_full_column_shows_a_few_cards_and_expands(self):
+        page = self.page()
+        self.assertRegex(page, r"const CARD_LIMIT = \d+;")
+        self.assertRegex(page, r"\.card \.title \{[^}]*-webkit-line-clamp: 2")  # titles clamp to two lines
+
+    def test_on_a_phone_the_needs_strip_shows_whole(self):
+        phone = self.page().split("@media (max-width: 60rem) {\n  .pinned")[1].split("\n}\n")[0]
+        self.assertRegex(phone, r"\.needs \{[^}]*max-height: none")  # no row clipped (user, 2026-12-12)
+
+    def test_the_board_needs_no_node_at_run_time(self):
+        page = self.page()
+        self.assertNotRegex(page, r"""(src|href)\s*=\s*["']?(?!#)""", "everything is inline but the bundled fonts")
+        self.assertNotRegex(page, r"@import|https?://")
+        self.assertNotRegex(page, r"""url\((?!"/fonts/[A-Za-z0-9-]+\.ttf"\))""", "the only URLs are the board's own fonts")
+        for code in (self.z.board_server, self.z.serve_board, self.z.board_line):
+            self.assertNotRegex(inspect.getsource(code), r"\b(node|npx|npm)\b")
+
+
+    def test_every_font_the_page_loads_is_bundled_and_licensed(self):
+        fonts = re.findall(r'url\("/fonts/([A-Za-z0-9-]+\.ttf)"\)', self.page())
+        self.assertTrue(fonts)
+        licences = (HOME / "THIRD_PARTY_LICENSES.md").read_text()
+        for font in fonts:
+            self.assertTrue((HOME / "board" / "fonts" / font).is_file(), font)
+            self.assertIn(f"`board/fonts/{font}`", licences)
+        self.assertIn("SIL Open Font License, Version 1.1", licences)
+        self.assertIn("SIL OPEN FONT LICENSE Version 1.1", (HOME / "board" / "fonts" / "OFL-RedHat.txt").read_text())
+
+
+class BoardStartTests(BoardCase):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(self.stop_board)
+
+    def stop_board(self):
+        """End the board a test started, and wait until it is gone: no test leaves a process running."""
+        pid = (hwlib.read_json(self.z.BOARD_PID_PATH) or {}).get("pid")
+        deadline = time.time() + 10
+        while pid and self.z.board_alive():
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGTERM)
+            self.assertLess(time.time(), deadline, "the board did not stop")
+            time.sleep(0.05)
+
+    def start(self):
+        self.output.seek(0)
+        self.output.truncate(0)
+        with patch.object(self.z, "cmd_lock"), patch.object(self.z, "holds_lock", return_value=True), \
+                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
+                patch.object(self.z, "queue_pending", return_value=[]), patch.object(self.z, "script_findings", return_value=[]):
+            self.z.cmd_start([])
+        return self.output.getvalue()
+
+    def test_start_starts_the_board_and_prints_its_link(self):
+        port = free_port()
+        self.settings({"runtime": "claude", "board_port": port})
+        out = self.start()
+        self.assertIn(f"\nboard: http://127.0.0.1:{port}/\n", out)
+        self.assertTrue(self.z.board_alive())
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("GET", "/board.json")
+        self.assertEqual([c["name"] for c in json.loads(conn.getresponse().read())["columns"]], COLUMNS)
+        conn.close()
+
+    def test_a_second_start_reuses_the_running_board(self):
+        port = free_port()
+        self.settings({"runtime": "claude", "board_port": port})
+        self.start()
+        pid = self.z.board_alive()
+        self.assertIn(f"\nboard: http://127.0.0.1:{port}/\n", self.start())
+        self.assertEqual(self.z.board_alive(), pid)
+
+    def test_start_says_when_the_board_did_not_start(self):
+        with socket.socket() as taken:
+            taken.bind(("127.0.0.1", 0))
+            taken.listen()
+            port = taken.getsockname()[1]
+            self.settings({"runtime": "claude", "board_port": port})
+            out = self.start()
+        self.assertIn(f"\nboard: not started: port {port} is taken by another program "
+                      "(choose another with board_port in config/settings.json)\n", out)
+        self.assertIsNone(self.z.board_alive())
+
+    def test_start_says_so_when_a_program_listens_on_every_address_at_the_port(self):
+        """Review S1423: on macOS a bind to 127.0.0.1 succeeds beside a listener on 0.0.0.0."""
+        with socket.socket() as taken:
+            taken.bind(("0.0.0.0", 0))
+            taken.listen()
+            port = taken.getsockname()[1]
+            self.settings({"runtime": "claude", "board_port": port})
+            out = self.start()
+        self.assertIn(f"\nboard: not started: port {port} is taken by another program", out)
+        self.assertIsNone(self.z.board_alive())
+
+    def test_start_replaces_a_board_that_runs_older_code(self):
+        """QA S1424: a board started before an update kept serving the old code."""
+        port = free_port()
+        self.settings({"runtime": "claude", "board_port": port})
+        self.start()
+        old = self.z.board_alive()
+        with patch.object(self.z, "board_code", return_value="the code after an update"):
+            self.assertIn(f"\nboard: http://127.0.0.1:{port}/\n", self.start())
+        self.assertNotIn(self.z.board_alive(), (None, old))
+
+    def test_serve_board_waits_briefly_for_the_lock(self):
+        """Review S1423: a `board_alive` poll holding the lock for a moment must not stop the new server."""
+        class Served(Exception):
+            pass
+        self.z.BOARD_LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+        poll = open(self.z.BOARD_LOCK_PATH, "a")
+        fcntl.flock(poll, fcntl.LOCK_EX)
+        threading.Timer(0.3, poll.close).start()
+        with patch.object(self.z, "board_server", side_effect=Served):
+            self.assertRaises(Served, self.z.serve_board)
+        self.z._board_lock.close()
+
+    def test_the_board_port_defaults_to_8378_and_follows_board_port(self):
+        self.settings({"runtime": "claude"})
+        self.assertEqual(self.z.board_port(), 8378)
+        port = free_port()
+        self.settings({"runtime": "claude", "board_port": port})
+        self.assertIn(f"\nboard: http://127.0.0.1:{port}/\n", self.start())
+
+
+if __name__ == "__main__":
+    unittest.main()

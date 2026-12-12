@@ -12,6 +12,10 @@ for _name in [k for k in os.environ if k.startswith(("HW_", "ZED_"))]:  # ZED_: 
 HOME = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HOME / "bin" / "lib"))
 
+import hwlib  # noqa: E402
+
+hwlib.USER_SKILLS = HOME / "tests" / "no-user-skills"  # the developer's own installed skills must not make a test repo AI-DLC
+
 
 def load(name):
     path = str(HOME / "bin" / name)

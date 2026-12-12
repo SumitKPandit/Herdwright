@@ -4,11 +4,16 @@
 # `bin/hw gate check`. (pre-merge-commit cannot do this: git has not written MERGE_HEAD when it runs.)
 # Override: HW_GATE_OVERRIDE="<reason>" (logged), or `bin/hw merge <branch> --override "<reason>"`.
 # Skipped without asking: the head `bin/hw merge` just vetted (HW_MERGE_GATE_DONE=<sha>), and heads a remote-tracking
-# ref of the same branch already holds (a plain `git pull` of one's own branch).
+# ref of the same branch already holds (a plain `git pull` of one's own branch), and an update that leaves the branch where
+# it was.
 [ "$1" = prepared ] || exit 0
 while read -r old new ref; do
   case "$ref" in refs/heads/main|refs/heads/profile/*) ;; *) continue ;; esac
   case "$new" in *[!0]*) ;; *) continue ;; esac   # a deletion
+  # the branch keeps its value (`git stash` and `git reset --hard` rewrite it so; `git checkout -B` sends no old value,
+  # so compare with the value it still has): nothing arrives
+  case "$old" in *[!0]*) ;; *) old=$(git rev-parse --verify --quiet "$ref") ;; esac
+  [ "$old" = "$new" ] && continue
   parents=$(git rev-list --no-walk --parents -n 1 "$new" 2>/dev/null | cut -s -d' ' -f3-)
   for head in $parents; do   # parents after the first: what was merged in
     [ -n "$HW_MERGE_GATE_DONE" ] && [ "$head" = "$HW_MERGE_GATE_DONE" ] && continue

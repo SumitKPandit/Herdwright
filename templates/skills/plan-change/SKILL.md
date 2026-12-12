@@ -47,7 +47,7 @@ does not apply, so the reader knows it was checked.
 7. **Check.** `hw-plan check <plan file>` must pass: it reads the two test sections and each step's "done when",
    tests and estimate.
 
-A build ticks a step as `- [x] … Evidence: <test name or commit>`. It changes the plan only for a concrete reason,
+A build ticks a step with `hw-plan tick <plan> <n> --evidence "<test name or commit>"`, which writes `- [x] … Evidence: …`. It changes the plan only for a concrete reason,
 recorded under "Changes to this plan".
 
 In a build of a small task you write this plan yourself, to the same rules, before the first change.
