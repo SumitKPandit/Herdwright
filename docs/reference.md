@@ -214,8 +214,8 @@ Your profile needs to know no repository yet. Then:
 ## The board
 
 `bin/hw start` starts the board and prints its link, `board: http://127.0.0.1:8378/`. Open it in a browser: it reads
-the database again every 3 s, so it shows each change without a reload. A second start reuses the board that runs.
-<!-- test: test_hw_board.py::BoardStartTests.test_start_starts_the_board_and_prints_its_link; test_hw_board.py::BoardStartTests.test_a_second_start_reuses_the_running_board; test_hw_board.py::BoardServerTests.test_the_board_follows_each_write; test_hw_board.py::BoardPageTests.test_the_page_refreshes_its_data_on_a_timer -->
+the database again every 3 s, so it shows each change without a reload. A second start reuses the board that runs, or replaces it when the code has changed since it started.
+<!-- test: test_hw_board.py::BoardStartTests.test_start_starts_the_board_and_prints_its_link; test_hw_board.py::BoardStartTests.test_a_second_start_reuses_the_running_board; test_hw_board.py::BoardStartTests.test_start_replaces_a_board_that_runs_older_code; test_hw_board.py::BoardServerTests.test_the_board_follows_each_write; test_hw_board.py::BoardPageTests.test_the_page_refreshes_its_data_on_a_timer -->
 
 - **Needs input**, pinned across the top: open questions, tasks waiting on you, plans awaiting your approval (when
   plan approval is on) and tasks ready for your review, with the PR's link.
@@ -231,7 +231,7 @@ the database again every 3 s, so it shows each change without a reload. A second
   <!-- test: test_hw_board.py::BoardPageTests.test_the_page_has_a_remembered_light_and_dark_switch -->
 - **Another port**: set `"board_port": <port>` in `config/settings.json`. When the port is taken, `start` says so in one
   line and goes on without the board.
-  <!-- test: test_hw_board.py::BoardStartTests.test_the_board_port_defaults_to_8378_and_follows_board_port; test_hw_board.py::BoardStartTests.test_start_says_when_the_board_did_not_start -->
+  <!-- test: test_hw_board.py::BoardStartTests.test_the_board_port_defaults_to_8378_and_follows_board_port; test_hw_board.py::BoardStartTests.test_start_says_when_the_board_did_not_start; test_hw_board.py::BoardStartTests.test_start_says_so_when_a_program_listens_on_every_address_at_the_port -->
 
 ## Model, effort and sessions
 

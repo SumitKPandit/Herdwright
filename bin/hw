@@ -22,6 +22,7 @@ import atexit
 import base64
 import contextlib
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -4226,6 +4227,11 @@ def board_port():
     return hwlib.settings().get("board_port", BOARD_PORT)
 
 
+def board_code():
+    """A fingerprint of the code a board server runs, so `start` replaces one started before an update."""
+    return hashlib.sha256(Path(__file__).read_bytes() + Path(hwlib.__file__).read_bytes()).hexdigest()
+
+
 def board_alive():
     """pid of this profile's running board server, -1 while it is starting, or None. Decided by the flock it holds."""
     BOARD_LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -4242,14 +4248,19 @@ def serve_board():
     global _board_lock
     BOARD_LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
     _board_lock = open(BOARD_LOCK_PATH, "a")
-    try:
-        fcntl.flock(_board_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        die(f"a board already runs for this profile: pid {read_json(BOARD_PID_PATH, {}).get('pid')}")
+    for attempt in range(5):  # a `board_alive` poll holds the lock for a moment: wait about a second
+        try:
+            fcntl.flock(_board_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if attempt == 4:
+                die(f"a board already runs for this profile: pid {read_json(BOARD_PID_PATH, {}).get('pid')}")
+            time.sleep(0.25)
     port = board_port()
     server = board_server(port)
     tmp = BOARD_PID_PATH.with_suffix(".tmp")  # renamed into place: `board_alive` never reads it half written
-    tmp.write_text(json.dumps({"pid": os.getpid(), "port": port, "home": str(HW_HOME), "started": now()}))
+    tmp.write_text(json.dumps({"pid": os.getpid(), "port": port, "home": str(HW_HOME), "code": board_code(),
+                              "started": now()}))
     os.replace(tmp, BOARD_PID_PATH)
     atexit.register(lambda: BOARD_PID_PATH.unlink(missing_ok=True))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so the pid file goes too
@@ -4258,13 +4269,13 @@ def serve_board():
 
 def board_line():
     """`start`'s board line: its link, after starting the profile's board server when none runs, or why it did not
-    start. A server from another checkout or on another port is replaced. It never fails the start (Q1108)."""
+    start. A server from another checkout, on another port or running older code is replaced. It never fails the start (Q1108)."""
     port = board_port()
     if type(port) is not int or not 0 < port < 65536:
         return f"board: not started: board_port in config/settings.json is not a port number: {port!r}"
     link = f"board: http://{BOARD_HOST}:{port}/"
     running = read_json(BOARD_PID_PATH, {}) if board_alive() else None
-    if running and (running.get("port"), running.get("home")) == (port, str(HW_HOME)):
+    if running and (running.get("port"), running.get("home"), running.get("code")) == (port, str(HW_HOME), board_code()):
         return link
     if running:
         stop_board(running["pid"])
@@ -4290,7 +4301,10 @@ def stop_board(pid):
 
 
 def port_taken(port):
-    """Whether another program listens on the board's address and port (bound as the server binds it)."""
+    """Whether another program listens on the board's address and port: it accepts a connection (also when it listens on
+    every address, which macOS lets a bind to 127.0.0.1 sit beside), or the server's own bind fails."""
+    with contextlib.suppress(OSError), socket.create_connection((BOARD_HOST, port), timeout=0.5):
+        return True
     with socket.socket() as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:

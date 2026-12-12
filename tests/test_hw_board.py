@@ -1,6 +1,7 @@
 """The board (T378, slice 1): a read-only page on this machine that `bin/hw start` starts, with a Needs input strip and
 the task stage columns, read from the database on every request."""
 import contextlib
+import fcntl
 import http.client
 import inspect
 import io
@@ -439,6 +440,39 @@ class BoardStartTests(BoardCase):
         self.assertIn(f"\nboard: not started: port {port} is taken by another program "
                       "(choose another with board_port in config/settings.json)\n", out)
         self.assertIsNone(self.z.board_alive())
+
+    def test_start_says_so_when_a_program_listens_on_every_address_at_the_port(self):
+        """Review S1423: on macOS a bind to 127.0.0.1 succeeds beside a listener on 0.0.0.0."""
+        with socket.socket() as taken:
+            taken.bind(("0.0.0.0", 0))
+            taken.listen()
+            port = taken.getsockname()[1]
+            self.settings({"runtime": "claude", "board_port": port})
+            out = self.start()
+        self.assertIn(f"\nboard: not started: port {port} is taken by another program", out)
+        self.assertIsNone(self.z.board_alive())
+
+    def test_start_replaces_a_board_that_runs_older_code(self):
+        """QA S1424: a board started before an update kept serving the old code."""
+        port = free_port()
+        self.settings({"runtime": "claude", "board_port": port})
+        self.start()
+        old = self.z.board_alive()
+        with patch.object(self.z, "board_code", return_value="the code after an update"):
+            self.assertIn(f"\nboard: http://127.0.0.1:{port}/\n", self.start())
+        self.assertNotIn(self.z.board_alive(), (None, old))
+
+    def test_serve_board_waits_briefly_for_the_lock(self):
+        """Review S1423: a `board_alive` poll holding the lock for a moment must not stop the new server."""
+        class Served(Exception):
+            pass
+        self.z.BOARD_LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+        poll = open(self.z.BOARD_LOCK_PATH, "a")
+        fcntl.flock(poll, fcntl.LOCK_EX)
+        threading.Timer(0.3, poll.close).start()
+        with patch.object(self.z, "board_server", side_effect=Served):
+            self.assertRaises(Served, self.z.serve_board)
+        self.z._board_lock.close()
 
     def test_the_board_port_defaults_to_8378_and_follows_board_port(self):
         self.settings({"runtime": "claude"})
