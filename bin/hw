@@ -1935,7 +1935,7 @@ def cmd_spawn(args):
     t = get_task(conn, tid)
     if hold := token_cap_hold(conn, tid):
         die(hold)
-    first = not conn.execute("SELECT 1 FROM sessions WHERE task_id=?", (tid,)).fetchone()
+    is_first_session = not conn.execute("SELECT 1 FROM sessions WHERE task_id=?", (tid,)).fetchone()
     p = project(kv["repo"])
     repo_path = expand(p["path"])
     brief = Path(kv["brief"]).resolve()
@@ -2101,7 +2101,7 @@ def cmd_spawn(args):
             prompt_ok, prompt_error = False, f"{type(e).__name__}: {e}"
     else:
         prompt_ok, prompt_error = prompt_worker(agent, text)
-    if first:  # says its own reader, so manual.md (always loaded) needs no line for it
+    if is_first_session:  # says its own reader, so manual.md (always loaded) needs no line for it (T380, E7)
         print(f"expected tokens for T{tid}: {expected_tokens(conn, t)} (pass this on to the user with the start)")
     print(json.dumps({"task": f"T{tid}", "session": f"S{sid}", "agent": agent, "pane": pane_id,
                       "workspace": ws_id, "worktree": str(worktree), "model": model,

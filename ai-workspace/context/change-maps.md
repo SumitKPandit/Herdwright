@@ -55,10 +55,11 @@ Rule: the first `spawn` of a task (no session of it yet) prints `expected tokens
 with the start)` before its JSON line:
 the 25th-75th percentile of the totals of the other `done` tasks of the same `tasks.size` whose every session is
 counted; with fewer than `EXPECTED_MIN_TASKS` (5) such tasks "no history yet (n …; 5 needed)", with no size "no
-range, the task has no size". Reads the token index as it is (no refresh). The ready message repeats it (T380).
-Lives in: `bin/hw: expected_tokens, EXPECTED_MIN_TASKS, cmd_spawn, ready_message`; the line itself tells the coordinator to pass it on (no `manual.md` line: its word budget, E7).
+range, the task has no size". Reads the token index as it is (no refresh). The ready message repeats it (T380). A
+queued first spawn started by the watcher carries the line in its started wake entry (T386).
+Lives in: `bin/hw: expected_tokens, EXPECTED_MIN_TASKS, cmd_spawn, ready_message`, `bin/lib/hwconductor.py: start_waiting`; the line itself tells the coordinator to pass it on (no `manual.md` line: its word budget, E7).
 Find all: `grep -n "expected_tokens\|EXPECTED_MIN_TASKS" bin/hw`
-Checked by: `tests/test_hw_expected_tokens.py: ExpectedTokensTests`, `tests/test_hw_ready.py: ReadyMessageTests`
+Checked by: `tests/test_hw_expected_tokens.py: ExpectedTokensTests`, `tests/test_hw_ready.py: ReadyMessageTests`, `tests/test_hw_conductor.py: FreedSlotTests`
 
 ## A finished task's ready message
 Rule: `bin/hw ready T<id>` prints, after its title, a tokens line (the task total by `fmt_usage`, "none counted" and

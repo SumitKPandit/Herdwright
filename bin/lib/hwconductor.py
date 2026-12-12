@@ -126,7 +126,8 @@ def start_waiting(conn, cli, closed):
                 left = [f"T{t} {h}" for t, h, _ in waiting[i:]]
                 break
             if rc == 0:
-                started.append(f"T{tid} {hat} (bin/hw spawn {shlex.join(args)})")
+                tokens = [line for line in out.splitlines() if line.startswith("expected tokens for T")]  # a first spawn's (T380)
+                started.append(f"T{tid} {hat} (bin/hw spawn {shlex.join(args)})" + "".join(f" — {line}" for line in tokens))
                 continue
             why = (out.strip().splitlines() or [f"spawn exited {rc}"])[-1]
         _event(conn, tid, f"{hat} no longer waits for a slot: {why}")

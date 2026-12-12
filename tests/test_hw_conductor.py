@@ -159,6 +159,13 @@ class FreedSlotTests(ConductorCase):
         self.assertIn("still waiting for a slot: T22 review", wake[0])
         self.assertEqual(self.tick(self.cli()), [])  # nothing closed this time: nothing tried
 
+    def test_a_started_first_spawn_carries_its_expected_tokens_line(self):
+        self.waits(21, "build")
+        self.closable("build")
+        line = "expected tokens for T21: 3M-10M, the middle half of 6 past small tasks (pass this on to the user with the start)"
+        wake = self.tick(self.cli(spawn=(0, f"{line}\n{{\"task\": \"T21\"}}")))
+        self.assertIn(f"started T21 build (bin/hw spawn {' '.join(self.args(21, 'build'))}) — {line}", wake[0])
+
     def test_waiting_spawns_start_in_start_order_until_no_slot_is_left(self):
         self.waits(20, "qa")
         self.waits(21, "qa")
