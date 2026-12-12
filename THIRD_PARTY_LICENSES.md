@@ -46,3 +46,9 @@ SIL Open Font License, Version 1.1; its full text is in `board/fonts/OFL-RedHat.
 
 - `board/fonts/RedHatDisplay.ttf`
 - `board/fonts/RedHatText.ttf`
+
+The landing page (`docs/index.html`) uses the same two fonts, converted from these TTF files to WOFF2 with no other
+change (the licence names no Reserved Font Name); the licence text is in `docs/fonts/OFL-RedHat.txt`.
+
+- `docs/fonts/RedHatDisplay.woff2`
+- `docs/fonts/RedHatText.woff2`

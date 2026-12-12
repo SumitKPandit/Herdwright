@@ -30,6 +30,7 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
 | hats | `templates/hats/<hat>/` | charter `hat.md`, `capabilities.json` (skills, deny, subagents), skills | | |
 | worker texts | `templates/` | worker rules, brief templates, shared skills, `aidlc-layer.md` | | |
 | board page | `board/index.html` | the board's one page: inline HTML, CSS and script that draws `/board.json` every 3 s, naming no column itself; its fonts are `board/fonts/` (SIL OFL 1.1, listed in THIRD_PARTY_LICENSES.md), served by the board at `/fonts/`; loads nothing from the network | | served by `bin/hw board serve` |
+| landing page | `docs/index.html` | the public site GitHub Pages serves from `main`'s `/docs` (`docs/CNAME`, `docs/.nojekyll`): static HTML with `docs/site.css`, `docs/tokens.css`, `docs/base.css`, the decorative canvas script `docs/herd.js` and `docs/fonts/` (WOFF2, SIL OFL 1.1); every block names its test like `README.md`, checked by `tests/test_landing_page.py`; loads nothing from the network | | GitHub Pages |
 | git hooks | `hooks/` | commit format, budget and public-push checks | `bin/hw-guard` | git |
 
 ## Run and test
@@ -48,6 +49,6 @@ and outlives the world; `tests/test_hw.py: HwTests` and `tests/test_hw_assign.py
 
 ## Docs index
 - `README.md` (repo root): the one-screen front page (at most 300 words); `docs/reference.md`: the full reference
-  it links. Every statement in both names the test behind it.
+  it links. Every statement in both names the test behind it. `docs/index.html`: the public landing page, same rule.
 - `glossary.md`: the terms of this repo.
 - `change-maps.md`: rules that live in more than one place.
