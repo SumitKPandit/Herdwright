@@ -1744,6 +1744,17 @@ def claude_launch(agent, model, effort, kit):
             "--settings", str(kit["claude_settings"])]
 
 
+def worker_deny_tools():
+    """The tool names no worker may call by name (`worker.deny_tools` in the profile's config/settings.json,
+    e.g. a connector's write tools); [] when the profile sets none, or sets `worker`/`deny_tools` to a
+    malformed shape (a non-dict worker would crash, a non-list deny_tools would deny single characters)."""
+    worker = hwlib.settings().get("worker")
+    if not isinstance(worker, dict):
+        return []
+    deny_tools = worker.get("deny_tools")
+    return deny_tools if isinstance(deny_tools, list) else []
+
+
 def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None, plan=None):
     """What a hat session starts with, written under profile/.cache/hats/: the rules (worker rules and the hat's
     charter) and the hat's deny policy (bin/hw-deny as a Claude hook, or as an OpenCode plugin when `runtime` is
@@ -1769,7 +1780,7 @@ def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_p
     if hat == hwlib.PLAN_HAT and (writes := hwlib.plan_session_writes(plan, worktree)):
         identity["HW_PLAN"] = writes[0]  # an AI-DLC plan session's guard lets it write its plan and the context (hwdeny)
     env = [f"{k}={v}" for k, v in (identity | hwlib.NO_BYTECODE).items()]  # no `__pycache__/` from a worker's test runs
-    deny_tools = (hwlib.settings().get("worker") or {}).get("deny_tools") or []
+    deny_tools = worker_deny_tools()
     if runtime == "opencode":
         config_dir = hwdeny.opencode_plugin(out / f"{agent}-opencode", HW_HOME, identity, deny_tools)
         (config_dir / "AGENTS.md").write_text(rules + "\n\n" + OPENCODE_RULES_NOTE)
@@ -3995,6 +4006,17 @@ def context_line():
     return line + ("; `bin/hw tidy` proposes what to prune" if total >= budget * TIDY_SUGGEST_SHARE else "")
 
 
+def deny_tools_line():
+    """The `start` note when no worker tool is denied by name, or None when `worker.deny_tools` names some.
+    A profile from before the rename has no such key (the old code kept the list in code), so its workers
+    would silently get `deny: []` and could call a connector's write tools."""
+    if worker_deny_tools():
+        return None
+    return ("NO WORKER TOOL IS DENIED BY NAME: `config/settings.json` sets no `worker.deny_tools` (or it is empty), so workers "
+            "get `\"deny\": []` and may call a connector's write tools. Copy the `worker.deny_tools` list from "
+            "`profile.template/config/settings.json` if your profile uses such a connector.")
+
+
 def cmd_doctor(args):
     """doctor [--quiet] — the always-loaded context budget (the pre-commit hook runs it). Exits 1 when over."""
     words, budget = context_words()
@@ -4745,6 +4767,8 @@ def cmd_start(args, from_hook=False):
     conn = db()
     if hwlib.settings().get("setup_pending") and conn.execute("SELECT 1 FROM tasks LIMIT 1").fetchone():
         notes.append(SETUP_PENDING)  # from the first task on, until onboarding runs `setup-done`
+    if deny_note := deny_tools_line():
+        notes.append(deny_note)
     lock = read_lock()
     out = [f"assistant name: {hwlib.assistant_name()}",
            f"Herdwright home {HW_HOME} · profile {PROFILE_DIR}",

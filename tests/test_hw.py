@@ -747,6 +747,50 @@ class HwTests(unittest.TestCase):
         for script in ("hw-crew", "hw-core-sync", "hw-guard"):  # real ones would read the user's own profile (T357)
             self.assertNotIn(f"bin/{script}", started)
 
+    def start_digest(self, settings):
+        self.enterContext(patch.object(self.z.hwlib, "PROFILE_DIR", self.root))  # the cached hwlib module keeps the checkout's profile path (AssignCase patches it the same way)
+        (self.root / "config").mkdir(exist_ok=True)
+        (self.root / "config" / "settings.json").write_text(json.dumps(settings))
+        real_run = self.z.run
+        with patch.object(self.z, "cmd_lock"), patch.object(self.z, "holds_lock", return_value=True), \
+                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
+                patch.object(self.z, "script_findings", return_value=[]), \
+                patch.object(self.z, "run", side_effect=lambda cmd, *a, **k: real_run(cmd, *a, **k)):
+            self.output.seek(0)
+            self.output.truncate(0)
+            self.z.cmd_start([])
+        return self.output.getvalue()
+
+    def test_start_warns_when_worker_deny_tools_is_missing_from_an_upgraded_profile(self):
+        self.session()  # a profile from before the rename: settings with no worker key at all
+        out = self.start_digest({})
+        self.assertIn("worker.deny_tools", out)
+        self.assertIn("profile.template/config/settings.json", out)
+        out = self.start_digest({"worker": {"deny_tools": ["tracker_createIssue"]}})
+        self.assertNotIn("worker.deny_tools", out)  # the key is set: start stays silent about it
+
+    def test_start_warns_when_worker_deny_tools_is_empty(self):
+        self.session()
+        out = self.start_digest({"worker": {"deny_tools": []}})
+        self.assertIn("worker.deny_tools", out)
+        self.assertIn("profile.template/config/settings.json", out)
+
+    def test_start_warns_when_worker_is_malformed(self):
+        self.session()
+        for worker in ("oops", 42, ["tracker_createIssue"]):
+            with self.subTest(worker=worker):
+                out = self.start_digest({"worker": worker})
+                self.assertIn("worker.deny_tools", out)
+                self.assertIn("profile.template/config/settings.json", out)
+
+    def test_start_warns_when_worker_deny_tools_is_not_a_list(self):
+        self.session()
+        for deny_tools in ("tracker_createIssue", {"tracker_createIssue": True}, 42):
+            with self.subTest(deny_tools=deny_tools):
+                out = self.start_digest({"worker": {"deny_tools": deny_tools}})
+                self.assertIn("worker.deny_tools", out)
+                self.assertIn("profile.template/config/settings.json", out)
+
     def test_second_watcher_is_refused(self):
         with patch.object(self.z, "require_lock"), patch.object(self.z, "claim_watcher", return_value=False), \
                 patch.object(self.z, "watcher_alive", return_value=999):
