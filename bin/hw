@@ -1740,8 +1740,13 @@ def claude_launch(agent, model, effort, kit):
 
 def worker_deny_tools():
     """The tool names no worker may call by name (`worker.deny_tools` in the profile's config/settings.json,
-    e.g. a connector's write tools); [] when the profile sets none."""
-    return (hwlib.settings().get("worker") or {}).get("deny_tools") or []
+    e.g. a connector's write tools); [] when the profile sets none, or sets `worker`/`deny_tools` to a
+    malformed shape (a non-dict worker would crash, a non-list deny_tools would deny single characters)."""
+    worker = hwlib.settings().get("worker")
+    if not isinstance(worker, dict):
+        return []
+    deny_tools = worker.get("deny_tools")
+    return deny_tools if isinstance(deny_tools, list) else []
 
 
 def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None, plan=None):

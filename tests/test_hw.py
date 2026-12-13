@@ -775,6 +775,22 @@ class HwTests(unittest.TestCase):
         self.assertIn("worker.deny_tools", out)
         self.assertIn("profile.template/config/settings.json", out)
 
+    def test_start_warns_when_worker_is_malformed(self):
+        self.session()
+        for worker in ("oops", 42, ["tracker_createIssue"]):
+            with self.subTest(worker=worker):
+                out = self.start_digest({"worker": worker})
+                self.assertIn("worker.deny_tools", out)
+                self.assertIn("profile.template/config/settings.json", out)
+
+    def test_start_warns_when_worker_deny_tools_is_not_a_list(self):
+        self.session()
+        for deny_tools in ("tracker_createIssue", {"tracker_createIssue": True}, 42):
+            with self.subTest(deny_tools=deny_tools):
+                out = self.start_digest({"worker": {"deny_tools": deny_tools}})
+                self.assertIn("worker.deny_tools", out)
+                self.assertIn("profile.template/config/settings.json", out)
+
     def test_second_watcher_is_refused(self):
         with patch.object(self.z, "require_lock"), patch.object(self.z, "claim_watcher", return_value=False), \
                 patch.object(self.z, "watcher_alive", return_value=999):
