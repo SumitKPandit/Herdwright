@@ -92,19 +92,24 @@ SCRATCH_NAME = re.compile(r"T\d+-[a-z][a-z0-9_-]*")
 
 def scratch_unique_work(scratch):
     """Reasons a scratch folder holds work that exists nowhere else: nested git repos with tracked changes or
-    commits no remote has. Everything else in it is scratch by definition."""
-    reasons = []
-    for root, dirs, _ in os.walk(scratch):
-        dirs[:] = [d for d in dirs if d != "node_modules"]
-        if not os.path.lexists(os.path.join(root, ".git")):
+    commits no remote has, and files outside any git repo — a worker's report written straight into the
+    folder, say — which `close` keeps and lists rather than deleting unseen (issue #31). `node_modules`
+    and the cache folders (`CACHE_FOLDERS`) are pruned: reproducible leftovers, not work."""
+    reasons, plain = [], []
+    for root, dirs, files in os.walk(scratch):
+        dirs[:] = [d for d in dirs if d != "node_modules" and d not in CACHE_FOLDERS]
+        if os.path.lexists(os.path.join(root, ".git")):
+            rel = os.path.relpath(root, scratch)
+            if git(root, "status", "--porcelain", "--untracked-files=no").stdout.strip():
+                reasons.append(f"{rel}: uncommitted changes")
+            elif git(root, "log", "--oneline", "--branches", "--not", "--remotes").stdout.strip():
+                reasons.append(f"{rel}: commits not on any remote")
+            dirs[:] = []  # a repo: don't look inside it
             continue
-        dirs[:] = []  # a repo: don't look inside it
-        rel = os.path.relpath(root, scratch)
-        if git(root, "status", "--porcelain", "--untracked-files=no").stdout.strip():
-            reasons.append(f"{rel}: uncommitted changes")
-        elif git(root, "log", "--oneline", "--branches", "--not", "--remotes").stdout.strip():
-            reasons.append(f"{rel}: commits not on any remote")
-    return reasons
+        plain.extend(os.path.relpath(os.path.join(root, name), scratch) for name in files)
+        plain.extend(os.path.relpath(os.path.join(root, name), scratch) for name in dirs
+                     if os.path.islink(os.path.join(root, name)))  # a symlinked folder is a file to its owner
+    return reasons + [f"{rel}: file outside a git repo" for rel in sorted(plain)]
 
 
 def refuse_old_database(program):

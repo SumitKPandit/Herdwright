@@ -134,8 +134,9 @@ Every turn you take resends your whole context, so a wait must cost as few turns
 In a git repo everything lives in your worktree. If your brief or prompt names a **scratch folder**
 (you're working in a plain folder that isn't a git repo, e.g. PR review clones), put every clone,
 download and temporary file there and nowhere else. Herdwright deletes it when your session closes, but only
-if it holds nothing unique (a clone with uncommitted changes or commits no remote has is kept), so
-commit and push anything that must survive.
+if it holds nothing unique (a clone with uncommitted changes or commits no remote has, and any file outside
+such a clone, is kept and listed), so commit and push anything that must survive, and put reports in the
+profile, not in scratch.
 
 ## Git safety
 

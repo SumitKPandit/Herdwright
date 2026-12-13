@@ -2226,7 +2226,9 @@ def cmd_spawn(args):
     text += hat_intro(conn, hat, tid, plan, analyst_paths, worktree)
     if scratch:
         text += (f"Your scratch folder is {scratch}: keep every clone, download and temporary file there and nowhere "
-                 f"else in the project; Herdwright deletes it when your session closes. ")
+                 f"else in the project; Herdwright deletes it when your session closes unless it holds unique work "
+                 f"(a clone with uncommitted changes or commits no remote has, or a file outside a clone), "
+                 f"which it keeps and lists. ")
     text += "Then start."
     if runtime == "opencode":  # admitted by the worker's server, not typed into its screen: the message id is the receipt
         try:
