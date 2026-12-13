@@ -160,6 +160,15 @@ class MergeGateTests(GateCase):
         self.assertFalse((self.repo / ".git" / "MERGE_HEAD").exists())
         self.assertIsNone(self.conn.execute("SELECT 1 FROM events WHERE kind='merge'").fetchone())
 
+    def test_a_merge_git_refuses_is_not_logged(self):
+        self.row("review", "clean", self.tree)
+        self.row("qa", "clean", self.tree)
+        (self.repo / "x.txt").write_text("untracked, in the way\n")  # merge-tree cannot see it; git merge refuses
+        with self.assertRaises(SystemExit) as e:
+            self.z.cmd_merge([self.branch, str(self.repo)])
+        self.assertNotEqual(e.exception.code, 0)
+        self.assertIsNone(self.conn.execute("SELECT 1 FROM events WHERE kind='merge'").fetchone())
+
     def test_merge_override_is_logged_with_its_reason(self):
         self.row("build")
         with self.assertRaises(SystemExit) as e:
@@ -621,6 +630,40 @@ class CoreSyncCheckTests(unittest.TestCase):
             self.assertIn("cherry-picked 2 commit(s) onto main", r.stdout)
             self.assertEqual(git("log", "--format=%s", "main").stdout.split("\n")[:2], ["core after", "core before"])
 
+    def test_push_to_a_public_remote_is_refused_on_a_deny_listed_term(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True)
+            repo.mkdir()
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "t@t")
+            git("config", "user.name", "t")
+            (repo / "bin").mkdir()
+            (repo / "bin" / "hw-core-sync").write_text((HOME / "bin" / "hw-core-sync").read_text())
+            (repo / "bin" / "hw-public-push").symlink_to(HOME / "bin" / "hw-public-push")
+            (repo / "a").write_text("1\n")
+            git("add", ".")
+            git("commit", "-qm", "init")
+            git("init", "-q", "--bare", str(root / "public.git"))
+            git("remote", "add", "public", str(root / "public.git"))
+            git("push", "-q", "public", "main")
+            git("checkout", "-qb", "profile/me")
+            (repo / "core.txt").write_text("for acme\n")
+            git("add", "core.txt")
+            git("commit", "-qm", "core change")
+            profile = root / "profile"
+            (profile / "config").mkdir(parents=True)
+            (profile / "config" / "settings.json").write_text(json.dumps({"guard": {"public_remotes": ["*/public.git"]}}))
+            (profile / "config" / "public-deny-list.txt").write_text("acme\n")
+            pushed_before = git("ls-remote", "public", "main").stdout
+            env = {**os.environ, "HW_PROFILE_DIR": str(profile)}
+            r = subprocess.run(["python3", str(repo / "bin" / "hw-core-sync"), "--apply", "--push", "--remote", "public"],
+                               capture_output=True, text=True, cwd=repo, env=env)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            self.assertIn("core.txt:1: matches 'acme'", r.stderr)
+            self.assertEqual(git("ls-remote", "public", "main").stdout, pushed_before)
+
     def test_check_exits_2_off_a_profile_branch_so_callers_can_tell_it_from_waiting_commits(self):
         with tempfile.TemporaryDirectory() as tmp:
             git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True, capture_output=True, text=True)
@@ -631,6 +674,272 @@ class CoreSyncCheckTests(unittest.TestCase):
             r = subprocess.run(["python3", str(script), "--check"], capture_output=True, text=True, cwd=tmp)
             self.assertEqual(r.returncode, 2)
             self.assertIn("profile branch", r.stderr)
+
+
+class CoreSyncMergeResolutionTests(unittest.TestCase):
+    """A task branch that merged the profile branch in to resolve a conflict: the resolution lives only in that merge
+    commit, which hw-core-sync never picks, so picking the task's own commit onto main conflicts."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        (self.repo / "bin").mkdir()
+        self.script = self.repo / "bin" / "hw-core-sync"  # a copy: the script works on the repo it lives in
+        self.script.write_text((HOME / "bin" / "hw-core-sync").read_text())
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@t")
+        self.git("config", "user.name", "t")
+        self.commit("init", {"a": "1\n2\n3\n", "c": "1\n2\n3\n4\n5\n", "x": "x\n"})
+        self.git("checkout", "-qb", "profile/me")
+        self.commit("profile", {"profile/p.md": "p\n"})
+        self.git("checkout", "-qb", "task/t")  # cut before core commit A
+        self.git("checkout", "-q", "profile/me")
+        self.commit("Core A", {"a": "A\n2\n3\n"})
+        self.assertEqual(self.sync().returncode, 0)  # A is synced and main merged back
+
+    def git(self, *args, check=True):
+        r = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True)
+        if check:
+            self.assertEqual(r.returncode, 0, f"git {' '.join(args)}\n{r.stdout}{r.stderr}")
+        return r
+
+    def commit(self, message, files, date=None):
+        for path, text in files.items():
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(text)
+        self.git("add", "-A")
+        dated = {"GIT_COMMITTER_DATE": date, "GIT_AUTHOR_DATE": date} if date else {}
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-qm", message], check=True, capture_output=True,
+                       env={**os.environ, **dated})
+        return self.git("rev-parse", "HEAD").stdout.strip()
+
+    def sync(self):
+        return subprocess.run(["python3", str(self.script), "--apply"], capture_output=True, text=True, cwd=self.repo)
+
+    def task_merged_with_a_resolution(self, resolution):
+        """Commit B on the task branch changes A's line; merging the profile branch in conflicts and merge commit M
+        resolves it with `resolution` (path -> text); the task branch is then merged into the profile branch."""
+        self.git("checkout", "-q", "task/t")
+        self.commit("Core B", {"a": "B\n2\n3\n", "b.txt": "b\n"})
+        self.assertNotEqual(self.git("merge", "-q", "profile/me", check=False).returncode, 0)  # the conflict in `a`
+        merge = self.commit("Merge branch 'profile/me' into task/t\n\nKeep both A and B.", resolution)
+        self.git("checkout", "-q", "profile/me")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge task/t", "task/t")
+        return merge
+
+    def core_diff(self):
+        return self.git("diff", "--name-only", "main", "profile/me", "--", ".", ":(exclude)profile").stdout.split()
+
+    def test_apply_takes_the_resolution_of_a_merge_commit_for_a_conflicting_pick(self):
+        merge = self.task_merged_with_a_resolution({"a": "AB\n2\n3\n", "x": "x2\n"})  # x: changed in M itself
+        main_before = self.git("rev-parse", "main").stdout.strip()
+        r = self.sync()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.core_diff(), [])
+        self.assertEqual(self.git("show", "main:a").stdout, "AB\n2\n3\n")
+        picked = self.git("log", "--format=%s", f"{main_before}..main").stdout.splitlines()
+        self.assertEqual(picked, ["Merge branch 'profile/me' into task/t", "Core B"])  # one per commit, then M's rest
+        carried = self.git("show", "--name-only", "--format=%B", "main").stdout
+        self.assertIn("Keep both A and B.", carried)
+        self.assertIn(f"merge commit {merge}", carried)
+        self.assertEqual(self.git("show", "--name-only", "--format=", "main").stdout.split(), ["x"])
+        self.assertRegex(r.stdout, r"resolved +\w{9} Core B: took profile/me's version of a ")
+        self.assertRegex(r.stdout, rf"carried +\w{{9}} what merge commit {merge[:9]} changed outside profile/: x\n")
+        self.assertIn("main's files outside profile/ now match profile/me", r.stdout)
+        self.assertIn("merged main back into profile/me", r.stdout)
+        self.assertEqual(self.git("merge-base", "--is-ancestor", "main", "profile/me", check=False).returncode, 0)
+
+    def test_apply_refuses_when_main_would_differ_outside_what_merge_commits_changed(self):
+        self.git("checkout", "-q", "main")
+        self.commit("main's own change", {"c": "1\n2\n3\n4\nmain\n"})  # never merged back into the profile branch
+        self.git("checkout", "-q", "profile/me")
+        self.commit("Core C", {"c": "core\n2\n3\n4\n5\n"})  # picks cleanly onto main: the result is neither side's
+        main_before = self.git("rev-parse", "main").stdout.strip()
+        r = self.sync()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("main's files outside profile/ would differ from profile/me's in c, which no merge commit since "
+                      "the last sync changed: refused; main is unchanged", r.stderr)
+        self.assertEqual(self.git("rev-parse", "main").stdout.strip(), main_before)
+
+    def test_a_conflict_no_merge_commit_resolved_is_still_aborted(self):
+        self.git("checkout", "-q", "main")
+        self.commit("main's own change", {"a": "M\n2\n3\n"})
+        self.git("checkout", "-q", "profile/me")
+        self.commit("Core D", {"a": "D\n2\n3\n"})
+        main_before = self.git("rev-parse", "main").stdout.strip()
+        r = self.sync()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("cherry-pick onto main failed and was aborted; main is unchanged", r.stderr)
+        self.assertIn("main has commits profile/me has not merged", r.stderr)
+        self.assertEqual(self.git("rev-parse", "main").stdout.strip(), main_before)
+
+    def test_a_conflict_no_merge_commit_resolved_is_aborted_when_main_is_merged(self):
+        skipped = self.commit("Core S, never for main", {"a": "S\n2\n3\n"})
+        r = subprocess.run(["python3", str(self.script), "--apply", "--skip", skipped[:9]], capture_output=True,
+                           text=True, cwd=self.repo)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)  # S stays off main; main is merged back
+        self.commit("Core E", {"a": "E\n2\n3\n"})  # conflicts on main, which lacks S; no merge commit resolved it
+        main_before = self.git("rev-parse", "main").stdout.strip()
+        r = self.sync()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("no merge commit on profile/me since the last sync changed a", r.stderr)
+        self.assertEqual(self.git("rev-parse", "main").stdout.strip(), main_before)
+
+    def test_a_commit_skipped_on_purpose_is_not_held_against_the_sync(self):
+        skipped = self.commit("Core S, never for main", {"c": "secret\n2\n3\n4\n5\n"})
+        self.commit("Core E", {"x": "e\n"})
+        r = subprocess.run(["python3", str(self.script), "--apply", "--skip", skipped[:9]], capture_output=True,
+                           text=True, cwd=self.repo)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.git("show", "main:c").stdout, "1\n2\n3\n4\n5\n")
+        self.assertEqual(self.git("show", "main:x").stdout, "e\n")
+
+    def main_ahead(self, files):
+        """main gets a change the profile branch has not merged back (e.g. `git branch -f main origin/main`)."""
+        self.git("checkout", "-q", "main")
+        self.commit("upstream change fetched into main", files)
+        self.git("checkout", "-q", "profile/me")
+        return self.git("rev-parse", "main").stdout.strip()
+
+    def test_a_conflict_is_not_resolved_over_mains_unmerged_change(self):
+        main_before = self.main_ahead({"a": "A\n2\nU\n"})
+        self.task_merged_with_a_resolution({"a": "AB\n2\n3\n"})
+        r = self.sync()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("cherry-pick onto main failed and was aborted; main is unchanged", r.stderr)
+        self.assertIn("main has commits profile/me has not merged, so its version is not the reviewed result: merge "
+                      "main into profile/me, then rerun", r.stderr)
+        self.assertEqual(self.git("rev-parse", "main").stdout.strip(), main_before)
+
+    def test_a_merge_commits_change_is_not_carried_over_mains_unmerged_change(self):
+        main_before = self.main_ahead({"x": "x\nU\n"})
+        self.task_merged_with_a_resolution({"a": "AB\n2\n3\n", "x": "x2\n"})
+        r = self.sync()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("main has commits profile/me has not merged", r.stderr)
+        self.assertEqual(self.git("rev-parse", "main").stdout.strip(), main_before)
+        self.assertEqual(self.git("show", "main:x").stdout, "x\nU\n")
+
+    def test_a_later_commit_on_a_resolved_path_keeps_its_own_commit(self):
+        self.task_merged_with_a_resolution({"a": "AB\n2\n3\n"})
+        self.commit("Core E", {"a": "AB\n2\nE\n"})
+        main_before = self.git("rev-parse", "main").stdout.strip()
+        r = self.sync()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.core_diff(), [])
+        picked = self.git("log", "--format=%s", f"{main_before}..main").stdout.splitlines()
+        self.assertEqual(picked, ["Core E", "Core B"])
+        self.assertEqual(self.git("show", "main~1:a").stdout, "AB\n2\n3\n")  # B as M resolved it, without E
+        self.assertNotIn("already on main", r.stdout)
+        self.assertIn("cherry-picked 2 commit(s) onto main", r.stdout)
+
+    def test_a_conflict_left_to_a_skipped_commit_names_it(self):
+        self.task_merged_with_a_resolution({"a": "AB\n2\n3\n"})
+        skipped = self.commit("Core S, never for main", {"a": "AB\n2\nS\n"})
+        r = subprocess.run(["python3", str(self.script), "--apply", "--skip", skipped[:9]], capture_output=True,
+                           text=True, cwd=self.repo)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(f"a is also changed by {skipped[:9]}, skipped with --skip: taking the branch's version would "
+                      "bring it along", r.stderr)
+
+    def test_commits_merged_in_from_a_task_branch_are_synced_once(self):
+        """The task's commit is older than the profile commit made after it, so the last commit listed is the profile
+        one, which does not hold the task's commit: the sync point must be the branch's tip."""
+        self.git("checkout", "-q", "task/t")
+        self.commit("Core B", {"b.txt": "b\n"}, date="2001-01-01T00:00:00")
+        self.git("checkout", "-q", "profile/me")
+        self.commit("profile after", {"profile/q.md": "q\n"}, date="2002-01-01T00:00:00")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge task/t", "task/t")
+        r = self.sync()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("cherry-picked 1 commit(s) onto main", r.stdout)
+        again = subprocess.run(["python3", str(self.script)], capture_output=True, text=True, cwd=self.repo)
+        self.assertEqual(again.stdout.strip(), "nothing new since the last sync")
+
+    def test_a_commit_main_holds_after_main_was_merged_back_is_not_picked_again(self):
+        """main is merged into the branch, so `git cherry` cannot see main's copy: a stale sync point lists the
+        original again, and picking it again would conflict."""
+        stale = self.git("rev-parse", "HEAD").stdout.strip()
+        b = self.commit("Core B", {"a": "B\n2\n3\n"})
+        self.assertEqual(self.sync().returncode, 0)
+        self.git("update-ref", "refs/hw/core-sync/profile/me", stale)
+        main_before = self.git("rev-parse", "main").stdout.strip()
+        r = self.sync()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, rf"on-main +{b[:9]} Core B")
+        self.assertEqual(self.git("rev-parse", "main").stdout.strip(), main_before)
+
+    def test_a_pick_that_conflicts_in_a_hook_does_not_run_the_conflicted_hook(self):
+        """core.hooksPath=hooks is relative: in the temporary worktree of main, git would run the hook the pick just
+        left with conflict markers. The checkout's own hooks run instead."""
+        hook = "#!/bin/sh\nexit 0\n"
+        self.git("checkout", "-q", "main")
+        self.commit("hook", {"hooks/reference-transaction": hook})
+        (self.repo / "hooks" / "reference-transaction").chmod(0o755)
+        self.git("commit", "-qam", "hook executable")
+        self.git("checkout", "-q", "profile/me")
+        self.git("merge", "-q", "main")
+        self.git("config", "core.hooksPath", "hooks")
+        self.git("checkout", "-q", "main")
+        self.commit("main's hook", {"hooks/reference-transaction": "#!/bin/sh\n# main\nexit 0\n"})
+        self.git("checkout", "-q", "profile/me")
+        self.commit("branch's hook", {"hooks/reference-transaction": "#!/bin/sh\n# branch\nexit 0\n"})
+        main_before = self.git("rev-parse", "main").stdout.strip()
+        r = self.sync()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("cherry-pick onto main failed and was aborted; main is unchanged", r.stderr)
+        self.assertNotIn("reference-transaction", r.stderr.replace("hooks/reference-transaction\n", ""))
+        self.assertEqual(self.git("rev-parse", "main").stdout.strip(), main_before)
+        self.assertEqual(self.git("worktree", "list", "--porcelain").stdout.count("worktree "), 1)
+
+    def test_a_result_that_would_carry_the_profile_is_refused(self):
+        sync = _load.load("hw-core-sync")
+        self.assertIsNone(sync.outcome_problem("profile/me", ["a", "x"], []))
+        self.assertEqual(sync.outcome_problem("profile/me", ["a", "profile/p.md"], []),
+                         "the sync would carry profile/p.md under profile/ onto main: refused; main is unchanged")
+
+
+class CoreSyncLeftOutTests(unittest.TestCase):
+    """Change folders (ai-workspace/changes/) never go to main, but unlike profile/ they do not stop the sync: a commit
+    is picked without them."""
+    setUp, git, commit, sync, core_diff = (CoreSyncMergeResolutionTests.setUp, CoreSyncMergeResolutionTests.git,
+                                           CoreSyncMergeResolutionTests.commit, CoreSyncMergeResolutionTests.sync,
+                                           CoreSyncMergeResolutionTests.core_diff)
+
+    def test_a_mixed_commit_is_picked_without_its_change_folder(self):
+        sha = self.commit("Add context and plan", {"ai-workspace/context/c.md": "c\n", "ai-workspace/changes/x/plan.md": "p\n"})
+        r = self.sync()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.git("show", "main:ai-workspace/context/c.md").stdout, "c\n")
+        self.assertEqual(self.git("ls-tree", "-r", "--name-only", "main", "ai-workspace/changes").stdout, "")
+        self.assertEqual(self.git("log", "-1", "--format=%B", "main").stdout.strip(),
+                         f"Add context and plan\n\n(cherry picked from commit {sha})")
+        self.assertEqual(self.git("show", "profile/me:ai-workspace/changes/x/plan.md").stdout, "p\n")  # merged back, kept
+
+    def test_a_change_folder_only_commit_is_left_out(self):
+        sha = self.commit("Record plan progress", {"ai-workspace/changes/x/plan.md": "p\n"})
+        main_before = self.git("rev-parse", "main").stdout.strip()
+        r = self.sync()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, rf"left-out +{sha[:9]} Record plan progress")
+        self.assertEqual(self.git("rev-parse", "main").stdout.strip(), main_before)
+
+    def test_a_later_commit_touching_both_syncs_without_conflict(self):
+        self.commit("Add context and plan", {"ai-workspace/context/c.md": "c\n", "ai-workspace/changes/x/plan.md": "p\n"})
+        self.assertEqual(self.sync().returncode, 0)
+        self.commit("Change both", {"ai-workspace/context/c.md": "c2\n", "ai-workspace/changes/x/plan.md": "p2\n"})
+        r = self.sync()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("cherry-picked 1 commit(s) onto main", r.stdout)
+        self.assertEqual(self.git("show", "main:ai-workspace/context/c.md").stdout, "c2\n")
+        self.assertEqual(self.core_diff(), ["ai-workspace/changes/x/plan.md"])
+
+    def test_a_result_that_would_carry_a_change_folder_is_refused(self):
+        sync = _load.load("hw-core-sync")
+        self.assertEqual(sync.outcome_problem("profile/me", ["a", "ai-workspace/changes/x/plan.md"], []),
+                         "the sync would carry ai-workspace/changes/x/plan.md onto main, which it leaves out: refused; "
+                         "main is unchanged")
 
 
 class SessionRefTests(unittest.TestCase):

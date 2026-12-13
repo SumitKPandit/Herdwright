@@ -39,7 +39,8 @@ def setUpModule():
     shutil.copy(HOME / ".gitignore", repo / ".gitignore")
     (repo / "profile.template").mkdir()
     (repo / "profile.template" / "profile.md").write_text("# Profile template\n")
-    (repo / "AGENTS.md").write_text("# Operating manual\n")
+    (repo / "manual.md").write_text("# Operating manual\n")
+    (repo / "AGENTS.md").write_text("# Repo\n")
     (repo / "CLAUDE.md").write_text("@AGENTS.md\n")
     git("init", "-q", "-b", "main")
     git("config", "core.hooksPath", "hooks")  # what bin/hw-setup does
@@ -112,7 +113,10 @@ class PreCommit(HookCase):
         self.write("profile/config/settings.json", json.dumps({"context_budget_words": 5}))
         self.commit("A budget of five words")  # touches no always-loaded file: not checked
         before = self.head()
-        self.write("AGENTS.md", "# Operating manual\n" + "word " * 20)
+        self.write("AGENTS.md", "# Repo\n" + "word " * 20)  # the repo file is not in the budget
+        self.commit("Grow the repo file")
+        before = self.head()
+        self.write("manual.md", "# Operating manual\n" + "word " * 20)
         r = self.commit("Grow the manual", check=False)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("OVER BUDGET", r.stderr)
@@ -156,6 +160,28 @@ class PrePush(HookCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("refusing to push refs/heads/main to main: its tree contains profile/", r.stderr)
         self.assertEqual(self.pushed("main"), [core])
+
+    def test_a_push_to_a_public_remote_is_scanned_like_the_manual_check(self):
+        self.git("init", "-q", "--bare", str(self.root / "public.git"))
+        self.git("remote", "add", "public", str(self.root / "public.git"))
+        self.write("profile/config/settings.json", json.dumps({"guard": {"public_remotes": ["*/public.git"]}}))
+        self.write("profile/config/public-deny-list.txt", "acme\n")
+        self.git("checkout", "-q", "-b", "topic", "main")
+        self.write("feature.txt", "for example.com\n")
+        self.git("add", "feature.txt")  # the profile's list stays uncommitted (pushed, it would refuse itself)
+        self.git("commit", "-q", "-m", "Add a feature")
+        self.git("push", "-q", "public", "topic")  # clean: goes out
+        self.write("feature.txt", "for acme\n")
+        self.git("commit", "-q", "-am", "Change the feature")
+        r = self.git("push", "public", "topic", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        hit = f"{self.head()[:9]} feature.txt:1: matches 'acme'"
+        self.assertIn(hit, r.stderr)
+        manual = subprocess.run([str(self.repo / "bin" / "hw-public-push"), "check", "public", "topic"], cwd=self.repo,
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(manual.returncode, 1)
+        self.assertIn(hit, manual.stderr)
+        self.git("push", "-q", "origin", "topic")  # origin is not public: not scanned
 
 
 class ReferenceTransaction(HookCase):
@@ -245,6 +271,22 @@ class ReferenceTransaction(HookCase):
 
         self.git("checkout", "-q", "-b", "task/other", "main")  # only main and profile branches are gated
         self.assertEqual(self.merge("task/work").returncode, 0)
+
+    def test_a_branch_that_does_not_move_is_not_gated(self):
+        """`git stash` (its `reset --hard`) rewrites the branch with the value it has; with an unvetted merge at the
+        tip (here: overridden) the gate used to re-check it and refuse the stash. Moving the branch to it still is."""
+        self.assert_merged(self.merge(HW_GATE_OVERRIDE="the user said so"))
+        merged = self.head()
+        self.write("README.md", "work in progress\n")
+        self.git("add", "README.md")
+        self.git("stash", "-q")
+        self.assertEqual(self.head(PROFILE_BRANCH), merged)
+        self.git("stash", "pop", "-q")
+        self.git("reset", "-q", "--hard")
+        self.git("checkout", "-q", "-B", PROFILE_BRANCH, "HEAD")  # git sends this update without the old value
+        self.assertEqual(self.head(PROFILE_BRANCH), merged)
+        self.git("reset", "-q", "--hard", self.before)
+        self.assert_refused(self.git("reset", "-q", "--hard", merged, check=False))
 
     def test_main_is_gated_too(self):
         self.git("checkout", "-q", "main")

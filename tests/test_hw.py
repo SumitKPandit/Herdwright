@@ -4,6 +4,7 @@ import json
 import re
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -28,6 +29,7 @@ class HwTests(unittest.TestCase):
         with patch.dict(os.environ, {"HW_PROFILE_DIR": str(self.root)}):
             exec(compile((HOME / "bin/hw").read_text(), self.z.__file__, "exec"), self.z.__dict__)
         (self.root / "profile.md").write_text("# Throwaway test profile\n")
+        self.z.board_line = lambda: "board: (not started in tests)"  # test_hw_board starts it
         self.output = io.StringIO()
         self.enterContext(contextlib.redirect_stdout(self.output))
         self.enterContext(contextlib.redirect_stderr(self.output))
@@ -53,7 +55,7 @@ class HwTests(unittest.TestCase):
                 return subprocess.CompletedProcess(cmd, 127, "", "herdr: not found")
             pane = {"agent_session": {"value": session}} if session else {}
             return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": {"pane": pane}}), "")
-        return patch.object(self.z, "run", side_effect=fake)
+        return patch.object(self.z.hwrunner, "run", side_effect=fake)
 
     def test_me_takes_the_session_from_the_herdr_pane(self):
         env = {"CLAUDE_PID": "100", "CLAUDE_CODE_SESSION_ID": "helper", "HERDR_PANE_ID": "w1:p1"}
@@ -174,6 +176,27 @@ class HwTests(unittest.TestCase):
         self.assertFalse({"employee", "origin", "verdict_sha"} & columns)  # a new DB has no column for a removed identity
         self.z.db().close()  # migrating twice is harmless
 
+    def test_token_index_uses_bin_hw_own_db_and_profile_paths(self):
+        # bin/hw is exec'd in setUp with this tmp profile, but hwlib was imported earlier and stays bound to
+        # the checkout's profile (which a fresh clone has no db under): token_index must use bin/hw's paths.
+        self.z.db().close()  # this profile's db exists; the hwlib-bound checkout profile has none in a fresh clone
+        bogus = self.root / "bogus-profile"
+        with patch.object(self.z.hwlib, "DB_PATH", bogus / "db" / "hw.db"), \
+                patch.object(self.z.hwlib, "PROFILE_DIR", bogus):
+            index = self.z.token_index(refresh=True)
+        self.assertEqual(index["sessions"], {})
+        self.assertTrue((self.z.PROFILE_DIR / ".cache" / "history" / "index.json").is_file())
+        self.assertFalse(bogus.exists())
+
+    def test_record_coordinator_uses_bin_hw_own_profile_path(self):
+        bogus = self.root / "bogus-profile"
+        with patch.object(self.z.hwlib, "DB_PATH", bogus / "db" / "hw.db"), \
+                patch.object(self.z.hwlib, "PROFILE_DIR", bogus):
+            self.z.record_coordinator({"agent_session": "coord-1"})
+        record = self.z.PROFILE_DIR / ".cache" / "history" / "coordinators.json"
+        self.assertEqual([c["session"] for c in json.loads(record.read_text())], ["coord-1"])
+        self.assertFalse(bogus.exists())
+
     def test_schema_renames_the_jira_column_to_ticket_and_keeps_its_rows(self):
         self.z.DB_PATH.parent.mkdir()
         conn = sqlite3.connect(self.z.DB_PATH)
@@ -248,7 +271,7 @@ class HwTests(unittest.TestCase):
             with self.subTest(after=after):
                 before = {"result": {"agent": {"state_change_seq": 10}}}
                 with patch.object(self.z, "herdr_json", side_effect=[before, {"result": {"agent": after}}]), \
-                        patch.object(self.z, "run", return_value=subprocess.CompletedProcess(
+                        patch.object(self.z.hwrunner, "run", return_value=subprocess.CompletedProcess(
                             [], 1, "", "agent_prompt_stalled")) as run:
                     self.assertEqual(self.z.prompt_worker("qa", "brief"), (True, ""))
                     run.assert_called_once()
@@ -266,7 +289,7 @@ class HwTests(unittest.TestCase):
 
         gets = iter([{"state_change_seq": 10}, *states])
         get = lambda args: {"result": {"agent": next(gets, states[-1] if states else None)}}
-        with patch.object(self.z, "run", side_effect=run), patch.object(self.z, "herdr_json", side_effect=get), \
+        with patch.object(self.z.hwrunner, "run", side_effect=run), patch.object(self.z, "herdr_json", side_effect=get), \
                 patch.object(self.z.time, "sleep"):
             result = self.z.prompt_worker("qa", "brief")
         enters = [c for c in calls if c[2:] == ["send-keys", "qa", "enter"]]
@@ -290,7 +313,7 @@ class HwTests(unittest.TestCase):
 
     def test_prompt_failure_is_reported(self):
         with patch.object(self.z, "herdr_json", return_value={"result": {"agent": {}}}), \
-                patch.object(self.z, "run", return_value=subprocess.CompletedProcess([], 1, "", "agent_blocked")):
+                patch.object(self.z.hwrunner, "run", return_value=subprocess.CompletedProcess([], 1, "", "agent_blocked")):
             self.assertEqual(self.z.prompt_worker("qa", "brief"), (False, "agent_blocked"))
 
     def session(self):
@@ -306,9 +329,9 @@ class HwTests(unittest.TestCase):
 
     def test_closing_a_workspace_that_is_already_gone_succeeds(self):
         gone = subprocess.CompletedProcess([], 1, '{"error":{"code":"workspace_not_found"}}', "")
-        with patch.object(self.z, "run", return_value=gone):
+        with patch.object(self.z.hwrunner, "run", return_value=gone):
             self.z.close_workspace("w1")
-        with patch.object(self.z, "run", return_value=subprocess.CompletedProcess([], 1, "", "server_unavailable")):
+        with patch.object(self.z.hwrunner, "run", return_value=subprocess.CompletedProcess([], 1, "", "server_unavailable")):
             with self.assertRaises(SystemExit):
                 self.z.close_workspace("w1")
 
@@ -331,6 +354,43 @@ class HwTests(unittest.TestCase):
             screen.return_value = "HW:QUESTION\nWhich colour?"  # a repeated block would not be an event
             self.z.cmd_watch(["--once"])
             self.assertIn("qa", self.output.getvalue())
+
+    def watch_a_turn_ending_mid_look(self, seq, seen):
+        """One `watch --once` run, its earlier looks recorded in `seen` (the saved state), while S1 is idle at `seq`.
+        The worker's whole turn (status line, block, idle again two changes later) lands while the first look reads its
+        screen, after that look took its state. Returns what the watcher printed."""
+        self.session()
+        self.z.STATUS_DIR.mkdir(parents=True, exist_ok=True)
+        self.z.WATCH_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        self.z.WATCH_STATE_PATH.write_text(json.dumps(seen))
+        agent = {"agent_status": "idle", "state_change_seq": seq}
+        block = "HW:QUESTION\n1. Red or blue?"
+
+        def screen(*_):
+            if agent["state_change_seq"] == seq:  # the turn happens once, during the first screen read
+                (self.z.STATUS_DIR / "S1.log").write_text("needs-decision: Red or blue?\n")
+                agent["state_change_seq"] = seq + 2
+            return block
+
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
+                patch.object(self.z, "live_agents", side_effect=lambda: {"qa:p1": dict(agent)}), \
+                patch.object(self.z, "read_screen", side_effect=screen):
+            self.z.cmd_watch(["--once", "0.01"])
+        return self.output.getvalue()
+
+    def test_a_first_turn_ending_mid_look_is_reported_from_the_status_file(self):
+        """T364: a look saw a just-started worker idle before its first prompt, and its whole first turn ran before the
+        look read its screen: the question was recorded from the screen under the stale "→ idle"."""
+        out = self.watch_a_turn_ending_mid_look(0, {})
+        self.assertIn("S1 T1 qa · status file: HW:QUESTION\nHW:QUESTION\nQ1: Red or blue?", out)
+        self.assertNotIn("→ idle", out)
+        self.assertEqual(out.count("Red or blue?"), 1)
+
+    def test_a_later_turn_ending_mid_look_is_reported_from_the_status_file(self):
+        out = self.watch_a_turn_ending_mid_look(10, {"1": {"state": "working", "sequence": 9}})
+        self.assertIn("S1 T1 qa · status file: HW:QUESTION\nHW:QUESTION\nQ1: Red or blue?", out)
+        self.assertNotIn("→ idle", out)
+        self.assertEqual(out.count("Red or blue?"), 1)
 
     def test_watch_exits_when_lock_is_lost(self):
         with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=False), \
@@ -394,6 +454,207 @@ class HwTests(unittest.TestCase):
         self.assertIn("⚠", self.z.record_block(conn, s, noqa))
         self.assertEqual(conn.execute("SELECT status FROM tasks").fetchone()[0], "active")
 
+    def test_a_build_tasks_done_without_a_pr_keeps_the_task_open(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        self.z.record_block(conn, s, self.z.parse_block("HW:DONE\nSummary: built\nPR: not raised\nQA: ran it"))
+        self.assertEqual(conn.execute("SELECT status FROM tasks").fetchone()[0], "active")
+
+    def test_status_file_is_written_only_by_the_lock_holder(self):
+        conn = self.session()
+        with patch.object(self.z, "holds_lock", return_value=False), patch.object(self.z, "live_agents", return_value={}):
+            self.z.cmd_status([])
+            self.z.write_status(conn)
+        self.assertFalse(self.z.STATUS_PATH.exists())
+        with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "live_agents", return_value={}):
+            self.z.cmd_status([])
+        self.assertIn("### T1 · no-ticket · QA", self.z.STATUS_PATH.read_text())
+
+    def test_start_digest_shows_only_a_questions_first_line(self):
+        conn = self.session()
+        self.z.add_question(conn, 1, 1, "Approve the PR text?\nTitle: a long title\nBody: many lines")
+        brief = "\n".join(self.z.render_brief(conn, live={}))
+        self.assertIn("Approve the PR text?", brief)
+        self.assertNotIn("Body: many lines", brief)
+
+    def status_output(self, *args):
+        self.output.truncate(0)
+        self.output.seek(0)
+        with patch.object(self.z, "holds_lock", return_value=False), patch.object(self.z, "live_agents", return_value={}):
+            self.z.cmd_status(list(args))
+        return self.output.getvalue()
+
+    def test_status_prints_one_line_per_task_with_a_session_count(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        for _ in range(3):
+            conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) "
+                         "VALUES (1,'scratch','main','b','w','old','closed','now','now')")
+        self.z.log_event(conn, 1, "note", "spawned the build\nwith a second line")
+        conn.commit()
+        out = self.status_output()
+        lines = [line for line in out.splitlines() if "T1 " in line]
+        self.assertEqual(len(lines), 1, out)
+        self.assertIn("1 running/0 finished/3 closed sessions", lines[0])
+        self.assertIn("active", lines[0])
+        self.assertIn("[note] spawned the build", lines[0])
+        self.assertNotIn("with a second line", out)
+        self.assertNotIn("S2", out)
+
+    def test_status_counts_finished_sessions_apart_from_closed_ones(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        for status in ("finished", "closed"):
+            conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) "
+                         "VALUES (1,'scratch','main','b','w','old',?,'now','now')", (status,))
+        conn.commit()
+        self.assertIn("1 running/1 finished/1 closed sessions", self.status_output())
+
+    def test_status_counts_failed_sessions_apart_from_closed_ones(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        for status in ("failed", "closed"):
+            conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) "
+                         "VALUES (1,'scratch','main','b','w','old',?,'now','now')", (status,))
+        conn.commit()
+        self.assertIn("1 running/0 finished/1 failed/1 closed sessions", self.status_output())
+
+    def test_a_task_waiting_on_the_user_without_a_question_is_listed_as_waiting_on_you(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='waiting_user'")
+        conn.commit()
+        out = self.status_output()
+        waiting = out.split("Waiting on you:", 1)[1].split("In progress:", 1)[0]
+        self.assertIn("T1 waiting_user", waiting)
+        self.assertIn("waits on you", waiting)
+        self.assertNotIn("T1", out.split("In progress:", 1)[1].split("PR open:", 1)[0])
+
+    def test_status_full_prints_the_whole_detail(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        conn.commit()
+        out = self.status_output("--full")
+        self.assertIn("### T1 · no-ticket · QA", out)
+        self.assertIn("- S1 `qa` scratch", out)
+
+    def test_status_shows_only_a_questions_first_line(self):
+        conn = self.session()
+        self.z.add_question(conn, 1, 1, "Approve the PR text?\nTitle: a long title\nBody: many lines")
+        conn.commit()
+        out = self.status_output()
+        self.assertIn("Q1", out)
+        self.assertIn("Approve the PR text?", out)
+        self.assertNotIn("Body: many lines", out)
+
+    def test_q_list_shows_only_first_lines(self):
+        conn = self.session()
+        self.z.add_question(conn, 1, 1, "Approve the PR text?\nBody: many lines")
+        conn.commit()
+        self.output.truncate(0)
+        self.z.cmd_q(["list"])
+        out = self.output.getvalue()
+        self.assertIn("Q1 T1 S1", out)
+        self.assertIn("Approve the PR text?", out)
+        self.assertNotIn("Body: many lines", out)
+
+    def test_q_show_prints_the_whole_question(self):
+        conn = self.session()
+        self.z.add_question(conn, 1, 1, "Approve the PR text?\nBody: many lines")
+        conn.commit()
+        self.output.truncate(0)
+        self.z.cmd_q(["show", "Q1"])
+        self.assertIn("Approve the PR text?\nBody: many lines", self.output.getvalue())
+        self.z.answer_question(conn, self.z.question(conn, "Q1"), "Yes, post it")
+        conn.commit()
+        self.z.cmd_q(["show", "1"])
+        self.assertIn("Yes, post it", self.output.getvalue())
+
+    def test_task_show_prints_no_json(self):
+        conn = self.session()
+        self.z.add_question(conn, 1, 1, "Which greeting?\nsecond line")
+        conn.execute("UPDATE sessions SET hat='qa', verdict='clean'")
+        conn.commit()
+        self.output.truncate(0)
+        self.z.cmd_task(["show", "1"])
+        out = self.output.getvalue()
+        self.assertNotIn('{"', out)
+        self.assertNotIn('"id":', out)
+        self.assertIn("T1", out)
+        self.assertIn("QA", out)
+        self.assertIn("- S1 `qa` scratch", out)
+        self.assertIn(" · hat qa · verdict clean", out)
+        self.assertIn("Q1 [open] Which greeting? …", out)
+        self.assertNotIn("second line", out.split("events:")[0])  # the question's whole text: `q show`
+
+    def done_without_pr(self, conn):
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        return self.z.record_block(conn, s, self.z.parse_block("HW:DONE\nSummary: reported\nPR: not raised\nQA: n/a"))
+
+    def test_an_analyst_tasks_done_closes_the_task(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        conn.execute("UPDATE sessions SET hat='analyst'")
+        self.done_without_pr(conn)
+        self.assertEqual(conn.execute("SELECT status FROM tasks").fetchone()[0], "done")
+        self.assertEqual(conn.execute("SELECT text FROM events WHERE kind='close'").fetchone()[0], "closed on S1's DONE")
+
+    def test_a_review_tasks_done_closes_the_task(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active', worktype='review'")
+        conn.execute("UPDATE sessions SET hat='build'")
+        self.done_without_pr(conn)
+        self.assertEqual(conn.execute("SELECT status FROM tasks").fetchone()[0], "done")
+
+    def test_an_analyst_or_review_done_with_an_open_question_keeps_the_task_open(self):
+        conn = self.session()
+        for worktype, hat in ((None, "analyst"), ("review", "build")):
+            with self.subTest(worktype=worktype, hat=hat):
+                conn.execute("DELETE FROM questions")
+                conn.execute("UPDATE tasks SET status='active', worktype=?", (worktype,))
+                conn.execute("UPDATE sessions SET hat=?, status='running'", (hat,))
+                self.z.add_question(conn, 1, None, "Post this review draft?")
+                self.done_without_pr(conn)
+                self.assertNotEqual(conn.execute("SELECT status FROM tasks").fetchone()[0], "done")
+
+    def test_an_analyst_done_with_an_unticked_plan_step_keeps_the_task_open(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        conn.execute("UPDATE sessions SET hat='analyst'")
+        (self.root / "briefs").mkdir(exist_ok=True)
+        (self.root / "briefs" / "T1-scratch-plan.md").write_text("## Steps\n- [x] 1. Read — done when read. ~5m\n"
+                                                                 "- [ ] 2. Report — done when reported. ~5m\n")
+        self.assertIn("incomplete plan", self.done_without_pr(conn))
+        self.assertEqual(conn.execute("SELECT status FROM tasks").fetchone()[0], "active")
+
+    def test_an_analyst_task_with_another_session_at_work_stays_open(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        conn.execute("UPDATE sessions SET hat='analyst'")
+        conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,hat,status,created_at,updated_at) "
+                     "VALUES (1,'other','main','b','/x','qa2','analyst','running','now','now')")
+        self.done_without_pr(conn)
+        self.assertEqual(conn.execute("SELECT status FROM tasks").fetchone()[0], "active")
+
+    def test_a_cancelled_analyst_task_stays_cancelled_after_a_late_done(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='cancelled'")
+        conn.execute("UPDATE sessions SET hat='analyst'")
+        self.assertNotIn("closed", self.done_without_pr(conn))
+        self.assertEqual(conn.execute("SELECT status FROM tasks").fetchone()[0], "cancelled")
+        self.assertIsNone(conn.execute("SELECT 1 FROM events WHERE kind='close'").fetchone())
+
+    def test_a_closed_analyst_task_is_not_listed_in_progress(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        conn.execute("UPDATE sessions SET hat='analyst'")
+        self.done_without_pr(conn)
+        conn.commit()
+        out = self.status_output()
+        in_progress = out.split("In progress", 1)[1].split("PR open", 1)[0]
+        self.assertNotIn("T1", in_progress)
+        self.assertIn("T1", out.split("Recently finished", 1)[1])
+
     def test_record_block_questions_are_recorded_once(self):
         conn = self.session()
         s = conn.execute("SELECT * FROM sessions").fetchone()
@@ -429,7 +690,7 @@ class HwTests(unittest.TestCase):
         self._conn = conn
         s = conn.execute("SELECT * FROM sessions").fetchone()
         with patch.object(self.z, "read_screen", return_value=screen):
-            return self.z.settle_turn(conn, s, screen, alerts, "S1 T1 qa → idle", 5), s
+            return self.z.settle_turn(conn, s, screen, alerts, "S1 T1 qa → idle", 5, screen, self.z.turn_text(s)), s
 
     def test_settle_turn_surfaces_a_new_block_once_then_treats_it_as_a_lapse(self):
         alerts = {}
@@ -443,7 +704,7 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         s = conn.execute("SELECT * FROM sessions").fetchone()
         alerts = {1: {"lapse": {"seq": 5, "since": 0}}}
-        with patch.object(self.z, "run") as run:
+        with patch.object(self.z.hwrunner, "run") as run:
             self.assertEqual(self.z.lapse_tick(s, "idle", 5, alerts)[0], "nudge")
             self.assertIn("HW:QUESTION", run.call_args.args[0][-1])
             self.assertIsNone(self.z.lapse_tick(s, "idle", 5, alerts))  # lapse consumed
@@ -474,11 +735,17 @@ class HwTests(unittest.TestCase):
         brief = "\n".join(self.z.render_brief(conn, live={"qa:p1": {"agent_status": "idle"}}))
         self.assertIn("8 more omitted", brief)
         self.assertIn("S1 T1 qa running/idle", brief)
+        commands, real_run = [], self.z.run
         with patch.object(self.z, "cmd_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None):
+                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
+                patch.object(self.z, "script_findings", return_value=[]), \
+                patch.object(self.z, "run", side_effect=lambda cmd, *a, **k: commands.append(cmd) or real_run(cmd, *a, **k)):
             self.output.truncate(0)
             self.z.cmd_start([])
         self.assertIn("watcher: NOT RUNNING", self.output.getvalue())
+        started = " ".join(" ".join(map(str, cmd)) for cmd in commands)
+        for script in ("hw-crew", "hw-core-sync", "hw-guard"):  # real ones would read the user's own profile (T357)
+            self.assertNotIn(f"bin/{script}", started)
 
     def test_second_watcher_is_refused(self):
         with patch.object(self.z, "require_lock"), patch.object(self.z, "claim_watcher", return_value=False), \
@@ -529,7 +796,7 @@ class HwTests(unittest.TestCase):
         (self.root / "briefs").mkdir(exist_ok=True)
         (self.root / "briefs" / "T1-scratch-plan.md").write_text("- [x] a\n- [x] b\n- [ ] c\n")
         usage = {"output": 400_000, "input": 10, "cache_read": 5, "cache_write": 7}
-        with patch.object(self.z, "claude_usage", return_value=usage):
+        with patch.object(self.z, "session_tokens", return_value=usage):
             self.z.record_spend(conn, s)
             rows = self.z.spend_rows()
             self.assertEqual((rows[0]["session"], rows[0]["plan_done"], rows[0]["plan_total"]), (1, 2, 3))
@@ -693,6 +960,22 @@ class HwTests(unittest.TestCase):
         code, _ = self.hook("arm", watch=lambda args: 1 / 0)
         self.assertEqual(code, 1)
 
+    def test_a_watcher_being_started_never_shows_a_half_written_pid_file(self):
+        """`start` read watch.pid while a new watcher wrote it, and died on the empty file ("invalid JSON")."""
+        z, seen = self.z, []
+
+        class Writing(type(z.WATCHER_PID_PATH)):
+            def write_text(self, data, *args, **kwargs):
+                self.open("w").close()  # the moment between a write's truncate and its data
+                seen.append(z.watcher_alive())
+                return super().write_text(data, *args, **kwargs)
+
+        with patch.object(z, "WATCHER_PID_PATH", Writing(z.WATCHER_PID_PATH)):
+            self.assertTrue(z.claim_watcher())
+            self.addCleanup(z._watcher_lock.close)
+            self.assertEqual(json.loads(z.WATCHER_PID_PATH.read_text())["pid"], os.getpid())
+        self.assertEqual(seen, [-1])  # a watcher holds the claim and has not named itself yet
+
     def test_one_watcher_at_a_time(self):
         self.assertIsNone(self.z.watcher_alive())
         self.assertTrue(self.z.claim_watcher())
@@ -726,6 +1009,241 @@ class HwTests(unittest.TestCase):
         with patch.object(self.z, "read_screen", return_value="HW:QUESTION\n1. Another?"):
             self.assertIsNone(self.z.scan_working(conn, s, alerts))  # throttled by WORKING_SCAN
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0], 1)
+
+    def test_a_worker_waiting_on_its_own_run_raises_no_stall_and_a_working_one_still_does(self):
+        """A worker that ends its turn with HW:WAITING is idle and is neither nudged nor reported as stalled: its wait
+        is logged once, when it appears. A working worker with no plan progress still raises STALL."""
+        conn = self.session()
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        alerts = {}
+        with patch.object(self.z, "output_files_since", return_value=0), patch.object(self.z, "note_session_id"):
+            self.assertEqual(self.z.health_events(conn, s, None, "idle", alerts), [])
+            stalled = self.z.health_events(conn, s, None, "working", {})
+            self.assertEqual(len(stalled), 1)
+            self.assertIn("STALL: no plan file yet for ", stalled[0])
+            self.assertIsNone(self.z.settle_turn(conn, s, "", alerts, "S1 T1 qa → idle", 4, "HW:WAITING\nthe full test suite", None))
+            again = "HW:WAITING\nthe full test suite\n\n⏺ Run 1 passed.\n\nHW:WAITING\nthe full test suite"
+            self.assertIsNone(self.z.settle_turn(conn, s, "", alerts, "S1 T1 qa → idle", 5, again, None))  # run 2, same words
+            self.assertNotIn("lapse", alerts[s["id"]])
+            self.assertEqual(self.z.health_events(conn, s, None, "idle", alerts), [])
+            self.assertEqual(self.z.health_events(conn, s, None, "idle", alerts), [])
+            self.z.settle_turn(conn, s, "", alerts, "S1 T1 qa → idle", 6, "HW:QUESTION\n1. Which greeting?", None)
+            self.assertNotIn("waiting", alerts[s["id"]])  # a later block ends the wait
+
+    def test_a_turn_after_a_wait_that_ends_with_no_block_is_a_lapse(self):
+        """The HW:WAITING of the turn before is still on screen; the new turn ended with no block of its own, so the
+        worker is nudged as any lapse is, and is no longer taken for waiting."""
+        waited = "HW:WAITING\nthe full test suite\n────────────"
+        alerts = {}
+        self.assertIsNone(self.settle(waited, alerts)[0])
+        self.assertNotIn("lapse", alerts[1])
+        line, s = self.settle(waited + "\nThe suite passed.\nNext step.", alerts)
+        self.assertIsNone(line)
+        self.assertIn("lapse", alerts[s["id"]])
+        self.assertNotIn("waiting", alerts[s["id"]])
+        self.assertEqual([r[0] for r in self._conn.execute("SELECT text FROM events WHERE kind='waiting'")],
+                         ["S1 waiting: the full test suite"])  # logged once
+
+    # What a turn that ends with HW:WAITING leaves on a Claude Code screen: the block, then the input box and footer.
+    WAIT = "⏺ Started the run in the background.\n\n  HW:WAITING\n  the full test suite\n"
+    INPUT_BOX = "\n────────────\n❯ \n────────────\n  my status line\n  ⏵⏵ auto mode on · 1 background task\n"
+
+    def turn(self, screen, alerts, seq):
+        """A turn ends (idle) with `screen` on the worker's screen, then the watcher's lapse tick runs, past its grace.
+        Returns the settle line, the tick and the prompts sent to the worker."""
+        conn = self.session() if not hasattr(self, "_conn") else self._conn
+        self._conn = conn
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        with patch.object(self.z, "read_screen", return_value=screen), patch.object(self.z, "LAPSE_GRACE", 0), \
+                patch.object(self.z, "is_young", return_value=False), patch.object(self.z.hwrunner, "run") as run:
+            line = self.z.settle_turn(conn, s, screen, alerts, "S1 T1 qa → idle", seq, screen, self.z.turn_text(s))
+            tick = self.z.lapse_tick(s, "idle", seq, alerts)
+        return line, tick, [c.args[0] for c in run.call_args_list]
+
+    def waits_logged(self):
+        return [r[0] for r in self._conn.execute("SELECT text FROM events WHERE kind='waiting' ORDER BY id")]
+
+    def test_a_new_wait_in_the_same_words_is_still_a_wait(self):
+        """Runs 1, 2 and 3 of a suite, each waited on with the same words: each wait is this turn's last output, so it
+        is a wait, not a lapse, whatever its words; the earlier block above it does not make it stale."""
+        alerts = {}
+        screen = self.WAIT
+        for seq, run_no in ((4, 1), (5, 2), (6, 3)):
+            if run_no > 1:
+                screen += f"\n⏺ Run {run_no - 1} passed. Starting run {run_no}.\n\n" + self.WAIT
+            self.assertEqual(self.turn(screen + self.INPUT_BOX, alerts, seq), (None, None, []), f"run {run_no}")
+            self.assertEqual(alerts[1]["waiting"], "the full test suite")
+        self.assertEqual(self.waits_logged(), ["S1 waiting: the full test suite"] * 3)
+        self.assertNotIn("lapse", alerts[1])
+
+    def test_a_turn_after_a_wait_on_a_real_screen_is_a_lapse(self):
+        """Row 1 on a Claude Code screen: the next turn's output follows the wait, then the input box. Nudged once, then
+        a second lapse wakes the coordinator."""
+        alerts = {}
+        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
+        later = self.WAIT + "\n⏺ The suite passed.\n\n⏺ Next step done." + self.INPUT_BOX
+        line, tick, prompts = self.turn(later, alerts, 5)
+        self.assertEqual((line, tick[0]), (None, "nudge"))
+        self.assertNotIn("waiting", alerts[1])
+        self.assertEqual(self.turn(later + "\n⏺ Still nothing.", alerts, 6)[1][0], "wake")
+
+    def test_a_new_wait_in_other_words_replaces_the_old_one(self):
+        alerts = {}
+        self.turn("HW:WAITING\nsuite run 1" + self.INPUT_BOX, alerts, 4)
+        screen = "HW:WAITING\nsuite run 1\n\n⏺ Run 1 passed.\n\nHW:WAITING\nsuite run 2" + self.INPUT_BOX
+        self.assertEqual(self.turn(screen, alerts, 5), (None, None, []))
+        self.assertEqual(alerts[1]["waiting"], "suite run 2")
+        self.assertEqual(self.waits_logged(), ["S1 waiting: suite run 1", "S1 waiting: suite run 2"])
+
+    def test_a_done_after_a_wait_is_reported_and_ends_it(self):
+        alerts = {}
+        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
+        screen = self.WAIT + "\n⏺ All three runs passed.\n\n  HW:DONE\n  Summary: Suite green\n  QA: ran it" + self.INPUT_BOX
+        line, tick, prompts = self.turn(screen, alerts, 5)
+        self.assertIn("HW:DONE · Suite green", line)
+        self.assertEqual((tick, prompts), (None, []))
+        self.assertNotIn("waiting", alerts[1])
+        self.assertEqual(self._conn.execute("SELECT status FROM sessions").fetchone()[0], "finished")
+
+    def test_a_question_after_a_wait_is_reported_and_ends_it(self):
+        alerts = {}
+        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
+        screen = self.WAIT + "\n⏺ The run failed.\n\n  HW:QUESTION\n  1. Which greeting?" + self.INPUT_BOX
+        line, tick, prompts = self.turn(screen, alerts, 5)
+        self.assertIn("Q1: Which greeting?", line)
+        self.assertEqual((tick, prompts), (None, []))
+        self.assertNotIn("waiting", alerts[1])
+
+    # A turn's end line, then a CLI band row (a plugin's one-line bar that starts with a bullet), above the input box.
+    BAND = "\n✻ Worked for 2m\n\n● mode  $0.00  1m   Tab  Tab [-]"
+
+    def transcript(self, *texts, sid="0f0c1d2e-session"):
+        """The session is a Claude Code one (it has a session id) whose transcript's assistant texts are `texts`,
+        each followed by the lines Claude Code writes after a turn; with no texts there is no transcript file."""
+        self._conn = getattr(self, "_conn", None) or self.session()
+        self._conn.execute("UPDATE sessions SET claude_session_id=?", (sid,))
+        self._conn.commit()
+        home = self.root / "claude-home"
+        folder = home / "projects" / "-work-tree"
+        folder.mkdir(parents=True, exist_ok=True)
+        if texts:
+            lines = [{"type": "user", "message": {"role": "user", "content": "Start."}}]
+            for t in texts:
+                lines += [{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": t}]}},
+                          {"type": "system", "subtype": "stop_hook_summary"}, {"type": "system", "subtype": "turn_duration"}]
+            (folder / f"{sid}.jsonl").write_text("".join(json.dumps(l) + "\n" for l in lines))
+        env = patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(home)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_a_turn_after_a_wait_with_a_band_row_is_still_a_lapse(self):
+        alerts = {}
+        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
+        later = self.WAIT + "\n⏺ The suite passed.\n\n⏺ Next step done.\n" + self.BAND + self.INPUT_BOX
+        line, tick, prompts = self.turn(later, alerts, 5)
+        self.assertEqual((line, tick[0], len(prompts)), (None, "nudge", 1))
+        self.assertNotIn("waiting", alerts[1])
+
+    def test_a_short_reply_after_a_wait_with_no_block_is_a_lapse(self):
+        alerts = {}
+        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
+        later = self.WAIT + "\n✻ Worked for 2m\n\n⏺ Still running.\n" + self.BAND + self.INPUT_BOX
+        line, tick, prompts = self.turn(later, alerts, 5)
+        self.assertEqual((line, tick[0], len(prompts)), (None, "nudge", 1))
+        self.assertNotIn("waiting", alerts[1])
+
+    def test_a_wait_with_a_band_row_above_the_input_box_is_still_a_wait(self):
+        self.transcript("Started the run in the background.\n\nHW:WAITING\nthe full test suite")
+        alerts = {}
+        self.assertEqual(self.turn(self.WAIT + self.BAND + self.INPUT_BOX, alerts, 4), (None, None, []))
+        self.assertNotIn("lapse", alerts[1])
+        self.assertEqual(self.waits_logged(), ["S1 waiting: the full test suite"])
+
+    def test_a_wait_on_the_coordinator_with_a_band_row_is_a_wait(self):
+        self.transcript("HW:WAITING\nYour prompt for the step 7 slot")
+        alerts = {}
+        screen = "⏺ HW:WAITING\n  Your prompt for the step 7 slot\n" + self.BAND + self.INPUT_BOX
+        self.assertEqual(self.turn(screen, alerts, 4), (None, None, []))
+        self.assertNotIn("lapse", alerts[1])
+        self.assertEqual(self.waits_logged(), ["S1 waiting: Your prompt for the step 7 slot"])
+
+    def test_a_turn_is_judged_by_its_own_text_when_the_next_turn_ends_after_the_recheck(self):
+        """T371: the turn ended with text and no block under an older wait (a lapse). Right after the look re-checks
+        `state_change_seq`, the worker's next turn ends with HW:WAITING: the look must not take that for this turn's."""
+        waited = "Started the run in the background.\n\nHW:WAITING\nthe full test suite"
+        self.transcript(waited, "Next step done.")
+        self.z.WATCH_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        self.z.WATCH_STATE_PATH.write_text(json.dumps({"1": {"state": "working", "sequence": 9}}))
+        screen = self.WAIT + "\n⏺ Next step done.\n" + self.BAND + self.INPUT_BOX
+        read = []
+
+        def agents():
+            if read == [1, 1]:  # the re-check, after the two screen reads: the next turn ends now
+                self.transcript(waited, "Next step done.", "HW:WAITING\nanother run")
+            return {"qa:p1": {"agent_status": "idle", "state_change_seq": 10}}
+
+        class LookDone(BaseException):
+            pass
+
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
+                patch.object(self.z, "live_agents", side_effect=agents), patch.object(self.z, "run"), \
+                patch.object(self.z, "read_screen", side_effect=lambda *_: read.append(1) or screen), \
+                patch.object(self.z.time, "sleep", side_effect=LookDone), self.assertRaises(LookDone):
+            self.z.cmd_watch(["--once", "0.01"])  # one look: no event, so it would look again
+        self.assertEqual(self.waits_logged(), [])
+        self.assertIn("lapse", json.loads(self.z.WATCH_STATE_PATH.with_name("watch-alerts.json").read_text())["1"])
+
+    def test_a_wait_repeated_in_the_next_turn_never_wakes_the_coordinator(self):
+        """A worker waits (turn 4), is prompted, and answers with the same block (turn 5): neither turn is a lapse."""
+        wait = "HW:WAITING\nthe full test suite"
+        self.transcript(wait)
+        alerts = {}
+        screen = self.WAIT + self.BAND + self.INPUT_BOX
+        self.assertEqual(self.turn(screen, alerts, 4), (None, None, []))
+        self.transcript(wait, wait)
+        screen = self.WAIT + self.BAND + "\n❯ Continue.\n\n" + self.WAIT + self.BAND + self.INPUT_BOX
+        self.assertEqual(self.turn(screen, alerts, 5), (None, None, []))
+        self.assertEqual(self.waits_logged(), ["S1 waiting: the full test suite"] * 2)
+
+    def test_an_unreadable_transcript_falls_back_to_the_screen_and_raises_no_lapse(self):
+        self.transcript()  # a session id, and no transcript file for it
+        alerts = {}
+        self.assertEqual(self.turn(self.WAIT + self.BAND + self.INPUT_BOX, alerts, 4), (None, None, []))
+        self.assertNotIn("lapse", alerts[1])
+
+    def test_a_turn_whose_transcript_ends_with_no_block_is_a_lapse(self):
+        """An old wait is on screen, and the transcript says this turn ended with plain text: a lapse, as today."""
+        self.transcript("HW:WAITING\nthe full test suite", "Still running.")
+        alerts = {}
+        later = self.WAIT + "\n✻ Worked for 2m\n\n⏺ Still running.\n" + self.BAND + self.INPUT_BOX
+        line, tick, prompts = self.turn(later, alerts, 5)
+        self.assertEqual((line, tick[0], len(prompts)), (None, "nudge", 1))
+        self.assertNotIn("waiting", alerts[1])
+
+    def test_a_long_wait_raises_no_stall(self):
+        """A worker idle on this turn's HW:WAITING past STALL_MINUTES, with no plan change and no new files: no line,
+        however often the watcher looks; the wait's one record is the `waiting` event logged when it appeared."""
+        alerts = {}
+        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
+        s = self._conn.execute("SELECT * FROM sessions").fetchone()
+        with patch.object(self.z, "output_files_since", return_value=0), patch.object(self.z, "note_session_id"):
+            for _ in range(3):
+                self.assertEqual(self.z.health_events(self._conn, s, None, "idle", alerts), [])
+        self.assertEqual(self.waits_logged(), ["S1 waiting: the full test suite"])
+
+    def test_parse_block_tells_a_blocks_own_turn_from_output_after_it(self):
+        """A block is this turn's when nothing but chrome follows it: the input box and the footer under it, whatever
+        that footer says. On Claude Code a new message bullet ends a block, so the next turn is not read as its text."""
+        fresh = self.z.parse_block("earlier\n" + self.WAIT + self.INPUT_BOX)
+        self.assertEqual((fresh["text"], fresh["trailing"]), ("the full test suite", False))
+        stale = self.z.parse_block(self.WAIT + "\n⏺ The suite passed.\n  ⎿  862 tests OK\n" + self.INPUT_BOX)
+        self.assertEqual((stale["text"], stale["trailing"]), ("the full test suite", True))
+        self.assertTrue(self.z.parse_block(self.WAIT + "────────────\nThe suite passed.")["trailing"])  # no input box
+        opencode_box = "\n  ┃\n  ┃  Build auto · Some Model · low\n  ╹▀▀▀▀▀▀▀▀\n  /…/work  10.6K (1%) · $0.00  ctrl+p commands\n"
+        waited = "     HW:WAITING\n     the full test suite\n\n     Build · Some Model · 2m 13s\n"
+        self.assertFalse(self.z.parse_block(waited + opencode_box)["trailing"])
+        after = waited + "\n  ┃  The run finished.\n\n     Run 1 passed.\n\n     Build · Some Model · 1.6s\n" + opencode_box
+        self.assertTrue(self.z.parse_block(after)["trailing"])
 
     def test_watch_reports_a_block_from_a_working_worker(self):
         conn = self.session()
@@ -769,6 +1287,72 @@ class HwTests(unittest.TestCase):
         line, _ = self.settle("HW:QUESTION\n1. Which greeting?", {})
         self.assertIsNone(line)
 
+    REWORDED = ("HW:QUESTION\n1. Should the button be red or blue? I would go with red, as the home\n"
+                "   page uses it already.\n")
+
+    def status_asked(self, *lines):
+        """A worker whose status file has `lines`, read by the watcher as one look does: (conn, session, alerts)."""
+        conn = self.session()
+        conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
+        conn.commit()
+        self._conn = conn
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        self.z.STATUS_DIR.mkdir(parents=True)
+        (self.z.STATUS_DIR / "S1.log").write_text("".join(f"{line}\n" for line in lines))
+        alerts, events = {}, []
+        self.z.status_events(conn, s, alerts, events)
+        self.assertEqual(len(events), 1)
+        return conn, s, alerts
+
+    def questions(self, conn):
+        return [r["question"] for r in conn.execute("SELECT question FROM questions ORDER BY id")]
+
+    def test_a_reworded_screen_copy_of_a_status_question_is_no_second_question(self):
+        conn, _, alerts = self.status_asked("needs-decision: Red or blue? I recommend red.")
+        line, _ = self.settle(self.REWORDED, alerts)
+        self.assertIsNone(line)
+        self.assertEqual(self.questions(conn), ["Red or blue? I recommend red."])
+
+    def test_a_reworded_screen_copy_seen_while_working_is_no_second_question(self):
+        conn, s, alerts = self.status_asked("needs-decision: Red or blue? I recommend red.")
+        with patch.object(self.z, "WORKING_SCAN", 0), patch.object(self.z, "read_screen", return_value=self.REWORDED):
+            self.assertEqual([self.z.scan_working(conn, s, alerts) for _ in range(2)], [None, None])  # two looks
+        self.assertEqual(self.questions(conn), ["Red or blue? I recommend red."])
+
+    def test_two_status_questions_and_their_reworded_block_make_two_questions(self):
+        conn, _, alerts = self.status_asked("needs-decision: Red or blue?", "needs-decision: Round or square corners?")
+        line, _ = self.settle("HW:QUESTION\n1. Should the button be red, or\n   blue?\n2. Do the corners round off or stay square?\n", alerts)
+        self.assertIsNone(line)
+        self.assertEqual(self.questions(conn), ["Red or blue?", "Round or square corners?"])
+
+    def test_a_reworded_screen_copy_of_a_status_blocked_is_no_second_question(self):
+        conn, _, alerts = self.status_asked("blocked: need a login")
+        line, _ = self.settle("HW:BLOCKED\nI cannot go on without a login to the staging\nsite.\n", alerts)
+        self.assertIsNone(line)
+        self.assertEqual(self.questions(conn), ["BLOCKED: need a login"])
+
+    def test_a_status_question_read_after_its_turn_was_settled_does_not_swallow_the_next_turns_question(self):
+        conn = self.session()
+        conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
+        conn.commit()
+        self.z.STATUS_DIR.mkdir(parents=True)
+
+        def look(seq, screen):
+            with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
+                    patch.object(self.z, "claim_watcher", return_value=True), \
+                    patch.object(self.z, "live_agents", return_value={"qa:p1": {"agent_status": "idle", "state_change_seq": seq}}), \
+                    patch.object(self.z, "read_screen", return_value=screen), \
+                    patch.object(self.z.time, "sleep", side_effect=KeyboardInterrupt):  # one look, with an event or not
+                try:
+                    self.z.cmd_watch(["--once", "0.01"])
+                except KeyboardInterrupt:
+                    pass
+        look(3, "HW:QUESTION\n1. Should the button be red or blue?\n")  # the turn ends: its screen block is Q1
+        (self.z.STATUS_DIR / "S1.log").write_text("needs-decision: Red or blue?\n")  # its status line, read late
+        look(3, "HW:QUESTION\n1. Should the button be red or blue?\n")
+        look(5, "HW:QUESTION\n1. Round or square corners?\n")  # the next turn asks only on its screen
+        self.assertIn("Round or square corners?", self.questions(self.z.db()))
+
     def test_watch_reports_status_file_lines_while_working(self):
         conn = self.session()
         conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
@@ -783,6 +1367,107 @@ class HwTests(unittest.TestCase):
             self.z.cmd_watch(["--once", "0.01"])
         self.assertIn("status file: HW:QUESTION", self.output.getvalue())
         self.assertIn("Q1: Which greeting?", self.output.getvalue())
+
+    def test_a_failed_watch_look_reads_its_status_lines_again(self):
+        conn = self.session()
+        conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
+        conn.commit()
+        self.z.STATUS_DIR.mkdir(parents=True)
+        (self.z.STATUS_DIR / "S1.log").write_text("needs-decision: Which greeting?\n")
+        agent = {"agent_status": "working", "state_change_seq": 3}
+        looks = iter([RuntimeError("late failure")])
+
+        def tick(*_):  # the first look fails after it has read the status file; later ones pass
+            if e := next(looks, None):
+                raise e
+            return []
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
+                patch.object(self.z, "claim_watcher", return_value=True), \
+                patch.object(self.z, "live_agents", return_value={"qa:p1": agent}), \
+                patch.object(self.z, "read_screen", return_value="busy"), \
+                patch.object(self.z.hwconductor, "tick", side_effect=tick):
+            self.z.cmd_watch(["--once", "0.01"])
+        stored = [r[0] for r in self.z.db().execute("SELECT question FROM questions")]
+        self.assertEqual(stored, ["Which greeting?"])
+        self.assertEqual(self.output.getvalue().count("Q1: Which greeting?"), 1)
+
+    def test_a_look_that_fails_after_a_commit_still_announces_the_question(self):
+        conn = self.session()
+        conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
+        conn.commit()
+        self.z.STATUS_DIR.mkdir(parents=True)
+        (self.z.STATUS_DIR / "S1.log").write_text("needs-decision: Which greeting?\n")
+        agent = {"agent_status": "working", "state_change_seq": 3}
+        looks = []
+
+        def tick(c, *_):  # like the conductor's child runs: the first look commits, then fails
+            looks.append(1)
+            if len(looks) == 1:
+                c.commit()
+                raise RuntimeError("child run failed")
+            return ["a later look"] if len(looks) >= 3 else []
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
+                patch.object(self.z, "claim_watcher", return_value=True), \
+                patch.object(self.z, "live_agents", return_value={"qa:p1": agent}), \
+                patch.object(self.z, "read_screen", return_value="busy"), \
+                patch.object(self.z.hwconductor, "tick", side_effect=tick):
+            self.z.cmd_watch(["--once", "0.01"])
+        stored = [r[0] for r in self.z.db().execute("SELECT question FROM questions")]
+        self.assertEqual(stored, ["Which greeting?"])
+        self.assertEqual(self.output.getvalue().count("Q1: Which greeting?"), 1, "stored but never announced")
+
+    def test_a_status_question_that_fails_to_be_stored_is_read_again(self):
+        conn = self.session()
+        conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
+        conn.commit()
+        self.z.STATUS_DIR.mkdir(parents=True)
+        (self.z.STATUS_DIR / "S1.log").write_text("needs-decision: Which greeting?\n")
+        agent = {"agent_status": "working", "state_change_seq": 3}
+        record, failed, sleeps = self.z.record_block, [], []
+
+        def flaky(*a, **k):  # the first try to store it fails, as a locked database would
+            if not failed:
+                failed.append(1)
+                raise RuntimeError("database is locked")
+            return record(*a, **k)
+
+        def sleep(_):  # a look that never reads the lines again would loop forever: fail instead
+            sleeps.append(1)
+            if len(sleeps) > 5:
+                raise AssertionError("the question was never stored in 5 more looks")
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
+                patch.object(self.z, "claim_watcher", return_value=True), \
+                patch.object(self.z, "live_agents", return_value={"qa:p1": agent}), \
+                patch.object(self.z, "read_screen", return_value="busy"), \
+                patch.object(self.z, "record_block", side_effect=flaky), patch.object(self.z.time, "sleep", side_effect=sleep):
+            self.z.cmd_watch(["--once", "0.01"])
+        self.assertEqual([r[0] for r in self.z.db().execute("SELECT question FROM questions")], ["Which greeting?"])
+        self.assertEqual(self.output.getvalue().count("Q1: Which greeting?"), 1)
+
+    def test_a_screen_question_survives_a_later_failure_in_the_same_look(self):
+        self.session()
+        agent = {"agent_status": "idle", "state_change_seq": 3}
+        looks = iter([RuntimeError("late failure")])
+
+        def tick(*_):  # the first look fails after it has read the screen; later ones pass
+            if e := next(looks, None):
+                raise e
+            return []
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
+                patch.object(self.z, "claim_watcher", return_value=True), \
+                patch.object(self.z, "live_agents", return_value={"qa:p1": agent}), \
+                patch.object(self.z, "read_screen", return_value="HW:QUESTION\n1. Which greeting?"), \
+                patch.object(self.z.hwconductor, "tick", side_effect=tick):
+            self.z.cmd_watch(["--once", "0.01"])
+        stored = [r[0] for r in self.z.db().execute("SELECT question FROM questions")]
+        self.assertEqual(stored, ["Which greeting?"], "announced, then rolled back")
+        self.assertEqual(self.output.getvalue().count("Q1: Which greeting?"), 1)
+
+    def test_a_broken_link_does_not_stop_the_stall_check(self):
+        with tempfile.TemporaryDirectory() as wt:
+            (Path(wt) / "out.txt").write_text("x")
+            os.symlink(Path(wt) / "deleted", Path(wt) / "dist")
+            self.assertEqual(self.z.output_files_since(wt, 0), 2)
 
     def test_wake_queue_keeps_events_until_acked_and_never_loops_forever(self):
         self.assertEqual(self.z.queue_add(["S1 finished", "S2 asks"]), ["[E1] S1 finished", "[E2] S2 asks"])
@@ -852,12 +1537,19 @@ class HwTests(unittest.TestCase):
         with patch.object(self.z, "live_agents", return_value=users | {"qa:p1": {"agent": "claude"}}):
             self.assertEqual(self.z.running_count(conn, "claude"), 2)  # the coordinator and its worker
             with self.assertRaises(SystemExit) as e:
-                self.z.require_capacity(conn, 7, "claude")
+                self.z.require_capacity(conn, 7, "claude", "qa")
             self.assertEqual(e.exception.code, 75)
+            # recorded, so the watcher can say a slot is free when a session closes (hwconductor.waiting_for_slot)
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT task_id, kind, text FROM events WHERE kind='queued'")],
+                             [(7, "queued", "qa waits for a slot")])
+            with self.assertRaises(SystemExit):  # with the spawn's arguments: kept, so the conductor can start it itself
+                self.z.require_capacity(conn, 7, "claude", "qa", ["7", "repo=api", "hat=qa"])
+            self.assertEqual(conn.execute("SELECT text FROM events WHERE kind='queued' ORDER BY id DESC").fetchone()[0],
+                             self.z.hwconductor.queue_text("qa", ["7", "repo=api", "hat=qa"]))
             self.assertIn("hw: queued: 2 of Herdwright's Claude Code sessions are open (the coordinator and its workers; "
                           "your own are not counted", self.output.getvalue())
             self.config({"max_running": 3})
-            self.z.require_capacity(conn, 7, "claude")  # five sessions of the user's own do not hold the task back
+            self.z.require_capacity(conn, 7, "claude", "qa")  # five sessions of the user's own do not hold the task back
         with patch.object(self.z, "live_agents", return_value=users):  # the worker's agent has gone: it holds no place
             self.assertEqual(self.z.running_count(conn, "claude"), 1)
         with patch.object(self.z, "live_agents", return_value={}):  # herdr can't be listed: the DB's word
@@ -868,18 +1560,19 @@ class HwTests(unittest.TestCase):
             self.assertEqual(self.z.running_count(conn, "claude"), 1)
             self.assertEqual(self.z.running_count(conn, "opencode"), 0)  # not the install's runtime: no coordinator on it
         self.config({})  # no limit set: nothing is queued
-        self.z.require_capacity(conn, 7, "claude")
+        self.z.require_capacity(conn, 7, "claude", "qa")
 
     def test_context_budget_check(self):
         self.z.HW_HOME = self.root / "home"
         self.z.HW_HOME.mkdir()
-        (self.z.HW_HOME / "AGENTS.md").write_text("word " * 60)
-        (self.z.HW_HOME / "CLAUDE.md").write_text("@AGENTS.md\n")  # the import is not counted twice
+        (self.z.HW_HOME / "manual.md").write_text("word " * 60)
+        (self.z.HW_HOME / "AGENTS.md").write_text("word " * 500)  # the repo file: maintain-context's own budget holds it
+        (self.z.HW_HOME / "CLAUDE.md").write_text("@AGENTS.md\n")
         (self.root / "lessons.md").write_text("word " * 30)
         words, budget = self.z.context_words()
-        self.assertEqual((words["AGENTS.md"], words["lessons.md"], budget), (60, 30, 4000))
-        self.assertNotIn("CLAUDE.md", words)
-        self.assertIn("94 of 4000 words", self.z.context_line())
+        self.assertEqual((words["manual.md"], words["lessons.md"], budget), (60, 30, 2500))
+        self.assertFalse({"AGENTS.md", "CLAUDE.md"} & set(words))
+        self.assertIn("94 of 2500 words", self.z.context_line())
         (self.root / "config").mkdir(exist_ok=True)
         (self.root / "config" / "settings.json").write_text('{"context_budget_words": 90}')
         self.assertIn("OVER BUDGET", self.z.context_line())
@@ -922,6 +1615,44 @@ class HwTests(unittest.TestCase):
             self.assertNotIn("PR still open", "\n".join(self.z.landed_blockers(conn, s())))
         with patch.object(self.z, "pr_snapshot", return_value=None):
             self.assertIn("PR state unknown", "\n".join(self.z.landed_blockers(conn, s())))
+
+    def test_a_clean_analyst_worktree_is_landed_and_closes(self):
+        """An analyst lands nothing: the worktree it read, left as it found it, with its plan ticked, is closed as landed."""
+        conn = self.session()
+        work, _ = self.git_worktree()
+        conn.execute("UPDATE sessions SET worktree=?, hat='analyst'", (str(work),))
+        conn.commit()
+        (self.root / "briefs").mkdir(exist_ok=True)
+        (self.root / "briefs" / "T1-scratch-plan.md").write_text(
+            "- [x] 1. Read. Done when: read (~5 min) Evidence: x\n- [x] 2. Run hw-employee finish and report (HW:DONE)\n")
+        s = lambda: conn.execute("SELECT * FROM sessions").fetchone()
+        self.assertEqual(self.z.landed_blockers(conn, s()), [])
+        (work / "notes.txt").write_text("left behind")
+        self.assertIn("1 uncommitted file(s): notes.txt", "\n".join(self.z.landed_blockers(conn, s())))
+
+    def test_an_analyst_brief_has_report_and_evidence_fields_and_no_pr_or_qa_lines(self):
+        self.session()
+        (self.root / "config").mkdir(exist_ok=True)
+        (self.root / "config" / "projects.json").write_text(json.dumps({
+            "worktree_root": str(self.root / "wt"), "repos": {"r": {"path": str(self.root / "r"), "role": "backend"}}}))
+        self.z.cmd_brief(["T1", "repo=r", "base=main", "branch=b", "hat=analyst"])
+        brief, profile = (self.root / "briefs" / "T1-r.md").read_text(), self.z.PROFILE_DIR
+        self.assertEqual(self.z.hwlib.brief_report_file(brief), profile / "briefs" / "T1-r-report.md")
+        self.assertEqual(self.z.hwlib.brief_evidence_folder(brief), profile / ".cache" / "evidence" / "T1")
+        self.assertEqual(self.z.hwlib.brief_plan_file(brief), profile / "briefs" / "T1-r-plan.md")
+        for heading in ("## Goal", "## Report", "## Plan", "## Definition of done"):
+            self.assertIn(heading, brief)
+        self.assertNotIn("{{", brief)
+        for absent in ("## QA", "PR", "pull request", "push", "test that pins", "must fail first"):
+            self.assertNotIn(absent, brief, absent)
+        self.assertIn("`analysis` skill", brief)
+        self.assertIn("brief takes hat=analyst or none", self.run_refused(["T1", "repo=r", "base=main", "branch=b", "hat=qa", "force"]))
+
+    def run_refused(self, args):
+        self.output.truncate(0)
+        with self.assertRaises(SystemExit):
+            self.z.cmd_brief(args)
+        return self.output.getvalue()
 
     def test_unpushed_count_ignores_an_upstream_that_is_the_base_branch(self):
         conn = self.session()
@@ -977,18 +1708,121 @@ class HwTests(unittest.TestCase):
         close_ws.assert_called_once()
         self.assertTrue(work.exists())
 
+    def test_close_refuses_a_session_that_reported_done_before_it_ran_finish(self):
+        """T312: a build printed HW:DONE without `hw-employee finish`; closing it (keep-worktree, as every hat session is
+        closed) left the finish line unticked, so review and QA were refused until a new build ran only `finish`."""
+        conn = self.session()
+        conn.execute("UPDATE sessions SET hat='build', status='finished'")
+        conn.commit()
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "project", return_value={}), \
+                patch.object(self.z, "close_workspace") as close_ws:
+            for extra in ([], ["keep-worktree"], ["keep-worktree", "force"]):
+                with self.assertRaises(SystemExit):
+                    self.z.cmd_close(["1", *extra])
+            close_ws.assert_not_called()
+            refusal = self.output.getvalue()
+            self.assertIn("S1 reported HW:DONE but has not run `hw-employee finish`", refusal)
+            self.assertIn("force-unfinished", refusal)
+            self.assertEqual(conn.execute("SELECT status FROM sessions").fetchone()[0], "finished")
+            conn.execute("INSERT INTO events(task_id,ts,kind,text) VALUES (1,'now','finish','S1 build')")
+            conn.commit()
+            self.z.cmd_close(["1", "keep-worktree"])
+            close_ws.assert_called_once()
+            conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,hat,status,"
+                         "created_at,updated_at) VALUES (1,'scratch','main','b',?,'b2','b2-ws','b2:p1','build','finished',"
+                         "'2000-01-01 00:00','2000-01-01 00:00')", (str(self.root),))
+            conn.commit()
+            self.z.cmd_close(["2", "keep-worktree", "force-unfinished"])
+        self.assertEqual([r[0] for r in conn.execute("SELECT status FROM sessions ORDER BY id")], ["closed", "closed"])
+
+    def test_close_refuses_an_analyst_that_reported_done_before_it_ran_finish(self):
+        """An analyst's `finish` is what checks its report: closing on its DONE alone would skip that check."""
+        conn = self.session()
+        conn.execute("UPDATE sessions SET hat='analyst', status='finished'")
+        conn.commit()
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "project", return_value={}), \
+                patch.object(self.z, "close_workspace") as close_ws:
+            with self.assertRaises(SystemExit):
+                self.z.cmd_close(["1", "keep-worktree"])
+            close_ws.assert_not_called()
+            self.assertIn("S1 reported HW:DONE but has not run `hw-employee finish`", self.output.getvalue())
+            conn.execute("INSERT INTO events(task_id,ts,kind,text) VALUES (1,'now','finish','S1 analyst')")
+            conn.commit()
+            self.z.cmd_close(["1", "keep-worktree"])
+            close_ws.assert_called_once()
+        self.assertEqual(conn.execute("SELECT status FROM sessions").fetchone()[0], "closed")
+
     def test_pr_snapshot_reads_github_only(self):
         gh = json.dumps({"state": "OPEN", "reviews": [{}], "comments": [{}, {}],
                          "statusCheckRollup": [{"conclusion": "SUCCESS"}, {"conclusion": "FAILURE"}]})
         with patch.object(self.z, "run", return_value=subprocess.CompletedProcess([], 0, gh, "")):
             self.assertEqual(self.z.pr_snapshot("https://github.com/o/r/pull/1"),
-                             {"state": "open", "reviews": 3, "checks": "failing"})
+                             {"state": "open", "reviews": 3, "checks": "failing", "review_decision": None, "mergeable": None})
         with patch.object(self.z, "run", return_value=subprocess.CompletedProcess([], 1, "", "no")):
             self.assertIsNone(self.z.pr_snapshot("https://github.com/o/r/pull/1"))
         with patch.object(self.z, "run") as run:
             for other in ("https://example.com/x", "https://bitbucket.org/ws/repo/pull-requests/7"):
                 self.assertIsNone(self.z.pr_snapshot(other))
             run.assert_not_called()
+
+    def test_status_reads_pr_data_without_calling_gh(self):
+        conn = self.session()
+        conn.execute("UPDATE sessions SET pr_url='https://github.com/acme/web-app/pull/1', status='finished'")
+        conn.commit()
+
+        def no_gh(cmd, *a, **kw):
+            if cmd and cmd[0] == "gh":
+                raise AssertionError("status called gh")
+            return subprocess.CompletedProcess(cmd, 1, "", "")
+        with patch.object(self.z, "run", side_effect=no_gh), patch.object(self.z.hwlib, "run_bounded", side_effect=no_gh):
+            self.assertIn("PR https://github.com/acme/web-app/pull/1", self.z.render_status(conn, live={}))
+
+    def test_pr_snapshot_and_hw_pr_ask_gh_the_same_fields(self):
+        asked = []
+
+        def gh(cmd, *a, **kw):
+            asked.append(cmd[cmd.index("--json") + 1])
+            return subprocess.CompletedProcess(cmd, 1, "", "no")
+        with patch.object(self.z, "run", side_effect=gh):
+            self.z.pr_snapshot("https://github.com/acme/web-app/pull/1")
+        pr = _load.load("hw-pr")
+        with patch.object(pr.hwlib, "run_bounded", side_effect=lambda cmd, **kw: (gh(cmd), pr.hwlib.Result(1, "", "no"))[1]):
+            with self.assertRaises(pr.PrLookupError):
+                pr.fetch("https://github.com/acme/web-app/pull/1")
+        self.assertEqual(len(asked), 2)
+        self.assertEqual(asked[0], asked[1])
+
+    def test_pr_poll_stores_what_status_shows(self):
+        conn = self.session()
+        conn.execute("UPDATE sessions SET pr_url='https://github.com/acme/web-app/pull/1', status='finished'")
+        conn.commit()
+        s = lambda: conn.execute("SELECT * FROM sessions").fetchone()
+        snap = {"state": "open", "reviews": 1, "checks": "failing", "review_decision": "APPROVED", "mergeable": "CONFLICTING"}
+        with patch.object(self.z, "PR_POLL_SECONDS", 0), patch.object(self.z, "pr_snapshot", return_value=snap):
+            self.z.pr_events(conn, s(), {})
+        seen = json.loads(s()["pr_seen"])
+        self.assertEqual({k: seen[k] for k in ("checks", "review_decision", "mergeable")},
+                         {"checks": "failing", "review_decision": "APPROVED", "mergeable": "CONFLICTING"})
+        self.assertTrue(seen["at"])
+        with patch.object(self.z, "PR_POLL_SECONDS", 0), \
+                patch.object(self.z, "pr_snapshot", return_value=dict(snap, state="merged", checks="passing")):
+            self.z.pr_events(conn, s(), {})
+        self.assertEqual(json.loads(s()["pr_seen"])["checks"], "passing")  # the last look, at the merge, is kept
+
+    def test_status_shows_one_pr_line_per_session(self):
+        conn = self.session()
+        conn.execute("UPDATE sessions SET pr_url='https://github.com/acme/web-app/pull/1', status='finished'")
+        conn.commit()
+        self.assertIn("- S1 PR state unknown · not polled yet", self.z.render_status(conn, live={}))
+        seen = {"checks": "failing", "review_decision": "CHANGES_REQUESTED", "mergeable": "CONFLICTING", "at": "2026-12-03 10:00"}
+        conn.execute("UPDATE sessions SET pr_state='open', pr_seen=?", (json.dumps(seen),))
+        status = self.z.render_status(conn, live={})
+        self.assertIn("- S1 PR open · checks failing · review changes-requested · mergeable no · polled 2026-12-03 10:00", status)
+        self.assertEqual(status.count("- S1 PR "), 1)
+        conn.execute("UPDATE sessions SET pr_seen=NULL, external=1")
+        self.assertIn("- S1 PR open · not polled (external session)", self.z.render_status(conn, live={}))
+        conn.execute("UPDATE sessions SET pr_url=NULL")
+        self.assertNotIn("- S1 PR ", self.z.render_status(conn, live={}))
 
     def test_pr_polling_reports_merge_new_reviews_and_failing_checks_only(self):
         conn = self.session()
@@ -1187,18 +2021,337 @@ class HwTests(unittest.TestCase):
 
     def test_herdr_agents_tell_unreachable_from_none_running(self):
         listing = lambda agents: subprocess.CompletedProcess([], 0, json.dumps({"result": {"agents": agents}}), "")
-        with patch.object(self.z, "run", return_value=listing([{"pane_id": "w1:p1", "agent_status": "idle"}])):
+        with patch.object(self.z.hwrunner, "run", return_value=listing([{"pane_id": "w1:p1", "agent_status": "idle"}])):
             self.assertEqual(self.z.herdr_agents(), {"w1:p1": {"pane_id": "w1:p1", "agent_status": "idle"}})
-        with patch.object(self.z, "run", return_value=listing([])):
+        with patch.object(self.z.hwrunner, "run", return_value=listing([])):
             self.assertEqual(self.z.herdr_agents(), {})
         for unreachable in (subprocess.CompletedProcess([], 1, "", "server_unavailable"),
                             subprocess.CompletedProcess([], 0, "not json", ""),
                             subprocess.CompletedProcess([], 0, "{}", ""), FileNotFoundError("herdr")):
             with self.subTest(unreachable=unreachable):
                 effect = {"side_effect": unreachable} if isinstance(unreachable, Exception) else {"return_value": unreachable}
-                with patch.object(self.z, "run", **effect):
+                with patch.object(self.z.hwrunner, "run", **effect):
                     self.assertIsNone(self.z.herdr_agents())
                     self.assertEqual(self.z.live_agents(), {})
+
+
+class QueueCommandTests(unittest.TestCase):
+    """`bin/hw queue list | first <T> [hat=] | drop <T> [hat=]`: what waits for a slot, in the order it will start."""
+    setUp = HwTests.setUp
+
+    def queued(self, *waits):
+        conn = self.z.db()
+        self.addCleanup(conn.close)
+        conn.execute("INSERT OR IGNORE INTO tasks(id,title,ticket,worktype,status,created_at,updated_at) VALUES (20,'Role guard','ABC-20','story','active','x','x')")
+        conn.execute("INSERT OR IGNORE INTO tasks(id,title,worktype,status,created_at,updated_at) VALUES (21,'Other','story','active','x','x')")
+        for tid, hat in waits:
+            conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (?,'x','queued',?)",
+                         (tid, self.z.hwconductor.queue_text(hat, [str(tid), f"hat={hat}"])))
+        conn.commit()
+        return conn
+
+    def queue(self, *args, lock=True):
+        with patch.object(self.z, "holds_lock", return_value=lock), patch.object(self.z, "read_lock", return_value=None):
+            self.z.cmd_queue(list(args))
+
+    def order(self, conn):
+        return [(r[0], r[1]) for r in self.z.hwconductor.waiting_for_slot(conn)]
+
+    def events(self, conn):
+        return conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+
+    def test_list_shows_waits_in_start_order(self):
+        self.queued((21, "qa"), (20, "review"))
+        self.queue("list")
+        lines = self.output.getvalue().splitlines()
+        self.assertEqual([line.split() for line in lines], [["T20", "ABC-20", "review", "Role", "guard"], ["T21", "-", "qa", "Other"]])
+
+    def test_list_with_nothing_queued(self):
+        self.queued()
+        self.queue("list")
+        self.assertEqual(self.output.getvalue(), "nothing queued\n")
+
+    def test_queue_closes_its_connection(self):
+        """An open connection warns into the output of a later test when it is collected (T380)."""
+        self.queued((20, "qa"))
+        opened, real = [], self.z.db
+        with patch.object(self.z, "db", side_effect=lambda: opened.append(real()) or opened[-1]):
+            for args in (["list"], ["first", "T20"], ["drop", "T21"]):
+                with contextlib.suppress(SystemExit):
+                    self.queue(*args)
+        self.assertEqual(len(opened), 3)
+        for conn in opened:
+            with self.assertRaises(sqlite3.ProgrammingError):  # closed
+                conn.execute("SELECT 1")
+
+    def test_first_moves_a_wait_to_the_head(self):
+        conn = self.queued((20, "qa"), (21, "qa"))
+        self.queue("first", "T21")
+        self.assertEqual(self.order(conn), [(21, "qa"), (20, "qa")])
+        self.output.truncate(0)
+        self.queue("list")
+        self.assertTrue(self.output.getvalue().lstrip("\0").startswith("T21"))
+
+    def test_first_or_drop_without_a_wait_is_refused(self):
+        conn = self.queued((21, "qa"))
+        before = self.events(conn)
+        for args in (("first", "T20"), ("drop", "T20"), ("first", "T99")):
+            with self.assertRaises(SystemExit) as e:
+                self.queue(*args)
+            self.assertNotEqual(e.exception.code, 0)
+            self.assertIn(f"{args[1]} has no queued spawn", self.output.getvalue())
+        self.assertEqual(self.events(conn), before)
+
+    def test_first_moves_all_of_a_tasks_waits_keeping_their_order(self):
+        conn = self.queued((21, "qa"), (20, "qa"), (20, "review"))
+        self.queue("first", "T21")  # T21 ahead of ticketed work first, so the next move shows
+        self.queue("first", "T20")
+        self.assertEqual(self.order(conn), [(20, "qa"), (20, "review"), (21, "qa")])
+
+    def test_first_with_hat_moves_only_that_hat(self):
+        conn = self.queued((21, "qa"), (20, "qa"), (20, "review"))
+        self.queue("first", "T20", "hat=review")
+        self.assertEqual(self.order(conn), [(20, "review"), (20, "qa"), (21, "qa")])
+
+    def test_drop_of_a_task_with_two_waits_needs_the_hat(self):
+        conn = self.queued((20, "qa"), (20, "review"))
+        before = self.events(conn)
+        with self.assertRaises(SystemExit) as e:
+            self.queue("drop", "T20")
+        self.assertNotEqual(e.exception.code, 0)
+        self.assertIn("qa, review", self.output.getvalue())
+        self.assertEqual(self.events(conn), before)
+        self.queue("drop", "T20", "hat=qa")
+        self.assertEqual(self.order(conn), [(20, "review")])
+
+    def test_drop_removes_a_wait(self):
+        conn = self.queued((20, "qa"), (21, "qa"))
+        self.queue("drop", "T20")
+        self.assertEqual(self.order(conn), [(21, "qa")])
+        self.assertEqual(tuple(conn.execute("SELECT kind, text FROM events WHERE task_id=20 ORDER BY id DESC").fetchone()),
+                         ("conductor", "qa no longer waits for a slot: dropped by the user"))
+
+    def test_changing_the_queue_needs_the_lock(self):
+        conn = self.queued((20, "qa"))
+        for args in (("first", "T20"), ("drop", "T20")):
+            with self.assertRaises(SystemExit):
+                self.queue(*args, lock=False)
+            self.assertIn("doesn't hold the Herdwright lock", self.output.getvalue())
+        self.assertEqual(self.order(conn), [(20, "qa")])
+        self.queue("list", lock=False)
+        self.assertIn("T20", self.output.getvalue())
+
+
+GIT_ID = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+
+def throwaway_checkout(root):
+    """A git repo on `main`, pushed to a bare origin, holding the core files `first-run` reads (profile.template/,
+    templates/): it stands in for Herdwright's checkout, so no test switches the branch of the real one."""
+    checkout, origin = root / "checkout", root / "origin.git"
+    for name in ("profile.template", "templates"):
+        shutil.copytree(HOME / name, checkout / name)
+    env = os.environ | GIT_ID
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "Start"], ["init", "-q", "--bare", str(origin)],
+                 ["remote", "add", "origin", str(origin)], ["push", "-q", "origin", "main"]):
+        subprocess.run(["git", "-C", str(checkout), *args], check=True, capture_output=True, env=env)
+    return checkout
+
+
+def load_hw(case, profile, checkout=None):
+    """bin/hw loaded against `profile`, its output captured; with `checkout`, that stands in for Herdwright's home."""
+    z = types.ModuleType("hw")
+    z.__file__ = str(HOME / "bin/hw")
+    with patch.dict(os.environ, {"HW_PROFILE_DIR": str(profile)}):
+        exec(compile((HOME / "bin/hw").read_text(), z.__file__, "exec"), z.__dict__)
+    patches = [patch.object(z.hwlib, "PROFILE_DIR", profile), patch.dict(os.environ, GIT_ID)]
+    if checkout:
+        patches += [patch.object(z, "HW_HOME", checkout), patch.object(z, "PROFILE_TEMPLATE", checkout / "profile.template")]
+    for p in patches:
+        case.enterContext(p)
+    case.output = io.StringIO()
+    case.enterContext(contextlib.redirect_stdout(case.output))
+    case.enterContext(contextlib.redirect_stderr(case.output))
+    return z
+
+
+class FirstRunTests(unittest.TestCase):
+    """`bin/hw first-run <name>`: the profile branch and a minimal profile, made by code, for a user not interviewed."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.checkout = throwaway_checkout(self.root)
+        self.profile = self.checkout / "profile"
+        (self.profile / "config").mkdir(parents=True)
+        (self.profile / "config" / "settings.json").write_text(json.dumps({"runtime": "claude"}))  # bin/hw-setup wrote it
+        self.z = load_hw(self, self.profile, self.checkout)
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.checkout), *args], capture_output=True, text=True).stdout.strip()
+
+    def refused(self, name, text):
+        before = (self.git("branch", "--show-current"), self.git("for-each-ref"), self.git("status", "--porcelain"),
+                  sorted(p.relative_to(self.checkout) for p in self.checkout.rglob("*") if ".git" not in p.parts))
+        self.output.truncate(0)
+        with self.assertRaises(SystemExit) as e:
+            self.z.cmd_first_run([name] if name is not None else [])
+        self.assertEqual(e.exception.code, 1)
+        self.assertIn(text, self.output.getvalue())
+        self.assertEqual(before, (self.git("branch", "--show-current"), self.git("for-each-ref"), self.git("status", "--porcelain"),
+                                  sorted(p.relative_to(self.checkout) for p in self.checkout.rglob("*") if ".git" not in p.parts)))
+
+    def test_first_run_makes_the_profile_branch_and_a_minimal_profile(self):
+        self.z.cmd_first_run(["sam"])
+        self.assertEqual(self.git("branch", "--show-current"), "profile/sam")
+        self.assertEqual(self.git("rev-parse", "profile/sam~1"), self.git("rev-parse", "main"))  # made from main
+        profile = (self.profile / "profile.md").read_text()
+        self.assertIn("Name: sam", profile)
+        self.assertIn("Profile branch: `profile/sam`, kept local: Herdwright never pushes it.", profile)
+        self.assertNotIn("remote", profile)  # nothing first-run writes suggests pushing the profile branch
+        self.assertEqual(json.loads((self.profile / "config" / "settings.json").read_text())["runtime"], "claude")  # kept
+        for name in ("lessons.md", "rules.md", "knowledge/README.md", "config/claude.json"):
+            self.assertTrue((self.profile / name).exists(), name)
+        self.assertFalse((self.profile / "config" / "projects.json").exists())  # not the template's example repo
+        self.assertIn("Next: run `bin/hw start`, then ask the user for a first task.", self.output.getvalue())
+
+    def test_the_first_run_profile_is_committed_on_its_branch_and_not_pushed(self):
+        self.z.cmd_first_run(["sam"])
+        self.assertEqual(self.git("rev-list", "--count", "main..profile/sam"), "1")
+        files = self.git("diff", "--name-only", "main", "profile/sam").splitlines()
+        self.assertIn("profile/profile.md", files)
+        self.assertEqual([f for f in files if not f.startswith("profile/")], [])
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(self.git("ls-remote", "origin", "refs/heads/profile/*"), "")
+        self.assertEqual(self.git("config", "--get", "branch.profile/sam.remote"), "")
+        self.assertIn("committed there and not pushed", self.output.getvalue())
+
+    def test_a_bad_name_an_existing_branch_or_an_existing_profile_is_refused(self):
+        for name in (None, "", "Sam", "sam smith", "../sam", "-sam", "sam/x", "s" * 40):
+            self.refused(name, "usage: hw first-run <name>")
+        subprocess.run(["git", "-C", str(self.checkout), "branch", "profile/sam"], check=True)
+        self.refused("sam", "branch profile/sam exists already")
+        (self.profile / "profile.md").write_text("# Someone's profile\n")
+        self.refused("ann", f"there is a profile at {self.profile} already")
+
+    def test_a_checkout_with_changes_outside_the_profile_is_refused(self):
+        """`git switch` would carry them onto the profile branch."""
+        (self.checkout / "stray.txt").write_text("not committed\n")
+        self.refused("sam", "stray.txt")
+        self.assertEqual(self.git("branch", "--list", "profile/*"), "")
+
+    def test_no_git_identity_is_refused_before_anything_changes(self):
+        """The commit would fail after the branch and files are made; first-run says what to run instead."""
+        no_identity = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.useConfigOnly", "GIT_CONFIG_VALUE_0": "true"}
+        with patch.dict(os.environ, no_identity, clear=True):
+            self.refused("sam", 'git has no user name or email: run `git config --global user.name "Your Name"` and '
+                                '`git config --global user.email you@example.com`, then `bin/hw first-run sam` again')
+
+
+class RepoAddTests(unittest.TestCase):
+    """`bin/hw repo add <name> path= base=` and `bin/hw repo worktrees --set <path>`: a task names a repo, the profile learns it."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.profile = self.root / "profile"
+        self.profile.mkdir()
+        (self.profile / "profile.md").write_text("# Throwaway test profile\n")
+        self.z = load_hw(self, self.profile)
+        self.app = self.repo("code/app")
+
+    def repo(self, where, branch="main"):
+        path = self.root / where
+        path.mkdir(parents=True)
+        for args in (["init", "-q", "-b", branch], ["commit", "-q", "--allow-empty", "-m", "Start"]):
+            subprocess.run(["git", "-C", str(path), *args], check=True, capture_output=True, env=os.environ | GIT_ID)
+        return path
+
+    def projects(self):
+        return json.loads((self.profile / "config" / "projects.json").read_text())
+
+    def run_repo(self, *args):
+        self.output.seek(0)
+        self.output.truncate(0)
+        self.z.cmd_repo(list(args))
+        return self.output.getvalue()
+
+    def refused(self, args, text):
+        path = self.profile / "config" / "projects.json"
+        before = path.read_text() if path.exists() else None
+        with self.assertRaises(SystemExit) as e:
+            self.run_repo(*args)
+        self.assertEqual(e.exception.code, 1)
+        self.assertIn(text, self.output.getvalue())
+        self.assertEqual(path.read_text() if path.exists() else None, before)
+
+    def test_a_repo_is_recorded_with_its_path_and_base(self):
+        (self.profile / "config").mkdir()
+        (self.profile / "config" / "projects.json").write_text(json.dumps(
+            {"worktree_root": "/w", "repos": {"api": {"path": "/a", "dev_base": "dev", "role": "the API"}}}))
+        self.assertIn(f"recorded repo app: {self.app}, base main", self.run_repo("add", "app", f"path={self.app}", "base=main"))
+        self.assertEqual(self.projects(), {"worktree_root": "/w", "repos": {
+            "api": {"path": "/a", "dev_base": "dev", "role": "the API"}, "app": {"path": str(self.app), "dev_base": "main"}}})
+        self.assertEqual(self.z.project("app"), {"path": str(self.app), "dev_base": "main"})
+
+    def test_a_path_that_is_not_a_repo_or_a_missing_base_is_refused(self):
+        plain = self.root / "plain"
+        plain.mkdir()
+        self.refused(["add", "x", f"path={plain}", "base=main"], f"{plain} is not a git repo")
+        self.refused(["add", "x", f"path={self.root / 'nowhere'}", "base=main"], "is not a git repo")
+        self.refused(["add", "app", f"path={self.app}", "base=develop"], f"{self.app} has no branch 'develop'")
+        self.refused(["add", "app", f"path={self.app}"], "usage: hw repo add <name> path=<git repo> base=<branch>")
+
+    def test_a_folder_inside_a_repo_is_refused_naming_the_repos_top(self):
+        (self.app / "sub").mkdir()
+        self.refused(["add", "app", f"path={self.app / 'sub'}", "base=main"],
+                     f"{self.app / 'sub'} is inside the repo {self.app}: give its top folder")
+
+    def test_a_name_that_is_not_a_plain_name_is_refused(self):
+        for name in ("../x", "my app", "a/b", ".hidden"):
+            self.refused(["add", name, f"path={self.app}", "base=main"], f"'{name}' is not a repo name")
+
+    def test_a_known_repo_is_not_overwritten(self):
+        self.run_repo("add", "app", f"path={self.app}", "base=main")
+        other = self.repo("code/other")
+        self.refused(["add", "app", f"path={other}", "base=main"], f"repo 'app' is already recorded: {self.app}, base main")
+
+    def test_the_first_repo_puts_worktrees_beside_it_and_names_the_command_to_change_it(self):
+        out = self.run_repo("add", "app", f"path={self.app}", "base=main")
+        self.assertEqual(self.projects()["worktree_root"], str(self.root / "code" / ".worktrees"))
+        self.assertIn(f"worktrees go in {self.root / 'code' / '.worktrees'} (change it: bin/hw repo worktrees --set <path>)", out)
+
+    def test_a_set_worktree_folder_is_kept(self):
+        self.run_repo("add", "app", f"path={self.app}", "base=main")
+        out = self.run_repo("add", "lib", f"path={self.repo('elsewhere/lib')}", "base=main")
+        self.assertEqual(self.projects()["worktree_root"], str(self.root / "code" / ".worktrees"))
+        self.assertNotIn("worktrees go in", out)
+
+    def test_the_worktree_folder_changes_with_one_command(self):
+        self.run_repo("add", "app", f"path={self.app}", "base=main")
+        self.assertIn(f"worktrees go in {self.root / 'wt'}", self.run_repo("worktrees", "--set", str(self.root / "wt")))
+        self.assertEqual(self.projects()["worktree_root"], str(self.root / "wt"))
+        self.assertEqual(self.z.worktree_path("app", "feat/x"), self.root / "wt" / "app" / "x")
+
+    def test_a_recipe_is_recorded_for_a_repo(self):
+        self.run_repo("add", "app", f"path={self.app}", "base=main")
+        recipe = 'npm ci && cp "$HW_REPO_PATH/.env" .'
+        self.assertIn(f"recorded the setup of app: {recipe}", self.run_repo("setup", "app", recipe))
+        self.assertEqual(self.projects()["repos"]["app"], {"path": str(self.app), "dev_base": "main", "setup": recipe})
+
+    def test_none_records_that_the_repo_needs_no_recipe(self):
+        self.run_repo("add", "app", f"path={self.app}", "base=main")
+        self.assertIn("recorded that app needs no setup", self.run_repo("setup", "app", "none"))
+        self.assertEqual(self.projects()["repos"]["app"]["setup"], "")
+
+    def test_a_recipe_for_an_unknown_repo_is_refused(self):
+        self.run_repo("add", "app", f"path={self.app}", "base=main")
+        self.refused(["setup", "nosuch", "x"], "unknown repo 'nosuch'. Known: app")
+        self.refused(["setup", "app"], "hw repo setup <name> <command>|none")
 
 
 if __name__ == "__main__":

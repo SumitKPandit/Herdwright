@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Herdwright's live board: what waits on you, and where every task stands.">
+<title>Herdwright board</title>
+<script>
+"use strict";
+// light or dark: the reader's saved choice, else the system setting (the switch in the top line changes it)
+const THEME_KEY = "herdwright-board-theme";
+try {
+  document.documentElement.dataset.theme = localStorage.getItem(THEME_KEY)
+    || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+} catch (error) {
+  document.documentElement.dataset.theme = "light";
+}
+</script>
+<style>
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: Furrow (deal 3/3, seed local-live-work-board-2399·217a7a37·2026-12-12·r0), dark from Blueprint (by request)
+ * nav: a quiet top line, the name and the last update · signature: the needs-you strip as one soft card, grouped by what it asks of you, over hairline lanes of tasks · states: loading, empty, error, full · furrow: manila, softened (light); blueprint: cyanotype made dark (dark)
+ * axes: light/grotesk-sans/warm · posture: calm · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V3 · weakest: V, a work board has no picture; the strip and the lanes' rhythm carry it */
+/* the user (2026-12-12): design 2 as the base, a dark mode in direction 1's colours, the subtle hairline separation of direction 1 */
+@font-face { font-family: "Red Hat Display"; src: url("/fonts/RedHatDisplay.ttf") format("truetype"); font-weight: 300 900; font-display: swap; }
+@font-face { font-family: "Red Hat Text"; src: url("/fonts/RedHatText.ttf") format("truetype"); font-weight: 300 700; font-display: swap; }
+:root {
+  color-scheme: light;
+  --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px;
+  --text-xs: 0.8125rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-2xl: 2.75rem;
+  --dur-micro: 120ms; --dur-pulse: 1.6s; --container: 1920px; --gutter: 32px; --gap-columns: 32px; --z-sticky-nav: 300;
+  --color-paper: oklch(96.5% 0.012 85); --color-paper-2: oklch(99.5% 0.004 85); --color-paper-3: oklch(93.5% 0.014 85);
+  --color-ink: oklch(32% 0.012 60); --color-ink-2: oklch(40% 0.012 60); --color-muted: oklch(54% 0.014 60);
+  --color-rule: oklch(89% 0.014 85); --color-hover: oklch(94% 0.016 85);
+  --color-accent: oklch(64% 0.17 42); --color-accent-soft: oklch(93% 0.045 55); --color-accent-rule: oklch(88% 0.04 55);
+  --color-focus: oklch(60% 0.17 40); --color-live: oklch(58% 0.13 150);
+  --font-display: "Red Hat Display", "Red Hat Text", ui-sans-serif, sans-serif; --font-body: "Red Hat Text", ui-sans-serif, system-ui, sans-serif;
+  --radius-card: 12px; --radius-pill: 999px; --rule-hair: 1px;
+  --tracking-display: -0.025em;
+}
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --color-paper: oklch(27% 0.05 256); --color-paper-2: oklch(30% 0.055 256); --color-paper-3: oklch(33% 0.055 255);
+    --color-ink: oklch(92% 0.02 240); --color-ink-2: oklch(86% 0.025 242); --color-muted: oklch(74% 0.035 244);
+    --color-rule: oklch(36% 0.05 253); --color-hover: oklch(30% 0.055 256);
+    --color-accent: oklch(82% 0.07 240); --color-accent-soft: oklch(33% 0.07 254); --color-accent-rule: oklch(40% 0.07 252);
+    --color-focus: oklch(82% 0.07 240); --color-live: oklch(80% 0.12 160);
+}
+@media (max-width: 60rem) { :root { --gutter: 16px; } }
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { overflow-x: clip; }
+html { scrollbar-color: var(--color-rule) var(--color-paper); }
+body { margin: 0; background: var(--color-paper); color: var(--color-ink-2); font-family: var(--font-body); font-size: var(--text-md); line-height: 1.5; font-variant-numeric: tabular-nums; }
+::selection { background: var(--color-accent-soft); color: var(--color-ink); }
+:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+a { color: var(--color-ink); font-weight: 600; text-decoration-color: var(--color-accent); text-decoration-thickness: 2px; text-underline-offset: 0.2em; transition: color var(--dur-micro) ease-out; }
+a:hover { color: var(--color-focus); }
+a:active { color: var(--color-ink-2); }
+h1, h2, h3 { margin: 0; font-family: var(--font-display); font-weight: 600; letter-spacing: var(--tracking-display); line-height: 1.1; color: var(--color-ink); overflow-wrap: break-word; min-width: 0; text-wrap: balance; }
+p { margin: 0; }
+ul { margin: 0; padding: 0; list-style: none; }
+.container { width: 100%; max-width: var(--container); margin-inline: auto; padding-inline: var(--gutter); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* the top line and the needs-you strip stay pinned together */
+.pinned { position: sticky; top: 0; z-index: var(--z-sticky-nav); background: var(--color-paper); padding-bottom: var(--space-sm); }
+.bar .container { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-md); min-height: 60px; padding-block: var(--space-md) var(--space-sm); flex-wrap: wrap; }
+.bar h1 { font-size: var(--text-lg); }
+.bar p { margin-left: auto; font-size: var(--text-sm); color: var(--color-muted); }
+button { font: inherit; font-size: var(--text-sm); color: var(--color-ink-2); background: none; border: 0; padding: var(--space-2xs) var(--space-xs); border-radius: var(--radius-pill); cursor: pointer; transition: background-color var(--dur-micro) ease-out, color var(--dur-micro) ease-out; }
+button:hover { color: var(--color-ink); background: var(--color-hover); }
+button:active { background: var(--color-paper-3); }
+button:disabled { color: var(--color-muted); cursor: default; }
+.theme { border: var(--rule-hair) solid var(--color-rule); }
+.expand { justify-self: start; margin-left: calc(-1 * var(--space-xs)); color: var(--color-muted); }
+
+.strip .container { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-xl); align-items: start; padding: var(--space-md) var(--space-lg); background: var(--color-accent-soft); border-radius: var(--radius-card); width: calc(100% - 2 * var(--gutter)); max-width: calc(var(--container) - 2 * var(--gutter)); }
+.plate { display: grid; gap: var(--space-2xs); min-width: 7rem; }
+.plate h2 { font-size: var(--text-md); }
+.plate .figure { min-height: 1lh; font-family: var(--font-display); font-size: var(--text-2xl); font-weight: 700; letter-spacing: var(--tracking-display); line-height: 1; color: var(--color-accent); }
+.needs { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--space-sm) var(--space-xl); max-height: 17rem; overflow-y: auto; }
+.group .top { display: flex; gap: var(--space-xs); align-items: baseline; padding-bottom: var(--space-2xs); border-bottom: var(--rule-hair) solid var(--color-accent-rule); }
+.group h3 { font-size: var(--text-sm); }
+.group h3::first-letter { text-transform: uppercase; }
+.group .count { font-size: var(--text-sm); font-weight: 500; color: var(--color-muted); }
+.group li { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) auto; gap: var(--space-xs); align-items: baseline; padding-block: var(--space-2xs); }
+.group .task { font-size: var(--text-sm); font-weight: 600; color: var(--color-muted); }
+.group .text { color: var(--color-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.needs .empty { color: var(--color-ink-2); }
+
+.notice p { margin-top: var(--space-sm); padding: var(--space-xs) var(--space-md); font-size: var(--text-sm); color: var(--color-ink); background: var(--color-paper-3); border-radius: var(--radius-card); }
+.notice strong { color: var(--color-focus); }
+
+/* the stage columns, in the order the data gives them; tasks parted by hairlines only */
+main { padding-block: var(--space-md) var(--space-xl); }
+.columns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(12rem, 1fr); gap: var(--gap-columns); overflow-x: auto; padding-bottom: var(--space-md); }
+.column { min-width: 0; display: grid; align-content: start; gap: var(--space-2xs); }
+.column.empty h2 { color: var(--color-muted); }
+.column .top { display: flex; align-items: baseline; gap: var(--space-xs); padding-bottom: var(--space-xs); border-bottom: var(--rule-hair) solid var(--color-ink-2); }
+.column h2 { font-size: var(--text-lg); }
+.column .count { font-family: var(--font-display); font-size: var(--text-lg); font-weight: 500; color: var(--color-muted); }
+.cards { display: grid; }
+.card { display: grid; gap: var(--space-2xs); padding-block: var(--space-sm); border-bottom: var(--rule-hair) solid var(--color-rule); transition: background-color var(--dur-micro) ease-out; }
+.card:hover { background: var(--color-hover); }
+.card .head { display: flex; align-items: baseline; gap: var(--space-xs); font-size: var(--text-xs); color: var(--color-muted); }
+.card .head .task { font-weight: 600; }
+.card .tokens { margin-left: auto; }
+.card .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 500; line-height: 1.35; color: var(--color-ink); overflow-wrap: anywhere; }
+.live { width: 8px; height: 8px; align-self: center; border-radius: var(--radius-pill); background: var(--color-live); animation: live var(--dur-pulse) ease-in-out infinite; }
+@keyframes live { 50% { opacity: 0.35; } }
+.marks { display: flex; flex-wrap: wrap; gap: var(--space-2xs); margin-top: 2px; }
+.mark { padding: 0 var(--space-xs); font-size: var(--text-xs); color: var(--color-ink-2); background: var(--color-paper-3); border-radius: var(--radius-pill); }
+.column.finished .card { padding-block: var(--space-xs); }
+.column.finished .title { -webkit-line-clamp: 1; font-size: var(--text-sm); font-weight: 400; color: var(--color-muted); }
+.none, .more { padding-block: var(--space-xs); font-size: var(--text-sm); color: var(--color-muted); }
+.skeleton { height: 3.5rem; border-bottom: var(--rule-hair) solid var(--color-rule); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; }
+  .live { animation: none; }
+}
+@media (max-width: 60rem) {
+  .pinned { position: static; }
+  .strip .container { grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); padding: var(--space-md); }
+  .needs { max-height: none; overflow-y: visible; }  /* the strip is not pinned here: show it whole */
+}
+</style>
+</head>
+<body>
+<div class="pinned">
+  <header class="bar">
+    <div class="container">
+      <h1>Herdwright board</h1>
+      <p id="status" aria-live="polite">Reading the board…</p>
+      <button type="button" class="theme" id="theme" aria-pressed="false">Dark mode</button>
+    </div>
+  </header>
+  <section class="strip" aria-labelledby="needs-title">
+    <div class="container">
+      <div class="plate">
+        <h2 id="needs-title">Needs input</h2>
+        <p class="figure" id="needs-count"></p>
+      </div>
+      <div class="needs" id="needs" aria-live="polite" aria-busy="true"></div>
+    </div>
+  </section>
+  <div class="notice" id="notice" role="alert" hidden><p class="container"></p></div>
+</div>
+<main class="container">
+  <noscript><p>The board draws itself with JavaScript: turn it on to see the work.</p></noscript>
+  <div class="columns" id="columns" aria-busy="true">
+    <div class="column" aria-hidden="true"><div class="skeleton"></div><div class="skeleton"></div></div>
+    <div class="column" aria-hidden="true"><div class="skeleton"></div></div>
+    <div class="column" aria-hidden="true"><div class="skeleton"></div><div class="skeleton"></div></div>
+  </div>
+</main>
+<script>
+"use strict";
+// the strip's groups, in this order; a kind the data adds later is shown after them (T378 design round)
+const KIND_ORDER = ["question", "waiting on you", "plan awaiting approval", "ready for review"];
+const LINK_PROTOCOLS = ["http:", "https:"];
+const CARD_LIMIT = 5;   // cards a column shows before "+N more" (T378: a full board must not look cluttered)
+const NEEDS_LIMIT = 3;  // rows a needs-you group shows before "+N more"
+const expanded = new Set();  // the lists the reader opened, kept across the 3 s redraws
+let lastBoard = null;
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+function safeLink(url) {
+  try {
+    return LINK_PROTOCOLS.includes(new URL(url).protocol) ? url : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// the first `limit` of `items`, and a button that shows the rest; `extra` counts items the data left out
+function limited(key, items, limit, extra) {
+  const open = expanded.has(key);
+  const hidden = open ? 0 : Math.max(items.length - limit, 0);
+  const shown = hidden ? items.slice(0, limit) : items;
+  if (!hidden && !open) return { shown, button: null };
+  const button = el("button", "expand", open ? "Show fewer" : "+" + (hidden + extra) + " more");
+  button.type = "button";
+  button.dataset.key = key;
+  button.setAttribute("aria-expanded", String(open));
+  button.addEventListener("click", () => {
+    if (open) expanded.delete(key); else expanded.add(key);
+    if (lastBoard) draw(lastBoard);
+  });
+  return { shown, button };
+}
+
+function needsRow(item) {
+  const row = el("li");
+  const text = el("span", "text", item.text);
+  text.title = item.text;
+  row.append(el("span", "task", item.task || "general"), text);
+  const url = safeLink(item.url);
+  if (url) {
+    const link = el("a", null, "Open the PR");
+    link.setAttribute("href", url);
+    link.setAttribute("rel", "noreferrer");
+    row.append(link);
+  }
+  return row;
+}
+
+function drawNeeds(items) {
+  const strip = document.getElementById("needs");
+  document.getElementById("needs-count").textContent = String(items.length);
+  if (!items.length) {
+    strip.replaceChildren(el("p", "empty", "Nothing waits on you."));
+    return;
+  }
+  const kinds = [...KIND_ORDER, ...new Set(items.map(item => item.kind).filter(kind => !KIND_ORDER.includes(kind)))];
+  strip.replaceChildren(...kinds.filter(kind => items.some(item => item.kind === kind)).map(kind => {
+    const rows = items.filter(item => item.kind === kind);
+    const group = el("section", "group");
+    const top = el("div", "top");
+    top.append(el("h3", null, kind), el("span", "count", String(rows.length)));
+    const { shown, button } = limited("needs:" + kind, rows, NEEDS_LIMIT, 0);
+    const list = el("ul");
+    list.append(...shown.map(needsRow));
+    group.append(top, list);
+    if (button) group.append(button);
+    return group;
+  }));
+}
+
+function drawCard(card) {
+  const item = el("li", "card");
+  const head = el("p", "head");
+  if (card.running) {
+    const live = el("span", "live");
+    live.title = "A worker is on it now";
+    live.append(el("span", "visually-hidden", "Working now."));
+    head.append(live);
+  }
+  head.append(el("span", "task", card.task));
+  if (card.ticket) head.append(el("span", "ticket", card.ticket));
+  if (card.tokens) head.append(el("span", "tokens", card.tokens + " tokens"));
+  item.append(head, el("p", "title", card.title));
+  if (card.marks.length) {
+    const marks = el("p", "marks");
+    marks.append(...card.marks.map(mark => el("span", "mark", mark)));
+    item.append(marks);
+  }
+  item.title = [card.title, card.not_counted].filter(Boolean).join("\n");  // the whole title, and what the cost leaves out
+  if (card.not_counted) item.append(el("span", "visually-hidden", card.not_counted));
+  return item;
+}
+
+function drawColumn(column, index) {
+  const section = el("section", "column" + (column.finished ? " finished" : "") + (column.cards.length ? "" : " empty"));
+  const top = el("div", "top");
+  const title = el("h2", null, column.name);
+  title.id = "column-" + index;
+  top.append(title, el("span", "count", String(column.cards.length + column.more)));
+  section.setAttribute("aria-labelledby", title.id);
+  section.append(top);
+  if (!column.cards.length) {
+    section.append(el("p", "none", "None"));
+    return section;
+  }
+  const { shown, button } = limited("column:" + column.name, column.cards, CARD_LIMIT, column.more);
+  const cards = el("ul", "cards");
+  cards.append(...shown.map(drawCard));
+  section.append(cards);
+  if (column.more && (!button || expanded.has("column:" + column.name))) section.append(el("p", "more", "+" + column.more + " older"));
+  if (button) section.append(button);
+  return section;
+}
+
+function draw(board) {
+  lastBoard = board;
+  const focused = document.activeElement && document.activeElement.dataset.key;  // a redraw keeps keyboard focus
+  drawNeeds(board.needs_input);
+  document.getElementById("columns").replaceChildren(...board.columns.map(drawColumn));
+  document.getElementById("status").textContent = "Updated " + board.updated;
+  for (const id of ["needs", "columns"]) document.getElementById(id).setAttribute("aria-busy", "false");
+  if (focused) {
+    const again = [...document.querySelectorAll("button[data-key]")].find(button => button.dataset.key === focused);
+    if (again) again.focus();
+  }
+}
+
+function showProblem(problem) {
+  const notice = document.getElementById("notice");
+  notice.hidden = !problem;
+  if (problem) notice.firstElementChild.replaceChildren(el("strong", null, "The board could not be read. "),
+    problem + " The last state read is shown; trying again every 3 s.");
+}
+
+async function load() {
+  try {
+    const response = await fetch("/board.json", { cache: "no-store" });
+    if (!response.ok) throw new Error("The board answered " + response.status + ".");
+    draw(await response.json());
+    showProblem(null);
+  } catch (error) {
+    showProblem(error instanceof TypeError ? "Is Herdwright running? `bin/hw start` starts the board." : error.message);
+  }
+}
+
+function showTheme() {
+  const dark = document.documentElement.dataset.theme === "dark";
+  const button = document.getElementById("theme");
+  button.setAttribute("aria-pressed", String(dark));
+  button.textContent = dark ? "Light mode" : "Dark mode";
+}
+
+document.getElementById("theme").addEventListener("click", () => {
+  const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem(THEME_KEY, theme); } catch (error) { /* not remembered: the page still switches */ }
+  showTheme();
+});
+showTheme();
+load();
+setInterval(load, 3000);  // as often as Herdwright's watcher looks (T378 plan, D4)
+</script>
+</body>
+</html>

@@ -22,6 +22,8 @@ import atexit
 import base64
 import contextlib
 import fcntl
+import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -31,13 +33,17 @@ import shutil
 import signal
 import socket
 import sqlite3
+import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from collections import namedtuple
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
@@ -46,6 +52,9 @@ import hwdeny  # noqa: E402
 import hwemployee as emp  # noqa: E402
 import hwgates  # noqa: E402
 import hwlib  # noqa: E402
+import hwpr  # noqa: E402
+import hwrunner  # noqa: E402
+import hwtidy  # noqa: E402
 
 HW_HOME = Path(__file__).resolve().parent.parent
 PROFILE_DIR = Path(os.environ.get("HW_PROFILE_DIR") or HW_HOME / "profile").expanduser().resolve()
@@ -76,7 +85,7 @@ MODEL_CONFIG = {"claude": (CLAUDE_CONFIG_PATH, ("model", "effort")), "opencode":
 # The four steps of a task, each a hat, and the coordinator: the user may set a model and an effort or variant for
 # each (`configure --step`), kept under "steps" in the runtime's config file. What a step lacks falls back to what is
 # set for every session.
-STEPS = ("plan", "build", "qa", "review", "coordinator")
+STEPS = ("plan", "build", "qa", "review", "analyst", "coordinator")
 COORDINATOR = STEPS[-1]
 # Claude Code's coordinator is the `claude` the user starts in Herdwright's home: its own choice reaches it through
 # the project's local settings, which Claude Code reads at start. `max` is an effort of one session there, never a setting.
@@ -150,6 +159,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   description TEXT,
   status TEXT NOT NULL DEFAULT 'intake',
   size TEXT,  -- normal: plan, build, qa, review; small: the build writes its own plan (hwlib.TASK_SIZES)
+  token_cap INTEGER,  -- tokens (all four kinds) the task may use before the watcher stops it and asks; NULL: no cap
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -171,6 +181,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   effort TEXT,
   brief TEXT,
   pr_state TEXT,  -- open | merged | closed, as last polled by the watcher
+  pr_seen TEXT,  -- JSON {checks, review_decision, mergeable, at}: the watcher's last look at the PR, for `status`
   scratch TEXT,  -- per-session scratch folder in an in-place (non-git) project; removed on close
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -203,6 +214,74 @@ def require_profile():
     if not (PROFILE_DIR / "profile.md").exists():
         die(f"no profile at {PROFILE_DIR}. Start `claude` in {HW_HOME} to run onboarding, "
             "or set HW_PROFILE_DIR.")
+
+
+PROFILE_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+FIRST_RUN_PROFILE = """# {name} — profile
+
+Made by `bin/hw first-run` on {date}, without the onboarding interview: it grows from the user's answers (the `learn`
+skill). The `onboarding` skill fills it in full when the user asks to set up their profile.
+
+## Who
+- Name: {name}.
+
+## Herdwright housekeeping
+- Profile branch: `profile/{name}`, kept local: Herdwright never pushes it.
+"""
+
+
+def first_run_note(record, from_hook):
+    """What `start` says when there is no profile: ask one thing, a name, and let `first-run` make the profile."""
+    then = ("tell the user to quit and run `bin/hw coordinator` again" if record
+            else "`bin/hw start` again, and ask them for a first task")
+    return (f"FIRST RUN: there is no profile at {PROFILE_DIR}. Ask the user one thing: a short name for their profile branch "
+            f"(lowercase letters, digits and hyphens, e.g. their first name). Then run `bin/hw first-run <name>`, then {then}. "
+            "Run the `onboarding` skill only if the user asks for it."
+            + (" Whatever the user's first message says, ask for the name first." if from_hook else ""))
+
+
+def cmd_first_run(args):
+    """first-run <name> — a new user's profile without the interview: branch profile/<name> made from `main` in
+    Herdwright's checkout, the template's files copied to the profile (none it already holds, nor the template's example
+    projects.json), a profile.md naming the user and the follow-the-repo rules.md; committed on that branch, not pushed."""
+    if len(args) != 1 or len(args[0]) > 30 or not PROFILE_NAME.fullmatch(args[0]):
+        die("usage: hw first-run <name>: a short name of lowercase letters, digits and hyphens, e.g. sam")
+    name, branch = args[0], f"profile/{args[0]}"
+    if (PROFILE_DIR / "profile.md").exists():
+        die(f"there is a profile at {PROFILE_DIR} already: first-run is for a new user only (extend it with onboarding)")
+    if hwlib.git(HW_HOME, "rev-parse", "--verify", "-q", f"refs/heads/{branch}").returncode == 0:
+        die(f"branch {branch} exists already in {HW_HOME}: pick another name")
+    inside = PROFILE_DIR.is_relative_to(HW_HOME.resolve())
+    outside_profile = [".", f":(exclude){PROFILE_DIR.relative_to(HW_HOME.resolve())}"] if inside else ["."]
+    if changes := hwlib.git(HW_HOME, "status", "--porcelain", "--", *outside_profile).stdout.rstrip():
+        die(f"{HW_HOME} has changes outside the profile, which the switch to {branch} would carry along; commit or set "
+            f"them aside first:\n{changes}")
+    if inside and any(hwlib.git(HW_HOME, "var", ident).returncode for ident in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")):
+        die('git has no user name or email: run `git config --global user.name "Your Name"` and '
+            f"`git config --global user.email you@example.com`, then `bin/hw first-run {name}` again")
+    rules = (HW_HOME / "templates" / "first-run-rules.md").read_text()
+    for switch in (["switch", "-q", "main"], ["switch", "-q", "-c", branch]):
+        if (r := hwlib.git(HW_HOME, *switch)).returncode:
+            die(f"git {' '.join(switch)} failed in {HW_HOME}: {r.stderr.strip()}")
+    for source in PROFILE_TEMPLATE.rglob("*"):
+        relative = source.relative_to(PROFILE_TEMPLATE)
+        target = PROFILE_DIR / relative
+        if source.is_file() and not target.exists() and relative != Path("config/projects.json"):  # example repo: `repo add`
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+    (PROFILE_DIR / "profile.md").write_text(FIRST_RUN_PROFILE.format(name=name, date=now()[:10]))
+    (PROFILE_DIR / "rules.md").write_text(rules)
+    (PROFILE_DIR / "lessons.md").write_text((PROFILE_DIR / "lessons.md").read_text().replace("<name>", name))
+    store_config(PROFILE_DIR / "config" / "settings.json", {"setup_pending": True})  # account checks, backup: onboarding
+    kept = "outside this checkout, so not committed"
+    if inside:
+        hwlib.git(HW_HOME, "add", "--", str(PROFILE_DIR))
+        r = hwlib.git(HW_HOME, "commit", "-q", "-m", f"Start the profile of {name}")
+        kept = "committed there and not pushed" if r.returncode == 0 else f"NOT COMMITTED ({r.stderr.strip()}): commit it by hand"
+    nxt = ("tell the user to quit and run `bin/hw coordinator` again" if install_runtime() == "opencode"
+           else "run `bin/hw start`")
+    print(f"profile made at {PROFILE_DIR} on branch {branch}, {kept}.\nNext: {nxt}, then ask the user for a first task.")
 
 
 # Before it was renamed, Herdwright was called Zed and named its files after that. A profile from then still carries
@@ -347,7 +426,8 @@ def db():
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)")]
     # migrate DBs created before these columns existed
     for col, decl in [("external", "INTEGER NOT NULL DEFAULT 0"), ("model", "TEXT"), ("effort", "TEXT"), ("brief", "TEXT"), ("pr_state", "TEXT"),
-                      ("scratch", "TEXT")]:
+                      ("scratch", "TEXT"), ("pr_seen", "TEXT"),
+                      ("summary", "TEXT")]:
         if col not in cols:
             conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {decl}")
     hwlib.ensure_session_schema(conn)
@@ -385,7 +465,7 @@ def pane_record(pane):
     if not pane:
         return None
     try:
-        r = run(["herdr", "pane", "get", pane], check=False)
+        r = hwrunner.get_pane(pane)
         if "pane_not_found" in r.stdout + r.stderr:
             return GONE
         return json.loads(r.stdout)["result"]["pane"]
@@ -492,6 +572,18 @@ def require_lock():
     die("this session doesn't hold the Herdwright lock for this profile; run `bin/hw lock acquire` first.")
 
 
+def record_coordinator(caller):
+    """Remember the runtime session id of a session that takes the lock, once, so hw-history counts the coordinator's own
+    tokens (they are in no task's figure). Called under the lock's guard."""
+    sid = caller.get("agent_session")
+    path = history_paths()["index"].parent / history.COORDINATORS_FILE
+    recorded = read_json(path, [])
+    if not sid or any(c.get("session") == sid for c in recorded):
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(recorded + [{"session": sid, "acquired_at": now()}], indent=1) + "\n")
+
+
 def cmd_lock(args):
     """lock status | lock acquire [--take-over] | lock release"""
     sub = args[0] if args else "status"
@@ -517,6 +609,7 @@ def cmd_lock(args):
                       "or `bin/hw lock acquire --take-over` (its watcher will exit and it must step down).",
                       file=sys.stderr)
                 sys.exit(2)
+            record_coordinator(caller)
             if h and same_holder(h, caller):
                 print("you already hold the lock")
                 return
@@ -532,7 +625,7 @@ def cmd_lock(args):
 
 
 def herdr_json(args):
-    r = run(["herdr", *args], check=False)
+    r = hwrunner.herdr(*args)
     if r.returncode != 0:
         die(f"herdr {' '.join(args)} failed:\n{r.stderr or r.stdout}")
     return json.loads(r.stdout)
@@ -643,14 +736,17 @@ def branch_start(repo_path, base, start=None):
     return base
 
 
-def require_capacity(conn, tid, runtime):
+def require_capacity(conn, tid, runtime, hat, args=None):
     """At most max_running sessions (the runtime's config file), counting Herdwright's own (see running_count). Beyond
-    it the task stays queued (exit 75). Not set: no limit."""
+    it the task stays queued (exit 75), recorded as a `queued` event with the spawn's `args`, which the conductor
+    starts by itself when a slot frees (hwconductor.start_waiting). Not set: no limit."""
     cap = runtime_config(runtime).get("max_running")
     n = running_count(conn, runtime)
     if cap is not None and n >= cap:
         print(f"hw: queued: {n} of Herdwright's {RUNTIME_NAMES[runtime]} sessions are open (the coordinator and its workers; your own are not counted; max_running {cap} in "
-              f"{MODEL_CONFIG[runtime][0].name}). T{tid} stays queued; spawn it again when one finishes (`bin/hw session list`).", file=sys.stderr)
+              f"{MODEL_CONFIG[runtime][0].name}). T{tid} stays queued{'; the watcher starts it when it closes a finished session' if args else '; spawn it again when one finishes'} (`bin/hw session list`).", file=sys.stderr)
+        log_event(conn, tid, "queued", hwconductor.queue_text(hat, args) if args else f"{hat} waits for a slot")
+        conn.commit()
         sys.exit(75)
 
 
@@ -669,6 +765,58 @@ def project(repo):
 
 def expand(path):
     return Path(os.path.expandvars(os.path.expanduser(path)))
+
+
+SETUP_PENDING = ("SETUP PENDING: account checks were skipped at first run. Optional: back up your profile to a private "
+                 "remote of your own; nothing is pushed unless you say yes. Say \"set up my profile\" to run onboarding.")
+
+
+def cmd_setup_done(args):
+    """setup-done — onboarding's last step: the account checks and the backup `first-run` postponed are done, so
+    `start` stops reminding of them."""
+    require_profile()
+    store_config(PROFILE_DIR / "config" / "settings.json", {"setup_pending": None})
+    print("setup done: start no longer reminds of it")
+
+
+def cmd_repo(args):
+    """repo add <name> path=<git repo> base=<branch> — record a repo a task names in config/projects.json; the first
+    one, while no worktree folder is set, puts worktrees in a `.worktrees` folder beside it.
+    repo worktrees --set <path> — where every repo's worktrees go.
+    repo setup <name> <command>|none — the recipe spawn runs in each new worktree of the repo (`none`: it needs none)."""
+    require_profile()
+    known = read_json(PROJECTS_PATH, {}) or {}
+    if args[:2] == ["worktrees", "--set"] and len(args) == 3:
+        root = str(expand(args[2]).resolve())
+        store_config(PROJECTS_PATH, {"worktree_root": root})
+        return print(f"worktrees go in {root}")
+    if args[:1] == ["setup"] and len(args) == 3:
+        name, recipe = args[1], "" if args[2] == "none" else args[2]
+        entry = project(name)  # dies naming the known repos
+        store_config(PROJECTS_PATH, {"repos": known["repos"] | {name: entry | {"setup": recipe}}})
+        return print(f"recorded the setup of {name}: {recipe}" if recipe else f"recorded that {name} needs no setup")
+    if args[:1] != ["add"] or len(args) < 2 or set(kv := parse_kv(args[2:])) != {"path", "base"}:
+        die("usage: hw repo add <name> path=<git repo> base=<branch>, or hw repo worktrees --set <path>, "
+            "or hw repo setup <name> <command>|none")
+    name, path, base = args[1], expand(kv["path"]).resolve(), kv["base"]
+    if entry := known.get("repos", {}).get(name):
+        die(f"repo '{name}' is already recorded: {entry['path']}, base {entry.get('dev_base')}")
+    if not REPO_NAME.fullmatch(name):
+        die(f"'{name}' is not a repo name: letters, digits, '.', '_' or '-', starting with a letter or digit")
+    top = hwlib.git(path, "rev-parse", "--show-toplevel")
+    if top.returncode:
+        die(f"{path} is not a git repo")
+    if Path(top.stdout.strip()).resolve() != path:  # a subfolder would put worktree_root inside the repo
+        die(f"{path} is inside the repo {Path(top.stdout.strip()).resolve()}: give its top folder")
+    if not any(hwlib.git(path, "rev-parse", "--verify", "-q", ref).returncode == 0
+               for ref in (f"refs/heads/{base}", f"refs/remotes/origin/{base}")):
+        die(f"{path} has no branch '{base}'")
+    values = {"repos": known.get("repos", {}) | {name: {"path": str(path), "dev_base": base}}}
+    if not known.get("worktree_root"):
+        values["worktree_root"] = str(path.parent / ".worktrees")
+    store_config(PROJECTS_PATH, values)
+    print(f"recorded repo {name}: {path}, base {base}" + (f"\nworktrees go in {values['worktree_root']} (change it: "
+                                                         "bin/hw repo worktrees --set <path>)" if "worktree_root" in values else ""))
 
 
 def parse_kv(args):
@@ -717,7 +865,7 @@ def resolve_session(conn, ref):
 def herdr_agents():
     """{pane_id: agent} for every agent herdr knows, or None when herdr can't be reached."""
     try:
-        r = run(["herdr", "agent", "list"], check=False)
+        r = hwrunner.list_agents()
     except OSError:  # herdr isn't installed
         return None
     if r.returncode != 0:
@@ -729,6 +877,7 @@ def herdr_agents():
     return {a["pane_id"]: a for a in agents}
 
 
+TOKEN_PARTS = (("in", "input"), ("out", "output"), ("cache-write", "cache_write"), ("cache-read", "cache_read"))
 STALL_MINUTES = 30          # running with no plan progress for this long → watch event
 
 
@@ -741,37 +890,113 @@ def note_session_id(conn, s, a):
     return s["claude_session_id"]
 
 
-def claude_usage(worktree, sid):
-    """Tokens a Claude Code session used, including its sub-agents and workflows, from its transcripts
-    (~/.claude/projects/<cwd>/<sid>.jsonl and <sid>/**). None if not found."""
-    if not worktree or not sid:
-        return None
-    root = Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(worktree)) / sid
-    files = [root.with_suffix(".jsonl")] + sorted(root.glob("**/*.jsonl"))
-    if not files[0].exists():
-        return None
-    total, seen = {"output": 0, "input": 0, "cache_read": 0, "cache_write": 0}, set()
-    for f in files:
-        for line in f.read_text(errors="replace").splitlines():
-            try:
-                r = json.loads(line)
-            except ValueError:
-                continue
-            m = r.get("message")
-            u = m.get("usage") if isinstance(m, dict) else None
-            if not u or (m.get("id"), r.get("requestId")) in seen:
-                continue
-            seen.add((m.get("id"), r.get("requestId")))
-            total["output"] += u.get("output_tokens") or 0
-            total["input"] += u.get("input_tokens") or 0
-            total["cache_read"] += u.get("cache_read_input_tokens") or 0
-            total["cache_write"] += u.get("cache_creation_input_tokens") or 0
-    return total
+def load_sibling(name):
+    """A bin/hw-<name> script (no .py extension) as a module."""
+    loader = SourceFileLoader(name.replace("-", "_"), str(HW_HOME / "bin" / name))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+history = load_sibling("hw-history")  # the one transcript reader: every token figure comes from its index
+_token_index = None
+
+
+def history_paths():
+    """hw-history's paths, with the db and index of this profile: history.default_paths() binds them through
+    hwlib at import time, which need not be this module's DB_PATH/PROFILE_DIR (a test execs bin/hw in-process
+    with a throwaway profile; a fresh clone has no db under the checkout's profile at all)."""
+    paths = history.default_paths()
+    paths["db"], paths["index"] = DB_PATH, PROFILE_DIR / ".cache" / "history" / "index.json"
+    return paths
+
+
+def token_index(refresh=False):
+    """hw-history's index of every session's tokens. refresh: bring it up to date first (hw-history reads only the
+    transcripts that changed since); `status`, `task show` and the watcher do that once per run or look, everything
+    else (STATUS.md on every DB write) reads it as it is, and builds it only when there is none yet."""
+    global _token_index
+    paths = history_paths()
+    if not refresh and _token_index is None:
+        _token_index = history.load_index(paths["index"])
+    if refresh or _token_index is None:
+        _token_index = history.build_index(paths["db"], paths["claude_dir"], paths["opencode_db"], paths["index"])
+    return _token_index
+
+
+def session_tokens(s):
+    """The session's tokens {input, output, cache_read, cache_write} from the index, its sub-agents included; None when
+    it is not counted (no runtime session id, or no readable transcript)."""
+    entry = token_index()["sessions"].get(f"S{s['id']}") or {}
+    return entry.get("tokens") if entry.get("status") == "ok" else None
+
+
+def task_tokens(conn, tid):
+    """A task's tokens from its sessions: {"total", "by_step" (a session without a hat counts as build, as
+    running_session_word names it), "counted", "not_counted" (no runtime session id, or no readable transcript)}."""
+    total, by_step, counted, not_counted = dict.fromkeys(history.TOKEN_KEYS, 0), {}, 0, 0
+    for s in conn.execute("SELECT * FROM sessions WHERE task_id=? ORDER BY id", (tid,)):
+        u = session_tokens(s)
+        if u is None:
+            not_counted += 1
+            continue
+        counted += 1
+        step = by_step.setdefault(s["hat"] or "build", dict.fromkeys(history.TOKEN_KEYS, 0))
+        for key in history.TOKEN_KEYS:
+            step[key] += u.get(key, 0)
+            total[key] += u.get(key, 0)
+    return {"total": total, "by_step": by_step, "counted": counted, "not_counted": not_counted}
+
+
+EXPECTED_MIN_TASKS = 5  # fewer past tasks than this give no range (T380, E1)
+
+
+def expected_tokens(conn, t):
+    """What task t is expected to use (T380): the middle half (25th to 75th percentile) of the totals of the other done
+    tasks of its size whose every session is counted; or why there is no range (no size, too little history)."""
+    if not t["size"]:
+        return "no range, the task has no size"
+    totals = [sum(tt["total"].values()) for r in conn.execute(
+        "SELECT id FROM tasks WHERE status='done' AND size=? AND id!=?", (t["size"], t["id"]))
+        if (tt := task_tokens(conn, r["id"]))["counted"] and not tt["not_counted"]]
+    if len(totals) < EXPECTED_MIN_TASKS:
+        return (f"no history yet ({len(totals)} past {t['size']} task{'' if len(totals) == 1 else 's'} with every "
+                f"session counted; {EXPECTED_MIN_TASKS} needed)")
+    low, _, high = statistics.quantiles(totals, n=4, method="inclusive")
+    return f"{history.compact(low)}-{history.compact(high)}, the middle half of {len(totals)} past {t['size']} tasks"
+
+
+def not_counted_note(n):
+    return f"{n} session{'s' if n != 1 else ''} not counted" if n else ""
+
+
+def tokens_part(conn, t):
+    """The digest's token part of a task line: its total so far, kept apart by kind, against its cap when it has one;
+    empty for a task with no session and no cap."""
+    tt, cap = task_tokens(conn, t["id"]), cap_note(t)
+    if not tt["counted"] and not tt["not_counted"]:
+        return f" · token cap {cap}" if cap else ""
+    figure = f"tokens {fmt_usage(tt['total'])}" if tt["counted"] else "tokens"
+    return (f" · {figure}" + (f" of {cap}" if cap and tt["counted"] else "")
+            + (f" ({not_counted_note(tt['not_counted'])})" if tt["not_counted"] else "")
+            + (f" · token cap {cap}" if cap and not tt["counted"] else ""))
+
+
+def coordinator_line():
+    """The coordinator's own use: reported apart, in no task's figure (it serves every task at once)."""
+    c = history.coordinator_tokens(token_index(), datetime.now().strftime("%Y-%m-%d"))
+    if not c["counted"]:
+        return ("Coordinator: " + (f"{not_counted_note(c['not_counted'])}" if c["not_counted"] else "no session recorded yet")
+                + " (recorded each time a session takes the lock; reported apart, in no task's figure)")
+    return (f"Coordinator: today {fmt_usage(c['day'])}; since records began {fmt_usage(c['all'])}"
+            + (f" ({not_counted_note(c['not_counted'])})" if c["not_counted"] else "")
+            + " (reported apart, in no task's figure)")
 
 
 def fmt_usage(u):
-    return (f"{u['output'] / 1e6:.2f}M output, {(u['input'] + u['cache_write']) / 1e6:.1f}M input, "
-            f"{u['cache_read'] / 1e6:.0f}M cache-read tokens")
+    """A token figure: the four kinds kept apart (they cost differently), then their total."""
+    return " · ".join([*(f"{name} {history.compact(u.get(key, 0))}" for name, key in TOKEN_PARTS),
+                       f"total {history.compact(sum(u.get(key, 0) for _, key in TOKEN_PARTS))}"])
 
 
 def task_plan_progress(conn, task_id):
@@ -804,7 +1029,8 @@ def record_spend(conn, s):
     (db/spend.jsonl), when it is closed."""
     if s["external"]:
         return
-    usage = claude_usage(s["worktree"], s["claude_session_id"])
+    token_index(refresh=True)  # its last turns count too
+    usage = session_tokens(s)
     done, total = session_plan_progress(conn, s)
     started = datetime.strptime(s["created_at"], "%Y-%m-%d %H:%M")
     row = {"ts": now(), "session": s["id"], "task": s["task_id"], "repo": s["repo"],
@@ -841,6 +1067,30 @@ def live_agents():
     return herdr_agents() or {}
 
 
+def pr_line(s):
+    """A session's PR as the watcher's poll last saw it (sessions.pr_seen): no network call."""
+    head = f"- S{s['id']} PR {s['pr_state'] or 'state unknown'}"
+    seen = json.loads(s["pr_seen"]) if s["pr_seen"] else None
+    if not seen:
+        return f"{head} · " + ("not polled (external session)" if s["external"] else "not polled yet")
+    return (f"{head} · checks {seen.get('checks') or 'none'} · review {hwpr.decision_word(seen.get('review_decision'))}"
+            f" · mergeable {hwpr.mergeable_word(seen.get('mergeable'))} · polled {seen.get('at') or '?'}")
+
+
+def session_line(s, live):
+    """One session as `status --full` and `task show` print it; `live` is live_agents()."""
+    state = s["status"]
+    if s["status"] in ("running", "waiting_user") and s["pane_id"]:
+        a = live.get(s["pane_id"])
+        state += f" / agent {a['agent_status']}" if a else " / agent NOT FOUND"
+    pr = f" · PR {s['pr_url']}" if s["pr_url"] else ""
+    ext = " (external)" if s["external"] else ""
+    rt = (f" · {s['model']}" if s["model"] else "") + (f" ({s['effort']})" if s["effort"] else "")
+    u = session_tokens(s)
+    usage = f" · {fmt_usage(u)}" if u else ""
+    return f"- S{s['id']}{ext} `{s['agent']}` {s['repo']} `{s['branch']}` ← `{s['base']}` · {state}{rt}{usage}{pr}"
+
+
 def render_status(conn, live=None):
     live = live if live is not None else live_agents()
     ledger = spend_rows()
@@ -865,16 +1115,9 @@ def render_status(conn, live=None):
         if t["description"]:
             out.append(f"- {t['description']}")
         for s in conn.execute("SELECT * FROM sessions WHERE task_id=? ORDER BY id", (t["id"],)):
-            state = s["status"]
-            if s["status"] in ("running", "waiting_user") and s["pane_id"]:
-                a = live.get(s["pane_id"])
-                state += f" / agent {a['agent_status']}" if a else " / agent NOT FOUND"
-            pr = f" · PR {s['pr_url']}" if s["pr_url"] else ""
-            ext = " (external)" if s["external"] else ""
-            rt = (f" · {s['model']}" if s["model"] else "") + (f" ({s['effort']})" if s["effort"] else "")
-            u = claude_usage(s["worktree"], s["claude_session_id"])
-            usage = f" · {fmt_usage(u)}" if u else ""
-            out.append(f"- S{s['id']}{ext} `{s['agent']}` {s['repo']} `{s['branch']}` ← `{s['base']}` · {state}{rt}{usage}{pr}")
+            out.append(session_line(s, live))
+            if s["pr_url"]:
+                out.append(pr_line(s))
         for plan in plan_files(conn, t["id"]):
             done, todo = plan_progress(plan)
             out.append(f"- plan `{plan.name}`: {done}/{done + todo} steps done{awaiting_note([plan])}")
@@ -902,6 +1145,7 @@ def render_status(conn, live=None):
         for t in rows:
             lines.extend(task_block(t))
 
+    lines += ["## Coordinator", "", coordinator_line(), ""]
     done = conn.execute(
         "SELECT * FROM tasks WHERE status IN ('done','cancelled') ORDER BY updated_at DESC LIMIT 20").fetchall()
     lines.append("## Recently finished")
@@ -916,6 +1160,149 @@ def render_status(conn, live=None):
     return "\n".join(lines)
 
 
+def question_line(q, width=200):
+    """A question as lists show it: its first line, cut at `width`, with … when there is more (`q show` has it all)."""
+    lines = q["question"].splitlines() or [""]
+    first = lines[0][:width]
+    return first + (" …" if len(lines) > 1 or len(lines[0]) > width else "")
+
+
+def render_digest(conn):
+    """`status`: one line per open task (state, what it waits on, sessions as a count, the last event), the open
+    questions by their first line and the last few finished tasks. Every detail is in `status --full` and STATUS.md."""
+    lines = [f"Herdwright status {now()} (one line per task; every session, plan and event: `status --full` or STATUS.md)"]
+    qs = conn.execute("SELECT * FROM questions WHERE status='open' ORDER BY id").fetchall()
+    asked = {q["task_id"] for q in qs}
+    unasked = [t for t in conn.execute("SELECT * FROM tasks WHERE status='waiting_user' ORDER BY id") if t["id"] not in asked]
+    shown = {t["id"] for t in unasked}
+    lines += ["Waiting on you:", *([f"  Q{q['id']} T{q['task_id'] or '-'} ({q['asked_at']}): {question_line(q)}" for q in qs]
+                                   + [f"  {task_line(conn, t, qs)}" for t in unasked] or ["  nothing"])]
+    for header, states in TASK_GROUPS:
+        rows = [t for t in conn.execute(f"SELECT * FROM tasks WHERE status IN ({','.join('?' * len(states))}) ORDER BY id", states)
+                if t["id"] not in shown]
+        lines.append(f"{header}:")
+        lines += [f"  {task_line(conn, t, qs)}" for t in rows] or ["  none"]
+    lines.append(coordinator_line())
+    done = conn.execute("SELECT * FROM tasks WHERE status IN ('done','cancelled') ORDER BY updated_at DESC LIMIT 5")
+    lines.append("Recently finished (`status --full` for more):")
+    lines += [f"  T{t['id']} {t['status']} {t['updated_at']} {t['ticket'] or '-'} {t['title']}" for t in done] or ["  none"]
+    return "\n".join(lines)
+
+
+def task_line(conn, t, open_questions):
+    """One open task for the digest: what it waits on is the user (an open question, or a task in waiting_user), else its running sessions,
+    else its PR, else Herdwright."""
+    sessions = conn.execute("SELECT * FROM sessions WHERE task_id=? ORDER BY id", (t["id"],)).fetchall()
+    running = [s for s in sessions if s["status"] in ("running", "waiting_user")]
+    finished = [s for s in sessions if s["status"] == "finished"]  # DONE reported, wrap-up has not closed it yet
+    asked = [f"Q{q['id']}" for q in open_questions if q["task_id"] == t["id"]]
+    if asked:
+        waits = "you (" + ", ".join(asked) + ")"
+    elif t["status"] == "waiting_user":
+        waits = "you"
+    elif running:
+        waits = ", ".join(running_session_word(s) for s in running)
+    else:
+        waits = "its PR" if t["status"] == "pr_open" else "Herdwright"
+    failed = [s for s in sessions if s["status"] == "failed"]  # never briefed: not work that ended
+    out = (f"T{t['id']} {t['status']} {t['ticket'] or '-'} {t['title']} · waits on {waits} · "
+           f"{len(running)} running/{len(finished)} finished/" + (f"{len(failed)} failed/" if failed else "")
+           + f"{len(sessions) - len(running) - len(finished) - len(failed)} closed sessions" + tokens_part(conn, t))
+    if e := conn.execute("SELECT * FROM events WHERE task_id=? ORDER BY id DESC LIMIT 1", (t["id"],)).fetchone():
+        out += f" · last {e['ts']} [{e['kind']}] {(e['text'].splitlines() or [''])[0][:120]}"
+    return out
+
+
+def running_session_word(s):
+    plans = session_plan_files(s)
+    done, todo = plan_progress(plans[0]) if plans else (0, 0)
+    return f"S{s['id']} {s['hat'] or 'build'}" + (f" {done}/{done + todo}" if plans else "")
+
+
+# The board (T378): a Needs input strip, then the tasks in these stage columns, in this order. Each display choice is
+# one constant so the user can change it (coordinator, Q1109).
+BOARD_COLUMNS = ("Backlog", "Planning", "Building", "Verifying", "Reviewing", "Done")
+HAT_COLUMNS = {"plan": "Planning", "build": "Building", None: "Building", "analyst": "Building", "qa": "Verifying",
+               "review": "Reviewing"}  # None: a session from before hats, a build (hwlib.AUTHOR_SESSION)
+NOT_STARTED = ("intake", "parked")
+DONE_CARDS = 10  # the newest done tasks shown; the rest are counted
+
+
+def board_data(conn):
+    """The board as the page draws it: what waits on the user, oldest first, then every task but the cancelled ones in
+    its stage column. No hats, sessions, plan steps or events."""
+    columns = {name: [] for name in BOARD_COLUMNS}
+    tasks = conn.execute("SELECT * FROM tasks WHERE status NOT IN ('cancelled','done') ORDER BY id").fetchall()
+    for t in tasks:
+        name, marks = board_column(t, conn.execute("SELECT * FROM sessions WHERE task_id=? AND status!='failed' ORDER BY id",
+                                                   (t["id"],)).fetchall())
+        columns[name].append(board_card(conn, t, marks))
+    done = conn.execute("SELECT * FROM tasks WHERE status='done' ORDER BY updated_at DESC, id DESC").fetchall()
+    columns["Done"] = [board_card(conn, t, []) for t in done[:DONE_CARDS]]
+    return {"updated": now(), "needs_input": needs_input(conn, tasks),
+            "columns": [{"name": name, "cards": cards, "finished": name == "Done",  # the page sets finished work quieter
+                         "more": len(done) - DONE_CARDS if name == "Done" and len(done) > DONE_CARDS else 0}
+                        for name, cards in columns.items()]}
+
+
+def board_column(t, sessions):
+    """The open task's stage column and its marks: not started is Backlog; else where its running sessions are, else
+    where its latest session was. QA running is Verifying even while review runs beside it (coordinator, Q1109)."""
+    if t["status"] in NOT_STARTED or not sessions:
+        return ("Reviewing", []) if t["status"] == "in_review" else ("Backlog", ["parked"] if t["status"] == "parked" else [])
+    hats = {s["hat"] for s in sessions if s["status"] in ("running", "waiting_user")} or {sessions[-1]["hat"]}
+    name = "Verifying" if "qa" in hats else max((HAT_COLUMNS[h] for h in hats), key=BOARD_COLUMNS.index)
+    marks = (["review also running"] if name == "Verifying" and "review" in hats else []) + \
+        (["analysis"] if name == "Building" and "analyst" in hats else [])
+    return name, marks
+
+
+def board_card(conn, t, marks):
+    """A task's card: what it is, whether a worker of it runs right now and its cost so far (all four kinds of token
+    summed)."""
+    tt = task_tokens(conn, t["id"])
+    running = conn.execute("SELECT 1 FROM sessions WHERE task_id=? AND status='running' LIMIT 1", (t["id"],)).fetchone()
+    return {"task": f"T{t['id']}", "title": t["title"], "ticket": t["ticket"], "marks": marks, "running": bool(running),
+            "tokens": history.compact(sum(tt["total"].values())) if tt["counted"] else None,
+            "not_counted": not_counted_note(tt["not_counted"])}
+
+
+def needs_input(conn, tasks):
+    """What waits on the user, oldest first: open questions, tasks waiting on them with no question, plans awaiting
+    their approval and PRs ready for their review (user, Q1094: "ready for review is also kind of needs input")."""
+    qs = conn.execute("SELECT q.* FROM questions q LEFT JOIN tasks t ON t.id=q.task_id WHERE q.status='open' "
+                      "AND t.status IS NOT 'cancelled' ORDER BY q.id").fetchall()  # cancelled work is hidden (Q1109)
+    asked = {q["task_id"] for q in qs}
+    items = [{"task": q["task_id"] and f"T{q['task_id']}", "kind": "question", "text": f"Q{q['id']} {question_line(q)}",
+              "url": None, "since": q["asked_at"]} for q in qs]
+    for t in tasks:
+        if t["status"] == "waiting_user" and t["id"] not in asked:
+            items.append(needs_item(t, "waiting on you"))
+        if plan_awaits_approval(conn, t["id"]):
+            items.append(needs_item(t, "plan awaiting approval"))
+        if t["status"] == "pr_open":
+            pr = conn.execute("SELECT pr_url FROM sessions WHERE task_id=? AND pr_url IS NOT NULL ORDER BY id DESC LIMIT 1",
+                              (t["id"],)).fetchone()
+            items.append(needs_item(t, "ready for review", pr and pr["pr_url"]))
+    return sorted(items, key=lambda item: item["since"])
+
+
+def needs_item(t, kind, url=None):
+    return {"task": f"T{t['id']}", "kind": kind, "text": t["title"], "url": url, "since": t["updated_at"]}
+
+
+def plan_awaits_approval(conn, tid):
+    """Whether the user switched plan approval on and the task's latest written plan was checked but not approved:
+    the wait `hwlib.build_wait_problem` reports. Not while a plan session writes that plan again: its new plan is
+    checked afresh (T389), and a build spawn is refused meanwhile as one writer per worktree."""
+    plans = hwlib.written_plans(conn, tid)
+    if not hwlib.plan_approval() or not plans or conn.execute(
+            "SELECT 1 FROM sessions WHERE task_id=? AND hat=? AND plan=? AND status IN ('running','waiting_user')",
+            (tid, hwlib.PLAN_HAT, plans[0]["plan"])).fetchone():
+        return False
+    return hwlib.plan_recorded(conn, tid, plans[0], "plan-check") and not hwlib.plan_recorded(conn, tid, plans[0], "plan-approve")
+
+
 def write_status(conn):
     if holds_lock():  # read-only sessions never write
         STATUS_PATH.write_text(render_status(conn))
@@ -923,7 +1310,104 @@ def write_status(conn):
 
 # ---------------------------------------------------------------- commands
 
-TASK_FIELDS = ("title", "ticket", "worktype", "description", "status", "size")
+TASK_FIELDS = ("title", "ticket", "worktype", "description", "status", "size", "token_cap")
+TOKEN_CAP_FORM = re.compile(r"([0-9]+(?:\.[0-9]+)?)([kMG]?)")
+TOKEN_UNITS = {"": 1, "k": 1_000, "M": 1_000_000, "G": 1_000_000_000}
+
+
+def parse_token_cap(value):
+    """A cap as `task set` takes it (`20M`, `500k`, `2G`, `1500000`, or `off`) in tokens; None for off."""
+    if value == "off":
+        return None
+    m = TOKEN_CAP_FORM.fullmatch(value)
+    return int(float(m.group(1)) * TOKEN_UNITS[m.group(2)]) if m else None
+
+
+def cap_text(n):
+    """A cap as the user writes it: 20M, 1.5M, 500k."""
+    for unit in ("G", "M", "k"):
+        if n >= TOKEN_UNITS[unit]:
+            return f"{n / TOKEN_UNITS[unit]:g}{unit}"
+    return str(n)
+
+
+def token_caps_on():
+    """False once the user lifted the cap for every task (`configure --token-cap off`); each task's own cap holds again
+    with `configure --token-cap on`."""
+    return hwlib.settings().get("token_caps") is not False
+
+
+CAP_QUESTION = "TOKEN CAP"  # how the watcher's question about a task at its cap starts
+TOKEN_REFRESH_SECONDS = 60  # the watcher brings the token index up to date at most this often, and only while a cap holds
+
+
+def task_over_cap(conn, tid):
+    """(task, its total tokens) when the task's cap holds and its total reached it; None otherwise."""
+    t = conn.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone()
+    if not t or t["token_cap"] is None or not token_caps_on():
+        return None
+    tt = task_tokens(conn, tid)
+    total = sum(tt["total"].values())
+    return (t, tt["total"]) if total >= t["token_cap"] else None
+
+
+def task_over_cap_possible(conn, tid):
+    """Whether the task has a cap that holds: only then does the watcher need fresh token figures."""
+    t = conn.execute("SELECT token_cap FROM tasks WHERE id=?", (tid,)).fetchone()
+    return bool(t) and t["token_cap"] is not None and token_caps_on()
+
+
+def token_cap_hold(conn, tid):
+    """Why no session of the task may be started or prompted (it reached its token cap, which is not lifted), or None."""
+    if not (over := task_over_cap(conn, tid)):
+        return None
+    t, total = over
+    return (f"T{tid} is stopped at its token cap ({history.compact(sum(total.values()))} of {cap_text(t['token_cap'])}): "
+            f"nothing is started or prompted for it until the cap is lifted (`bin/hw task set T{tid} token_cap=off` or a "
+            "higher cap) or lifted for every task (`bin/hw configure --token-cap off`)")
+
+
+def token_cap_check(conn, s, state, alerts):
+    """The watcher's cap check for one live session: each time the task's total crosses its cap, one question for the
+    user; then each session of the task seen `working` is told, once per crossing, to stop at the end of its current
+    step. A new cap value, or a cap that holds again after it was lifted or its question answered, is a new crossing.
+    Idle sessions are not prompted: the hold (token_cap_hold) keeps them idle. Returns an event or None."""
+    asked = alerts.setdefault("token_cap", {})
+    if not (over := task_over_cap(conn, s["task_id"])):
+        asked.pop(str(s["task_id"]), None)
+        return None
+    t, total = over
+    tid, cap, event = t["id"], t["token_cap"], None
+    cap_was, qid = asked.get(str(tid)) or [None, None]
+    still_open = qid and conn.execute("SELECT 1 FROM questions WHERE id=? AND status='open'", (qid,)).fetchone()
+    if cap_was != cap or not still_open:  # a new cap, or its question answered while the cap holds: a new crossing
+        qid = add_question(conn, tid, None, (
+            f"{CAP_QUESTION} T{tid}: the task has used {fmt_usage(total)}, at or over its token cap of {cap_text(cap)}. "
+            "Its working sessions were told to stop at the end of their current step, and nothing new is started or "
+            f"prompted for it. To go on, lift the cap for this task (`bin/hw task set T{tid} token_cap=off`, or a higher "
+            "cap) or for every task (`bin/hw configure --token-cap off`), then answer this question with `bin/hw relay`."))
+        asked[str(tid)] = [cap, qid]  # the crossing: its cap and its question
+        event = f"T{tid} · reached its token cap ({history.compact(sum(total.values()))} of {cap_text(cap)}): stopped, Q{qid} asks the user"
+    seen = alerts.setdefault(s["id"], {})
+    if state == "working" and seen.get("cap_stopped") != asked[str(tid)]:
+        seen["cap_stopped"] = asked[str(tid)]
+        try:
+            ok, error = prompt_worker(s["agent"], (
+                f"Your task T{tid} reached its token cap ({history.compact(sum(total.values()))} of {cap_text(cap)}). "
+                "Stop at the end of your current plan step: tick it, record where you are, and end your turn with "
+                "HW:WAITING (token cap). Do not start the next step: Herdwright tells you when to go on."))
+        except (Exception, SystemExit) as e:
+            ok, error = False, f"{type(e).__name__}: {e}"
+        log_event(conn, tid, "prompt", f"S{s['id']} told to stop at its step's end: token cap"
+                  + ("" if ok else f" (the prompt failed: {error.strip()[:200]})"))
+    return event
+
+
+def cap_note(t):
+    """How a task's cap shows: `20M`, with a note when every cap is lifted; empty without a cap."""
+    if t["token_cap"] is None:
+        return ""
+    return cap_text(t["token_cap"]) + ("" if token_caps_on() else " (lifted for every task)")
 
 
 def task_field_problem(key, value):
@@ -932,6 +1416,9 @@ def task_field_problem(key, value):
         return f"cannot set '{key}' on a task"
     if key == "status" and value not in TASK_STATES:
         return f"status must be one of {TASK_STATES}"
+    if key == "token_cap" and value != "off" and not parse_token_cap(value):
+        return (f"token_cap is a number of tokens, all four kinds together: <n>, <n>k, <n>M or <n>G (e.g. 20M), "
+                f"or off for no cap; not '{value}'")
     if key == "size" and value not in hwlib.TASK_SIZES:
         return (f"size is {' or '.join(hwlib.TASK_SIZES)}, not '{value}': a normal task runs plan, build, qa and review; "
                 "the build of a small one writes its own plan")
@@ -954,9 +1441,9 @@ def cmd_task(args):
                 die(problem)
         ts = now()
         cur = conn.execute(
-            "INSERT INTO tasks(title,ticket,worktype,description,status,size,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO tasks(title,ticket,worktype,description,status,size,token_cap,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
             (kv["title"], kv.get("ticket"), kv.get("worktype"), kv.get("description"), kv.get("status", "intake"),
-             kv.get("size", hwlib.TASK_SIZES[0]), ts, ts))
+             kv.get("size", hwlib.TASK_SIZES[0]), parse_token_cap(kv.get("token_cap", "off")), ts, ts))
         log_event(conn, cur.lastrowid, "created", kv["title"])
         print(f"T{cur.lastrowid}")
     elif sub == "set":
@@ -965,19 +1452,31 @@ def cmd_task(args):
         for k, v in kv.items():
             if problem := task_field_problem(k, v):
                 die(problem)
-            conn.execute(f"UPDATE tasks SET {k}=? WHERE id=?", (v, tid))
+            conn.execute(f"UPDATE tasks SET {k}=? WHERE id=?", (parse_token_cap(v) if k == "token_cap" else v, tid))
             log_event(conn, tid, "update", f"{k} → {v}")
         touch_task(conn, tid)
     elif sub == "show":
         tid = task_number(rest[0])
         t = get_task(conn, tid)
-        print(json.dumps(dict(t), indent=2))
-        print("sessions:")
-        for s in conn.execute("SELECT * FROM sessions WHERE task_id=?", (tid,)):
-            print("  " + json.dumps(dict(s)))
-        print("questions:")
+        token_index(refresh=True)
+        print(f"T{t['id']} · {t['ticket'] or 'no-ticket'} · {t['title']}\n"
+              f"status {t['status']} · worktype {t['worktype'] or '-'} · size {t['size'] or '-'}"
+              + (f" · token cap {cap_note(t)}" if cap_note(t) else "") + f" · created {t['created_at']}"
+              f" · updated {t['updated_at']}" + (f"\n{t['description']}" if t["description"] else ""))
+        sessions = conn.execute("SELECT * FROM sessions WHERE task_id=? ORDER BY id", (tid,)).fetchall()
+        live = live_agents() if any(s["status"] in ("running", "waiting_user") for s in sessions) else {}
+        print("sessions:", *[session_line(s, live) + (f" · hat {s['hat']}" if s["hat"] else "")
+                             + (f" · verdict {s['verdict']}" if s["verdict"] else "") for s in sessions] or ["- none"], sep="\n")
+        if sessions:
+            tt = task_tokens(conn, tid)
+            steps = sorted(tt["by_step"].items(), key=lambda kv: STEPS.index(kv[0]) if kv[0] in STEPS else len(STEPS))
+            total = fmt_usage(tt["total"]) if tt["counted"] else "none counted"
+            print("tokens by step:", *[f"  {step:<8} {fmt_usage(u)}" for step, u in steps],
+                  f"  {'total':<8} {total}" + (f" ({not_counted_note(tt['not_counted'])})" if tt["not_counted"] else ""),
+                  sep="\n")
+        print("questions (whole text: q show <Q>):")
         for q in conn.execute("SELECT * FROM questions WHERE task_id=?", (tid,)):
-            print(f"  Q{q['id']} [{q['status']}] {q['question']}" + (f"\n     → {q['answer']}" if q["answer"] else ""))
+            print(f"  Q{q['id']} [{q['status']}] {question_line(q)}")
         print("events:")
         for e in conn.execute("SELECT * FROM events WHERE task_id=? ORDER BY id", (tid,)):
             print(f"  {e['ts']} [{e['kind']}] {e['text']}")
@@ -990,6 +1489,136 @@ def cmd_task(args):
         die(f"unknown task subcommand {sub}")
     conn.commit()
     write_status(conn)
+
+
+READY_EYES = 3  # the two or three lines most worth the user's eyes (T375, P1/P2)
+READY_FILES = 5  # file names shown in "What changed"; the rest are counted
+FINDING_LINE = re.compile(r"^\s*- (\[[^\]]+\] .+)$", re.M)  # a findings draft's `- [<tag>] path:line text`
+
+
+def one_line(text, width=160):
+    first = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
+    return first if len(first) <= width else first[:width - 1] + "…"
+
+
+def session_records(conn, tid, s):
+    """(done summary, findings file) of session s, each None when not recorded. The summary is on the session
+    (record_block). Recorded before that, its done event is the last one between its own spawn and close events that
+    no other session's close came after (Herdwright closes a session right after its done)."""
+    tag, done, findings, inside, between = f"S{s['id']} ", s["summary"], None, False, None
+    for e in conn.execute("SELECT kind, text FROM events WHERE task_id=? AND kind IN ('spawn','close','done','findings') ORDER BY id", (tid,)):
+        ours = e["text"].startswith(tag)
+        if e["kind"] == "spawn" and ours:
+            inside = True
+        elif e["kind"] == "close":
+            done, inside, between = done or (between if ours else None), inside and not ours, None
+        elif e["kind"] == "done" and inside:
+            between = e["text"]
+        elif e["kind"] == "findings" and ours and ": " in e["text"]:
+            findings = Path(e["text"].split(": ", 1)[1].strip())
+    return done, findings
+
+
+def merge_commit(git, sha, into):
+    """The merge commit on `into` whose second parent is the branch head `sha` (a prefix), or None."""
+    for line in git("log", "--merges", "--ancestry-path", "--format=%H %P", f"{sha}..{into}").stdout.splitlines():
+        h, *parents = line.split()
+        if len(parents) > 1 and parents[1].startswith(sha):
+            return h
+    return None
+
+
+def changed_files(conn, tid, s):
+    """The files the task's branch changes, read-only from git in its worktree, or in Herdwright's checkout (where
+    `merge` merges by default) once a wrap-up removed it: once merged, the merge commit the task's merge event names
+    (its branch may be gone), else the branch against its base. None when git has neither."""
+    if not s:
+        return None
+    where = s["worktree"] if Path(s["worktree"]).is_dir() else str(HW_HOME)
+    def git(*a):
+        return run(["git", "-C", where, *a], check=False)
+    merged = conn.execute("SELECT text FROM events WHERE task_id=? AND kind='merge' ORDER BY id DESC", (tid,)).fetchone()
+    m = merged and re.match(r"\S+ ([0-9a-f]{7,}) into ([^\s;]+)", merged["text"])
+    h = m and merge_commit(git, m[1], m[2])
+    r = git("diff", "--name-only", f"{h}^1...{h}^2" if h else f"{s['base']}...{s['branch']}")
+    return r.stdout.split() if r.returncode == 0 else None
+
+
+def qa_gaps(text):
+    """The cases of a QA report (hw-qa's `### <n>. <case>` ... `Result:`) that QA skipped or was blocked on."""
+    out = []
+    for case in text.split("\n### ")[1:]:
+        if m := re.search(r"^Result: (skipped|blocked)\b", case, re.M):
+            out.append(f"QA could not check: {case.splitlines()[0].strip()} ({m[1]})")
+    return out
+
+
+def cmd_ready(args):
+    """`ready <T>`: the message for the user on a finished task, from its records only (T375): what changed, how QA
+    proved it, what review found (the latest round of each), and the lines most worth their eyes, in a fixed order:
+    unfixed review findings, what QA could not check, the workers' follow-ups. Reads; changes no record."""
+    if not args:
+        die("ready <T>")
+    tid = task_number(args[0])
+    conn = db()
+    try:
+        t = get_task(conn, tid)
+        token_index(refresh=True)  # a session that just finished counts (T380, E4)
+        print(ready_message(conn, tid, t))
+    finally:
+        conn.close()  # tests run many commands in one process: an open connection warns into their output
+
+
+def ready_message(conn, tid, t):
+    """The text of `ready` for task t."""
+    rounds = {hat: conn.execute("SELECT * FROM sessions WHERE task_id=? AND hat=? ORDER BY id", (tid, hat)).fetchall()
+              for hat in ("plan", "build", "review", "qa")}
+    latest = {hat: rs[-1] for hat, rs in rounds.items() if rs}
+    def rnd(hat):
+        return f"round {len(rounds[hat])} of {len(rounds[hat])}"
+    def records(hat):
+        return session_records(conn, tid, latest[hat]) if hat in latest else (None, None)
+    lines = [f"T{tid} ready for you: {t['title']}"]
+    tt = task_tokens(conn, tid)
+    lines.append("Tokens: " + (fmt_usage(tt["total"]) if tt["counted"] else "none counted")
+                 + (f" ({not_counted_note(tt['not_counted'])})" if tt["not_counted"] else "")
+                 + " · expected" + (f" for a {t['size']} task" if t["size"] else "") + f": {expected_tokens(conn, t)}")
+    done, _ = records("build")
+    lines.append("What changed: " + (f"{one_line(done) or 'none recorded'} (build {rnd('build')})" if "build" in latest else "none recorded"))
+    last = conn.execute("SELECT * FROM sessions WHERE task_id=? ORDER BY id DESC", (tid,)).fetchone()
+    files = changed_files(conn, tid, last)
+    lines.append(f"  Files ({len(files)}): " + ", ".join(files[:READY_FILES])
+                 + (f" and {len(files) - READY_FILES} more" if len(files) > READY_FILES else "")
+                 if files else "  Files: none recorded")
+    eyes = []
+    qa_done, qa_file = records("qa")
+    lines.append("How QA proved it: " + (f"{latest['qa']['verdict'] or 'no verdict'} ({rnd('qa')}): {one_line(qa_done) or 'none recorded'}"
+                                         if "qa" in latest else "none recorded"))
+    _, review_file = records("review")
+    if "review" not in latest:
+        lines.append("What review found: none recorded")
+    else:
+        verdict = latest["review"]["verdict"] or "no verdict"
+        if review_file is None:
+            lines.append(f"What review found: {verdict}, no findings file ({rnd('review')})")
+        elif not review_file.is_file():
+            lines.append(f"What review found: {verdict} ({rnd('review')}), findings file missing: {review_file}")
+        else:
+            found = FINDING_LINE.findall(review_file.read_text(errors="replace"))
+            lines.append(f"What review found: {verdict}, {len(found)} finding{'' if len(found) == 1 else 's'} ({rnd('review')}): {review_file}")
+            eyes += [f"review: {one_line(f)}" for f in found]
+    if qa_file and qa_file.is_file():
+        eyes += qa_gaps(qa_file.read_text(errors="replace"))
+    ids = {f"S{s['id']}" for s in latest.values()}
+    for e in conn.execute("SELECT text FROM events WHERE task_id=? AND kind='follow-ups' ORDER BY id", (tid,)):
+        sid, _, text = e["text"].partition(": ")
+        if sid in ids and f"follow-up: {one_line(text)}" not in eyes:
+            eyes.append(f"follow-up: {one_line(text)}")
+    lines.append("Worth your eyes:")
+    lines += [f"  - {e}" for e in eyes[:READY_EYES]] or ["  - nothing flagged"]
+    if len(eyes) > READY_EYES:
+        lines.append(f"  - and {len(eyes) - READY_EYES} more")
+    return "\n".join(lines)
 
 
 def cmd_log(args):
@@ -1053,7 +1682,7 @@ def answer_question(conn, q, ans, delivered=False):
 
 def cmd_q(args):
     if not args:
-        die("q add <task-id|-> <question> [session=S] | q answer <qid> <answer> | q list")
+        die("q add <task-id|-> <question> [session=S] | q answer <qid> <answer> | q list | q show <qid>")
     sub, rest = args[0], args[1:]
     conn = db()
     if sub in ("add", "answer"):
@@ -1076,7 +1705,13 @@ def cmd_q(args):
     elif sub == "list":
         for q in conn.execute("SELECT * FROM questions WHERE status='open' ORDER BY id"):
             ids = [f"{p}{q[k]}" for p, k in (("Q", "id"), ("T", "task_id"), ("S", "session_id")) if q[k] is not None]
-            print(f"{' '.join(ids)} {q['asked_at']}: {q['question']}")
+            print(f"{' '.join(ids)} {q['asked_at']}: {question_line(q)}")
+    elif sub == "show":
+        q = question(conn, rest[0] if rest else "")
+        print(f"Q{q['id']} [{q['status']}] T{q['task_id'] or '-'} S{q['session_id'] or '-'} asked {q['asked_at']}:\n{q['question']}")
+        if q["answer"]:
+            print(f"answered {q['answered_at']}:\n{q['answer']}")
+        return
     else:
         die(f"unknown q subcommand {sub}")
     conn.commit()
@@ -1087,11 +1722,11 @@ def slugify(s, n=40):
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:n].strip("-")
 
 
-def worker_rules_text():
-    """Core worker rules + the profile's rules.md, with {{HW_HOME}} / {{PROFILE}} filled in."""
+def worker_rules_text(hat):
+    """Core worker rules + the profile's rules.md sections for `hat`, with {{HW_HOME}} / {{PROFILE}} filled in."""
     text = CORE_WORKER_RULES.read_text()
     if PROFILE_RULES.exists():
-        text += "\n\n" + PROFILE_RULES.read_text()
+        text += "\n\n" + hwlib.profile_rules_for(hat, PROFILE_RULES.read_text())
     return text.replace("{{HW_HOME}}", str(HW_HOME)).replace("{{PROFILE}}", str(PROFILE_DIR))
 
 
@@ -1103,7 +1738,7 @@ def claude_launch(agent, model, effort, kit):
             "--settings", str(kit["claude_settings"])]
 
 
-def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None):
+def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None, plan=None):
     """What a hat session starts with, written under profile/.cache/hats/: the rules (worker rules and the hat's
     charter) and the hat's deny policy (bin/hw-deny as a Claude hook, or as an OpenCode plugin when `runtime` is
     opencode). Returns the kit for claude_launch or start_opencode, plus the env that identifies the session to its
@@ -1113,12 +1748,20 @@ def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None):
     out = PROFILE_DIR / ".cache" / "hats"
     out.mkdir(parents=True, exist_ok=True)
     kit = {"rules": out / f"{agent}-rules.md"}
-    rules = worker_rules_text() + "\n\n" + emp.hat_charter(hat)
+    rules = worker_rules_text(hat) + "\n\n" + emp.hat_charter(hat)
+    if hat in emp.AIDLC_HAT_SKILLS and hwlib.aidlc_skills(worktree):  # the lifecycle skills, held to Herdwright's contract
+        rules += "\n" + (HW_HOME / "templates" / "aidlc-layer.md").read_text()
     kit["rules"].write_text(rules)
     identity = {"HW_HAT": hat, "HW_SESSION": f"S{sid}", "HW_WORKTREE": str(worktree),
                 "HW_PROFILE_DIR": str(PROFILE_DIR)}  # so hw-employee and hw-deny find this profile, wherever it is
     if scratch:  # a project without worktrees: the folder in the project folder where the hat's guard lets it write (hwdeny.scratch_folder)
         identity["HW_SCRATCH"] = str(scratch)
+    for key, path in (analyst_paths or {}).items():  # an analyst's report and evidence folder, where its guard lets it write
+        identity[hwdeny.PATH_PLACEHOLDERS["{" + key + "}"]] = os.path.relpath(os.path.realpath(path), os.path.realpath(PROFILE_DIR))
+    if analyst_paths:
+        Path(analyst_paths["evidence"]).mkdir(parents=True, exist_ok=True)  # the guard lets it write inside, not make it
+    if hat == hwlib.PLAN_HAT and (writes := hwlib.plan_session_writes(plan, worktree)):
+        identity["HW_PLAN"] = writes[0]  # an AI-DLC plan session's guard lets it write its plan and the context (hwdeny)
     env = [f"{k}={v}" for k, v in (identity | hwlib.NO_BYTECODE).items()]  # no `__pycache__/` from a worker's test runs
     deny_tools = (hwlib.settings().get("worker") or {}).get("deny_tools") or []
     if runtime == "opencode":
@@ -1208,8 +1851,10 @@ def start_opencode(agent, pane_id, worktree, kit, model, variant):
     is not proven."""
     server = kit["opencode_server"]
     port = server["url"].rsplit(":", 1)[1]
-    run(["herdr", "pane", "run", pane_id, f"opencode serve --print-logs --log-level warn --hostname 127.0.0.1 --port {port} "
-                                          f"> {shlex.quote(str(server['log']))} 2>&1 &"])  # the log names a plugin that failed to load
+    serve = hwrunner.run_in_pane(pane_id, f"opencode serve --print-logs --log-level warn --hostname 127.0.0.1 --port {port} "
+                                          f"> {shlex.quote(str(server['log']))} 2>&1 &")  # the log names a plugin that failed to load
+    if serve.returncode:
+        die(f"command failed: {' '.join(serve.args)}\n{serve.stdout}{serve.stderr}")
     session = None
     try:
         session, problem = opencode_session(server, worktree, agent, model, variant)
@@ -1217,8 +1862,8 @@ def start_opencode(agent, pane_id, worktree, kit, model, variant):
             return session, problem
     except (OSError, ValueError, KeyError, TypeError) as e:
         return session, f"its OpenCode server at {server['url']} failed ({type(e).__name__}: {e}); its log: {server['log']}"
-    r = run(["herdr", "agent", "start", agent, "--kind", "opencode", "--pane", pane_id, "--timeout", str(OPENCODE_START_TIMEOUT_MS),
-             "--", "--server", server["url"], "--auto", "--session", session], check=False)
+    r = hwrunner.start_opencode(agent, pane_id, OPENCODE_START_TIMEOUT_MS,
+                                ["--server", server["url"], "--auto", "--session", session])
     if r.returncode:
         return session, f"agent start did not report ready (pane {pane_id}). Inspect with: herdr agent read {agent}\n{r.stderr}"
     return session, ""
@@ -1226,7 +1871,7 @@ def start_opencode(agent, pane_id, worktree, kit, model, variant):
 
 def start_dialog_on_screen(agent):
     """The one of START_DIALOGS the agent's screen shows, or None."""
-    screen = run(["herdr", "agent", "read", agent, "--source", "visible"], check=False).stdout
+    screen = hwrunner.read_screen(agent).stdout
     return next((d for d in START_DIALOGS if d.text in screen), None)
 
 
@@ -1241,7 +1886,7 @@ def answer_start_dialogs(agent, started, seconds=60):
         idle = herdr_json(["agent", "get", agent])["result"]["agent"]["agent_status"] == "idle"
         dialog = start_dialog_on_screen(agent)  # read after the status: a dialog drawn since then still shows
         if dialog and dialog not in answered:
-            run(["herdr", "agent", "send-keys", agent, *dialog.keys], check=False)
+            hwrunner.send_keys(agent, *dialog.keys)
             answered.append(dialog)
         elif idle and not dialog:
             return answered, True
@@ -1268,15 +1913,14 @@ def prompt_worker(agent, text):
     which submits it, and does nothing on an empty box, so the text is never sent twice. Still idle: a wake event is
     queued and (False, reason) returned."""
     before = herdr_json(["agent", "get", agent])["result"]["agent"].get("state_change_seq", 0)
-    r = run(["herdr", "agent", "prompt", agent, text,
-             "--wait", "--until", "working", "--until", "blocked", "--timeout", "30000"], check=False)
+    r = hwrunner.prompt(agent, text, "--wait", "--until", "working", "--until", "blocked", "--timeout", "30000")
     if r.returncode == 0:
         return True, ""
     if "agent_prompt_stalled" not in r.stderr:
         return False, r.stderr or r.stdout
     if started_since(agent, before, 10):
         return True, ""
-    run(["herdr", "agent", "send-keys", agent, "enter"], check=False)
+    hwrunner.send_keys(agent, "enter")
     if started_since(agent, before, 10):
         return True, ""
     queue_add([f"{agent} · prompt not picked up: still idle 20 s after submitting it and pressing Enter once "
@@ -1286,6 +1930,30 @@ def prompt_worker(agent, text):
 
 def worktree_path(repo, branch):
     return expand(projects()["worktree_root"]) / repo / slugify(branch.split("/")[-1], 60)
+
+
+WORKTREE_SETUP_PENDING = "hw-setup-pending"  # in a worktree's git dir: its recipe has not succeeded yet, so the next spawn retries
+SETUP_TIMEOUT = 600  # hw-checks' DEFAULT_TIMEOUT, for the same kind of command
+
+
+def setup_worktree(p, repo_path, worktree, tid, created):
+    """Run the repo's recipe (its `"setup"`: a shell command, or {"cmd", "timeout"} as a check) in a worktree spawn
+    created, until it succeeds once; None, or what failed. It runs in the worktree, told the main checkout
+    (HW_REPO_PATH, to copy files from) and the task's number (HW_TASK, to pick its own ports)."""
+    recipe = p.get("setup") or ""
+    cmd, timeout = (recipe.get("cmd", ""), recipe.get("timeout", SETUP_TIMEOUT)) if isinstance(recipe, dict) else (recipe, SETUP_TIMEOUT)
+    pending = Path(hwlib.git(worktree, "rev-parse", "--path-format=absolute", "--git-path", WORKTREE_SETUP_PENDING).stdout.strip())
+    if not cmd or not (created or pending.exists()):
+        return None
+    pending.touch()
+    start = time.monotonic()
+    code, out, timed_out = load_sibling("hw-checks").run_shell(
+        cmd, worktree, timeout, os.environ | {"HW_REPO_PATH": str(repo_path), "HW_TASK": str(tid)})
+    if code == 0:
+        pending.unlink()
+        return print(f"setup: ran {cmd} ({round(time.monotonic() - start)} s)")
+    tail = "\n".join(out.splitlines()[-15:])
+    return f"setup failed: {cmd} " + (f"timed out after {timeout}s" if timed_out else f"exited {code}") + (f"\n{tail}" if tail else "")
 
 
 FILL = re.compile(r"<FILL\b[^>\n]*>")  # what `hw brief` leaves for the model to write; spawn refuses it
@@ -1308,15 +1976,18 @@ def knowledge_qa_notes(repo, limit=30):
 
 
 def cmd_brief(args):
-    """brief <T> repo= base= branch= [force] — scaffold profile/briefs/T<id>-<repo>.md from the task, projects.json,
-    the repo's knowledge file and the plan block. The model writes only what is marked <FILL: …>."""
+    """brief <T> repo= base= branch= [hat=analyst] [force] — scaffold profile/briefs/T<id>-<repo>.md from the task,
+    projects.json, the repo's knowledge file and the plan block (hat=analyst: templates/brief-analyst.md, with the
+    report file and evidence folder, and no QA or delivery lines). The model writes only what is marked <FILL: …>."""
     if not args:
-        die("brief <T> repo=<repo> base=<branch> branch=<branch> [force]")
+        die("brief <T> repo=<repo> base=<branch> branch=<branch> [hat=analyst] [force]")
     tid = task_number(args[0])
     kv = parse_kv([a for a in args[1:] if a != "force"])
     for k in ("repo", "base", "branch"):
         if k not in kv:
             die(f"brief needs {k}=")
+    if kv.get("hat", hwlib.ANALYST_HAT) != hwlib.ANALYST_HAT:
+        die(f"brief takes hat=analyst or none, not hat={kv['hat']}: every other hat reads the build's brief")
     conn = db()
     t = get_task(conn, tid)
     p = project(kv["repo"])
@@ -1324,13 +1995,21 @@ def cmd_brief(args):
     if out.exists() and "force" not in args:
         die(f"{out} exists; pass `force` to overwrite it")
     worktree = expand(p["path"]) if p.get("worktrees") is False else worktree_path(kv["repo"], kv["branch"])
+    repo_now = worktree if worktree.exists() else expand(p["path"])  # what spawn reads AI-DLC from
+    aidlc = "hat" not in kv and hwlib.aidlc_skills(repo_now) is not None  # an analyst writes no code: its plan stays in the profile
+    plan_file = (f"ai-workspace/changes/{slugify(kv['branch'].split('/')[-1], 60)}/plan.md" if aidlc
+                 else PROFILE_DIR / "briefs" / f"T{tid}-{kv['repo']}-plan.md")
     values = {"TASK": tid, "TICKET_ID": t["ticket"] or "no ticket", "TITLE": t["title"], "REPO": kv["repo"],
               "ROLE": p.get("role", "-"), "WORKTREE": worktree, "BRANCH": kv["branch"], "BASE": kv["base"],
               "TICKET_LINE": f"{t['ticket']} — read it for full details; ask Herdwright if you can't reach it" if t["ticket"] else "none",
-              "QA_ENV": knowledge_qa_notes(kv["repo"]), "PLAN_FILE": PROFILE_DIR / "briefs" / f"T{tid}-{kv['repo']}-plan.md"}
-    text = (HW_HOME / "templates" / "brief.md").read_text()
+              "QA_ENV": knowledge_qa_notes(kv["repo"]), "PLAN_FILE": plan_file,
+              "REPORT_FILE": PROFILE_DIR / "briefs" / f"T{tid}-{kv['repo']}-report.md",
+              "EVIDENCE_DIR": PROFILE_DIR / ".cache" / "evidence" / f"T{tid}"}
+    text = (HW_HOME / "templates" / ("brief-analyst.md" if "hat" in kv else "brief.md")).read_text()
     for k, v in values.items():
         text = text.replace("{{" + k + "}}", str(v))
+    drop, keep = ("herdwright", "aidlc") if aidlc else ("aidlc", "herdwright")  # the Plan section's one shape that applies
+    text = re.sub(rf"<!-- {drop} -->\n.*?<!-- /{drop} -->\n|<!-- /?{keep} -->\n", "", text, flags=re.S)
     if t["description"]:
         text = text.replace("<FILL: what the user wants, in their words where possible>",
                             f"{t['description']}\n<FILL: anything the task description above leaves out, or \"nothing\">")
@@ -1342,13 +2021,28 @@ def cmd_brief(args):
             print(f"  line {n}: {FILL.search(line).group(0)}")
 
 
-SPAWN_SHELL_SECONDS = 1.5  # what spawn gives a new pane's shell to reach its prompt before a CLI is started in it
+PANE_SHELL_SECONDS = 30  # how long spawn waits for a new pane's shell to finish its startup files (measured 2.0-3.4 s)
+PANE_SHELL_RETRY_SECONDS = 0.5
+SPAWN_SHELL_SECONDS = 1.5  # what spawn gives a new pane's shell before OpenCode's `pane run`, which is not retried
 SPAWN_KEYS = {"repo", "base", "branch", "brief", "name", "model", "effort", "kind", "from", "hat", "runtime"}
+
+
+def start_in_free_shell(start):
+    """Call `start` (the runner's `herdr agent start`) once the new pane's shell is free for it: herdr answers
+    `agent_pane_busy`, and types nothing, while the shell still runs its startup files, so only that answer is tried again, until
+    PANE_SHELL_SECONDS. Any other answer is returned at once. Returns the last run."""
+    deadline = time.monotonic() + PANE_SHELL_SECONDS
+    while True:
+        r = start()
+        if "agent_pane_busy" not in r.stderr or time.monotonic() >= deadline:
+            return r
+        time.sleep(PANE_SHELL_RETRY_SECONDS)
+
 
 def cmd_spawn(args):
     """spawn <task-id> repo=<repo> base=<branch> branch=<branch> brief=<path> [name=<agent>]
     [model=] [effort=] [kind=<worktype|investigation|design…>] [from=<start point>]
-    [hat=plan|build|review|qa]   the hat the session wears (default build)
+    [hat=plan|build|review|qa|analyst]   the hat the session wears (default build)
     [runtime=claude|opencode]   the install's runtime by default. Model and effort come from config/claude.json, on
                                 OpenCode model and variant from config/opencode.json (model= overrides the model; no
                                 effort=). What is set in neither place is not passed: Claude Code then runs its own default; OpenCode
@@ -1362,10 +2056,13 @@ def cmd_spawn(args):
         if k not in kv:
             die(f"spawn needs {k}=")
     if unknown := sorted(set(kv) - SPAWN_KEYS):
-        die(f"spawn does not take {', '.join(k + '=' for k in unknown)} (workers wear a hat, not a name: hat=plan|build|review|qa; see `bin/hw help`)")
+        die(f"spawn does not take {', '.join(k + '=' for k in unknown)} (workers wear a hat, not a name: hat=plan|build|review|qa|analyst; see `bin/hw help`)")
     conn = db()
     require_lock()
     t = get_task(conn, tid)
+    if hold := token_cap_hold(conn, tid):
+        die(hold)
+    is_first_session = not conn.execute("SELECT 1 FROM sessions WHERE task_id=?", (tid,)).fetchone()
     p = project(kv["repo"])
     repo_path = expand(p["path"])
     brief = Path(kv["brief"]).resolve()
@@ -1378,6 +2075,7 @@ def cmd_spawn(args):
     if missing:
         die(f"brief {brief.name} lacks {', '.join(missing)} (templates/brief.md); no worker starts without a plan")
     hat = kv.get("hat", "build")
+    analyst_paths = analyst_brief_paths(brief) if hat == hwlib.ANALYST_HAT else {}
     runtime = kv.get("runtime") or install_runtime()
     if runtime not in RUNTIMES:
         die(f"runtime={runtime} is not supported: {' or '.join(RUNTIMES)}")
@@ -1386,7 +2084,10 @@ def cmd_spawn(args):
     try:
         hat_kind = emp.load_manifest(hat)["kind"]
         sid = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM sessions").fetchone()[0]  # the session's env names it
-        plan = session_plan_path(hat, tid, sid, kv["repo"], brief)
+        place = repo_path if p.get("worktrees") is False else worktree_path(kv["repo"], kv["branch"])
+        plan = session_plan_path(hat, tid, sid, kv["repo"], brief, place)
+        if problem := plan_place_problem(hat, plan, place, place if place.exists() else repo_path):
+            raise hwgates.Refused(problem)
         hwgates.check_assignment(conn, hat, tid, kv["repo"], kv["branch"],
                                   None if p.get("worktrees") is False else worktree_path(kv["repo"], kv["branch"]), plan)
     except (hwgates.Refused, emp.HatError) as e:
@@ -1394,7 +2095,7 @@ def cmd_spawn(args):
     kind = kv.get("kind") or t["worktype"]
     if hat_kind in (runtime_config("claude").get("effort_by_kind") or {}) and "kind" not in kv:
         kind = hat_kind  # the hat's own kind, when claude.json has an effort for it
-    require_capacity(conn, tid, runtime)
+    require_capacity(conn, tid, runtime, hat, [str(tid), *(f"{k}={brief if k == 'brief' else v}" for k, v in kv.items())])
     if runtime == "claude":
         model, effort = pick_model(kind, hat)
     else:  # claude.json names Claude models and efforts: an OpenCode worker's model and variant are in opencode.json
@@ -1421,11 +2122,13 @@ def cmd_spawn(args):
     worktree = worktree_path(kv["repo"], kv["branch"])
 
     # 1. worktree (projects with "worktrees": false, e.g. plain doc folders, run in place)
+    created = False
     if p.get("worktrees") is False:
         worktree = repo_path
     elif worktree.exists():
         print(f"reusing existing worktree {worktree}")
     else:
+        created = True
         worktree.parent.mkdir(parents=True, exist_ok=True)
         branch_exists = run(["git", "-C", str(repo_path), "rev-parse", "--verify", "--quiet", kv["branch"]], check=False).returncode == 0
         if branch_exists:
@@ -1443,6 +2146,12 @@ def cmd_spawn(args):
                      "--base", kv["base"], "--gate", *(["--ticket", t["ticket"]] if t["ticket"] else ["--no-commit-format"])], check=False)
         if guard.returncode and "already pointing" not in guard.stderr:  # a reused worktree keeps its guard
             die(f"could not install the git guard in {worktree}; no worker started:\n{guard.stderr.strip() or guard.stdout.strip()}")
+        if failure := setup_worktree(p, repo_path, worktree, tid, created):
+            log_event(conn, tid, "spawn", f"{agent} on {kv['repo']} {kv['branch']} ({worktree}); {failure.splitlines()[0]}")
+            touch_task(conn, tid)
+            conn.commit()
+            die(f"{failure}\nNo worker started; the worktree {worktree} is kept. Fix the recipe (bin/hw repo setup "
+                f"{kv['repo']} ...) or the worktree, then spawn again: the recipe runs again")
 
     scratch = None
     if p.get("worktrees") is False:  # in-place project: the worker's scratch goes in its own folder, removed on close
@@ -1451,18 +2160,25 @@ def cmd_spawn(args):
 
     # 2. herdr workspace + agent CLI
     require_lock()
-    kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch)
+    kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch, analyst_paths, plan)
     label = f"T{tid} {t['ticket'] or ''} {kv['repo']}".strip()
     ws = herdr_json(["workspace", "create", "--cwd", str(worktree), "--label", label, "--no-focus",
                      *[a for e in env for a in ("--env", e)]])["result"]
     ws_id, pane_id = ws["workspace"]["workspace_id"], ws["root_pane"]["pane_id"]
-    time.sleep(SPAWN_SHELL_SECONDS)
     runtime_session = None
     if runtime == "opencode":
+        time.sleep(SPAWN_SHELL_SECONDS)
         runtime_session, failure = start_opencode(agent, pane_id, worktree, kit, model, effort)
     else:
-        r = run(["herdr", "agent", "start", agent, "--kind", "claude", "--pane", pane_id, "--timeout", "60000",
-                 "--", *claude_launch(agent, model, effort, kit)], check=False)
+        launch = claude_launch(agent, model, effort, kit)
+        r = start_in_free_shell(lambda: hwrunner.start_claude(agent, pane_id, launch))
+        if "agent_pane_busy" in r.stderr:  # nothing ran in the pane: no session to keep, nothing to inspect (T367 plan, Decision 3)
+            hwrunner.close_workspace(ws_id)
+            failure = f"FAILED to start: the shell of pane {pane_id} never became available in {PANE_SHELL_SECONDS} s"
+            log_event(conn, tid, "spawn", f"{agent} on {kv['repo']} {kv['branch']} ({worktree}); {failure}")
+            touch_task(conn, tid)
+            conn.commit()
+            die(f"{failure}; its workspace {ws_id} is closed, no session is recorded, the worktree is kept. Spawn again")
         dialogs, ready = [], False
         if r.returncode == 0 or "agent_not_ready" in r.stderr:
             dialogs, ready = answer_start_dialogs(agent, started=r.returncode == 0)
@@ -1477,7 +2193,7 @@ def cmd_spawn(args):
          # an OpenCode worker that failed its start checks is never briefed; a Claude one may wait on a dialog Herdwright answers
          "failed" if failure and runtime == "opencode" else "running", model, effort, str(brief), str(scratch) if scratch else None, hat,
          str(plan),
-         session_start_state(conn, hat, worktree, scratch), ts, ts))
+         session_start_state(conn, hat, worktree, scratch, plan), ts, ts))
     sid = cur.lastrowid
     conn.execute("UPDATE tasks SET status='active' WHERE id=? AND status IN ('intake','parked')", (tid,))
     log_event(conn, tid, "spawn", f"S{sid} {agent} on {kv['repo']} {kv['branch']} ← {kv['base']} ({worktree}); "
@@ -1507,7 +2223,7 @@ def cmd_spawn(args):
             f"{rules} your brief at {brief}, then "
             f"{PROFILE_DIR}/knowledge/repos/{kv['repo']}.md if it exists. "
             f"Your status file is {STATUS_DIR}/S{sid}.log (see 'Report status' in your rules). ")
-    text += hat_intro(conn, hat, tid, plan)
+    text += hat_intro(conn, hat, tid, plan, analyst_paths, worktree)
     if scratch:
         text += (f"Your scratch folder is {scratch}: keep every clone, download and temporary file there and nowhere "
                  f"else in the project; Herdwright deletes it when your session closes. ")
@@ -1520,6 +2236,8 @@ def cmd_spawn(args):
             prompt_ok, prompt_error = False, f"{type(e).__name__}: {e}"
     else:
         prompt_ok, prompt_error = prompt_worker(agent, text)
+    if is_first_session:  # says its own reader, so manual.md (always loaded) needs no line for it (T380, E7)
+        print(f"expected tokens for T{tid}: {expected_tokens(conn, t)} (pass this on to the user with the start)")
     print(json.dumps({"task": f"T{tid}", "session": f"S{sid}", "agent": agent, "pane": pane_id,
                       "workspace": ws_id, "worktree": str(worktree), "model": model,
                       "effort": effort, "model_choice": model_why, "prompt_ok": prompt_ok}))
@@ -1528,44 +2246,91 @@ def cmd_spawn(args):
     return sid
 
 
-def session_start_state(conn, hat, worktree, scratch):
+def analyst_brief_paths(brief):
+    """{"report": …, "evidence": …}: the report file and evidence folder an analyst's brief names (`## Report`), each
+    a plain path inside the profile; dies otherwise. Its guard lets it write there (hwdeny.PATH_PLACEHOLDERS)."""
+    text = brief.read_text()
+    paths = {"report": hwlib.brief_report_file(text), "evidence": hwlib.brief_evidence_folder(text)}
+    if None in paths.values():
+        die(f"refused: an analyst brief needs a '## Report' section with `- Report: `<file>`` and "
+            f"`- Evidence folder: `<folder>`` (templates/brief-analyst.md); {brief.name} has not")
+    profile = Path(os.path.realpath(PROFILE_DIR))
+    for what, path in paths.items():
+        real = Path(os.path.realpath(path))
+        if any(c in str(path) for c in "*?[{") or real == profile or profile not in real.parents:
+            die(f"refused: the analyst's {what} {path} must be a plain path inside the profile ({PROFILE_DIR})")
+    # its guard opens everything below the evidence folder: a task's own folder, never briefs/, config/ or all evidence
+    if profile / ".cache" / "evidence" not in Path(os.path.realpath(paths["evidence"])).parents:
+        die(f"refused: the analyst's evidence {paths['evidence']} must be a folder under .cache/evidence/ in the profile "
+            f"(e.g. .cache/evidence/T<id>), so its guard opens that task's evidence only")
+    return paths
+
+
+def session_start_state(conn, hat, worktree, scratch, plan=None):
     """What a session that must leave the code as it found it is held to at `finish`: a review or QA the committed
-    code its verdict is about, a plan session everything in the worktree but its scratch folder and those of the
-    other sessions on that checkout (it writes the plan file only). None for a build."""
-    if hat == hwlib.PLAN_HAT:
+    code its verdict is about, a plan session or an analyst everything in the worktree but its scratch folder and
+    those of the other sessions on that checkout (they write their plan, report and evidence only). None for a build."""
+    if hat in emp.UNCHANGED_WORKTREE:
         own = [scratch] if scratch else []  # its own row is written after this
-        return hwlib.worktree_state(worktree, [*own, *hwlib.session_scratch(conn, worktree)])
+        writes = hwlib.plan_session_writes(plan, worktree) if hat == hwlib.PLAN_HAT else []  # an AI-DLC plan and context
+        return hwlib.worktree_state(worktree, [*own, *hwlib.session_scratch(conn, worktree)], without=writes)
     return hwlib.core_tree(worktree) if hat in hwgates.READER_HATS else None
 
 
-def session_plan_path(hat, tid, sid, repo, brief):
+def session_plan_path(hat, tid, sid, repo, brief, worktree):
     """The plan file a new session writes and `hw-employee finish` checks. A build's is the one its brief names, and
     a plan session writes that same file for the build to follow. A
     review or QA reads the build's brief too, but two of them on one task must not share a plan: each would pick the
     other's step labels and finish would count the other's open steps, so each gets its own, named like its findings."""
     if hat in ("review", "qa"):
         return PROFILE_DIR / "briefs" / hwlib.reader_plan_name(hat, tid, sid)
-    return hwlib.brief_plan_file(brief.read_text()) or PROFILE_DIR / "briefs" / f"T{tid}-{repo}-plan.md"
+    named = hwlib.brief_plan_file(brief.read_text())
+    if named and re.fullmatch(hwlib.CHANGE_FOLDER_PLAN, str(named)):  # an AI-DLC change's plan lives in its worktree
+        return Path(worktree) / named
+    return named or PROFILE_DIR / "briefs" / f"T{tid}-{repo}-plan.md"
 
 
-def hat_intro(conn, hat, tid, plan=None):
+def plan_place_problem(hat, plan, worktree, repo):
+    """Why a session that writes the plan (a plan session, a build whose plan is not written yet) would write it in the
+    wrong place, or None: in an AI-DLC repository (its skills as `repo` holds them, hwlib.aidlc_skills) the plan is the
+    change folder's plan in the worktree, which its skills read; anywhere else it is a file in the profile."""
+    if hat != hwlib.PLAN_HAT and not (hat == "build" and not plan.is_file()):
+        return None  # a written plan is followed where it is
+    inside, aidlc = Path(worktree) in plan.parents, hwlib.aidlc_skills(repo) is not None
+    if aidlc and not inside:
+        return ("this repository is AI-DLC: the plan belongs in the worktree, at ai-workspace/changes/<change>/plan.md. "
+                "Name it in the brief's Plan section (templates/brief.md)")
+    if inside and not aidlc:
+        return (f"this repository is not AI-DLC: the plan belongs in the profile, at {PROFILE_DIR / 'briefs'}/T<id>-<repo>-plan.md, "
+                "named in the brief's Plan section")
+    return None
+
+
+def hat_intro(conn, hat, tid, plan=None, analyst_paths=None, worktree=None):
     """The hat's paragraph of the first prompt: the hat, its skills, a review's or QA's own plan file, the task's plan
     for a plan session to write and for a build to follow from its first unticked step (never a ticked one again), and
     the findings drafts earlier sessions on this task left (a fix or a re-review starts from them, not from anyone's
     memory of the work)."""
     text = (f"You wear the {hat} hat. "
-            f"Skills load when they apply (`hw-employee skill show <name>`): {', '.join(emp.load_manifest(hat)['skills'])}. "
+            f"Skills load when they apply (`hw-employee skill show <name>`): {', '.join(emp.hat_skills(hat, worktree))}. "
             f"Herdwright's scripts (`hw-employee`, `hw-checks`, ...) are in {HW_HOME / 'bin'}: call them by that path when they are "
             f"not on your PATH. "
-            f"Before HW:DONE run `hw-employee finish`. ")
+            f"Before HW:DONE run {' or '.join(f'`{line}`' for line in emp.finish_lines(hat))}. ")
     if hat in ("review", "qa") and plan:
         text += (f"Your plan file is {plan}, your own: write your plan there, not in the file the brief's Plan section "
                  f"names, which is the build's. ")
     if hat == hwlib.PLAN_HAT and plan:
         text += (f"Your plan file is {plan}: write the task's plan there as the `plan-change` skill says. You change "
                  f"nothing else; a build follows it and ticks its steps. ")
+    if hat == hwlib.ANALYST_HAT and plan:
+        text += (f"Your plan file is {plan}: write your plan there first, in the shape the `analysis` skill gives, and tick "
+                 f"each step as it is done; your report is {analyst_paths['report']}, and your evidence goes in "
+                 f"{analyst_paths['evidence']}. You change nothing else. ")
     if hat == "build" and plan and (steps := hwlib.read_steps(plan)):
         text += plan_handover(plan, steps)
+    if earlier := len(hwlib.task_answers(conn, tid, None)):  # this session's row is not written yet: all are earlier
+        text += (f"The user answered {earlier} question{'s' if earlier > 1 else ''} of earlier sessions on this task: read "
+                 f"them with `hw-employee answers --task` before you ask again. ")
     findings = [r["text"] for r in conn.execute("SELECT text FROM events WHERE task_id=? AND kind='findings' ORDER BY id", (tid,))]
     if findings:
         text += "Findings drafts from earlier sessions on this task, read them: " + "; ".join(findings) + ". "
@@ -1607,8 +2372,14 @@ def plan_to_judge(conn, tid, repo, doing):
 def plan_shown(conn, tid, repo):
     s, plan, text = plan_to_judge(conn, tid, repo, "check")
     print(f"plan  {plan}\nbrief {s['brief']}")
-    for title in hwlib.PLAN_TEST_SECTIONS:
-        print("\n".join([f"## {title}", *capped(hwlib.section_rows(hwlib.plan_section(text, title)))]))
+    if hwlib.is_aidlc_plan(text):  # its new tests are its scenarios' tests
+        sections = {hwlib.PLAN_TEST_SECTIONS[0]: hwlib.section_rows(hwlib.plan_section(text, hwlib.PLAN_TEST_SECTIONS[0])),
+                    hwlib.AIDLC_STORIES: [f"{name} | " + " ".join(hwlib.SCENARIO_TEST.findall(lines))
+                                          for name, lines in hwlib.plan_scenarios(text)]}
+    else:
+        sections = {title: hwlib.section_rows(hwlib.plan_section(text, title)) for title in hwlib.PLAN_TEST_SECTIONS}
+    for title, rows in sections.items():
+        print("\n".join([f"## {title}", *capped(rows)]))
     print(f"Read the brief's requirements against these rows. Every requirement has a test and the behaviour to protect "
           f"is listed: `bin/hw plan check T{tid}{f' repo={repo}' if repo else ''} ok`. Otherwise send the plan back to a "
           f"plan session with what is missing.")
@@ -1690,6 +2461,8 @@ def prompt_problem(s, redirect):
 
 def send_prompt(conn, s, text, redirect, what):
     """The one way Herdwright prompts a worker, after `prompt_problem` finds nothing against it."""
+    if hold := token_cap_hold(conn, s["task_id"]):
+        die(hold)
     state, problem = prompt_problem(s, redirect)
     if problem:
         die(problem)
@@ -1761,7 +2534,8 @@ def cmd_relay(args):
         by_session.setdefault(q["session_id"], []).append((q, ans))
     sessions = {sid: resolve_session(conn, sid) for sid in by_session if sid is not None}
     states = {sid: prompt_problem(s, redirect=True) for sid, s in sessions.items()}  # `working` is no problem here: see below
-    if problems := [problem for _, problem in states.values() if problem]:
+    holds = {hold for q, _ in answers if q["task_id"] and (hold := token_cap_hold(conn, q["task_id"]))}
+    if problems := [problem for _, problem in states.values() if problem] + sorted(holds):
         die("; ".join(problems) + ". Nothing was sent and nothing recorded.")
     recorded, left = [], []
     for sid, pairs in by_session.items():  # a session's record follows its own prompt: a later failure cannot undo or repeat it
@@ -1786,7 +2560,23 @@ def cmd_relay(args):
                         "or the watcher prompts it once it is idle")
         conn.commit()
         write_status(conn)
+    for q, ans in answers:  # the cap question is the task's, not one session's: every session it stopped goes on
+        if q["question"].startswith(CAP_QUESTION) and not q["session_id"]:
+            left += resume_after_cap(conn, q, ans)
     print("\n".join(["recorded " + ", ".join(recorded), *left]))
+
+
+def resume_after_cap(conn, q, ans):
+    """Prompt each live session of the task, except a working one, with the answer to its cap question. Returns what was
+    not prompted, and why."""
+    skipped = []
+    for s in conn.execute("SELECT * FROM sessions WHERE task_id=? AND status IN ('running','waiting_user') ORDER BY id", (q["task_id"],)):
+        state, problem = prompt_problem(s, redirect=False)
+        if problem:
+            skipped.append(f"S{s['id']} not prompted with Q{q['id']}: {problem}")
+            continue
+        send_prompt(conn, s, hwlib.answer_line(q, ans) + "\nContinue.", False, f"relay: Q{q['id']} (token cap)")
+    return skipped
 
 
 def cmd_relay_post(args):
@@ -1853,17 +2643,18 @@ def cmd_merge(args):
         die(f"refused: merging {args[0]} into {run(['git', '-C', repo_dir, 'branch', '--show-current']).stdout.strip() or 'HEAD'} would conflict"
             + (f" in {', '.join(files)}" if files else f": {trial.stderr.strip()}")
             + f". Nothing was touched. Merge it into the branch first, resolve there, then merge again")
-    row = conn.execute("SELECT task_id FROM sessions WHERE branch=? ORDER BY id DESC", (args[0],)).fetchone()
-    log_event(conn, row["task_id"] if row else None, "merge",
-              f"{args[0]} {sha[:10]} into {run(['git', '-C', repo_dir, 'branch', '--show-current']).stdout.strip()}"
-              + (f"; gate overridden: {override}" if problems else "; gate passed"))
-    conn.commit()
+    into = run(['git', '-C', repo_dir, 'branch', '--show-current']).stdout.strip() or "HEAD"
     os.environ["HW_MERGE_GATE_DONE"] = sha  # the git hook (hooks/reference-transaction) skips only this vetted head
     try:
-        r = run(["git", "-C", repo_dir, "merge", "--no-ff", args[0]], check=False)
+        r = run(["git", "-C", repo_dir, "merge", "--no-ff", "-m", f"Merge branch '{args[0]}' into {into}", sha], check=False)
     finally:
         del os.environ["HW_MERGE_GATE_DONE"]
     print((r.stdout + r.stderr).strip())
+    if r.returncode == 0:
+        row = conn.execute("SELECT task_id FROM sessions WHERE branch=? ORDER BY id DESC", (args[0],)).fetchone()
+        log_event(conn, row["task_id"] if row else None, "merge",
+                  f"{args[0]} {sha[:10]} into {into}" + (f"; gate overridden: {override}" if problems else "; gate passed"))
+        conn.commit()
     sys.exit(r.returncode)
 
 
@@ -1895,19 +2686,55 @@ def cmd_session(args):
     write_status(conn)
 
 
+def cmd_queue(args):
+    """queue list | queue first <T> [hat=] | queue drop <T> [hat=] — the spawns waiting for a slot, in the order they will
+    start (hwconductor.waiting_for_slot); `first` moves a task's waits to the head (all its hats unless hat= names one),
+    `drop` ends one so it never starts (hat= is needed when the task has several, as a drop cannot be undone)."""
+    usage = "queue list | queue first <T> [hat=] | queue drop <T> [hat=]"
+    if not args or args[0] not in ("list", "first", "drop") or (args[0] != "list" and len(args) < 2):
+        die(usage)
+    conn = db()
+    try:
+        waits = hwconductor.waiting_for_slot(conn)
+        if args[0] == "list":
+            for tid, hat, _ in waits:
+                t = conn.execute("SELECT ticket, title FROM tasks WHERE id=?", (tid,)).fetchone()
+                print(f"T{tid:<4} {(t['ticket'] or '').strip() or '-':<12} {hat:<8} {t['title']}")
+            if not waits:
+                print("nothing queued")
+            return
+        require_lock()
+        tid, only = task_number(args[1]), parse_kv(args[2:]).get("hat")
+        hats = [h for t, h, _ in waits if t == tid and only in (None, h)]
+        if not hats:
+            die(f"T{tid} has no queued spawn" + (f" wearing {only}" if only else ""))
+        if args[0] == "first":
+            hwconductor.move_to_head(conn, tid, hats)
+        elif len(hats) > 1:
+            die(f"T{tid} has several queued spawns ({', '.join(hats)}): name one with hat=")
+        else:
+            hwconductor.drop_wait(conn, tid, hats[0])
+        touch_task(conn, tid)
+        conn.commit()
+        print(f"T{tid} {', '.join(hats)} " + ("moved to the head of the queue" if args[0] == "first" else "dropped from the queue"))
+    finally:
+        conn.close()  # tests run many commands in one process: an open connection warns into their output
+
+
 def close_workspace(ws_id):
     """Close a herdr workspace; one that is already gone counts as closed. Anything else fails loudly."""
-    r = run(["herdr", "workspace", "close", ws_id], check=False)
+    r = hwrunner.close_workspace(ws_id)
     if r.returncode and "workspace_not_found" not in r.stdout + r.stderr:
         die(f"could not close herdr workspace {ws_id}:\n{r.stdout}{r.stderr}")
 
 
 def pr_snapshot(url):
-    """State of a PR as {"state": open|merged|closed, "reviews": n (reviews + comments), "checks": failing|passing|pending|None},
-    or None if it can't be read. GitHub through `gh`; no model tokens."""
+    """State of a PR as {"state": open|merged|closed, "reviews": n (reviews + comments), "checks": failing|passing|pending|None,
+    "review_decision": GitHub's or None, "mergeable": GitHub's or None}, or None if it can't be read. GitHub through `gh`
+    (hwpr, the same command as bin/hw-pr); no model tokens."""
     try:
         if "github.com" in url:
-            r = run(["gh", "pr", "view", url, "--json", "state,reviews,comments,statusCheckRollup"], check=False)
+            r = run(hwpr.view_command(url), check=False)
             if r.returncode:
                 return None
             d = json.loads(r.stdout)
@@ -1917,7 +2744,7 @@ def pr_snapshot(url):
                       "failing" if any(x in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR", "STARTUP_FAILURE") for x in results) else
                       "pending" if any(x in ("", "PENDING", "IN_PROGRESS", "QUEUED", "EXPECTED") for x in results) else "passing")
             return {"state": d["state"].lower(), "reviews": len(d.get("reviews") or []) + len(d.get("comments") or []),
-                    "checks": checks}
+                    "checks": checks, "review_decision": d.get("reviewDecision") or None, "mergeable": d.get("mergeable")}
     except (ValueError, KeyError, OSError):
         pass
     return None
@@ -1994,10 +2821,11 @@ def own_scratch(s):
 
 
 def cmd_close(args):
-    """close <S|agent> [keep-worktree] [keep-scratch] [force] — stop the worker, close its herdr workspace, then remove
-    its scratch folder and its worktree unless they hold unique work (the landed-work test; see scratch_unique_work)."""
+    """close <S|agent> [keep-worktree] [keep-scratch] [force] [force-unfinished] — stop the worker, close its herdr workspace,
+    then remove its scratch folder and its worktree unless they hold unique work (the landed-work test; see
+    scratch_unique_work). A hat session that reported DONE is closed only once it has run `hw-employee finish`."""
     if not args:
-        die("close <S|agent> [keep-worktree] [keep-scratch] [force]")
+        die("close <S|agent> [keep-worktree] [keep-scratch] [force] [force-unfinished]")
     conn = db()
     require_lock()
     ref = session_ref(args[0])
@@ -2010,6 +2838,9 @@ def cmd_close(args):
         write_status(conn)
         print(f"untracked S{s['id']} (external session left running)")
         return
+    if s["hat"] and s["status"] == "finished" and not hwlib.finish_ran(conn, s["id"]) and "force-unfinished" not in args:
+        die(f"S{s['id']} reported HW:DONE but has not run `hw-employee finish` (nothing checked its plan, verdict or report, "
+            "and its plan's last line is not ticked, so a review or QA after it is refused): wait for it, send it back to run finish, or pass 'force-unfinished'")
     wt = Path(s["worktree"])
     in_place = project(s["repo"]).get("worktrees") is False
     if in_place:
@@ -2078,7 +2909,7 @@ def cmd_adopt(args):
 
 
 def read_screen(agent, source="visible", lines=None):
-    r = run(["herdr", "agent", "read", agent, "--source", source, *(["--lines", str(lines)] if lines else [])], check=False)
+    r = hwrunner.read_screen(agent, source, lines)
     return r.stdout if r.returncode == 0 else ""
 
 
@@ -2092,16 +2923,18 @@ def limit_line(screen, last=25):
 
 # ---------------------------------------------------------------- worker reports
 
-BLOCK_START = re.compile(r"^HW:(QUESTION|DONE|BLOCKED)\s*$")
+BLOCK_START = re.compile(r"^HW:(QUESTION|DONE|BLOCKED|WAITING)\s*$")  # WAITING: on its own run, nothing to decide
 # what ends a block: a closing fence, or the CLI's chrome under a message. Claude Code: its rulers, prompt and footer.
 # OpenCode (v2.2.7): the line naming agent, model and time ("Build · <model> · 1.6s"), then the barred input box.
 BLOCK_END = re.compile(r"^(```|[─━╭╰❯⏵✻✢✽┃╹]|.*\besc to\b|\S+ · .+ · \d+(\.\d+)?(ms|s|m|h)\b)")
+MESSAGE_START = re.compile(r"^\s*[⏺●]")  # Claude Code starts each message and tool call with a bullet: a new one ends a block
+INPUT_BOX = re.compile(r"^[❯┃╹]")       # the input box: with the footer under it, all the screen shows after a turn's end
 BLOCK_MAX_LINES = 80           # a marker with more text than this after it is old output, not a final report
 DONE_FIELDS = ("Summary", "Branch", "PR", "QA", "Follow-ups", "Learnings")
 NO_QA = re.compile(r"^\W*(none|n/?a|not (run|done|tested)|skipped|no qa|-)?\W*$", re.I)
 WORKING_SCAN = 10              # seconds between looks at a working worker's screen for a new HW block
 LAPSE_GRACE = 30               # seconds a worker must stay idle without an HW block before it is nudged
-LAPSE_NUDGE = "Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED."
+LAPSE_NUDGE = "Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING."
 YOUNG_SECONDS = 180            # a worker this new may be idle only because it has not started on its brief yet
 
 
@@ -2110,24 +2943,29 @@ def is_young(s):
 
 
 def parse_block(screen):
-    """The worker's last HW:QUESTION / HW:DONE / HW:BLOCKED block on its screen, or None:
-    {"kind", "text", "fingerprint", "items" (QUESTION) | "fields" (DONE)}."""
-    lines = [re.sub(r"^[\s⏺●│⎿]+", "", l).rstrip() for l in (screen or "").splitlines()]
+    """The worker's last HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING block on its screen, or None:
+    {"kind", "text", "fingerprint", "trailing", "items" (QUESTION) | "fields" (DONE)}. `trailing` is whether a later
+    turn printed output after the block (anything but chrome before the input box), so the block is not this turn's."""
+    raw = (screen or "").splitlines()
+    lines = [re.sub(r"^[\s⏺●│⎿]+", "", l).rstrip() for l in raw]
     starts = [i for i, l in enumerate(lines) if BLOCK_START.match(l)]
     if not starts:
         return None
     i = starts[-1]
-    body = []
-    for l in lines[i + 1:]:
-        if BLOCK_END.match(l):
+    body, end = [], len(lines)
+    for j in range(i + 1, len(lines)):
+        if BLOCK_END.match(lines[j]) or MESSAGE_START.match(raw[j]):
+            end = j
             break
-        body.append(l)
+        body.append(lines[j])
+    box = max([j for j in range(end, len(lines)) if INPUT_BOX.match(lines[j])], default=len(lines))
+    trailing = any((l and not BLOCK_END.match(l)) or MESSAGE_START.match(r) for l, r in zip(lines[end:box], raw[end:box]))
     while body and not body[-1]:
         body.pop()
     if len(body) > BLOCK_MAX_LINES:
         return None
     kind = BLOCK_START.match(lines[i]).group(1)
-    block = {"kind": kind, "text": "\n".join(body), "items": [], "fields": {}}
+    block = {"kind": kind, "text": "\n".join(body), "trailing": trailing, "items": [], "fields": {}}
     block["fingerprint"] = f"{kind}:{block['text'][:200]}"
     if kind == "DONE":
         field = None
@@ -2191,6 +3029,27 @@ def status_blocks(lines):
     return out
 
 
+def status_events(conn, s, alerts, events, turn_open=True):
+    """Record the blocks of the lines a worker has appended to its status file since the last look and add their
+    events to `events`, each as soon as it is stored. Its asking counts for status_copy only while `turn_open`: a
+    line read after the watcher settled its turn would pair with the next turn's block and swallow it."""
+    mark = alerts.setdefault(s["id"], {}).get("status_lines", 0)
+    try:
+        for block in status_blocks(new_status_lines(s, alerts)):
+            alerts[s["id"]]["nudges"] = 0
+            alerts[s["id"]].pop("lapse", None)
+            report = record_block(conn, s, block, asked_again(conn, s, block, alerts[s["id"]], from_status=True))
+            conn.commit()  # stored and announced together: a later failure of this look keeps both
+            if turn_open and block["kind"] in ("QUESTION", "BLOCKED"):  # this turn's asking, for status_copy
+                asked = alerts[s["id"]].setdefault("status_asked", {})
+                asked[block["kind"]] = asked.get(block["kind"], 0) + len(block["items"])
+            if report:
+                events.append(f"S{s['id']} T{s['task_id']} {s['agent']} · status file: HW:{block['kind']}\n{report}")
+    except Exception:
+        alerts[s["id"]]["status_lines"] = mark  # not stored: the next look reads these lines again
+        raise
+
+
 def same_words(text):
     """A question reduced to its words: case, spacing and the marks at its end do not make another question."""
     return " ".join(text.lower().split()).rstrip(" .?!:;")
@@ -2204,6 +3063,14 @@ def asked_before(conn, sid, text):
         return None
     open_first = conn.execute("SELECT id, status, question FROM questions WHERE session_id=? ORDER BY status='open' DESC, id", (sid,))
     return next((r for r in open_first if same_words(r["question"]) == words), None)
+
+
+def status_copy(asked, block):
+    """Whether a screen block is the copy of what the status file asked this turn (`asked`: items per kind). A worker
+    writes its status lines before it prints the block, in other words (a summary), and the screen drops code marks
+    and wraps lines, so the turn pairs them, not the words. A block with more items than were asked holds a new one."""
+    n = asked.get(block["kind"], 0)
+    return n > 0 and len(block["items"]) <= n
 
 
 def block_known(conn, s, block):
@@ -2256,7 +3123,12 @@ def record_block(conn, s, block, again=()):
     summary = f.get("Summary", "").strip()
     if not conn.execute("SELECT 1 FROM events WHERE task_id=? AND kind='done' AND text=?", (tid, summary)).fetchone():
         log_event(conn, tid, "done", summary or "(no summary)")
-    conn.execute("UPDATE sessions SET status='finished', updated_at=? WHERE id=?", (now(), sid))
+    follow_ups = f.get("Follow-ups", "").strip()
+    if follow_ups.rstrip(".").lower() not in ("", "none", "-", "n/a") and not conn.execute(
+            "SELECT 1 FROM events WHERE task_id=? AND kind='follow-ups' AND text=?", (tid, f"S{sid}: {follow_ups}")).fetchone():
+        log_event(conn, tid, "follow-ups", f"S{sid}: {follow_ups}")  # kept for `ready` (T375)
+    conn.execute("UPDATE sessions SET status='finished', summary=COALESCE(?, summary), updated_at=? WHERE id=?",
+                 (summary or None, now(), sid))  # whose summary it is, for `ready` (T375)
     out = [f"HW:DONE · {summary}"]
     url = re.search(r"https?://\S+", f.get("PR", ""))
     qa = f.get("QA", "").strip()
@@ -2269,29 +3141,96 @@ def record_block(conn, s, block, again=()):
         else:
             conn.execute("UPDATE tasks SET status='pr_open' WHERE id=? AND status IN ('active','waiting_user','in_review')", (tid,))
     out.append(f"QA: {qa or '(missing)'}")
+    out.append(done_tokens_line(conn, s))
     if problem := hwlib.session_plan_problem(s):
         out.append(f"DONE with an incomplete plan: {problem}; send it back to finish the plan before review or QA")
     elif s["hat"] == hwlib.PLAN_HAT:
         out.append(f"Plan written: check it against the brief before the build (`bin/hw plan check T{tid}`)")
+    elif s["hat"] == hwlib.ANALYST_HAT:
+        out.append(f"Report: {emp.session_report(s)} — an analyst needs no review, QA or merge: read the report, then "
+                   f"`bin/hw close S{sid}`")
     for k in ("Follow-ups", "Learnings"):
         if f.get(k) and f[k].strip().lower() not in ("none", "-"):
             out.append(f"{k}: {f[k]}")
+    if not problem and closes_on_done(conn, tid) and conn.execute(
+            "UPDATE tasks SET status='done' WHERE id=? AND status!='cancelled'", (tid,)).rowcount:
+        log_event(conn, tid, "close", f"closed on S{sid}'s DONE")
+        out.append(f"T{tid} closed: an analyst or review task is done once it reports")
     touch_task(conn, tid)
     return "\n".join(out)
 
 
-def settle_turn(conn, s, screen, alerts, line, seq):
+def done_tokens_line(conn, s):
+    """What the task has cost so far and what this session cost, for the DONE event."""
+    token_index(refresh=True)  # the session's last turns count too
+    tt, mine = task_tokens(conn, s["task_id"]), session_tokens(s)
+    task = fmt_usage(tt["total"]) if tt["counted"] else "none counted"
+    return (f"Tokens: task T{s['task_id']} so far {task}"
+            + (f" ({not_counted_note(tt['not_counted'])})" if tt["not_counted"] else "")
+            + f"; this session {fmt_usage(mine) if mine else 'not counted'}")
+
+
+def closes_on_done(conn, tid):
+    """Whether a DONE closes the task: an analyst task (every session wore the analyst hat) or a review task, unless
+    a question of the task is open (what the user still owes after a DONE is recorded as one: check-workers skill) or
+    another session of the task is still at work."""
+    t = conn.execute("SELECT worktype FROM tasks WHERE id=?", (tid,)).fetchone()
+    hats = {r["hat"] for r in conn.execute("SELECT hat FROM sessions WHERE task_id=?", (tid,))}
+    if conn.execute("SELECT 1 FROM questions WHERE task_id=? AND status='open'", (tid,)).fetchone():
+        return False
+    if conn.execute("SELECT 1 FROM sessions WHERE task_id=? AND status IN ('running','waiting_user')", (tid,)).fetchone():
+        return False  # another session of the task is still at work (the reporting one is already finished)
+    return t["worktype"] == "review" or hats == {hwlib.ANALYST_HAT}
+
+
+def is_claude(s):
+    sid = s["claude_session_id"]
+    return bool(sid) and not sid.startswith(history.OPENCODE_PREFIX)
+
+
+def turn_text(s):
+    """The text a Claude Code session's last turn ended with, from its transcript (`history.last_text`); None when it
+    is unknown or the session is not a Claude Code one."""
+    return history.last_text(history.default_paths()["claude_dir"], s["claude_session_id"]) if is_claude(s) else None
+
+
+def turn_wait(s, block, said):
+    """The HW:WAITING block this turn ended with, or None. Claude Code: the turn's last text (`said`, `turn_text`; the
+    screen can carry rows under the block that are not the turn's output). Otherwise, and when that text holds no
+    wait, the screen's last block (`block`) when nothing but chrome follows it. A Claude Code transcript that cannot be
+    read is a doubt, and a doubt raises no lapse: the screen's last HW:WAITING is taken as this turn's."""
+    claude = is_claude(s)
+    told = parse_block(said) if said else None
+    if told and told["kind"] == "WAITING":
+        return told
+    if not (block and block["kind"] == "WAITING"):
+        return None
+    return block if not block["trailing"] or (claude and said is None) else None
+
+
+def settle_turn(conn, s, screen, alerts, line, seq, recent, said):
     """A worker's turn ended (idle/done). Returns the event text for Herdwright, or None when the watcher
     dealt with it: a new HW block is recorded and surfaced; a usage limit wakes Herdwright once; no block at all is a
     protocol lapse, nudged by `lapse_tick` after a grace period (so a just-spawned worker that is idle only until it
-    reads its brief raises nothing)."""
+    reads its brief raises nothing). This turn's HW:WAITING (`turn_wait`: on its own background run, which starts its
+    next turn when it ends, or on the coordinator) is logged and wakes nobody, however long it lasts. `recent` is the
+    screen's recent lines and `said` the transcript's last text (`turn_text`), both read after `seq` was taken and
+    before it was confirmed unchanged, so a later turn's output is never judged as this one's."""
     seen = alerts.setdefault(s["id"], {})
-    block = parse_block(read_screen(s["agent"], "recent-unwrapped", 150) or screen)
-    if block and seen.get("block") != block["fingerprint"]:
+    asked = seen.pop("status_asked", {})  # a turn end closes the turn's asking
+    block = parse_block(recent or screen)
+    wait = turn_wait(s, block, said)
+    if wait:  # this turn's wait, whatever its words
+        seen.pop("lapse", None)
+        seen["block"], seen["nudges"], seen["waiting"] = wait["fingerprint"], 0, " ".join(wait["text"].split())
+        log_event(conn, s["task_id"], "waiting", f"S{s['id']} waiting: {seen['waiting']}")
+        return None
+    seen.pop("waiting", None)  # this turn did not end with a wait: an old one still on screen is over
+    if block and block["kind"] != "WAITING" and seen.get("block") != block["fingerprint"]:
         seen["block"], seen["nudges"] = block["fingerprint"], 0
         seen.pop("lapse", None)
         again = asked_again(conn, s, block, seen, from_status=False)
-        if block_known(conn, s, block):  # already reported from the worker's status file, or answered from the record
+        if status_copy(asked, block) or block_known(conn, s, block):  # reported from the status file, or answered from the record
             return None
         return f"{line}\n{record_block(conn, s, block, again)}"
     hit = limit_line(screen)
@@ -2314,7 +3253,7 @@ def scan_working(conn, s, alerts):
         return None
     seen["scan_at"] = time.time()
     block = parse_block(read_screen(s["agent"], "recent-unwrapped", 150))
-    if not block or block["fingerprint"] == seen.get("block"):
+    if not block or block["kind"] == "WAITING" or block["fingerprint"] == seen.get("block"):  # a wait ends a turn
         seen.pop("pending", None)
         return None
     if seen.get("pending") != block["fingerprint"]:
@@ -2323,8 +3262,9 @@ def scan_working(conn, s, alerts):
     seen["block"], seen["nudges"] = block["fingerprint"], 0
     seen.pop("pending")
     seen.pop("lapse", None)
+    seen.pop("waiting", None)
     again = asked_again(conn, s, block, seen, from_status=False)
-    if block_known(conn, s, block):
+    if status_copy(seen.pop("status_asked", {}), block) or block_known(conn, s, block):
         return None
     return f"S{s['id']} T{s['task_id']} {s['agent']} · new HW:{block['kind']} while still working\n{record_block(conn, s, block, again)}"
 
@@ -2345,6 +3285,9 @@ def pr_events(conn, s, alerts):
     if snap is None:
         return []
     before, seen["pr"] = seen.get("pr"), snap
+    conn.execute("UPDATE sessions SET pr_seen=? WHERE id=?", (json.dumps(
+        {"checks": snap["checks"], "review_decision": snap.get("review_decision"), "mergeable": snap.get("mergeable"),
+         "at": now()}), s["id"]))
     tag = f"S{s['id']} T{s['task_id']} {s['agent']} · PR {s['pr_url']}"
     out = []
     if snap["state"] != "open":
@@ -2377,7 +3320,7 @@ def lapse_tick(s, state, seq, alerts):
     seen.pop("lapse")
     if not seen.get("nudges"):
         seen["nudges"] = 1
-        run(["herdr", "agent", "prompt", s["agent"], LAPSE_NUDGE], check=False)
+        hwrunner.prompt(s["agent"], LAPSE_NUDGE)
         return ("nudge", f"S{s['id']} idle with no HW block; sent the standard nudge")
     seen["nudges"] += 1
     return ("wake", f"S{s['id']} T{s['task_id']} {s['agent']} · PROTOCOL LAPSE again: idle with no HW block after a nudge "
@@ -2391,7 +3334,7 @@ def deliver_answers(conn, s, seq, alerts):
     failed (herdr refusing ends `prompt_worker` with `die`): the claim is given back at once, so the answers stay
     recorded and unread, and are not tried again until the worker's state changes."""
     seen = alerts.setdefault(s["id"], {})
-    if seen.get("answers_failed") == seq:
+    if seen.get("answers_failed") == seq or token_cap_hold(conn, s["task_id"]):
         return None
     taken = hwlib.take_answers(conn, s["id"], now())
     if not taken:
@@ -2585,7 +3528,9 @@ def claim_watcher():
         f.close()
         return False
     _watcher_lock = f
-    WATCHER_PID_PATH.write_text(json.dumps({"pid": os.getpid(), "started": now()}))
+    tmp = WATCHER_PID_PATH.with_suffix(".tmp")  # renamed into place: `watcher_alive` never reads it half written
+    tmp.write_text(json.dumps({"pid": os.getpid(), "started": now()}))
+    os.replace(tmp, WATCHER_PID_PATH)
     atexit.register(lambda: WATCHER_PID_PATH.unlink(missing_ok=True))
     return True
 
@@ -2605,7 +3550,7 @@ def wake_coordinator(record, pane, lines):
         return {"via": "api", "message": admitted["id"], "at": now()}
     except Exception as e:  # also a server that dies mid-answer (http.client): the watcher must outlive it
         error = f"{type(e).__name__}: {e}"
-    typed = run(["herdr", "agent", "prompt", pane, text], check=False) if pane else None
+    typed = hwrunner.prompt(pane, text) if pane else None
     if typed is not None and typed.returncode == 0:
         return {"via": "herdr", "api_error": error, "at": now()}
     return {"via": None, "error": f"{error}; herdr: {(typed.stderr or typed.stdout).strip() if typed else 'this session is in no herdr pane'}", "at": now()}
@@ -2625,7 +3570,7 @@ def cmd_watch(args):
     until_idle = "--exit-when-idle" in args  # the Stop hook's watcher gives up when no work is tracked any more
     idle_ticks, tracked = 0, True
     rest = [a for a in args if not a.startswith("--")]
-    interval = float(rest[0]) if rest else 3.0
+    interval = float(rest[0]) if rest else WATCH_SECONDS
     db().close()
     require_lock()
     record, pane = (coordinator_record(), me()["pane"]) if daemon else (None, None)
@@ -2644,6 +3589,7 @@ def cmd_watch(args):
     first = saved is None
     alerts_path = WATCH_STATE_PATH.with_name("watch-alerts.json")
     alerts = {int(k) if k.isdigit() else k: v for k, v in read_json(alerts_path, {}).items()}  # health alerts already reported, kept across runs
+    token_refreshed = -TOKEN_REFRESH_SECONDS
     while True:
         if not holds_lock():
             h = read_lock()
@@ -2656,26 +3602,25 @@ def cmd_watch(args):
         if daemon and not server_alive(record):
             print("COORDINATOR GONE: its OpenCode server has stopped, so there is no session to wake. The watcher ends.", flush=True)
             return False
-        events = []
+        events, conn = [], None
         try:
             conn = db()
             sessions = conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user')").fetchall()
             open_prs = conn.execute(OPEN_PRS).fetchall()
             tracked = bool(sessions or open_prs)
             live = live_agents()
+            if time.monotonic() - token_refreshed >= TOKEN_REFRESH_SECONDS and any(
+                    task_over_cap_possible(conn, s["task_id"]) for s in sessions):
+                token_index(refresh=True)
+                token_refreshed = time.monotonic()
             for s in sessions:
                 a = live.get(s["pane_id"])
                 state = a["agent_status"] if a else "gone"
                 key = s["id"]
                 for line in health_events(conn, s, a, state, alerts):
                     events.append(line)
-                for block in status_blocks(new_status_lines(s, alerts)):
-                    alerts[s["id"]]["nudges"] = 0
-                    alerts[s["id"]].pop("lapse", None)
-                    report = record_block(conn, s, block, asked_again(conn, s, block, alerts[s["id"]], from_status=True))
-                    if report:
-                        events.append(f"S{s['id']} T{s['task_id']} {s['agent']} · status file: HW:{block['kind']}\n{report}")
                 snapshot = {"state": state, "sequence": a.get("state_change_seq") if a else None}
+                status_events(conn, s, alerts, events, not (state in ("idle", "done") and prev.get(key) == snapshot))
                 if prev.get(key) != snapshot:
                     line = None
                     if not first and state in ("idle", "done", "blocked", "unknown", "gone"):
@@ -2691,7 +3636,12 @@ def cmd_watch(args):
                             else:
                                 line += f" · prompt: {prompt}" if prompt else ""
                         elif state in ("idle", "done"):
-                            line = settle_turn(conn, s, screen, alerts, line, snapshot["sequence"])
+                            recent = read_screen(s["agent"], "recent-unwrapped", 150)
+                            said = turn_text(s)
+                            if (live_agents().get(s["pane_id"]) or {}).get("state_change_seq") != snapshot["sequence"]:
+                                continue  # its turn moved on during the reads: judge them together next look
+                            line = settle_turn(conn, s, screen, alerts, line, snapshot["sequence"], recent, said)
+                            conn.commit()  # a block it recorded is stored with its announcement, like the status file's
                         hit = line and state not in ("idle", "done") and limit_line(screen)
                         if hit:
                             line += f" · possible usage limit: {hit}"
@@ -2717,6 +3667,8 @@ def cmd_watch(args):
             conn.close()
         except Exception as e:  # keep the watch alive through transient failures
             print(f"watch error: {e}", file=sys.stderr, flush=True)
+            if conn:
+                conn.close()  # rolls its work back now: a traceback can keep it alive, and with it the write lock
         shown = queue_add(events) + (queue_represent(due_by_reply(record)) if daemon else [])
         # What this look has seen is saved as soon as its events are queued, before the wake (a call that can take
         # long): a watcher stopped in between would have its successor read the same reports and raise them again.
@@ -2758,7 +3710,11 @@ def output_files_since(worktree, since):
     n = 0
     for root, dirs, files in os.walk(worktree):
         dirs[:] = [d for d in dirs if d not in TOOLING_DIRS]
-        n += sum(1 for f in files if "BRIEF" not in f and os.path.getmtime(os.path.join(root, f)) > since)
+        for f in files:
+            try:
+                n += "BRIEF" not in f and os.lstat(os.path.join(root, f)).st_mtime > since  # lstat: a broken link has a time too
+            except OSError:  # deleted while we walked
+                pass
     return n
 
 
@@ -2783,7 +3739,7 @@ def auto_approve(conn, s, screen, alerts):
         targets = [os.path.normpath(t) for t in targets]  # no `..` escapes out of an allowed prefix
         if not targets or not all(any(t.startswith(x) for x in prefixes) for t in targets):
             continue
-        run(["herdr", "agent", "send-keys", s["agent"], r["key"]], check=False)
+        hwrunner.send_keys(s["agent"], r["key"])
         seen["auto_last"] = tail
         log_event(conn, s["task_id"], "auto", f"S{s['id']}: answered '{r['name']}' with {r['key']} for {', '.join(targets)}")
         return True
@@ -2797,7 +3753,9 @@ def hw_cli(args):
 
 
 def health_events(conn, s, a, state, alerts):
-    """Deterministic checks the watcher runs on every live session: no plan progress, token use, long blocks."""
+    """Deterministic checks the watcher runs on every live session: no plan progress while working (a worker idle on
+    HW:WAITING raises nothing: its wait was logged once, when it appeared), the task's token cap (token_cap_check),
+    long blocks."""
     out, seen = [], alerts.setdefault(s["id"], {})
     tag = f"S{s['id']} T{s['task_id']} {s['agent']}"
     now = datetime.now()
@@ -2820,6 +3778,8 @@ def health_events(conn, s, a, state, alerts):
         seen.pop("blocked_since", None)
         seen.pop("block_reminded", None)
     note_session_id(conn, s, a)  # the transcript's id, kept so the spend ledger can find it after the session closes
+    if line := token_cap_check(conn, s, state, alerts):
+        out.append(f"{tag} · {line}")
     return out
 
 
@@ -2852,7 +3812,7 @@ def has_tracked_work():
 
 
 def cmd_hook(args):
-    """hook arm | hook stop-guard | hook turn-start | hook session-start [n] — Claude Code hooks (see
+    """hook arm | hook stop-guard | hook turn-start | hook session-start [manual] [n] — Claude Code hooks (see
     .claude/settings.json). The first three act only in the session that holds the profile lock, arm and stop-guard
     only while sessions are tracked, so read-only sessions are untouched.
       session-start  (SessionStart) session start as a mechanism: see session_start_hook.
@@ -2864,11 +3824,11 @@ def cmd_hook(args):
       turn-start  (UserPromptSubmit) records that a turn of Herdwright is running."""
     mode = args[0] if args else ""
     if mode not in ("arm", "stop-guard", "turn-start", "session-start"):
-        die("hook arm | hook stop-guard | hook turn-start | hook session-start [n]")
+        die("hook arm | hook stop-guard | hook turn-start | hook session-start [manual] [n]")
     data = hook_input()
     try:
         if mode == "session-start":
-            session_start_hook(data, args[1] if len(args) > 1 else None)
+            session_start_hook(data, *args[1:3])
             return
         if mode == "turn-start":
             if holds_lock():
@@ -2920,13 +3880,21 @@ def cmd_hook(args):
         sys.exit(1)
 
 
-CONTEXT_BUDGET_WORDS = 4000
+CONTEXT_BUDGET_WORDS = 2500
+TIDY_SUGGEST_SHARE = 0.9  # from this share of the budget the budget line names `bin/hw tidy` (T352)
+
+
+def manual_file():
+    """The coordinator's operating manual: Herdwright puts it in the coordinator's context itself (manual_parts,
+    coordinator_kit). The repo's AGENTS.md, which every agent in the repo reads, is a plain repo file."""
+    return HW_HOME / "manual.md"
 
 
 def start_reading():
     """What every Herdwright session reads besides the manual: `start` names them (Claude Code), or they are loaded as
-    instructions (OpenCode)."""
-    return [PROFILE_DIR / "profile.md", PROFILE_DIR / "lessons.md", HW_HOME / "playbook.md", HW_HOME / "failure-modes.md"]
+    instructions (OpenCode). playbook.md and failure-modes.md are not among them: the skills of the moments they apply
+    to (new-task, check-workers) have them read."""
+    return [PROFILE_DIR / "profile.md", PROFILE_DIR / "lessons.md"]
 
 
 HOOK_OUTPUT_CAP = 10_000  # characters of one hook's output Claude Code hands the model whole (its hooks reference)
@@ -2943,13 +3911,37 @@ def start_file_text(path):
     return text if len(text) < HOOK_OUTPUT_CAP else None  # below it: the line's end counts too
 
 
-def session_start_hook(data, which):
-    """`hook session-start [n]` — what Claude Code runs when a session starts in Herdwright's folder, new, resumed,
+def manual_part_header(n, total):
+    return START_FILE_HEADER.format(path=f"{manual_file()} (part {n} of {total})")
+
+
+def manual_parts():
+    """The manual in pieces the SessionStart hook prints one each: its `## ` sections in order, packed while a piece
+    and its header fit one hook output. The pieces join back to the file; a section too long for one hook output alone
+    makes a piece too long, which test_every_manual_part_fits_one_hook_output catches."""
+    room = HOOK_OUTPUT_CAP - len(manual_part_header(99, 99)) - 1  # - the line's end
+    parts = []
+    for section in filter(None, re.split(r"(?m)^(?=## )", manual_file().read_text())):
+        if parts and len(parts[-1]) + len(section) <= room:
+            parts[-1] += section
+        else:
+            parts.append(section)
+    return parts
+
+
+def manual_part_text(n):
+    parts = manual_parts()
+    return manual_part_header(n, len(parts)) + parts[n - 1]
+
+
+def session_start_hook(data, which=None, part=None):
+    """`hook session-start [manual] [n]` — what Claude Code runs when a session starts in Herdwright's folder, new, resumed,
     cleared or compacted; what it prints is in the model's context before the first message. Without `n` it runs
     `start` itself (onboarding for a new user; else the lock and the digest), so session start does not rest on the
-    model following the manual. With `n` it prints the n-th start-of-session file (start_reading): one hook each,
-    because one hook's output is capped: a start file more needs an entry more in .claude/settings.json, which
-    test_claude_code_runs_the_session_start_hook_once_and_once_per_start_file holds to start_reading. A worker
+    model following the manual. With `manual n` it prints the manual's n-th part (manual_parts), to a new user too;
+    with `n` the n-th start-of-session file (start_reading), once there is a profile. One hook each, because one
+    hook's output is capped: a part or start file more needs an entry more in .claude/settings.json, which
+    test_claude_code_runs_the_session_start_hook_once_and_once_per_start_file holds to both. A worker
     session gets nothing, it is not Herdwright: one spawn started (HW_SESSION), or one an install from before the
     rename started in a worktree of this repository (the same under its old name; `start` itself only names that
     variable as not read, see old_variables_note)."""
@@ -2962,6 +3954,12 @@ def session_start_hook(data, which):
               "follows; it is the start the manual describes, so act on it before anything else.", flush=True)
         cmd_start([], from_hook=True)
         return
+    if which == "manual":
+        total = len(manual_parts())
+        if not (part or "").isdigit() or not 1 <= int(part) <= total:
+            die(f"hook session-start manual [1-{total}]")
+        print(manual_part_text(int(part)))
+        return
     files = start_reading()
     if not which.isdigit() or not 1 <= int(which) <= len(files):
         die(f"hook session-start [1-{len(files)}]")
@@ -2971,8 +3969,8 @@ def session_start_hook(data, which):
 
 def context_words():
     """(words per always-loaded file, budget). The budget is `context_budget_words` in the profile's
-    config/settings.json (default 4000); the files are what every Herdwright session reads at start."""
-    files = {f.name: f for f in [HW_HOME / "AGENTS.md"] + start_reading()}
+    config/settings.json (default 2500); the files are what every Herdwright session reads at start."""
+    files = {f.name: f for f in [manual_file()] + start_reading()}
     budget = read_json(PROFILE_DIR / "config" / "settings.json", {}).get("context_budget_words", CONTEXT_BUDGET_WORDS)
     return {n: len(f.read_text().split()) for n, f in files.items() if f.exists()}, budget
 
@@ -2982,9 +3980,11 @@ def context_line():
     total = sum(words.values())
     detail = ", ".join(f"{n} {w}" for n, w in sorted(words.items(), key=lambda kv: -kv[1]))
     if total > budget:
-        return (f"context: OVER BUDGET, {total} words of {budget} always loaded ({detail}). Prune, or move content into a "
+        line = (f"context: OVER BUDGET, {total} words of {budget} always loaded ({detail}). Prune, or move content into a "
                 "skill that loads when needed (`learn` skill); don't grow these files")
-    return f"context: {total} of {budget} words always loaded ({detail})"
+    else:
+        line = f"context: {total} of {budget} words always loaded ({detail})"
+    return line + ("; `bin/hw tidy` proposes what to prune" if total >= budget * TIDY_SUGGEST_SHARE else "")
 
 
 def cmd_doctor(args):
@@ -2994,6 +3994,82 @@ def cmd_doctor(args):
     if over or "--quiet" not in args:
         print(context_line(), file=sys.stderr if over else sys.stdout)
     sys.exit(1 if over else 0)
+
+
+TIDY_USAGE = "tidy | tidy apply <n> ..."
+
+
+def tidy_files():
+    """[(name, path, editable)] in the rank order of keeping a duplicate: the manual (read only), the always-loaded
+    profile files, then the knowledge files and the repo notes by path. rules.md, sub-folders and JSON are not read."""
+    knowledge = PROFILE_DIR / "knowledge"
+    files = [(manual_file(), False)] + [(f, True) for f in start_reading()]
+    files += [(f, True) for f in sorted([*knowledge.glob("*.md"), *knowledge.glob("repos/*.md")])]
+    return [(f.name if f == manual_file() else str(f.relative_to(PROFILE_DIR)), f, editable)
+            for f, editable in files if f.is_file()]
+
+
+def tidy_proposal_file():
+    return PROFILE_DIR / ".cache" / "tidy.json"
+
+
+def cmd_tidy(args, today=None):
+    """tidy | tidy apply <n> ... — proposals to drop duplicate lines, always-loaded lines citing a Herdwright file or test
+    and stale "as of" facts from the profile's lessons and knowledge files (hwtidy). `tidy` prints them numbered and changes no file;
+    `tidy apply` drops only the items named, all or none, and only while the files still hold their lines."""
+    if args and args[0] == "apply":
+        return tidy_apply(args[1:])
+    if args:
+        die(TIDY_USAGE)
+    files = [(name, path.read_text(), editable) for name, path, editable in tidy_files()]
+    always = {f.name for f in start_reading()}
+    items = hwtidy.proposals(files, HW_HOME, today or datetime.now().date(), always)
+    proposal = tidy_proposal_file()
+    if not items:
+        proposal.unlink(missing_ok=True)
+        print("nothing to propose")
+        return
+    proposal.parent.mkdir(parents=True, exist_ok=True)
+    proposal.write_text(json.dumps(items, indent=1))
+    for n, it in enumerate(items, 1):
+        size = "review by hand" if it["kind"] == "stale" else f"saves {it['words']} words"
+        print(f"{n}. {it['kind']} · {it['file']} · {size}")
+        for number, text in it["lines"]:
+            print(f"   - {it['file']}:{number}  {text}")
+        print(f"   why: {it['reason']}")
+    saved = sum(it["words"] for it in items if it["file"] in always and it["kind"] != "stale")
+    print(f"\n{saved} always-loaded words saved if every item were taken ({context_line()})")
+    print("nothing is changed until you run `bin/hw tidy apply <n> ...`")
+
+
+def tidy_apply(numbers):
+    require_lock()
+    items = read_json(tidy_proposal_file(), None)
+    if not items:
+        die("no proposal: run `bin/hw tidy` first")
+    if not numbers:
+        die(f"name the items to drop: `bin/hw {TIDY_USAGE.split(' | ')[1]}`")
+    for n in numbers:
+        if not n.isdigit() or not 1 <= int(n) <= len(items):
+            die(f"no item {n}: the proposal has items 1-{len(items)}")
+    chosen = [(int(n), items[int(n) - 1]) for n in dict.fromkeys(numbers)]
+    for n, it in chosen:
+        if it["kind"] == "stale":
+            die(f"item {n} is stale: rewrite it by hand, it may hold text that is still true")
+    both = hwtidy.drops_every_copy(chosen)
+    if both:
+        die("items {} and {} together drop every copy of {}: apply one of them".format(*sorted(both[:2]), both[2]))
+    lines = {}  # each file's lines to drop, every item checked before any file is written
+    for n, it in chosen:
+        path = PROFILE_DIR / it["file"]
+        if not path.is_file() or hwtidy.drop(path.read_text(), it["lines"]) is None:
+            die(f"item {n} ({it['file']}) changed since the proposal: run `bin/hw tidy` again")
+        lines.setdefault(path, []).extend(it["lines"])
+    for path, dropped in lines.items():
+        path.write_text(hwtidy.drop(path.read_text(), dropped))
+    tidy_proposal_file().unlink()
+    print(f"dropped item{'s' if len(chosen) > 1 else ''} {', '.join(str(n) for n, _ in chosen)}")
+    print(context_line())
 
 
 def cmd_paths(args):
@@ -3016,7 +4092,7 @@ def render_brief(conn, live=None):
     PRs waiting on review, tasks not started."""
     live = live if live is not None else live_agents()
     out = []
-    qs = [f"  Q{q['id']} T{q['task_id']} ({q['asked_at']}): {q['question'].splitlines()[0][:200]}"
+    qs = [f"  Q{q['id']} T{q['task_id']} ({q['asked_at']}): {question_line(q)}"
           for q in conn.execute("SELECT * FROM questions WHERE status='open' ORDER BY id")]
     out += ["Waiting on the user:", *(capped(qs) or ["  nothing"])]
     sess = []
@@ -3051,14 +4127,18 @@ def awaiting_note(plans):
 
 
 def cmd_status(args):
+    """status [--full | --brief]: the digest (render_digest), every detail (--full, as STATUS.md) or only what needs
+    attention (--brief, as `start`). The lock holder rewrites STATUS.md with the detail either way."""
     conn = db()
     if "--brief" in args:
         print("\n".join(render_brief(conn)))
         return
-    text = render_status(conn)
+    full = "--full" in args
+    token_index(refresh=True)
+    text = render_status(conn) if full or holds_lock() else None
     if holds_lock():
         STATUS_PATH.write_text(text)
-    print(text)
+    print(text if full else render_digest(conn))
 
 
 def script_findings(label, script, *args, limit=6):
@@ -3070,6 +4150,7 @@ def script_findings(label, script, *args, limit=6):
     return [f"{label}:", *(f"  {l[:200]}" for l in lines[:limit]), *([f"  … {len(lines) - limit} more (bin/{script})"] if len(lines) > limit else [])]
 
 
+WATCH_SECONDS = 3.0  # how often a watcher looks at the sessions unless it is told otherwise
 WATCH_LOG_BYTES = 1_000_000  # the long-lived watcher's log is cut back to its last half of this when it has grown past it
 
 
@@ -3082,13 +4163,174 @@ def arm_watcher():
         kept = path.read_bytes()[-WATCH_LOG_BYTES // 2:]
         path.write_bytes(kept.partition(b"\n")[2] or kept)  # from its first whole line
     with open(path, "a") as log:
-        subprocess.Popen([sys.executable, str(HW_HOME / "bin" / "hw"), "watch", "--daemon"], stdout=log, stderr=subprocess.STDOUT,
+        subprocess.Popen([sys.executable, str(HW_HOME / "bin" / "hw"), "watch", "--daemon", str(WATCH_SECONDS)], stdout=log, stderr=subprocess.STDOUT,
                          start_new_session=True)
     for _ in range(20):
         time.sleep(0.25)
         if pid := watcher_alive():
             return pid
     return None
+
+
+BOARD_PORT = 8378  # `board_port` in config/settings.json changes it (coordinator, Q1108)
+BOARD_HOST = "127.0.0.1"  # this machine only, never the network (coordinator, Q1093)
+BOARD_PAGE = HW_HOME / "board" / "index.html"
+BOARD_FONTS = HW_HOME / "board" / "fonts"  # bundled, served by the board itself (licences: THIRD_PARTY_LICENSES.md)
+BOARD_FONT_PATH = re.compile(r"/fonts/([A-Za-z0-9-]+\.ttf)")
+BOARD_PID_PATH = PROFILE_DIR / ".cache" / "board.json"
+BOARD_LOCK_PATH = PROFILE_DIR / ".cache" / "board.lock"
+BOARD_LOG_PATH = PROFILE_DIR / ".cache" / "board.log"
+_board_lock = None
+_board_tokens = {"at": 0.0, "lock": threading.Lock()}
+
+
+class BoardHandler(BaseHTTPRequestHandler):
+    """The board's two reads: the page and its data, read from the database on every request. Nothing else."""
+
+    def do_GET(self):
+        self.answer(with_body=True)
+
+    def do_HEAD(self):
+        self.answer(with_body=False)
+
+    def refuse(self):
+        self.send_error(405)  # slice 1 only reads
+
+    do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = refuse
+
+    def answer(self, with_body):
+        port = self.server.server_address[1]
+        if self.headers.get("Host") not in (f"{BOARD_HOST}:{port}", f"localhost:{port}"):
+            return self.send_error(403)  # a page of another site reaching this port through DNS rebinding
+        if self.path == "/":
+            body, kind = BOARD_PAGE.read_bytes(), "text/html; charset=utf-8"
+        elif self.path == "/board.json":
+            body, kind = json.dumps(board_data_now()).encode(), "application/json"
+        elif (font := BOARD_FONT_PATH.fullmatch(self.path)) and (BOARD_FONTS / font.group(1)).is_file():
+            body, kind = (BOARD_FONTS / font.group(1)).read_bytes(), "font/ttf"
+        else:
+            return self.send_error(404)
+        self.send_response(200)
+        for name, value in (("Content-Type", kind), ("Content-Length", str(len(body))), ("Cache-Control", "no-store")):
+            self.send_header(name, value)
+        self.end_headers()
+        if with_body:
+            self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass  # a line per 3 s refresh would grow the log for ever; errors still reach it (handle_error)
+
+
+def board_data_now():
+    """board_data from a fresh connection, the token index brought up to date at most every TOKEN_REFRESH_SECONDS."""
+    with _board_tokens["lock"]:
+        if time.time() - _board_tokens["at"] >= TOKEN_REFRESH_SECONDS:
+            token_index(refresh=True)
+            _board_tokens["at"] = time.time()
+    with contextlib.closing(db()) as conn:
+        return board_data(conn)
+
+
+def board_server(port):
+    return ThreadingHTTPServer((BOARD_HOST, port), BoardHandler)
+
+
+def board_port():
+    return hwlib.settings().get("board_port", BOARD_PORT)
+
+
+def board_code():
+    """A fingerprint of the code a board server runs, so `start` replaces one started before an update."""
+    return hashlib.sha256(Path(__file__).read_bytes() + Path(hwlib.__file__).read_bytes()).hexdigest()
+
+
+def board_alive():
+    """pid of this profile's running board server, -1 while it is starting, or None. Decided by the flock it holds."""
+    BOARD_LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(BOARD_LOCK_PATH, "a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return read_json(BOARD_PID_PATH, {}).get("pid") or -1
+    return None
+
+
+def serve_board():
+    """`board serve`: become the profile's one board server and serve until stopped (`start` runs it)."""
+    global _board_lock
+    BOARD_LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    _board_lock = open(BOARD_LOCK_PATH, "a")
+    for attempt in range(5):  # a `board_alive` poll holds the lock for a moment: wait about a second
+        try:
+            fcntl.flock(_board_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if attempt == 4:
+                die(f"a board already runs for this profile: pid {read_json(BOARD_PID_PATH, {}).get('pid')}")
+            time.sleep(0.25)
+    port = board_port()
+    server = board_server(port)
+    tmp = BOARD_PID_PATH.with_suffix(".tmp")  # renamed into place: `board_alive` never reads it half written
+    tmp.write_text(json.dumps({"pid": os.getpid(), "port": port, "home": str(HW_HOME), "code": board_code(),
+                              "started": now()}))
+    os.replace(tmp, BOARD_PID_PATH)
+    atexit.register(lambda: BOARD_PID_PATH.unlink(missing_ok=True))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so the pid file goes too
+    server.serve_forever()
+
+
+def board_line():
+    """`start`'s board line: its link, after starting the profile's board server when none runs, or why it did not
+    start. A server from another checkout, on another port or running older code is replaced. It never fails the start (Q1108)."""
+    port = board_port()
+    if type(port) is not int or not 0 < port < 65536:
+        return f"board: not started: board_port in config/settings.json is not a port number: {port!r}"
+    link = f"board: http://{BOARD_HOST}:{port}/"
+    running = read_json(BOARD_PID_PATH, {}) if board_alive() else None
+    if running and (running.get("port"), running.get("home"), running.get("code")) == (port, str(HW_HOME), board_code()):
+        return link
+    if running:
+        stop_board(running["pid"])
+    if port_taken(port):
+        return f"board: not started: port {port} is taken by another program (choose another with board_port in config/settings.json)"
+    with open(BOARD_LOG_PATH, "a") as log:
+        subprocess.Popen([sys.executable, str(HW_HOME / "bin" / "hw"), "board", "serve"], stdout=log, stderr=subprocess.STDOUT,
+                         start_new_session=True, env=os.environ | {"HW_PROFILE_DIR": str(PROFILE_DIR)})
+    for _ in range(20):
+        time.sleep(0.25)
+        if (board_alive() or 0) > 0:
+            return link
+    return f"board: did not start: read {BOARD_LOG_PATH}"
+
+
+def stop_board(pid):
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGTERM)
+    for _ in range(20):
+        if not board_alive():
+            return
+        time.sleep(0.25)
+
+
+def port_taken(port):
+    """Whether another program listens on the board's address and port: it accepts a connection (also when it listens on
+    every address, which macOS lets a bind to 127.0.0.1 sit beside), or the server's own bind fails."""
+    with contextlib.suppress(OSError), socket.create_connection((BOARD_HOST, port), timeout=0.5):
+        return True
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind((BOARD_HOST, port))
+        except OSError:
+            return True
+    return False
+
+
+def cmd_board(args):
+    """board serve — the board's server process, which `start` runs."""
+    if args != ["serve"]:
+        die("usage: hw board serve (`start` runs it and prints the board's link)")
+    serve_board()
 
 
 def coordinator_permissions():
@@ -3116,9 +4358,9 @@ def server_alive(record):
 
 def coordinator_kit():
     """What the coordinator's OpenCode session starts with: a config directory of its own (OPENCODE_CONFIG_DIR) holding
-    the model and variant from the profile's config/opencode.json, the permission rules, the files every Herdwright session
-    reads (loaded as instructions next to this repo's AGENTS.md) and the guard plugin; a private server; and the path
-    of the record `start` checks. Under the profile's .cache, or in a temporary folder while there is no profile yet
+    the model and variant from the profile's config/opencode.json, the permission rules, the manual and the files every
+    Herdwright session reads (loaded as instructions, next to this repo's AGENTS.md) and the guard plugin; a private
+    server; and the path of the record `start` checks. Under the profile's .cache, or in a temporary folder while there is no profile yet
     (onboarding copies the template to `profile/`, which must not exist before)."""
     has_profile = (PROFILE_DIR / "profile.md").exists()
     home = coordinator_record_path().parent if has_profile else Path(tempfile.mkdtemp(prefix="hw-coordinator-"))
@@ -3132,7 +4374,7 @@ def coordinator_kit():
     (config_dir / "opencode.json").write_text(json.dumps({
         "$schema": "https://opencode.ai/config.json", **chosen,
         "permissions": coordinator_permissions(),
-        "instructions": [str(p) for p in start_reading()]}, indent=2) + "\n")
+        "instructions": [str(p) for p in [manual_file()] + start_reading()]}, indent=2) + "\n")
     return {"config_dir": config_dir, "record": home / "coordinator.json", "model": model, "variant": variant,
             "server": private_server(config_dir / "server.log"), "temporary": None if has_profile else home}
 
@@ -3311,6 +4553,7 @@ def cmd_runtime(args):
 
 CONFIGURE_KEYS = ("model", "effort", "variant", "max-sessions")
 PLAN_APPROVAL = {"on": True, "off": None}
+TOKEN_CAPS = {"on": None, "off": False}  # settings.json `token_caps`: off lifts every task's cap; on holds each again
 COORDINATOR_NOTE = ("the coordinator's own choice holds from its next start: a session that is running keeps its model, "
                     "which only you can change there (Claude Code: /model; OpenCode: its model picker)")
 
@@ -3332,6 +4575,8 @@ def configure_report(runtime):
     lines.append("max sessions  " + (f"{cap} open {RUNTIME_NAMES[runtime]} sessions at once, Herdwright's and yours included" if cap is not None else "not set: no limit"))
     if hwlib.plan_approval():
         lines.append("plan approval on: a build starts only after you approved its plan")
+    if not token_caps_on():
+        lines.append("token caps    lifted for every task (`--token-cap on` holds each task's own cap again)")
     return lines + [f"stored in     {path}"]
 
 
@@ -3349,7 +4594,7 @@ def store_step(runtime, step, values):
 
 def cmd_configure(args):
     """configure [--model <model>] [--effort <effort> | --variant <variant>] [--max-sessions <n>] [--step <step>]
-    [--plan-approval on|off] [--clear <key>]…
+    [--plan-approval on|off] [--token-cap on|off] [--clear <key>]…
     — show, set or clear what the user chose for the sessions Herdwright starts: the model, its effort (Claude Code)
     or variant (OpenCode), and how many sessions may be open at once. Herdwright ships no model, effort or variant:
     what is not set is not passed, so Claude Code's own default applies; OpenCode needs a model, which `coordinator`
@@ -3359,15 +4604,17 @@ def cmd_configure(args):
     coordinator's own choice holds from its next start (Claude Code: also written to .claude/settings.local.json in
     Herdwright's home, which `claude` reads; without one it runs the model you start it with). --plan-approval on
     makes every build wait for the user's approval of its plan (`plan approve`); off, the default, for Herdwright's
-    check alone. --clear <key> (model, effort, variant, max-sessions) removes a choice. Prints what now holds."""
+    check alone. --token-cap off lifts every task's token cap (`task set T<id> token_cap=`) at once; on, the default,
+    holds each task's own cap again. --clear <key> (model, effort, variant, max-sessions) removes a choice. Prints
+    what now holds."""
     runtime = install_runtime()
     path, keys = MODEL_CONFIG[runtime]
-    values, step, approval = {}, None, None
+    values, step, approval, caps = {}, None, None, None
     while args:
         flag = args.pop(0)
         value = args.pop(0) if args else None
         key = flag[2:] if flag.startswith("--") else None
-        if value is None or key not in (*CONFIGURE_KEYS, "clear", "step", "plan-approval"):
+        if value is None or key not in (*CONFIGURE_KEYS, "clear", "step", "plan-approval", "token-cap"):
             die(cmd_configure.__doc__.split(" — ")[0].replace("configure", "usage: hw configure", 1))
         if key == "step":
             if value not in STEPS:
@@ -3380,6 +4627,11 @@ def cmd_configure(args):
             if value not in PLAN_APPROVAL:
                 die(f"--plan-approval takes on or off, not '{value}'")
             approval = value
+            continue
+        if key == "token-cap":
+            if value not in TOKEN_CAPS:
+                die(f"--token-cap takes on or off, not '{value}'")
+            caps = value
             continue
         if key == "clear" and value not in CONFIGURE_KEYS:
             die(f"--clear takes one of {', '.join(CONFIGURE_KEYS)}, not '{value}'")
@@ -3402,15 +4654,19 @@ def cmd_configure(args):
         die("--max-sessions counts every session: it is not a step's (leave --step out)")
     if step and not values and approval:
         die("--plan-approval holds for every build: it is not a step's (leave --step out)")
+    if step and caps:
+        die("--token-cap holds for every task: it is not a step's (leave --step out)")
     if step and not values:
         die(f"--step {step} needs what to set or clear for it: --{', --'.join(keys)} or --clear <key>")
     if runtime == "claude" and step == COORDINATOR and values.get("effort") == SESSION_ONLY_EFFORT:
         die(f"Claude Code keeps the effort '{SESSION_ONLY_EFFORT}' for one session only, never as a setting: "
             f"start the coordinator with `claude --effort {SESSION_ONLY_EFFORT}`, or set a lower one here")
-    if values or approval:
+    if values or approval or caps:
         require_profile()
     if approval:
         store_config(PROFILE_DIR / "config" / "settings.json", {"plan_approval": PLAN_APPROVAL[approval]})
+    if caps:
+        store_config(PROFILE_DIR / "config" / "settings.json", {"token_caps": TOKEN_CAPS[caps]})
     if step:
         if runtime == "opencode" and "model" not in values and "variant" in values and not step_choice(runtime, step).get("model"):
             die(NO_OPENCODE_MODEL)
@@ -3448,7 +4704,7 @@ def cmd_start(args, from_hook=False):
     read). A run nobody attends (non_interactive) takes no lock: it would hold it for nobody."""
     if os.environ.get("HW_SESSION"):  # set by spawn for every worker (hat_kit)
         die(f"this is worker session {os.environ['HW_SESSION']}, not Herdwright: `start` is for the coordinator only. "
-            "Follow your worker rules and brief; the coordinator manual (AGENTS.md) does not apply to you.")
+            "Follow your worker rules and brief; the coordinator manual (manual.md) does not apply to you.")
     runtime = install_runtime()
     record = coordinator_record() if runtime == "opencode" else None
     if runtime == "opencode" and not record:
@@ -3458,16 +4714,15 @@ def cmd_start(args, from_hook=False):
         die(f"this session is {record['session']} to OpenCode but {me()['agent_session']} to herdr: the guard would not "
             "recognise the lock holder, so Herdwright does not act from it.")
     if not (PROFILE_DIR / "profile.md").exists():
-        print(old_profile_variable_note() or "\n".join(old_variables_note() + [
-            f"NEW USER: there is no profile at {PROFILE_DIR}. Run the `onboarding` skill and do nothing else until it is done."
-            + (" Then tell the user to quit and run `bin/hw coordinator` again." if record else "")
-            + (" Whatever the user's first message says, the answer to it is to start onboarding." if from_hook else "")]))
+        print(old_profile_variable_note() or "\n".join(old_variables_note() + [first_run_note(record, from_hook)]))
         return
     if holder := old_coordinator():
         print(old_coordinator_note(holder))
         return
     notes = migrate_old_names()
-    if hwlib.git(HW_HOME, "branch", "--show-current").stdout.strip() == "main":
+    own_profile = (HW_HOME / "profile").resolve()
+    external_profile = bool(os.environ.get("HW_PROFILE_DIR")) and PROFILE_DIR != own_profile
+    if hwlib.git(HW_HOME, "branch", "--show-current").stdout.strip() == "main" and not external_profile:
         notes.append("ON `main`: it holds core only. Herdwright runs on the profile's branch; switch before any commit.")
     if non_interactive():
         notes.append("NON-INTERACTIVE RUN (`claude -p`): it takes no lock. Read-only: no watcher, no prompting workers, no commits.")
@@ -3480,6 +4735,8 @@ def cmd_start(args, from_hook=False):
             if e.code not in (1, 2):
                 raise
     conn = db()
+    if hwlib.settings().get("setup_pending") and conn.execute("SELECT 1 FROM tasks LIMIT 1").fetchone():
+        notes.append(SETUP_PENDING)  # from the first task on, until onboarding runs `setup-done`
     lock = read_lock()
     out = [f"assistant name: {hwlib.assistant_name()}",
            f"Herdwright home {HW_HOME} · profile {PROFILE_DIR}",
@@ -3501,6 +4758,8 @@ def cmd_start(args, from_hook=False):
                    f"watcher: NOT RUNNING and it did not start: read {PROFILE_DIR / '.cache' / 'watch.log'}")
     else:
         out.append(f"watcher: {'alive, pid ' + str(watcher) if watcher else 'NOT RUNNING' + (' — arm it: bin/hw watch --once (background)' if running else '')}")
+    if holds_lock():  # the active Herdwright starts the board, as it does the watcher
+        out.append(board_line())
     out.append(context_line())
     files = [p for p in start_reading() if p.exists()]
     loaded = files if record else [p for p in files if from_hook and start_file_text(p)]
@@ -3524,33 +4783,47 @@ def cmd_start(args, from_hook=False):
 def cmd_help(args):
     print(__doc__)
     print("""Commands
-  task add title=... [ticket=] [worktype=] [description=] [status=] [size=normal|small]
-  task set <T> key=value...          (title ticket worktype description status size); size: a normal task runs
-                                     plan, build, qa, review; the build of a small one writes its own plan
+  task add title=... [ticket=] [worktype=] [description=] [status=] [size=normal|small] [token_cap=]
+  task set <T> key=value...          (title ticket worktype description status size token_cap); size: a normal task
+                                     runs plan, build, qa, review; the build of a small one writes its own plan.
+                                     token_cap=<n>|<n>k|<n>M|<n>G|off: tokens (all four kinds) the task may use; at
+                                     the cap the watcher stops its workers at their step's end and asks the user
   plan check <T> [repo=<repo>] [ok]  the task's plan, read mechanically, with its test sections to compare with the
                                      brief; `ok` records Herdwright's check: a build of a normal task waits for it
   plan approve <T> [repo=<repo>] "<words>"   the user's approval of the plan, needed only when they switched it on
                                      (`configure --plan-approval on`). repo= when the task has a plan per repository
   task show <T> | task list [--all]
+  ready <T>                          the message for the user on a finished task, from its records: what changed, how
+                                     QA proved it, what review found, the lines most worth their eyes; first its
+                                     token total and expected tokens
   log <T|-> <text...> [kind=note]
-  q add <T|-> <question...> [session=S] | q answer <Q> <answer...> | q list
-  brief <T> repo= base= branch= [force]
+  q add <T|-> <question...> [session=S] | q answer <Q> <answer...> | q list (first lines) | q show <Q> (whole)
+  brief <T> repo= base= branch= [hat=analyst] [force]
                                      scaffold the brief from the task, projects.json, repo notes and plan
-                                     block; leaves <FILL: …> for the model, which spawn refuses
+                                     block; leaves <FILL: …> for the model, which spawn refuses. hat=analyst: the
+                                     analyst brief (templates/brief-analyst.md: report and evidence folder, no PR or QA)
   spawn <T> repo= base= branch= brief=<file> [name=<agent>] [from=<start-ref, default origin/<base>, or <base> without an origin>]
         [model=] [effort=] [kind=]   model/effort come from the runtime's config file (`configure`), else
                                      Claude Code's own default applies; kind (default: the task's worktype) picks the
-                                     effort by claude.json effort_by_kind; beyond max_running the task is queued (exit 75)
-        [hat=plan|build|review|qa]   the hat the session wears (default build); refused for a second writer on a
-                                     worktree, a build of a normal task before its plan is written and checked, or a
-                                     review/qa before the build's plan is done
+                                     effort by claude.json effort_by_kind; beyond max_running the task is queued (exit 75):
+                                     it starts by itself when a slot frees (see `queue`). A task's first spawn
+                                     prints its expected tokens (past tasks of its size) before the JSON line
+        [hat=plan|build|review|qa|analyst]  the hat the session wears (default build); refused for a second writer
+                                     on a worktree, a build of a normal task before its plan is written and checked, a
+                                     review/qa before the build's plan is done, or an analyst whose brief has no report
+                                     and evidence folder inside the profile
         [runtime=claude|opencode]    the install's runtime by default (`runtime`); opencode takes model and variant
                                      from config/opencode.json (model= overrides), no effort=
+  queue list                         spawns waiting for a slot, in start order: moved ones (latest move first),
+                                     then tasks with a ticket, then the rest; queue order within each
+  queue first <T> [hat=]             move the task's waits (all its hats, or that one) to the head
+  queue drop <T> [hat=]              drop a wait so it never starts (hat= needed when several hats wait)
   session list | session set <S|agent> key=value... (status pr_url claude_session_id pane_id workspace_id base brief)
-  close <S|agent> [keep-worktree] [keep-scratch] [force]
+  close <S|agent> [keep-worktree] [keep-scratch] [force] [force-unfinished]
                                      (external sessions are only untracked; the landed-work test below
                                      must pass before the worktree is removed; the session's scratch
-                                     folder is removed too unless it holds unique work)
+                                     folder is removed too unless it holds unique work; a hat session
+                                     that reported DONE waits for its `hw-employee finish`)
   landed <S|agent>                   landed-work test: pushed, nothing uncommitted, PR merged/closed, plan
                                      complete, no open questions; prints exactly what blocks closing
   prompt <S|agent> [--redirect] <text | --file F>
@@ -3567,31 +4840,50 @@ def cmd_help(args):
   adopt <pane-id> <T> [repo=]        track a session Herdwright didn't start (user's own)
   hook arm | stop-guard | turn-start Claude hooks (.claude/settings.json): tokenless watcher re-arm, a turn-end
                                      guard and a turn-start mark; act only in the session holding the lock
-  hook session-start [n]             Claude hook of a session's start: runs `start` itself; with n it prints the
-                                     n-th start-of-session file. Nothing in a worker session
+  hook session-start [manual] [n]    Claude hook of a session's start: runs `start` itself; with n it prints the
+                                     n-th start-of-session file, with manual n the manual's n-th part. Nothing in a
+                                     worker session
   ack <E-id>... | ack --all          retire handled watcher events; un-acked ones are shown again after a further turn
                                      (up to 3 times) and always by `start`
   watch [interval-seconds] [--once | --daemon]
                                      run under Monitor, or `watch --once` as a background shell: exits after the first
                                      event(s). --daemon (OpenCode; `start` runs it): long-lived, wakes the coordinator's
                                      session through its server for each event and keeps the receipt
-  doctor [--quiet]                   check the always-loaded context budget (4000 words; context_budget_words in
+  doctor [--quiet]                   check the always-loaded context budget (2500 words; context_budget_words in
                                      config/settings.json); exits 1 when over. The pre-commit hook runs it
-  status [--brief]                   (regenerate + print STATUS.md; --brief: only what needs attention)
+  tidy | tidy apply <n> ...          numbered proposals to drop duplicate lines, always-loaded lines citing a
+                                     Herdwright file or test and stale "as of" facts from profile.md, lessons.md
+                                     and knowledge/; changes nothing. apply: drops only the items named,
+                                     refused if a file changed since the proposal, for a stale item (rewrite
+                                     it by hand) and for two items that drop every copy of a line
+  status [--full | --brief]          one line per open task and the open questions' first lines; --full: every
+                                     session, plan and event (as STATUS.md, which the lock holder regenerates);
+                                     --brief: only what needs attention
+  repo add <name> path=<git repo> base=<branch>
+                                     record a repo a task names (config/projects.json); the first one puts
+                                     worktrees in .worktrees beside it, unless a folder is set
+  repo worktrees --set <path>        where every repo's worktrees go
+  setup-done                         onboarding's last step: ends the SETUP PENDING reminder `first-run` began
+  first-run <name>                   a new user's profile without the interview: branch profile/<name> from main,
+                                     a minimal profile on it, committed and not pushed (`start` says when)
   start [--take-over]                (session start: claim the lock, print one bounded digest; under OpenCode only
                                      in a session opened by `coordinator`)
+  board serve                        the board's server, which `start` starts (one per profile) and whose link it
+                                     prints: a page on 127.0.0.1 (port 8378, or `board_port` in config/settings.json)
   coordinator                        OpenCode only: open Herdwright's own session with its config, guard plugin and a canary
                                      that proves the guard (Claude Code: start `claude` in Herdwright's home)
   runtime [--choose [claude|opencode]]
                                      the runtime this install uses (`runtime` in config/settings.json); --choose
                                      (hw-setup) stores it, asking in a terminal when both or neither are installed
-  configure [--step S] [--model M] [--effort E | --variant V] [--max-sessions N] [--plan-approval on|off] [--clear <key>]…
+  configure [--step S] [--model M] [--effort E | --variant V] [--max-sessions N] [--plan-approval on|off]
+            [--token-cap on|off] [--clear <key>]…
                                      show, set or clear the model, its effort (Claude Code) or variant (OpenCode) and
                                      the number of sessions open at once. Nothing is shipped: what is not set is
                                      not passed (Claude Code's own default applies; OpenCode needs a model).
                                      --step plan|build|qa|review|coordinator: that step's own model and effort or
                                      variant (the coordinator's from its next start). --plan-approval on: a build
-                                     waits for the user's approval of its plan
+                                     waits for the user's approval of its plan. --token-cap off: every task's
+                                     token cap lifted at once; on: each task's own cap holds again
   name [--set <name> | --ask]        what the assistant is called (`assistant_name` in config/settings.json;
                                      "Herdwright" when it is not set); --ask (hw-setup) asks for it in a terminal
   paths                              (Herdwright home, profile dir, DB/STATUS/config/briefs locations)
@@ -3602,9 +4894,9 @@ Task states:    """ + ", ".join(TASK_STATES) + """
 Session states: """ + ", ".join(SESSION_STATES))
 
 
-COMMANDS = {"task": cmd_task, "log": cmd_log, "q": cmd_q, "spawn": cmd_spawn, "session": cmd_session,
+COMMANDS = {"task": cmd_task, "ready": cmd_ready, "log": cmd_log, "q": cmd_q, "spawn": cmd_spawn, "session": cmd_session, "queue": cmd_queue,
             "prompt": cmd_prompt, "relay": cmd_relay, "relay-post": cmd_relay_post, "plan": cmd_plan, "gate": cmd_gate, "merge": cmd_merge, "close": cmd_close, "adopt": cmd_adopt, "watch": cmd_watch, "status": cmd_status,
-            "brief": cmd_brief, "landed": cmd_landed, "doctor": cmd_doctor, "ack": cmd_ack, "hook": cmd_hook, "paths": cmd_paths, "start": cmd_start, "coordinator": cmd_coordinator, "runtime": cmd_runtime, "configure": cmd_configure, "name": cmd_name, "lock": cmd_lock, "help": cmd_help}
+            "brief": cmd_brief, "landed": cmd_landed, "doctor": cmd_doctor, "tidy": cmd_tidy, "ack": cmd_ack, "hook": cmd_hook, "paths": cmd_paths, "start": cmd_start, "board": cmd_board, "first-run": cmd_first_run, "repo": cmd_repo, "setup-done": cmd_setup_done, "coordinator": cmd_coordinator, "runtime": cmd_runtime, "configure": cmd_configure, "name": cmd_name, "lock": cmd_lock, "help": cmd_help}
 
 def main(argv):
     if not argv or argv[0] not in COMMANDS:

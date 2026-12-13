@@ -7,7 +7,7 @@ Herdwright is a personal engineering assistant, so changes should stay consisten
 - core vs. profile separation
 
 Before sending a change:
-1. Run `cd tests && python3 -B -m unittest discover -v`.
+1. Run `cd tests && python3 -B run_parallel.py`.
 2. Run `tests/test_readme_claims.py` if you touched README.md.
 3. Keep commits core-only unless you are intentionally changing your profile.
 

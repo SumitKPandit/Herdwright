@@ -13,7 +13,7 @@ for the worker to act (e.g. PR review fixes requested → keep it, or respawn la
 
 First harvest the worker's `Learnings:` (from its HW:DONE) into `profile/knowledge/repos/<repo>.md`
 following the `learn` skill. Then `bin/hw close <S>`: it runs the same landed-work test and refuses to remove a worktree that
-isn't landed (`keep-worktree` closes just the session; never pass `force` without the user's OK). Cleanup is automatic:
+isn't landed (`keep-worktree` closes just the session; never pass `force` or `force-unfinished` without the user's OK). Cleanup is automatic:
 close removes the landed worktree and, for in-place (non-git) projects, the session's scratch folder `<project>/T<id>-<agent>`,
 and prints what it removed or kept. Scratch is kept when a nested git repo in it has tracked changes or commits no remote
 has (`keep-scratch` keeps it regardless). Tell the user it was closed, what was kept and why, and where to resume from (PR/branch).

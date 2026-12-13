@@ -21,6 +21,7 @@ IMPORT_SCREEN = ("  Allow external CLAUDE.md file imports?\n  External imports:\
 ADD_DIR_SCREEN = (" Adding a new directory:\n\n /elsewhere/profile\n\n This session hasn't worked here before. Is this a directory "
                   "you created or one you trust?\n ❯ No, exit\n   Yes, add it\n Enter to confirm · Esc to cancel")
 READY_SCREEN = "❯ \n  ⏵⏵ auto mode on"
+MANUAL = HOME / "manual.md"  # the coordinator's; AGENTS.md is the repo file every agent reads
 
 
 class StartupDialogTests(AssignCase):
@@ -179,19 +180,41 @@ class ToolInsideItselfTests(AssignCase):
                 self.assertIn("not Herdwright", r.stderr)
             self.assertEqual([p.name for p in Path(tmp).rglob("*") if p.is_file()], ["profile.md"])  # no lock, no DB
 
+    def test_the_manual_lives_in_its_own_file_and_agents_md_does_not_hold_it(self):
+        self.assertTrue(MANUAL.read_text().startswith("# Herdwright — operating manual\n"))
+        self.assertNotIn("You are a personal assistant", (HOME / "AGENTS.md").read_text())
+
+    def test_agents_md_is_under_two_thousand_tokens(self):
+        """The repo file maintain-context owns, held to that skill's budget (tokens estimated as characters / 4)."""
+        self.assertLess(len((HOME / "AGENTS.md").read_text()) / 4, 2000)
+
+    def test_no_shipped_file_calls_agents_md_the_manual(self):
+        shipped = [HOME / "README.md", HOME / "docs" / "reference.md", HOME / "bin" / "hw", HOME / "ai-workspace" / "context" / "README.md",
+                   *(HOME / ".claude" / "skills").glob("*/SKILL.md"), *(HOME / "templates").rglob("*.md"),
+                   *(p for p in (HOME / "profile.template").rglob("*") if p.is_file())]
+        pattern = re.compile(r"manual[^.\n]{0,40}AGENTS\.md|AGENTS\.md[^.\n]{0,40}manual", re.I)
+        found = [f"{p.relative_to(HOME)}: {m.group(0)}" for p in shipped for m in pattern.finditer(" ".join(p.read_text().split()))]
+        self.assertEqual(found, [])
+
     def test_the_manual_says_who_it_is_for_before_it_says_who_you_are_and_takes_your_name_from_the_profile(self):
-        manual = (HOME / "AGENTS.md").read_text()
+        manual = MANUAL.read_text()
         you_are = manual.index("You are a personal assistant")
         self.assertLess(manual.index("If `HW_SESSION` is set"), you_are)
         self.assertLess(manual.index("nothing below applies to you"), you_are)
         self.assertIn('Your name is the one in the\nprofile: `bin/hw start` prints it ("Herdwright" when none is set)', manual)
 
+    def test_a_worker_that_waits_on_its_own_run_ends_with_hw_waiting_not_a_question(self):
+        """Waiting workers ended their turns with an HW:QUESTION that asked nothing and woke the coordinator."""
+        rules = " ".join((HOME / "templates" / "worker-rules.md").read_text().split())
+        self.assertIn("HW:WAITING <what you wait on, in one line>", rules)
+        self.assertNotIn("end your turn with HW:QUESTION saying what you're waiting for", rules)
+
     def test_one_manual_serves_both_runtimes(self):
-        # OpenCode reads AGENTS.md and never CLAUDE.md; Claude Code reads CLAUDE.md, which only imports the manual from
-        # inside the repo (an import from inside the repo raises no dialog; tests/smoke_opencode.py and a Claude Code
-        # run prove the loading itself)
+        # The manual reaches the coordinator from Herdwright itself (Claude Code: the SessionStart hook; OpenCode: the
+        # coordinator's instructions), not from CLAUDE.md or AGENTS.md, which every agent in the repo reads
+        # (test_hw_coordinator proves the delivery, tests/smoke_opencode.py and a Claude Code run the loading itself)
         self.assertEqual((HOME / "CLAUDE.md").read_text(), "@AGENTS.md\n")
-        manual = (HOME / "AGENTS.md").read_text()
+        manual = MANUAL.read_text()
         differences = manual[manual.index("## Runtime differences"):manual.index("## Talking to the user")]
         for part in ("**Claude Code.**", "**OpenCode.**", "`bin/hw coordinator`", "Stop\n  hooks", "`.claude/settings.json`"):
             self.assertIn(part, differences)
@@ -201,7 +224,7 @@ class ToolInsideItselfTests(AssignCase):
         self.assertIn("Skills in `.claude/skills/` (both runtimes load them from there)", manual)
 
     def test_the_manual_and_the_skills_run_a_task_in_four_steps_and_say_when_it_is_small(self):
-        manual = " ".join((HOME / "AGENTS.md").read_text().split())
+        manual = " ".join(MANUAL.read_text().split())
         for part in ("A task runs four steps: **plan** (a session that writes the plan and no code), **build**, then **qa** "
                      "(verifying like a user from outside the system) and **review** together; both clean before a merge.",
                      "I read its plan against the brief (`bin/hw plan check <T>`: every requirement has a test, the behaviour "
@@ -210,7 +233,7 @@ class ToolInsideItselfTests(AssignCase):
                      "A **small** task (one repo, no decision left open in the brief, about an hour of work or less) skips the plan "
                      "session: I mark it at intake (`task add … size=small`), tell the user, and its build writes the plan itself; "
                      "they can overrule me (`task set <T> size=normal|small`).",
-                     "A choice for one step (plan, build, qa, review) or for me (coordinator) takes `--step <step>`; mine holds "
+                     "A choice for one step (plan, build, qa, review) or me (coordinator) takes `--step <step>`; mine holds "
                      "from my next start, which I tell the user. Plan approval: `--plan-approval on|off`."):
             self.assertIn(part, manual)
         intake = " ".join((HOME / ".claude" / "skills" / "new-task" / "SKILL.md").read_text().split())
@@ -232,10 +255,10 @@ class ToolInsideItselfTests(AssignCase):
                       "a new question.", rules)
 
     def test_the_manual_and_onboarding_leave_model_effort_and_sessions_to_the_user_and_name_the_command(self):
-        manual = " ".join((HOME / "AGENTS.md").read_text().split())
-        for part in ("Herdwright ships no model or effort and I never pick one.",
-                     "I run `bin/hw configure --model <m> --effort <e> --max-sessions <n>` with what they said",
-                     "`--clear <key>` drops a choice) and tell them what it printed. It holds for every later spawn.",
+        manual = " ".join(MANUAL.read_text().split())
+        for part in ("Herdwright ships no model or effort; I never pick one.",
+                     "I run `bin/hw configure --model <m> --effort <e> --max-sessions <n>` with their values",
+                     "`--clear <key>` drops a choice) and tell them its output. It holds for every later spawn.",
                      "what is not set there is not passed, so the user's own Claude Code default applies",
                      "so a model is needed: `coordinator` asks for it once, in the terminal"):
             self.assertIn(part, manual)
@@ -264,8 +287,46 @@ class ToolInsideItselfTests(AssignCase):
         self.assertIsNone(pretool.decide({"tool_name": "Bash", "tool_input": {"command": commands[0]}, "cwd": str(HOME),
                                           "session_id": "me"}, holder="me", protected=[]))  # the coordinator may run it
 
+    def flat(self, path):
+        return " ".join((HOME / path).read_text().split())
+
+    def test_new_task_names_a_branch_after_the_repos_own_when_no_format_is_set(self):
+        text = self.flat(".claude/skills/new-task/SKILL.md")
+        for part in ("When `profile/rules.md` gives no branch format of the user's own, name the branch the way the repo's "
+                     "recent branches are named", "`git -C <path> branch -a --sort=-committerdate`",
+                     "with nothing to copy, the fallback in `profile/rules.md`"):
+            self.assertIn(part, text)
+
+    def test_new_task_records_an_unknown_repo_with_repo_add(self):
+        text = self.flat(".claude/skills/new-task/SKILL.md")
+        self.assertIn("A repo not in `profile/config/projects.json`: ask the user for its path and base branch only, then "
+                      "`bin/hw repo add <name> path=<path> base=<branch>`", text)
+
+    def test_new_task_asks_a_repos_recipe_once(self):
+        text = self.flat(".claude/skills/new-task/SKILL.md")
+        for part in ("A repo whose entry has no `setup` key: ask once what a new worktree needs before it runs",
+                     "offering a draft from the repo's knowledge file and README",
+                     "`bin/hw repo setup <name> \"<command>\"` or `bin/hw repo setup <name> none`",
+                     "First run and onboarding never ask it"):
+            self.assertIn(part, text)
+
+    def test_onboarding_ends_setup_pending_and_new_task_checks_a_needed_account(self):
+        onboarding = self.flat(".claude/skills/onboarding/SKILL.md")
+        self.assertIn("`bin/hw setup-done`", onboarding[onboarding.index("6. **Wrap up.**"):])
+        self.assertIn("When `setup_pending` is set in `profile/config/settings.json`, check the one account the task needs "
+                      "before the spawn (e.g. `gh auth status` before a task that raises a PR) as onboarding step 4 does, "
+                      "and record it in `profile.md`", self.flat(".claude/skills/new-task/SKILL.md"))
+
+    def test_onboarding_runs_on_request_not_on_a_missing_profile(self):
+        description = (HOME / ".claude" / "skills" / "onboarding" / "SKILL.md").read_text().split("\n---", 1)[0]
+        self.assertNotIn("profile.md doesn't exist", description)
+        self.assertIn("Use when the user asks to set up their profile", description)
+        manual = self.flat("manual.md")
+        self.assertNotIn("when the user is new (run the `onboarding` skill", manual)
+        self.assertIn("It flags a first run (ask a name, then `bin/hw first-run <name>`; `onboarding` only on request)", manual)
+
     def test_the_manual_gives_one_command_per_ordered_routine(self):
-        manual = (HOME / "AGENTS.md").read_text()
+        manual = MANUAL.read_text()
         start = manual[manual.index("**At the start of every session**"):manual.index("## One active Herdwright per profile")]
         self.assertIn("`bin/hw start` comes first: do what it prints, nothing before it", start)
         self.assertNotRegex(start, r"(?m)^\d+\. ")  # no numbered steps for the model to keep in order

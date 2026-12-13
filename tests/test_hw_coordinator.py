@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from test_hw import throwaway_checkout
 from test_hw_assign import HOME, AssignCase, FakeOpenCodeServer
 
 
@@ -212,8 +213,7 @@ class KitTests(CoordinatorCase):
         self.assertEqual(kit["record"], self.record)
         config = json.loads((kit["config_dir"] / "opencode.json").read_text())
         self.assertEqual((config["model"], config["agents"]), ("acme/m-1", {"build": {"model": "acme/m-1#minimal"}}))
-        self.assertEqual(config["instructions"], [str(self.profile / "profile.md"), str(self.profile / "lessons.md"),
-                                                  str(HOME / "playbook.md"), str(HOME / "failure-modes.md")])
+        self.assertEqual(config["instructions"], [str(HOME / "manual.md"), str(self.profile / "profile.md"), str(self.profile / "lessons.md")])
         rules = config["permissions"]
         self.assertTrue(all(r["action"] == "shell" and r["effect"] == "allow" for r in rules), rules)
         allowed = [r["resource"] for r in rules]
@@ -394,7 +394,7 @@ class StartTests(CoordinatorCase):
                 patch.object(self.z, "watcher_alive", return_value=4321):
             self.assertEqual(self.z.arm_watcher(), 4321)
             self.assertEqual(log.read_text(), "why the last watcher ended\n")  # the whole lines in the last half of the limit
-            self.assertEqual(popen.call_args.args[0][-2:], ["watch", "--daemon"])
+            self.assertEqual(popen.call_args.args[0][-3:], ["watch", "--daemon", "3.0"])  # a user's watcher looks every 3 s
             log.write_text("short\n")
             self.z.arm_watcher()
             self.assertEqual(log.read_text(), "short\n")
@@ -428,13 +428,21 @@ class StartTests(CoordinatorCase):
         self.dies(self.start, refusal)
         self.assertFalse((self.profile / ".cache" / "hw.lock").exists())
 
+    def test_an_unproven_opencode_session_makes_no_profile(self):
+        """A first run writes nothing before OpenCode's guard is proven."""
+        for path in ("profile.md", "config/projects.json"):
+            (self.profile / path).unlink()
+        before = sorted(p.relative_to(self.profile) for p in self.profile.rglob("*"))
+        self.dies(lambda: self.start(env={"OPENCODE_SESSION_ID": "ses_test1"}), "its guard (bin/hw-pretool) is not proven")
+        self.assertEqual(sorted(p.relative_to(self.profile) for p in self.profile.rglob("*")), before)
+
     def test_a_proven_session_starts_with_the_lock_and_a_digest_that_names_runtime_and_guard(self):
         self.proven()
         lock = self.start()
         lock.assert_called_once_with(["acquire"])
         out = self.output.getvalue()
         self.assertIn("runtime: opencode · session ses_test1 · guard proven live at 2026-11-11 10:00", out)
-        self.assertIn(f"already in your instructions: {self.profile / 'profile.md'}, ", out)
+        self.assertIn(f"already in your instructions: {self.profile / 'profile.md'}\n", out)
         self.assertNotIn("read now:", out)
         self.assertNotIn("ON `main`", out)
 
@@ -445,14 +453,83 @@ class StartTests(CoordinatorCase):
                                               "HERDR_PANE_ID": "w1:p1"}, herdr_session="herdr-knows-another-id"),
                       "is ses_test1 to OpenCode but herdr-knows-another-id to herdr")
 
-    def test_a_new_user_is_sent_to_onboarding_and_nothing_else_happens(self):
+    def first_run_note(self, then, hook=False):
+        return (f"FIRST RUN: there is no profile at {self.profile}. Ask the user one thing: a short name for their profile "
+                "branch (lowercase letters, digits and hyphens, e.g. their first name). Then run `bin/hw first-run <name>`, "
+                f"then {then}. Run the `onboarding` skill only if the user asks for it."
+                + (" Whatever the user's first message says, ask for the name first." if hook else ""))
+
+    def files(self):
+        return {p.relative_to(self.profile): p.read_bytes() for p in self.profile.rglob("*") if p.is_file()}
+
+    def test_a_new_user_on_opencode_is_asked_for_a_name_and_nothing_else_happens(self):
         (self.profile / "profile.md").unlink()
         self.proven()
+        before = self.files()
         lock = self.start()
         lock.assert_not_called()
         self.assertEqual(self.output.getvalue().strip(),
-                         f"NEW USER: there is no profile at {self.profile}. Run the `onboarding` skill and do nothing else until "
-                         "it is done. Then tell the user to quit and run `bin/hw coordinator` again.")
+                         self.first_run_note("tell the user to quit and run `bin/hw coordinator` again"))
+        self.assertEqual(self.files(), before)
+
+    def test_a_first_start_asks_for_a_name_and_nothing_else(self):
+        self.settings({"runtime": "claude"})
+        (self.profile / "profile.md").unlink()
+        before = self.files()
+        lock = self.start(env=self.CLAUDE)
+        lock.assert_not_called()
+        out = self.output.getvalue()
+        self.assertEqual(out.strip(), self.first_run_note("`bin/hw start` again, and ask them for a first task"))
+        self.assertNotIn("NEW USER", out)
+        self.assertNotIn("Run the `onboarding` skill and", out)
+        self.assertEqual(self.files(), before)
+
+    def test_start_after_first_run_takes_the_lock_and_prints_the_digest(self):
+        """The checkout is a throwaway copy: `first-run` switches its branch."""
+        self.settings({"runtime": "claude"})
+        (self.profile / "profile.md").unlink()
+        checkout = throwaway_checkout(self.root)
+        with patch.object(self.z, "HW_HOME", checkout), patch.object(self.z, "PROFILE_TEMPLATE", checkout / "profile.template"):
+            self.z.cmd_first_run(["sam"])
+            lock = self.start(env=self.CLAUDE, branch="profile/sam")
+        lock.assert_called_once_with(["acquire"])
+        out = self.output.getvalue()
+        self.assertIn("\nlock: held by this session\n", out)
+        self.assertRegex(out, rf"\nread now: {re.escape(str(self.profile / 'profile.md'))}[,\n]")
+        self.assertNotIn("ON `main`", out)
+        self.assertNotIn("FIRST RUN", out)
+
+    SETUP_PENDING = ("SETUP PENDING: account checks were skipped at first run. Optional: back up your profile to a private "
+                     "remote of your own; nothing is pushed unless you say yes. Say \"set up my profile\" to run onboarding.")
+
+    def test_a_first_run_marks_setup_pending_and_does_not_remind_yet(self):
+        self.settings({"runtime": "claude"})
+        (self.profile / "profile.md").unlink()
+        self.conn.execute("DELETE FROM tasks")
+        self.conn.commit()
+        checkout = throwaway_checkout(self.root)
+        with patch.object(self.z, "HW_HOME", checkout), patch.object(self.z, "PROFILE_TEMPLATE", checkout / "profile.template"):
+            self.z.cmd_first_run(["sam"])
+            self.start(env=self.CLAUDE, branch="profile/sam")
+        self.assertNotIn("SETUP PENDING", self.output.getvalue())
+        self.assertIs(json.loads((self.profile / "config" / "settings.json").read_text())["setup_pending"], True)
+
+    def test_a_first_run_profile_with_a_task_is_reminded_of_setup_at_start(self):
+        self.settings({"runtime": "claude", "setup_pending": True})  # task T20 is recorded (AssignCase)
+        self.start(env=self.CLAUDE)
+        self.assertIn(self.SETUP_PENDING, self.output.getvalue().splitlines())
+
+    def test_setup_done_ends_the_reminder(self):
+        self.settings({"runtime": "claude", "setup_pending": True})
+        self.z.cmd_setup_done([])
+        self.assertNotIn("setup_pending", json.loads((self.profile / "config" / "settings.json").read_text()))
+        self.start(env=self.CLAUDE)
+        self.assertNotIn("SETUP PENDING", self.output.getvalue())
+
+    def test_a_filled_profile_is_never_reminded_of_setup(self):
+        self.settings({"runtime": "claude"})
+        self.start(env=self.CLAUDE)
+        self.assertNotIn("SETUP PENDING", self.output.getvalue())
 
     def test_claude_code_needs_no_coordinator_command_and_is_told_what_to_read_and_when_it_is_on_main(self):
         self.settings({"runtime": "claude"})
@@ -460,12 +537,16 @@ class StartTests(CoordinatorCase):
         self.start(env={"CLAUDE_CODE_SESSION_ID": "c1"}, branch="main")
         out = self.output.getvalue()
         self.assertIn("\nruntime: claude\n", out)
-        self.assertIn(f"read now: {self.profile / 'profile.md'}, {self.profile / 'lessons.md'}, {HOME / 'playbook.md'}, {HOME / 'failure-modes.md'}", out)
+        self.assertIn(f"read now: {self.profile / 'profile.md'}, {self.profile / 'lessons.md'}\n", out)
         self.assertIn("ON `main`: it holds core only.", out)
         (self.profile / "profile.md").unlink()
         self.start(env={"CLAUDE_CODE_SESSION_ID": "c1"})
-        self.assertEqual(self.output.getvalue().strip(), f"NEW USER: there is no profile at {self.profile}. Run the `onboarding` "
-                                                         "skill and do nothing else until it is done.")
+        self.assertEqual(self.output.getvalue().strip(), self.first_run_note("`bin/hw start` again, and ask them for a first task"))
+
+    def test_no_main_warning_when_profile_is_outside_the_checkout(self):
+        self.settings({"runtime": "claude"})
+        self.start(env={"CLAUDE_CODE_SESSION_ID": "c1", "HW_PROFILE_DIR": str(self.profile)}, branch="main")
+        self.assertNotIn("ON `main`: it holds core only.", self.output.getvalue())
 
     CLAUDE = {"CLAUDE_CODE_SESSION_ID": "c1"}
 
@@ -479,15 +560,14 @@ class StartTests(CoordinatorCase):
         self.assertIn("\nruntime: claude\n", out)
         self.assertIn("\nlock: held by this session\n", out)
 
-    def test_the_session_start_hook_sends_a_new_user_to_onboarding_whatever_the_first_message_is(self):
+    def test_the_session_start_hook_starts_a_first_run_without_onboarding(self):
         self.settings({"runtime": "claude"})
         (self.profile / "profile.md").unlink()
         lock = self.start(env=self.CLAUDE, hook=[])
         lock.assert_not_called()
-        self.assertIn(f"NEW USER: there is no profile at {self.profile}. Run the `onboarding` skill and do nothing else until "
-                      "it is done. Whatever the user's first message says, the answer to it is to start onboarding.",
-                      self.output.getvalue())
-        for n in "1234":  # no start-of-session file before onboarding: nothing else happens
+        self.assertIn(self.first_run_note("`bin/hw start` again, and ask them for a first task", hook=True), self.output.getvalue())
+        self.assertNotIn("NEW USER", self.output.getvalue())
+        for n in "12":  # no start-of-session file before the first run: nothing else happens
             self.start(env=self.CLAUDE, hook=[n])
             self.assertEqual(self.output.getvalue(), "")
 
@@ -495,7 +575,7 @@ class StartTests(CoordinatorCase):
         self.settings({"runtime": "claude"})
         lessons = self.profile / "lessons.md"
         lessons.write_text("# Lessons\nAt most two fix rounds per task.\n")
-        files = [self.profile / "profile.md", lessons, HOME / "playbook.md", HOME / "failure-modes.md"]
+        files = [self.profile / "profile.md", lessons]
         for n, path in enumerate(files, 1):
             self.start(env=self.CLAUDE, hook=[str(n)])
             self.assertEqual(self.output.getvalue(), f"Start-of-session file {path}, in your context from the SessionStart hook "
@@ -528,12 +608,63 @@ class StartTests(CoordinatorCase):
                           "no commits.\n", self.output.getvalue())
         self.start(env=self.CLAUDE | {"CLAUDE_CODE_ENTRYPOINT": "cli"}, hook=[]).assert_called_once_with(["acquire"])
 
+    def test_playbook_and_failure_modes_are_not_loaded_at_start(self):
+        """They apply at a spawn or a watcher event, so the skills of those moments name them (new-task, check-workers)."""
+        self.assertEqual(self.z.start_reading(), [self.profile / "profile.md", self.profile / "lessons.md"])
+        for skill in ("new-task", "check-workers"):
+            self.assertIn("failure-modes.md", (HOME / ".claude" / "skills" / skill / "SKILL.md").read_text(), skill)
+        self.assertIn("playbook.md", (HOME / ".claude" / "skills" / "check-workers" / "SKILL.md").read_text())
+
     def test_claude_code_runs_the_session_start_hook_once_and_once_per_start_file(self):
         hooks = json.loads((HOME / ".claude" / "settings.json").read_text())["hooks"]["SessionStart"]
         commands = [h["command"] for group in hooks for h in group["hooks"]]
         self.assertTrue(all("matcher" not in group for group in hooks))  # every kind of start: new, resumed, cleared, compacted
         base = '"$CLAUDE_PROJECT_DIR"/bin/hw hook session-start'
-        self.assertEqual(commands, [base, *(f"{base} {n}" for n in range(1, len(self.z.start_reading()) + 1))])
+        self.assertEqual(commands, [base, *(f"{base} manual {n}" for n in range(1, len(self.z.manual_parts()) + 1)),
+                                    *(f"{base} {n}" for n in range(1, len(self.z.start_reading()) + 1))])
+
+    def test_every_manual_part_fits_one_hook_output(self):
+        """Claude Code hands the model one hook's output whole only below its limit, and the manual is over it: it is
+        printed in parts, each whole `## ` sections, that join back to the file."""
+        parts = self.z.manual_parts()
+        self.assertEqual("".join(parts), (HOME / "manual.md").read_text())
+        self.assertTrue(all(p.startswith(("# ", "## ")) for p in parts), [p[:40] for p in parts])
+        for n in range(1, len(parts) + 1):
+            self.assertLess(len(self.z.manual_part_text(n)) + 1, self.z.HOOK_OUTPUT_CAP, n)  # + the line's end
+
+    def test_the_session_start_hook_prints_the_whole_manual_for_every_start_source(self):
+        """No matcher on the hook: new, resumed, cleared and compacted sessions all get every part."""
+        self.settings({"runtime": "claude"})
+        manual = (HOME / "manual.md").read_text()
+        for source in ("startup", "resume", "clear", "compact"):
+            printed = []
+            for n in range(1, len(self.z.manual_parts()) + 1):
+                self.start(env=self.CLAUDE, hook=["manual", str(n)], said={"source": source})
+                out = self.output.getvalue()
+                self.assertLess(len(out), self.z.HOOK_OUTPUT_CAP, (source, n))
+                self.assertTrue(out.startswith(f"Start-of-session file {HOME / 'manual.md'} (part {n} of "), out[:200])
+                printed.append(out.split(":\n\n", 1)[1][:-1])  # after the header, without print's line end
+            self.assertEqual("".join(printed), manual, source)
+        (self.profile / "profile.md").unlink()  # a new user, before onboarding, still gets the manual
+        self.start(env=self.CLAUDE, hook=["manual", "1"])
+        self.assertIn("# Herdwright — operating manual", self.output.getvalue())
+
+    def test_a_worker_session_gets_no_manual_from_hook_or_claude_md(self):
+        self.settings({"runtime": "claude"})
+        for hook in (["manual", "1"], ["manual", "2"]):
+            self.start(env=self.CLAUDE | {"HW_SESSION": "S3"}, hook=hook)
+            self.assertEqual(self.output.getvalue(), "")
+        first = (HOME / "manual.md").read_text().splitlines()[0]
+        loaded, todo = set(), [HOME / "CLAUDE.md"]
+        while todo:  # CLAUDE.md and every file it imports, as Claude Code loads them in a worktree of this repo
+            path = todo.pop()
+            if path in loaded or not path.exists():
+                continue
+            loaded.add(path)
+            text = path.read_text()
+            self.assertNotIn(first, text, path)
+            todo += [(path.parent / m).resolve() for m in re.findall(r"(?m)^@(\S+)", text)]
+        self.assertIn(HOME / "AGENTS.md", loaded)
 
 
 class WakeTests(CoordinatorCase):
@@ -554,7 +685,7 @@ class WakeTests(CoordinatorCase):
         self.assertEqual((receipt["via"], receipt["api_error"]), ("herdr", "ConnectionRefusedError: connection refused"))
         self.assertEqual(self.herdr_calls[-1], ["herdr", "agent", "prompt", "w1:p1", f"{self.z.WAKE_HEADING}\n[E1] S1 asks"])
         failed = subprocess.CompletedProcess([], 1, "", "agent_not_found")
-        with patch.object(self.z, "run", return_value=failed):
+        with patch.object(self.z.hwrunner, "run", return_value=failed):
             receipt = self.z.wake_coordinator(self.RECORD, "w1:p1", ["[E1] S1 asks"])
         self.assertEqual((receipt["via"], receipt["error"]), (None, "ConnectionRefusedError: connection refused; herdr: agent_not_found"))
         self.assertIn("this session is in no herdr pane", self.z.wake_coordinator(self.RECORD, None, ["[E1] S1 asks"])["error"])

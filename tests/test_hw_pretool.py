@@ -485,9 +485,9 @@ class PretoolTests(unittest.TestCase):
         self.assertGreater(len(lines), 1500)
 
     def test_the_commands_the_coordinators_own_documents_name_keep_to_the_grammar(self):
-        """AGENTS.md, the skills and the README tell the coordinator which commands to run: none may be refused. (Not
+        """The manual, the skills, the README and its reference tell the coordinator which commands to run: none may be refused. (Not
         the README's install lines, which the user runs, and not a mention of several scripts at once: `bin/hw-*`.)"""
-        documents = [_load.HOME / "AGENTS.md", _load.HOME / "README.md", *sorted((_load.HOME / ".claude" / "skills").glob("*/SKILL.md"))]
+        documents = [_load.HOME / "manual.md", _load.HOME / "README.md", _load.HOME / "docs" / "reference.md", *sorted((_load.HOME / ".claude" / "skills").glob("*/SKILL.md"))]
         commands = set()
         for document in documents:
             for span in re.findall(r"`((?:bin/hw|git |herdr |gh |claude |\(cd )[^`]*)`", document.read_text()):

@@ -1,0 +1,70 @@
+"""The runner: the one module that runs herdr, the terminal multiplexer workers run in. Every caller in bin/ asks it,
+by what it wants done, so another runner is one more module here and no caller changes (T381).
+
+Each operation returns herdr's own result (a CompletedProcess, or hwlib.Result for the bounded reads); what an answer
+means stays with the caller. `run` is unbounded, as bin/hw ran herdr before; reads that a watcher or `finish` must never
+hang on go through hwlib.run_bounded with the limit they had.
+"""
+import subprocess
+
+import hwlib
+
+
+def run(cmd):
+    return subprocess.run(cmd, capture_output=True, text=True)
+
+
+def herdr(*args):
+    """Any herdr command: bin/hw: herdr_json creates workspaces and reads an agent with it, its callers reading the JSON."""
+    return run(["herdr", *args])
+
+
+def close_workspace(workspace):
+    return herdr("workspace", "close", workspace)
+
+
+def start_claude(agent, pane, launch):
+    return herdr("agent", "start", agent, "--kind", "claude", "--pane", pane, "--timeout", "60000", "--", *launch)
+
+
+def start_opencode(agent, pane, timeout_ms, attach):
+    return herdr("agent", "start", agent, "--kind", "opencode", "--pane", pane, "--timeout", str(timeout_ms), "--", *attach)
+
+
+def run_in_pane(pane, command):
+    return herdr("pane", "run", pane, command)
+
+
+def prompt(agent, text, *wait):
+    return herdr("agent", "prompt", agent, text, *wait)
+
+
+def send_keys(agent, *keys):
+    return herdr("agent", "send-keys", agent, *keys)
+
+
+def read_screen(agent, source="visible", lines=None):
+    return herdr("agent", "read", agent, "--source", source, *(["--lines", str(lines)] if lines else []))
+
+
+def list_agents():
+    return herdr("agent", "list")
+
+
+def get_pane(pane):
+    return herdr("pane", "get", pane)
+
+
+# bounded reads: the watcher, `finish` and hw-crew must never hang on herdr
+
+def list_agents_bounded():
+    return hwlib.run_bounded(["herdr", "agent", "list"], timeout=10)
+
+
+def pane_bounded(*args):
+    """`herdr pane <args>`: list, process-info, get."""
+    return hwlib.run_bounded(["herdr", "pane", *args], timeout=10)
+
+
+def read_recent(agent, lines):
+    return hwlib.run_bounded(["herdr", "agent", "read", agent, "--source", "recent-unwrapped", "--lines", str(lines)], timeout=15)

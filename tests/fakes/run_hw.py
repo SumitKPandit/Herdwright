@@ -1,25 +1,42 @@
 """Run the real `bin/hw` in the fake world: `run_hw.py <command> [args..]`.
 
-One thing differs from the shipped program: the pause `spawn` gives a new pane's shell to reach its prompt
-(SPAWN_SHELL_SECONDS). A pane of the fake herdr has no shell to wait for. Every other wait is the product's own.
+It loads `bin/hw` and `bin/lib` from a compiled cache in the test run's own folder (FAKE_PYCACHE_DIR, made by `_e2e`),
+so each start does not compile them again: Python's import system checks each cache against its source, and nothing
+is written in the repo. The programs `bin/hw` starts keep the no-bytecode environment.
+
+Three things differ from the shipped program: `spawn` waits 2 s instead of 30 s for a pane whose shell stays busy
+(PANE_SHELL_SECONDS), so a test of a shell that never becomes free waits little; it gives no pause to a new pane's
+shell before an OpenCode start (SPAWN_SHELL_SECONDS), as a pane of the fake herdr has no shell to wait for; and the
+long-lived watcher `start` arms looks every 0.1 s instead of 3 s (WATCH_SECONDS), so a test waiting for its looks
+waits little. Every other wait is
+the product's own.
+
+`start` starts no board server: a real one would hold a port on this machine and outlive the world (tests/test_hw_board.py
+starts and stops its own).
 
 With FAKE_NO_WATCHER set, `start` and `spawn` on OpenCode start no long-lived watcher: a test that is not about that
 watcher looks through one of its own, and a profile has one watcher at a time. Starting it and stopping it again
 would let it look first, and be stopped half-way through reporting what it saw.
 """
+import importlib.machinery
+import importlib.util
 import os
 import sys
-import types
 from pathlib import Path
 
 HW = Path(__file__).resolve().parents[2] / "bin" / "hw"
 
-hw = types.ModuleType("hw")
-hw.__file__ = str(HW)
+if os.environ.get("FAKE_PYCACHE_DIR"):
+    sys.pycache_prefix, sys.dont_write_bytecode = os.environ["FAKE_PYCACHE_DIR"], False
 sys.path[0] = str(HW.parent)  # as when the program is run directly: not this folder, whose `store` and `agent` are fakes
 sys.argv = [str(HW), *sys.argv[1:]]
-exec(compile(HW.read_text(), str(HW), "exec"), hw.__dict__)
+loader = importlib.machinery.SourceFileLoader("hw", str(HW))
+hw = importlib.util.module_from_spec(importlib.util.spec_from_loader("hw", loader))
+loader.exec_module(hw)
+hw.PANE_SHELL_SECONDS = 2  # still above the 1 s a test's two busy answers take
 hw.SPAWN_SHELL_SECONDS = 0
+hw.WATCH_SECONDS = float(os.environ.get("FAKE_WATCH_SECONDS", 0.1))  # a test that needs the user's 3 s says so
+hw.board_line = lambda: "board: (not started in the fake world)"  # a real one would hold a port and outlive the world
 if os.environ.get("FAKE_NO_WATCHER"):
     hw.arm_watcher = lambda: None
 hw.main(sys.argv[1:])

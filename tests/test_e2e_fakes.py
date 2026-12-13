@@ -4,12 +4,17 @@ These pin the behaviour the end-to-end tests in test_e2e_loop.py stand on, and t
 yet (a prompt left unsent in the input box, an agent CLI that quits)."""
 import base64
 import json
+import shutil
 import subprocess
+import sys
+import tempfile
+import time
 import unittest
 import urllib.error
 import urllib.request
+from pathlib import Path
 
-from _e2e import World, free_port
+from _e2e import FAKES, HOME, LoopCase, World, clean_env, free_port
 
 
 class FakeCase(unittest.TestCase):
@@ -65,6 +70,17 @@ class Herdr(FakeCase):
         self.assertNotEqual(self.herdr("agent", "wait", "worker", "--until", "idle", "--timeout", "1000").returncode, 0)
         self.result("agent", "send-keys", "worker", "down", "enter")
         self.assertEqual(self.herdr("agent", "wait", "worker", "--until", "idle", "--timeout", "1000").returncode, 0)
+
+    def test_a_pane_whose_shell_is_starting_refuses_an_agent_until_it_is_ready(self):
+        (self.w.herdr / "herdr-busy").write_text("2\n")
+        self.agent()
+        for _ in range(2):
+            self.assertIn("agent_pane_busy", self.started.stderr)
+            self.assertIn(f"agent target pane {self.pane} is not an available shell", self.started.stderr)
+            self.assertIn("agent_not_found", self.herdr("agent", "get", "worker").stderr)  # nothing typed into the pane
+            self.started = self.herdr("agent", "start", "worker", "--kind", "claude", "--pane", self.pane, "--", "-n", "worker")
+        self.assertEqual(self.started.returncode, 0, self.started.stderr)
+        self.assertEqual(self.status(), "idle")
 
 
 class Agent(FakeCase):
@@ -205,6 +221,44 @@ class Gh(FakeCase):
         self.assertEqual(json.loads(r.stdout)["state"], "MERGED")
         r = subprocess.run(["gh", "pr", "list"], env=self.w.env(), capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0)
+
+
+class RunHw(unittest.TestCase):
+    """How the end-to-end tests start `bin/hw` (fakes/run_hw.py): always the program as it is now, and nothing left in
+    the repo."""
+
+    def test_a_program_edited_between_two_runs_runs_as_edited(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        (root / "tests" / "fakes").mkdir(parents=True)
+        (root / "bin").mkdir()
+        (root / "home").mkdir()
+        shutil.copy(FAKES / "run_hw.py", root / "tests" / "fakes")
+        program = root / "bin" / "hw"
+
+        def run(text):
+            program.write_text(f"def main(argv):\n    print({text!r}, *argv)\n")
+            return subprocess.run([sys.executable, str(root / "tests" / "fakes" / "run_hw.py"), "now"],
+                                  env=clean_env(root / "home"), capture_output=True, text=True, check=True).stdout
+        self.assertEqual(run("first"), "first now\n")
+        self.assertEqual(run("the second"), "the second now\n")
+
+    def test_a_command_leaves_no_bytecode_in_the_repo(self):
+        started = time.time()
+        World(self).hw("help")
+        written = [str(p) for p in (HOME / "bin").rglob("*.pyc") if p.stat().st_mtime >= started - 1]
+        self.assertEqual(written, [])
+
+
+class Watcher(LoopCase):
+    """In the fake world the long-lived watcher `start` arms looks often, so tests that wait for its looks wait little."""
+    RUNTIME = "opencode"
+
+    def test_the_watcher_start_arms_looks_at_least_twice_within_a_second(self):
+        self.w.daemon = True
+        self.w.start()
+        self.w.watch_state_changes(1)  # its first look
+        self.w.watch_state_changes(2, timeout=1)
 
 
 if __name__ == "__main__":

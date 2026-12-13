@@ -18,6 +18,6 @@ description: Pass the user's answers or new instructions to the right worker ses
 3. A new instruction that answers no recorded question goes through `bin/hw prompt <S> "<text>"`.
 4. For the user's OK to **post** something (PR review/comment, ticket edit): save their words verbatim to a file and run
    `bin/hw relay-post <S> <words-file> --action "<exact action: repo, PR, text>"`. It sends their words plus the
-   action so the auto-mode classifier sees the request.
+   action so the auto-mode classifier sees the request. How to post and verify a PR review: `playbook.md`.
 5. If the answer is durable beyond this task, record it per the `learn` skill. Commit the profile.
 6. If the answer concerns a PR, check it with `bin/hw-pr state <url>` rather than by hand.

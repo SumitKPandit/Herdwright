@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Search words from the keyword research (plan D10, T391 report). -->
+<title>Herdwright: a Claude Code orchestrator for tested, reviewed work</title>
+<meta name="description" content="Orchestrate Claude Code and OpenCode sessions from one coordinator: plan, build, QA and review. Nothing merges without a clean QA and review.">
+<link rel="canonical" href="https://hw.sumitkpandit.com/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://hw.sumitkpandit.com/">
+<meta property="og:title" content="Herdwright: a Claude Code orchestrator for tested, reviewed work">
+<meta property="og:description" content="Orchestrate Claude Code and OpenCode sessions from one coordinator: plan, build, QA and review. Nothing merges without a clean QA and review.">
+<meta property="og:image" content="https://hw.sumitkpandit.com/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Herdwright: a herd of tasks gathered by one coordinator, through plan and build, QA and review, to a merge">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f6f1ea" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1a2943" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/RedHatDisplay.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+<script src="herd.js" defer></script>
+<noscript><style>.herd { display: none; }</style></noscript>
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Herdwright", "description": "Hand off a task and get back work that is already tested and reviewed.", "url": "https://hw.sumitkpandit.com/", "applicationCategory": "DeveloperApplication", "license": "https://www.apache.org/licenses/LICENSE-2.0", "sameAs": "https://github.com/SumitKPandit/Herdwright"}
+</script>
+<!-- Every <p>, <li> and <h1> names the test behind it, as README.md does; tests/test_landing_page.py checks it. -->
+</head>
+<body>
+<header class="nav">
+  <div class="container nav__inner">
+    <a class="brand" href="#top">Herdwright</a>
+    <a class="nav__link" href="https://github.com/SumitKPandit/Herdwright/blob/main/docs/reference.md">Reference</a>
+  </div>
+</header>
+<main>
+  <section class="hero" id="top">
+    <div class="container hero__inner">
+      <div class="hero__text">
+        <h1 data-feature="promise">Hand off a task and get back work that is already tested and reviewed.<!-- test: test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges --></h1>
+        <p class="lead" data-feature="one-coordinator">An open-source Claude Code orchestrator for people who lead engineering work. It hands your tasks to coding sessions on Claude Code or OpenCode.<!-- test: test_e2e_loop.py::Record.test_a_task_is_recorded; test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief; test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run; test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text --></p>
+        <div class="actions">
+          <a class="btn btn--primary" href="https://github.com/SumitKPandit/Herdwright">Get started on GitHub</a>
+          <a class="btn" href="#start">Start in three steps</a>
+        </div>
+      </div>
+      <canvas class="herd herd--hero" data-herd="hero" aria-hidden="true"></canvas>
+    </div>
+  </section>
+
+  <section class="part" id="hand-off">
+    <div class="container part__grid">
+      <div class="part__text">
+        <h2>One git worktree per agent</h2>
+        <ul class="rows">
+          <li data-feature="brief-and-worktree">No worker starts without a brief and a plan, and each gets its own git worktree<!-- test: test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief --></li>
+          <li data-feature="question-once">A question reaches you once; your answer reaches the worker in your words<!-- test: test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged; test_e2e_loop.py::Relay.test_an_answer_is_relayed_verbatim_and_recorded_and_a_working_worker_is_not_interrupted --></li>
+        </ul>
+      </div>
+      <div class="visual exchange" aria-hidden="true">
+        <div class="exchange__node">Worker</div>
+        <div class="exchange__wire"><span>asks once</span></div>
+        <div class="exchange__node exchange__node--you">You</div>
+        <div class="exchange__wire"><span>your words</span></div>
+        <div class="exchange__node">Worker</div>
+      </div>
+    </div>
+  </section>
+
+  <canvas class="herd herd--lane" data-herd="gather" aria-hidden="true"></canvas>
+
+  <section class="part" id="four-steps">
+    <div class="container">
+      <h2>A multi-agent coding workflow in four steps</h2>
+      <p class="lead" data-feature="four-steps">Plan, build, then QA and review side by side, each a session of its own.<!-- test: test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges --></p>
+      <div class="board">
+        <div class="board__col">
+          <h3>Plan</h3>
+          <ul class="cards"><li data-feature="test-first-plan">Test first: what to protect, what must fail first<!-- test: test_hw_plan.py::CheckTests.test_a_plan_without_the_behaviour_to_protect_or_the_new_tests_is_refused --></li></ul>
+        </div>
+        <div class="board__col">
+          <h3>Build</h3>
+          <ul class="cards"><li data-feature="hats">Only a build may change the code<!-- test: test_hw_finish.py::FinishTests.test_a_review_that_changed_the_code_is_its_author_and_gives_no_verdict --></li></ul>
+        </div>
+        <div class="board__col">
+          <h3>QA and review</h3>
+          <ul class="cards"><li data-feature="complete-before-review">Start only when the build’s plan is complete<!-- test: test_hw_assign.py::FourStepTests.test_review_and_qa_wait_for_a_build_on_a_normal_task --></li></ul>
+        </div>
+        <div class="board__col board__col--merge">
+          <h3>Merge</h3>
+          <ul class="cards"><li data-feature="merge-gate">Only after a clean QA and a clean review by sessions that did not write the code<!-- test: test_hooks.py::ReferenceTransaction.test_unreviewed_work_is_not_merged; test_hw_gates.py::MergeGateTests.test_refused_when_one_hat_is_missing_or_has_blockers; test_hw_gates.py::MergeGateTests.test_a_verdict_row_of_an_author_hat_never_counts --></li></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <canvas class="herd herd--lane" data-herd="split" aria-hidden="true"></canvas>
+
+  <section class="part" id="guards">
+    <div class="container part__grid part__grid--flip">
+      <div class="part__text">
+        <h2>A guard on every session</h2>
+        <ul class="rows">
+          <li data-feature="coordinator-hands-off">The coordinator runs only git reads in your repositories<!-- test: test_hw_pretool.py::PretoolTests.test_only_git_reads_run_in_a_project_repo --></li>
+          <li data-feature="no-outward-posting">Workers cannot post outward<!-- test: test_hw_deny.py::DecideTests.test_outward_commands_are_denied_by_prefix_whatever_the_program_path_or_env --></li>
+          <li data-feature="public-push-check">A push to a public remote is scanned for the words you keep private: a check, not a seal<!-- test: test_hw_public_push.py::Check.test_a_term_in_an_added_line_is_refused_with_commit_file_line_and_term --></li>
+        </ul>
+      </div>
+      <div class="visual guardlog" aria-hidden="true">
+        <div class="guardlog__row"><span class="guardlog__who">coordinator</span><code>git status</code><span class="tag tag--ok">runs</span></div>
+        <div class="guardlog__row"><span class="guardlog__who">coordinator</span><code>git commit</code><span class="tag tag--no">refused</span></div>
+        <div class="guardlog__row"><span class="guardlog__who">worker</span><code>gh pr comment</code><span class="tag tag--no">refused</span></div>
+      </div>
+    </div>
+  </section>
+
+  <canvas class="herd herd--lane" data-herd="guard" aria-hidden="true"></canvas>
+
+  <section class="part part--band" id="see-it-all">
+    <div class="container part__grid">
+      <div class="part__text">
+        <h2>Every task at a glance</h2>
+        <ul class="rows">
+          <li data-feature="live-board"><code>bin/hw start</code> links a live board that stays on your machine<!-- test: test_hw_board.py::BoardStartTests.test_start_starts_the_board_and_prints_its_link; test_hw_board.py::BoardServerTests.test_the_board_follows_each_write --></li>
+          <li data-feature="board-local">It only reads, and loads nothing from the network<!-- test: test_hw_board.py::BoardServerTests.test_the_board_listens_on_this_machine_only --></li>
+          <li data-feature="tokens">Every task’s tokens, counted at no model call<!-- test: test_hw_tokens.py::TokenTests.test_status_reads_each_transcript_at_most_once --></li>
+        </ul>
+      </div>
+      <div class="visual miniboard" aria-hidden="true">
+        <div class="miniboard__strip">Needs you</div>
+        <div class="miniboard__cols">
+          <div><span>Backlog</span><i></i><i></i></div>
+          <div><span>Planning</span><i></i></div>
+          <div><span>Building</span><i></i><i></i></div>
+          <div><span>Verifying</span><i></i></div>
+          <div><span>Reviewing</span><i></i></div>
+          <div><span>Done</span><i></i><i></i><i></i></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="part" id="your-setup">
+    <div class="container part__grid part__grid--flip">
+      <div class="part__text">
+        <h2>A Claude Code and OpenCode orchestrator</h2>
+        <ul class="rows">
+          <li data-feature="two-runtimes">Claude Code or OpenCode: one is enough<!-- test: test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run --></li>
+          <li data-feature="model-per-step">No model shipped: each step runs the model and effort you give it<!-- test: test_hw_configure.py::OnClaudeCode.test_each_step_runs_on_its_own_model_and_effort_and_what_it_lacks_is_what_holds_for_every_session --></li>
+          <li data-feature="session-limit-queue">Run multiple Claude Code agents at once, up to your limit; the rest queue<!-- test: test_hw.py::HwTests.test_max_running_counts_only_herdwrights_own_sessions_and_queues_the_rest --></li>
+        </ul>
+      </div>
+      <div class="visual ladder" aria-hidden="true">
+        <div class="ladder__row"><span>plan</span><b>your model</b></div>
+        <div class="ladder__row"><span>build</span><b>your model</b></div>
+        <div class="ladder__row"><span>qa</span><b>your model</b></div>
+        <div class="ladder__row"><span>review</span><b>your model</b></div>
+      </div>
+    </div>
+  </section>
+
+  <canvas class="herd herd--lane" data-herd="merge" aria-hidden="true"></canvas>
+
+  <section class="part part--start" id="start">
+    <div class="container">
+      <h2>Start in three steps</h2>
+      <ol class="steps">
+        <li>Clone Herdwright and check your tools: <code>git clone https://github.com/SumitKPandit/Herdwright.git ~/herdwright &amp;&amp; cd ~/herdwright &amp;&amp; bin/hw-setup</code><!-- steps --></li>
+        <li data-feature="setup-check">Answer <code>y</code> and it installs what is missing on macOS; do what it leaves for you, then run it again.<!-- test: test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_setup.py::SetupCase.test_in_a_terminal_a_missing_github_login_runs_gh_auth_login; test_hw_setup.py::SetupCase.test_each_missing_tool_is_named_with_its_install_line_and_fails_the_run; test_hw_setup.py::SetupCase.test_a_complete_machine_passes_and_gets_the_guard_hooks --></li>
+        <li>Start <a href="https://herdr.dev">herdr</a>, then the coordinator in <code>~/herdwright</code>: <code>claude</code> on Claude Code, <code>bin/hw coordinator</code> on OpenCode. Ask for a small change.<!-- steps --></li>
+      </ol>
+    </div>
+  </section>
+</main>
+<footer class="footer">
+  <div class="container footer__inner">
+    <a class="brand" href="#top">Herdwright</a>
+    <p data-feature="every-claim-tested">Every statement here, in the README and in the reference names its test, and the tests fail when one has none.<!-- test: test_readme_claims.py::ReadmeClaims.test_every_block_is_backed_by_a_test_or_says_what_else_it_is; test_landing_page.py::LandingPageTests.test_every_claim_is_backed_by_a_test_that_exists --></p>
+    <p>More features, and how each works, are in the <a href="https://github.com/SumitKPandit/Herdwright/blob/main/docs/reference.md">reference</a>.<!-- note: a link, not a claim --></p>
+    <p data-feature="licence">Open source, Apache License 2.0.<!-- test: test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text --></p>
+  </div>
+</footer>
+</body>
+</html>

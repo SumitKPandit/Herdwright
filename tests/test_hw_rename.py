@@ -169,7 +169,9 @@ class OldNamesInACheckout(LoopCase):
     def setUp(self):
         super().setUp()
         self.checkout = self.w.root / "checkout"
-        tracked = subprocess.run(["git", "-C", str(HOME), "ls-files", "-z"], capture_output=True, text=True, check=True).stdout
+        # core only: on a profile branch `profile/` is tracked too, and a copy holding it would always have a profile
+        tracked = subprocess.run(["git", "-C", str(HOME), "ls-files", "-z", "--", ".", ":(exclude)profile"],
+                                 capture_output=True, text=True, check=True).stdout
         for name in filter(None, tracked.split("\0")):
             if (HOME / name).is_file():
                 (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
@@ -247,10 +249,13 @@ class OldNamesInACheckout(LoopCase):
         self.assertNotIn("NEW USER", out)
         self.assertFalse((self.checkout / "profile").exists())
 
-    def test_a_new_user_with_no_old_variable_is_still_sent_to_onboarding(self):
+    def test_a_new_user_with_no_old_variable_is_asked_for_a_name(self):
         out = self.start(HW_PROFILE_DIR=None)
-        self.assertEqual(out.splitlines(), [f"NEW USER: there is no profile at {self.checkout / 'profile'}. Run the `onboarding` "
-                                            "skill and do nothing else until it is done."])
+        self.assertEqual(out.splitlines(), [
+            f"FIRST RUN: there is no profile at {self.checkout / 'profile'}. Ask the user one thing: a short name for their "
+            "profile branch (lowercase letters, digits and hyphens, e.g. their first name). Then run `bin/hw first-run <name>`, "
+            "then `bin/hw start` again, and ask them for a first task. Run the `onboarding` skill only if the user asks for it."])
+        self.assertFalse((self.checkout / "profile").exists())
 
     def test_only_the_profile_variable_gets_a_new_name_to_set_a_workers_own_variables_are_just_named(self):
         """The line "Set HW_SESSION, HW_HAT instead" told the user to set what only spawn sets."""

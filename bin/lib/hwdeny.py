@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hwgates  # noqa: E402
+import hwlib  # noqa: E402
 import hwshell  # noqa: E402
 from hwshell import unresolved  # noqa: E402
 
@@ -64,10 +65,22 @@ def glob_regex(pattern):
     return re.compile(out + r"\Z")
 
 
+# What spawn hands an analyst (profile-relative paths from its brief): `{report}` and `{evidence}` in a pattern; and an
+# AI-DLC plan session its change folder plan, relative to the worktree: `{plan}` (`own_plan`)
+PATH_PLACEHOLDERS = {"{report}": "HW_REPORT", "{evidence}": "HW_EVIDENCE", "{plan}": "HW_PLAN"}
+
+
 def path_matches(p, pattern, worktree, profile):
     """Whether the resolved path `p` matches `pattern`: one beginning `profile/` is relative to the profile folder, any
-    other to the worktree. `{session}` in a pattern is this session's id (HW_SESSION)."""
+    other to the worktree. `{session}` in a pattern is this session's id (HW_SESSION); `{report}` and `{evidence}`
+    are the paths spawn gave an analyst (PATH_PLACEHOLDERS), and a pattern naming one that is unset matches nothing."""
     pattern = pattern.replace("{session}", os.environ.get("HW_SESSION", "-"))
+    for placeholder, name in PATH_PLACEHOLDERS.items():
+        if placeholder in pattern:
+            value = os.environ.get(name, "").strip("/")
+            if not value or any(c in value for c in "*?") or ".." in value.split("/"):  # a glob or `..` would widen it
+                return False
+            pattern = pattern.replace(placeholder, value)
     base, rel_pattern = (Path(profile), pattern[len("profile/"):]) if pattern.startswith("profile/") else (Path(worktree), pattern)
     base = Path(os.path.realpath(base))
     if hwshell.case_blind(base):  # the disk takes `WT` and `wt` for one folder: so does the guard
@@ -345,11 +358,20 @@ def edit_paths(tool_input):
     return [path] if path else []
 
 
+def own_plan(manifest):
+    """The manifest, widened for an AI-DLC plan session (spawn set HW_PLAN): it also writes its change folder plan and
+    the repository's context in the worktree."""
+    if not os.environ.get("HW_PLAN"):
+        return manifest
+    deny = manifest["deny"]
+    return {**manifest, "deny": {**deny, "except": [*deny.get("except", []), "{plan}", f"{hwlib.AIDLC_CONTEXT}/**"]}}
+
+
 def decide(payload, manifest, worktree, profile):
     """Reason to deny this tool call for a session wearing the hat `manifest` describes, or None to allow it.
     An internal error denies: a guard that cannot decide must not wave the call through."""
     try:
-        return _decide(payload, manifest, worktree, profile)
+        return _decide(payload, own_plan(manifest), worktree, profile)
     except Exception as e:
         return f"the call could not be checked ({type(e).__name__}: {e}), so it is denied"
 
@@ -406,7 +428,7 @@ def opencode_plugin(directory, hw_home, env, deny_tools=()):
     call (see `claude_settings`).
     The same check runs when the server starts a shell for any other caller (its `session.shell` and `/api/shell`
     routes pass no tool hook but do pass the shell hook), and the server's password is taken out of every shell's
-    environment. Not stopped, and said so in the README: a worker that reads the password from the process list and
+    environment. Not stopped, and said so in docs/reference.md: a worker that reads the password from the process list and
     uses the server's terminal route (`/api/pty` passes no hook), starts a server of its own, or runs a script.
     A shell tool call passes both hooks, so hw-deny runs twice for it: the second run is what checks the routes.
     A hw-deny that cannot run denies. OpenCode has no hook that can refuse a turn end, so there is no stop-guard here;

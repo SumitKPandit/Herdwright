@@ -6,7 +6,7 @@
 | File | What goes in it | Who reads it |
 |---|---|---|
 | `../profile.md` | Who the user is, accounts, preferences, Herdwright housekeeping | Herdwright |
-| `../rules.md` | The user's rules for workers (appended to every worker's system prompt) | Herdwright + every worker |
+| `../rules.md` | The user's rules for workers (appended to every worker's system prompt; a section marked `<!-- hats: ... -->` only for those hats) | Herdwright + every worker |
 | `../lessons.md` | How this user wants Herdwright to operate | Herdwright |
 | `domain.md` | Products, apps, repos, branch roles, how repos relate | Herdwright (for briefs) |
 | `people.md` | Team members, reviewers, account handles | Herdwright + workers raising PRs |

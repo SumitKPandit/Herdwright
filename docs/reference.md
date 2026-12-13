@@ -1,0 +1,682 @@
+# Herdwright reference
+
+The full reference behind the [README](../README.md): every statement names the automated test that backs it, in the
+source of this file after the statement, or says what else it is.
+<!-- test: test_readme_claims.py::ReadmeClaims.test_every_block_is_backed_by_a_test_or_says_what_else_it_is -->
+
+## Who it is for
+
+Someone who leads engineering work in one or more git repositories and wants to hand tasks to AI coding sessions
+without watching each terminal: you decide and answer, the sessions build, review and test. It is one person's
+assistant, not a team server: one profile, one coordinator.
+<!-- note: who it is meant for -->
+
+## What it does
+
+- **No worker starts without a brief and a plan**, and each worker gets its own worktree.
+  <!-- test: test_e2e_loop.py::Brief.test_no_worker_starts_without_a_brief; test_e2e_loop.py::Brief.test_no_worker_starts_on_a_brief_with_unfilled_spots; test_e2e_loop.py::Brief.test_no_worker_starts_on_a_brief_without_a_plan; test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief -->
+- **A worker's question reaches you once, and your answer reaches the worker in your words**, also when the worker is
+  busy: it reads the answer between steps, or is prompted with it once it is idle. A question it asks again in the same
+  words (case, spacing and the last mark aside) is the same question: while it is open nothing new reaches you, and
+  once answered it gets the recorded answer, so you are not asked twice. Asked again in other words it is a new
+  question, because only a reader can tell that two wordings mean the same; a waiting worker is told to repeat its
+  question word for word.
+  <!-- test: test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged; test_e2e_loop.py::Relay.test_an_answer_is_relayed_verbatim_and_recorded_and_a_working_worker_is_not_interrupted; test_e2e_loop.py::Answers.test_a_worker_that_asked_and_kept_working_reads_its_answer_without_being_interrupted; test_e2e_loop.py::Answers.test_an_answer_a_busy_worker_did_not_read_is_prompted_once_when_it_is_idle; test_e2e_loop.py::Answers.test_a_question_asked_again_is_answered_from_the_record_and_not_put_to_the_user_again; test_hw.py::HwTests.test_a_question_that_is_still_open_and_asked_again_in_the_same_words_is_no_new_question; test_hw_repo_instructions.py::ToolInsideItselfTests.test_a_worker_that_still_waits_is_told_to_end_its_turn_with_the_same_question_word_for_word -->
+- **Workers wear a hat: plan, build, review, qa or analyst.** Only a build session may change the code; one build session writes a
+  worktree at a time; a review or QA that changed the code gives no verdict.
+  <!-- test: test_hw_employee.py::TemplateTests.test_every_manifest_validates; test_hw_deny.py::DecideTests.test_only_build_edits_the_worktree_and_the_profile_config; test_hw_assign.py::SpawnTests.test_a_build_is_refused_while_a_reader_is_open_and_readers_may_share; test_hw_finish.py::FinishTests.test_a_review_that_changed_the_code_is_its_author_and_gives_no_verdict; test_e2e_loop.py::Merge.test_a_reviewer_that_changed_the_code_gives_no_verdict -->
+- **A task runs in four steps: plan, build, qa and review**, each a session of its own. The plan session writes the
+  plan file and changes no code, committed or not. The build follows that plan. QA verifies the result like a user from outside the
+  system, and review reads the code; the two run side by side after the build, and both must be clean before a merge.
+  <!-- test: test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges; test_hw_finish.py::FinishTests.test_a_plan_session_that_changed_the_code_is_refused; test_hw_finish.py::FinishTests.test_a_plan_session_that_left_an_uncommitted_or_untracked_change_is_refused; test_hw_assign.py::FourStepTests.test_a_plan_session_may_write_its_plan_and_nothing_in_the_worktree; test_hw_assign.py::FourStepTests.test_review_and_qa_open_together_after_the_build -->
+- **A question to answer, not code to change, is one analyst session.** `bin/hw brief <T> … hat=analyst` writes a
+  brief with a report file and an evidence folder in the profile and no PR or QA lines; `spawn hat=analyst` refuses
+  one without them, starts without a plan session, and its guard lets it write only its plan, that report, that
+  folder and its status log. Its plan holds questions, sources, evidence and what is out of scope instead of tests
+  (`hw-plan check --hat analyst`), and the report follows the `analysis` skill: bottom line first, every claim cited,
+  proven and inferred apart, a "Not established" section. `hw-employee finish` refuses it without that report and
+  section, or when the worktree changed. Nothing lands, so no review, QA or merge follows: the watcher says so, and
+  `close` takes the clean worktree as landed.
+  <!-- test: test_hw.py::HwTests.test_an_analyst_brief_has_report_and_evidence_fields_and_no_pr_or_qa_lines; test_hw_assign.py::AnalystTests.test_an_analyst_needs_a_report_and_evidence_folder_inside_the_profile; test_hw_assign.py::AnalystTests.test_an_analyst_starts_without_a_plan_session_and_is_told_its_report_and_evidence; test_hw_deny.py::DecideTests.test_an_analyst_writes_only_its_plan_report_evidence_and_status_log; test_hw_deny.py::DecideTests.test_an_analyst_may_not_edit_the_worktree_commit_or_post; test_hw_plan.py::CheckTests.test_check_holds_an_analyst_plan_to_its_own_sections_not_to_tests; test_hw_worker_skills.py::ListedAndShownTests.test_the_analysis_skill_states_the_report_rules_and_plan_shape; test_hw_finish.py::FinishTests.test_an_analyst_report_without_not_established_is_refused; test_hw_finish.py::FinishTests.test_an_analyst_that_changed_the_worktree_is_refused; test_hw_assign.py::AnalystTests.test_an_analysts_done_names_the_report_and_needs_no_review_qa_or_merge; test_hw.py::HwTests.test_a_clean_analyst_worktree_is_landed_and_closes -->
+- **The cache folders of test runs do not stall a task**, also when your `.gitignore` does not name them. A
+  `__pycache__`, `.pytest_cache`, `.mypy_cache` or `.ruff_cache` folder that holds no tracked file is not a change: a
+  plan session finishes with it there, and a worktree whose work has landed is removed with it. Workers and Herdwright's
+  own check commands run with `PYTHONDONTWRITEBYTECODE=1`, so Python writes no `__pycache__` in the first place.
+  Anything else a plan session leaves in the worktree still refuses its finish, and the refusal names the files. What
+  your other tools leave behind (a `node_modules`, a build folder) belongs in your `.gitignore`.
+  <!-- test: test_e2e_loop.py::FourSteps.test_a_project_whose_gitignore_names_no_cache_folder_runs_the_four_steps_with_nobody_deleting_one; test_hw_finish.py::FinishTests.test_a_cache_folder_a_test_run_leaves_behind_does_not_hold_a_plan_session_back_and_any_other_change_still_does; test_hw.py::HwTests.test_close_removes_a_landed_worktree_that_holds_only_the_cache_folders_of_test_runs; test_hw_checks.py::ChecksTests.test_a_check_is_run_so_that_python_writes_no_bytecode_into_the_worktree; test_hw_assign.py::SpawnTests.test_build_records_the_session_and_writes_its_files -->
+- **The plan is test first.** It lists the existing behaviour to protect with the test that pins each, one new test
+  per requirement that must fail first, and a checklist of steps that each name their tests; a repository without
+  tests says so instead. A plan session finishes only on such a plan, and the build skill adds those tests before
+  it changes the code.
+  <!-- test: test_hw_plan.py::CheckTests.test_a_plan_without_the_behaviour_to_protect_or_the_new_tests_is_refused; test_hw_plan.py::CheckTests.test_every_step_names_its_tests_but_the_pr_step_and_the_finish_line; test_hw_plan.py::CheckTests.test_a_repository_without_tests_says_so; test_hw_finish.py::FinishTests.test_a_plan_session_without_a_plan_a_build_can_follow_is_refused; test_hw_worker_skills.py::GuaranteeTests.test_the_plan_and_the_build_work_test_first_from_one_plan -->
+- **A build starts only on a plan the coordinator checked against the brief** (`bin/hw plan check`, which holds the
+  plan to what `hw-plan check` and the plan session's own finish hold it to). Your own approval
+  of the plan is off by default; switch it on (`bin/hw configure --plan-approval on`, or tell the coordinator) and
+  no build starts until you approved its plan. On a task with a brief per repository each plan is checked and
+  approved on its own (`repo=<repo>`): the check of one does not start the build of another.
+  <!-- test: test_hw_assign.py::FourStepTests.test_a_build_waits_for_a_finished_plan_and_the_coordinators_check; test_hw_assign.py::FourStepTests.test_a_plan_check_holds_what_hw_plan_check_holds; test_hw_finish.py::FinishTests.test_a_plan_session_finishes_on_what_hw_plan_check_holds; test_hw_plan.py::CheckTests.test_a_plan_check_holds_what_lint_holds; test_hw_assign.py::FourStepTests.test_the_check_of_one_plan_does_not_start_the_build_on_another_brief; test_hw_assign.py::FourStepTests.test_plan_approval_is_given_for_one_plan_of_a_task_with_two; test_hw_assign.py::FourStepTests.test_a_new_plan_needs_a_new_check; test_hw_assign.py::FourStepTests.test_plan_approval_is_off_by_default_and_when_on_a_build_waits_for_the_users_words; test_e2e_loop.py::FourSteps.test_with_plan_approval_on_the_build_waits_for_the_users_approval; test_hw_configure.py::OnClaudeCode.test_plan_approval_is_off_until_the_user_switches_it_on_and_off_again -->
+- **A build continues from the ticks.** Each ticked step says where its evidence is (a test name or a commit), and a
+  build that takes over, a fix round or a restarted session is told the first unticked step and not to redo a ticked
+  one.
+  <!-- test: test_hw_assign.py::FourStepTests.test_a_second_build_continues_from_the_first_unticked_step; test_hw_assign.py::FourStepTests.test_a_fix_round_on_a_finished_plan_adds_its_steps_below; test_hw_finish.py::FinishTests.test_a_build_on_a_test_first_plan_finishes_only_with_evidence_on_each_tick; test_hw_plan.py::CheckTests.test_a_tick_says_where_its_evidence_is -->
+- **A small task skips the plan session**: its build writes the plan itself, to the same rules (it finishes only
+  on such a plan), then QA and review follow. The coordinator's manual tells it to mark a task small at intake when it is one repository, leaves no
+  decision open and is about an hour of work or less, and to tell you; you can overrule it either way
+  (`bin/hw task set <T> size=normal|small`). A task that was open before you upgraded keeps the flow it started in.
+  <!-- test: test_e2e_loop.py::FourSteps.test_a_small_task_runs_build_with_its_own_plan_then_qa_and_review; test_hw_finish.py::FinishTests.test_the_build_of_a_task_with_a_size_finishes_only_on_a_test_first_plan; test_hw_assign.py::FourStepTests.test_the_build_of_a_small_task_starts_without_a_plan_session_and_writes_its_own_plan; test_hw_assign.py::FourStepTests.test_a_task_is_normal_unless_it_is_marked_small; test_hw_assign.py::FourStepTests.test_a_task_from_before_the_four_steps_keeps_the_flow_it_started_in; test_hw_repo_instructions.py::ToolInsideItselfTests.test_the_manual_and_the_skills_run_a_task_in_four_steps_and_say_when_it_is_small -->
+- **Review and QA start only when the build's plan is complete** (on a task of the four steps, not before a build
+  has run: a written plan is not one), and a session finishes only with its own plan ticked.
+  <!-- test: test_hw_assign.py::SpawnTests.test_review_and_qa_wait_for_a_complete_build_plan; test_hw_assign.py::FourStepTests.test_review_and_qa_wait_for_a_build_on_a_normal_task; test_hw_assign.py::FourStepTests.test_review_and_qa_of_a_small_task_wait_for_its_build; test_hw_finish.py::FinishTests.test_a_build_with_an_unticked_plan_step_is_refused_until_it_is_ticked -->
+- **A merge waits for a clean review and a clean QA** by sessions that did not write the code, in `bin/hw merge` and in
+  the git hooks; your override is possible and is logged.
+  <!-- test: test_e2e_loop.py::Merge.test_a_merge_waits_for_a_clean_review_and_qa; test_hooks.py::ReferenceTransaction.test_unreviewed_work_is_not_merged; test_hooks.py::ReferenceTransaction.test_work_that_changed_after_its_verdicts_is_not_merged; test_hooks.py::ReferenceTransaction.test_the_users_override_is_logged -->
+- **A worker that reports done without QA is flagged**, and a session is closed and its worktree removed only when its
+  work has landed.
+  <!-- test: test_e2e_loop.py::Watch.test_a_done_without_qa_is_flagged; test_e2e_loop.py::Close.test_closing_refuses_unlanded_work; test_e2e_loop.py::Close.test_closing_removes_a_landed_worktree -->
+- **The coordinator does not do the work itself**: a guard stops its edits and file-writing shell commands in your
+  project repositories, and lets only git commands that read run there (`status`, `log`, `diff`, `show`, the listing
+  forms of `branch` or `worktree`, ...): `commit`, `worktree add`, `branch <name>`, `fetch` and every other git command
+  are refused. So is a command line that sets a `GIT_*` variable (`GIT_DIR=<project>/.git git ...`), and one written
+  in more than plain commands: the guard reads a small grammar and refuses the rest (see "What the guards are, and
+  what they are not").
+  <!-- test: test_hw_pretool.py::PretoolTests.test_edits; test_hw_pretool.py::PretoolTests.test_git_writes; test_hw_pretool.py::PretoolTests.test_only_git_reads_run_in_a_project_repo; test_hw_pretool.py::PretoolTests.test_a_project_repo_under_a_temp_dir_is_still_a_project_repo; test_hw_pretool.py::PretoolTests.test_file_writers; test_hw_pretool.py::PretoolTests.test_no_command_line_sets_a_variable_git_or_a_program_would_follow; test_hw_pretool.py::PretoolTests.test_what_the_guard_cannot_read_with_certainty_is_refused; test_hw_pretool.py::PretoolTests.test_on_a_real_shell_every_refused_route_reaches_the_project_repo -->
+- **Workers cannot post outward**: outward commands and the tools listed under `worker.deny_tools` are denied to them,
+  and the profile template lists the write tools of one tracker and wiki connector.
+  <!-- test: test_hw_deny.py::DecideTests.test_outward_commands_are_denied_by_prefix_whatever_the_program_path_or_env; test_hw_assign.py::RenderedPolicyTests.test_claude_settings_deny_the_tools_the_profile_names; test_hw_release.py::TemplateDenyTests.test_a_session_built_from_the_template_denies_the_tracker_and_wiki_write_tools -->
+- **One coordinator per profile**: a second session cannot take the profile's lock silently.
+  <!-- test: test_e2e_loop.py::Lock.test_a_second_coordinator_cannot_take_the_lock_silently -->
+
+The coordinator's manual (`manual.md`) also tells the model to ask instead of assuming, to show you the exact text
+before anything goes to a tracker, wiki, chat or PR comment, and to write down what you teach it. Those are instructions
+to a model. The tests show the manual says them; no test can promise a model follows them every time.
+<!-- note: instructions to a model, not mechanisms -->
+
+## Troubleshooting
+
+- `bin/hw-setup` says a tool is missing: run it in a terminal on macOS and answer `y`, or install it from the list in
+  [Install](#install), then re-run setup. An install that `FAILED` shows its output above the line; the others still ran.
+  <!-- test: test_hw_setup.py::SetupCase.test_a_failed_install_is_reported_with_its_output_and_the_others_still_run -->
+- `bin/hw-setup` says a tool was installed but is not on PATH: open a new terminal (for Homebrew's tools, after the
+  "Next steps" its installer printed) and re-run setup.
+  <!-- test: test_hw_setup.py::SetupCase.test_an_install_that_is_not_on_path_says_open_a_new_terminal -->
+  <!-- note: common setup failure -->
+- `gh auth status` fails: run `gh auth login` and choose HTTPS.
+  <!-- note: GitHub authentication -->
+- `herdr` is not found: open a new terminal after installing it, or add its bin directory to `PATH`.
+  <!-- note: shell path -->
+- On OpenCode the coordinator does not seem to start: run `bin/hw coordinator`, not plain `opencode`, and say "run bin/hw start" if it does not ask for your name.
+  <!-- note: OpenCode startup -->
+- A worker starts but does not get its brief: its guard did not stop the probe call; check `bin/hw status` and the worker's pane.
+  <!-- note: worker startup -->
+- `bin/hw start` refuses because of an old lock: close the old session and run it again.
+  <!-- note: migration from the old name -->
+
+## What you need
+
+- [herdr](https://herdr.dev), `git`, the GitHub CLI `gh` (logged in) and `python3`. `bin/hw-setup` names each one that
+  is missing and the line that installs it: on macOS the command below, elsewhere the tool's site. On macOS, in a
+  terminal, it asks once and installs them. Without Apple's command line tools (`xcode-select -p` fails), the `git` and
+  `python3` macOS ships are only stubs, so setup counts them missing.
+  <!-- test: test_hw_setup.py::SetupCase.test_each_missing_tool_is_named_with_its_install_line_and_fails_the_run; test_hw_setup.py::SetupCase.test_elsewhere_a_missing_tool_points_to_its_site; test_hw_setup.py::SetupCase.test_without_apples_command_line_tools_git_counts_as_missing_and_the_dialog_starts -->
+- One runtime: Claude Code (`claude`) or OpenCode (`opencode`). An install uses one of them, for the coordinator and
+  the workers alike.
+  <!-- test: test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run; test_hw_coordinator.py::RuntimeTests.test_a_worker_runs_on_the_installs_runtime_unless_spawn_names_one -->
+- Herdwright was developed and tested on macOS, with Python 3.14 and OpenCode v2.2.7. Nothing else has been tried.
+  <!-- note: where it was tested -->
+
+## Install
+
+1. Install the tools above and log in to your runtime and to GitHub (`gh auth login`). On macOS, setup (step 2) does
+   this for you after one `y`: it runs the commands below for what is missing, Homebrew first when `gh` or `python3`
+   needs it, then `gh auth login`. Without Apple's command line tools it starts their dialog and leaves the Homebrew
+   installs for the rerun. The commands below are the ones each tool's own site gives for macOS; the version in
+   brackets is the one Herdwright was tested with.
+   <!-- test: test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_setup.py::SetupCase.test_without_homebrew_it_is_installed_first_under_the_same_yes; test_hw_setup.py::SetupCase.test_a_no_installs_nothing_and_names_each_install_line -->
+   - herdr (0.9.5): `curl -fsSL https://releases.herdr.dev/app/install.sh | sh` ([herdr.dev](https://herdr.dev))
+   - Claude Code (2.1.322): `curl -fsSL https://claude.ai/install.sh | bash`, then run `claude` once to log in
+     ([setup](https://code.claude.com/docs/en/setup)); or OpenCode (v2.2.7):
+     `curl -fsSL https://opencode.ai/v2/install | bash` ([docs](https://opencode.ai/docs))
+   - Homebrew, which installs the GitHub CLI and Python:
+     `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"` ([brew.sh](https://brew.sh))
+   - GitHub CLI (2.101.0): `brew install gh` ([cli.github.com](https://cli.github.com))
+   - git (2.54.0, Apple Git) comes with Apple's command line tools: `xcode-select --install`
+   - Python (3.14.7): `brew install python@3.14`
+   <!-- steps -->
+2. Clone Herdwright and run its setup:
+   `git clone https://github.com/SumitKPandit/Herdwright.git ~/herdwright && cd ~/herdwright && bin/hw-setup`
+   With both Claude Code and OpenCode installed, a setup that cannot ask you (no terminal) ends this line with an
+   error that names the fix: choose the runtime with `bin/hw-setup --runtime claude` or `--runtime opencode`.
+   <!-- steps -->
+   <!-- test: test_hw_setup.py::SetupCase.test_with_both_runtimes_and_no_answer_nothing_is_chosen_and_the_run_fails_until_one_is_named -->
+3. Read what setup printed. It checks the tools (on macOS, in a terminal, installing what is missing after one `y`),
+   checks the GitHub login (running `gh auth login` in a terminal), installs Herdwright's git guard hooks in this
+   clone, and settles the runtime: the one that is installed. With neither installed it asks, in a terminal on macOS,
+   which one to install; with both it asks which one you use; outside a terminal it tells you to run
+   `bin/hw-setup --runtime claude|opencode`. Do what it lists as `left for you` (Apple's dialog, `gh auth login`, the
+   first `claude` run that logs you in) and run it again; a run with nothing missing asks nothing and changes nothing.
+   <!-- test: test_hw_setup.py::SetupCase.test_with_no_runtime_it_asks_which_to_install_and_installs_it; test_hw_setup.py::SetupCase.test_without_a_terminal_a_missing_github_login_is_a_step_left_for_you; test_hw_setup.py::SetupCase.test_a_complete_machine_in_a_terminal_asks_nothing_and_installs_nothing; test_hw_setup.py::SetupCase.test_homebrew_is_not_installed_when_nothing_needs_it; test_hw_setup.py::SetupCase.test_a_complete_machine_passes_and_gets_the_guard_hooks; test_hw_setup.py::SetupCase.test_with_both_runtimes_installed_it_asks_in_a_terminal_which_one_and_stores_the_answer; test_hw_setup.py::SetupCase.test_with_both_runtimes_and_no_answer_nothing_is_chosen_and_the_run_fails_until_one_is_named; test_hw_setup.py::SetupCase.test_running_it_again_changes_nothing -->
+4. Start herdr: run `herdr` in a terminal. In its pane, go to the Herdwright folder (`cd ~/herdwright`) and start the
+   coordinator: `claude` on Claude Code, `bin/hw coordinator` on OpenCode. To give it a workspace of its own instead,
+   run `herdr workspace create --cwd ~/herdwright --label herdwright` from any herdr pane and switch to it.
+   <!-- steps -->
+
+   The first time `claude` starts in this folder it asks whether you trust it, and says it pre-approves the tool
+   permissions in the folder's `.claude/settings.json`. "No, exit" is preselected and quits: choose "Yes, I trust
+   this folder". Those settings are Herdwright's own: the coordinator's hooks (among them the guard described above)
+   and the commands it may run without asking you each time (`bin/hw`, herdr's agent and read commands, and
+   `git status|log|add|commit`, `gh pr list|view`).
+   <!-- steps -->
+5. Say hello. On Claude Code a hook of the session's start has already run `bin/hw start`, which found no profile:
+   whatever your first message is, the coordinator asks you one thing, a short name, and runs `bin/hw first-run
+   <name>`. That makes your own branch, `profile/<name>`, and a minimal profile on it, committed there and not pushed.
+   Its rules tell workers to follow each repository's own branch names and commit messages, to push only their own
+   task branch, and to open a pull request only when you say so. Then it asks you for a first task. There is no
+   interview and no account check: the profile grows from your answers. From your first task on, each session start
+   reminds you that the account checks are still to do and offers an optional backup of your profile to a private
+   remote of your own: nothing is pushed unless you say yes. Say "set up my profile" to run the full onboarding, which
+   does them and ends the reminder.
+   <!-- test: test_hw_rename.py::OldNamesInACheckout.test_a_new_user_with_no_old_variable_is_asked_for_a_name; test_hw_coordinator.py::StartTests.test_a_new_user_on_opencode_is_asked_for_a_name_and_nothing_else_happens; test_hw_coordinator.py::StartTests.test_a_first_start_asks_for_a_name_and_nothing_else; test_hw_coordinator.py::StartTests.test_the_session_start_hook_starts_a_first_run_without_onboarding; test_hw_coordinator.py::StartTests.test_claude_code_runs_the_session_start_hook_once_and_once_per_start_file; test_hw.py::FirstRunTests.test_first_run_makes_the_profile_branch_and_a_minimal_profile; test_hw.py::FirstRunTests.test_the_first_run_profile_is_committed_on_its_branch_and_not_pushed; test_hw_worker_rules.py::FirstRunRulesTests.test_a_first_run_profile_gives_workers_the_follow_the_repo_rules; test_hw_coordinator.py::StartTests.test_a_first_run_marks_setup_pending_and_does_not_remind_yet; test_hw_coordinator.py::StartTests.test_a_first_run_profile_with_a_task_is_reminded_of_setup_at_start; test_hw_coordinator.py::StartTests.test_setup_done_ends_the_reminder -->
+
+   Every later session starts the same way, a restarted one too: the hook runs `bin/hw start`, which takes the
+   profile's lock for the session and prints the digest, and puts your profile and the lessons you taught in the
+   session's context before your first message (the playbook and the failure modes are read when a spawn or a
+   watcher event is handled, by the skills of those moments) (a file too long for a hook, over
+   10,000 characters, is named for the session to read instead). The hook runs at every kind of start, so a resumed,
+   cleared or compacted session pays for `start` and these files again. A worker session gets none of this, and
+   neither does a `claude` started in another folder. A `claude -p` run in this folder gets the digest but takes no
+   lock: nobody attends it. On OpenCode there is no such hook: see "On OpenCode".
+   <!-- test: test_hw_coordinator.py::StartTests.test_the_session_start_hook_runs_start_for_a_known_user_under_the_session_claude_code_names; test_hw_coordinator.py::StartTests.test_the_session_start_hook_puts_each_start_file_in_context_and_start_names_only_one_too_long_for_a_hook; test_hw_coordinator.py::StartTests.test_the_session_start_hook_does_nothing_in_a_worker_session; test_hw_coordinator.py::StartTests.test_claude_code_runs_the_session_start_hook_once_and_once_per_start_file; test_hw_coordinator.py::StartTests.test_a_non_interactive_run_takes_no_lock_and_is_told_it_is_read_only -->
+
+Setup asks nothing about models: see "Model, effort and sessions".
+<!-- test: test_hw_setup.py::SetupCase.test_it_asks_nothing_about_models_and_writes_none -->
+
+## Your first task
+
+Your profile needs to know no repository yet. Then:
+<!-- steps -->
+
+1. Ask for something small, for example: "In `<repo>`, add a line to the README that says who maintains it. Base
+   branch `main`." A repository the profile does not know yet: the coordinator asks for its path and base branch and
+   records it (`bin/hw repo add`). The first one puts worktrees in a `.worktrees` folder beside it; it says so and
+   names the command that moves them, `bin/hw repo worktrees --set <path>`. On the first task for a repository it
+   also asks, once, what a new worktree needs before it runs (copy `.env`, install dependencies, pick ports), offering
+   a draft from what it knows, and records your answer: `bin/hw repo setup <repo> "<command>"`, or `none`.
+   <!-- test: test_hw.py::RepoAddTests.test_a_recipe_is_recorded_for_a_repo; test_hw.py::RepoAddTests.test_none_records_that_the_repo_needs_no_recipe; test_hw.py::RepoAddTests.test_a_recipe_for_an_unknown_repo_is_refused; test_hw_repo_instructions.py::ToolInsideItselfTests.test_new_task_asks_a_repos_recipe_once; test_hw.py::RepoAddTests.test_a_repo_is_recorded_with_its_path_and_base; test_hw.py::RepoAddTests.test_the_first_repo_puts_worktrees_beside_it_and_names_the_command_to_change_it; test_hw.py::RepoAddTests.test_the_worktree_folder_changes_with_one_command; test_hw_repo_instructions.py::ToolInsideItselfTests.test_new_task_records_an_unknown_repo_with_repo_add; test_e2e_loop.py::FirstRun.test_an_empty_profile_reaches_a_first_spawned_worker -->
+2. The coordinator records a task and writes a brief with a plan section; it asks you for anything the brief needs and
+   does not have.
+   <!-- test: test_e2e_loop.py::Record.test_a_task_is_recorded; test_hw.py::HwTests.test_brief_scaffold_and_spawn_refuses_placeholders -->
+3. It starts a worker: a new herdr workspace opens in a fresh worktree of your repository, on the task's branch, and
+   the worker gets its brief as its first prompt. The branch starts from the base branch on `origin`, fetched first;
+   a repository without an `origin` remote needs none: the branch starts from its local base branch. The worker starts
+   once the new pane's shell has finished starting up; a shell that is still busy after 30 s ends the spawn with a
+   message, its workspace closed and no session left behind. A repository with a setup recipe (`"setup"` in
+   `config/projects.json`: a shell command, or `{"cmd", "timeout"}`, 600 s by default) gets it run in each worktree
+   spawn makes, before the worker starts, with `HW_REPO_PATH` (the main checkout) and `HW_TASK` (the task's number,
+   to pick ports from) set. A recipe that fails stops the spawn with its command, exit code and last 15 lines: no
+   worker starts, the worktree is kept, and the next spawn runs the recipe again. Once it succeeds it does not run
+   again; a repository without a recipe, or run in place, spawns as before.
+   <!-- test: test_hw_assign.py::SpawnTests.test_a_repo_recipe_runs_in_the_new_worktree_before_the_worker_starts; test_hw_assign.py::SpawnTests.test_the_recipe_is_told_the_task_number_and_the_main_checkout; test_hw_assign.py::SpawnTests.test_a_worktree_set_up_once_is_not_set_up_again; test_hw_assign.py::SpawnTests.test_a_failing_recipe_stops_the_spawn_and_names_the_command_exit_and_output; test_hw_assign.py::SpawnTests.test_a_recipe_that_outlasts_its_timeout_fails_the_spawn; test_hw_assign.py::SpawnTests.test_after_a_failed_recipe_the_next_spawn_runs_it_again; test_hw_assign.py::SpawnTests.test_a_repo_without_a_recipe_spawns_as_before; test_hw_assign.py::SpawnTests.test_a_project_run_in_place_never_runs_a_recipe; test_hw_assign.py::SpawnTests.test_a_worktree_spawn_did_not_create_is_not_set_up; test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief; test_e2e_loop.py::Spawn.test_with_an_origin_the_branch_starts_from_its_base_freshly_fetched; test_e2e_loop.py::Spawn.test_a_repo_without_an_origin_remote_gets_a_worktree_from_its_local_base; test_e2e_loop.py::Spawn.test_without_an_origin_and_without_the_base_branch_spawn_says_what_to_do; test_e2e_loop.py::Spawn.test_a_worker_starts_on_a_pane_whose_shell_is_still_starting; test_e2e_loop.py::Spawn.test_a_pane_that_never_becomes_available_leaves_no_half_made_session -->
+4. The worker writes its plan file first and works through it (a task this small has no plan session of its own;
+   a larger one starts with a plan session, and the coordinator checks its plan before the build). If it asks something, the coordinator puts the question
+   to you with a number (`Q1`); answer in your own words.
+   <!-- test: test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged; test_e2e_loop.py::Relay.test_an_answer_is_relayed_verbatim_and_recorded_and_a_working_worker_is_not_interrupted ; test_hw_assign.py::FourStepTests.test_the_build_of_a_small_task_starts_without_a_plan_session_and_writes_its_own_plan; test_hw_assign.py::FourStepTests.test_a_build_waits_for_a_finished_plan_and_the_coordinators_check -->
+5. When the worker reports done, the coordinator tells you what was done and how it was checked.
+   <!-- test: test_e2e_loop.py::Watch.test_a_done_is_reported_once_and_the_session_closed -->
+6. Ask "what is in progress?" at any time: the answer comes from the database (`bin/hw status`), not from the model's
+   memory.
+   <!-- test: test_hw.py::HwTests.test_brief_status_is_bounded_and_start_prints_a_digest; test_hw_assign.py::WatcherAndStartTests.test_the_digest_and_status_show_each_session_with_its_own_plan_and_hat -->
+
+## The board
+
+`bin/hw start` starts the board and prints its link, `board: http://127.0.0.1:8378/`. Open it in a browser: it reads
+the database again every 3 s, so it shows each change without a reload. A second start reuses the board that runs, or replaces it when the code has changed since it started.
+<!-- test: test_hw_board.py::BoardStartTests.test_start_starts_the_board_and_prints_its_link; test_hw_board.py::BoardStartTests.test_a_second_start_reuses_the_running_board; test_hw_board.py::BoardStartTests.test_start_replaces_a_board_that_runs_older_code; test_hw_board.py::BoardServerTests.test_the_board_follows_each_write; test_hw_board.py::BoardPageTests.test_the_page_refreshes_its_data_on_a_timer -->
+
+- **Needs input**, pinned across the top: open questions, tasks waiting on you, plans awaiting your approval (when
+  plan approval is on) and tasks ready for your review, with the PR's link.
+  <!-- test: test_hw_board.py::BoardColumnTests.test_a_task_with_an_open_question_needs_input_and_keeps_its_stage; test_hw_board.py::BoardColumnTests.test_a_task_waiting_on_the_user_needs_input; test_hw_board.py::BoardColumnTests.test_a_general_question_needs_input; test_hw_board.py::BoardColumnTests.test_a_plan_awaiting_approval_needs_input_until_approved; test_hw_board.py::BoardColumnTests.test_a_checked_plan_needs_no_input_when_approval_is_off; test_hw_board.py::BoardColumnTests.test_a_task_with_an_open_pr_needs_input_as_ready_for_review -->
+- **The columns**: Backlog, Planning, Building, Verifying, Reviewing and Done, each task in the step it is in or last
+  reached; Done shows the newest 10 and counts the rest. Cancelled tasks are not shown. Each card shows the task's
+  tokens so far, all four kinds summed, with no hats, sessions or plan steps.
+  <!-- test: test_hw_board.py::BoardColumnTests.test_an_empty_board_has_every_column_empty_in_order; test_hw_board.py::BoardColumnTests.test_not_started_and_parked_tasks_are_in_the_backlog; test_hw_board.py::BoardColumnTests.test_a_running_step_puts_its_task_in_that_steps_column; test_hw_board.py::BoardColumnTests.test_between_steps_a_task_stays_in_its_last_steps_column; test_hw_board.py::BoardColumnTests.test_done_shows_the_newest_ten_and_counts_the_rest; test_hw_board.py::BoardColumnTests.test_a_cancelled_task_is_hidden; test_hw_board.py::BoardCostTests.test_each_task_carries_its_total_tokens; test_hw_board.py::BoardHidesDetailTests.test_the_board_hides_hats_sessions_plans_and_events -->
+- **It stays on this machine and only reads**: it listens on 127.0.0.1, refuses a request that names another host,
+  and answers nothing but the page, its data and its bundled fonts. It loads nothing from the network.
+  <!-- test: test_hw_board.py::BoardServerTests.test_the_board_listens_on_this_machine_only; test_hw_board.py::BoardServerTests.test_a_request_for_another_host_is_refused; test_hw_board.py::BoardServerTests.test_the_board_only_serves_reads; test_hw_board.py::BoardServerTests.test_the_board_serves_its_bundled_fonts_only; test_hw_board.py::BoardPageTests.test_the_board_needs_no_node_at_run_time -->
+- **Light or dark**: the page follows your system setting until you press its switch; your browser remembers the choice.
+  <!-- test: test_hw_board.py::BoardPageTests.test_the_page_has_a_remembered_light_and_dark_switch -->
+- **Another port**: set `"board_port": <port>` in `config/settings.json`. When the port is taken, `start` says so in one
+  line and goes on without the board.
+  <!-- test: test_hw_board.py::BoardStartTests.test_the_board_port_defaults_to_8378_and_follows_board_port; test_hw_board.py::BoardStartTests.test_start_says_when_the_board_did_not_start; test_hw_board.py::BoardStartTests.test_start_says_so_when_a_program_listens_on_every_address_at_the_port -->
+
+## Model, effort and sessions
+
+Herdwright ships no model, no effort and no variant, and never picks one for you.
+<!-- test: test_hw_configure.py::TemplateTests.test_the_template_ships_no_model_effort_or_variant; test_hw_configure.py::TemplateTests.test_no_model_is_written_into_the_code_as_a_fallback -->
+
+- **Claude Code.** With nothing set, a worker is started without a model or an effort, so it runs on the default of
+  your own Claude Code settings.
+  <!-- test: test_hw_configure.py::OnClaudeCode.test_with_nothing_set_a_worker_is_started_without_model_or_effort_so_claude_codes_own_default_applies -->
+- **OpenCode.** OpenCode's server has no default that is yours: a session created through it without a model ran a
+  model the server picked, not the one the OpenCode TUI last used (observed on v2.2.7). So the first
+  `bin/hw coordinator` asks once which model and variant to use, offers the model your TUI last used as the answer
+  Enter accepts, and stores your answer. Without an answer it does not start, and no worker starts without a model.
+  <!-- test: test_hw_coordinator.py::ModelQuestionTests.test_enter_accepts_the_model_and_variant_the_tui_last_used_and_they_are_stored; test_hw_coordinator.py::ModelQuestionTests.test_a_typed_model_wins_and_its_variant_is_not_guessed_from_another_model; test_hw_coordinator.py::ModelQuestionTests.test_without_an_answer_or_a_terminal_nothing_is_guessed_and_the_coordinator_does_not_open; test_hw_assign.py::OpenCodeTests.test_without_a_model_an_opencode_worker_is_refused_because_its_server_would_pick_one -->
+- **Changing it.** Tell the coordinator which model, which effort (on OpenCode: variant) or how many sessions at once
+  you want. Its manual tells it to store that with `bin/hw configure` and to tell you what was stored. The command
+  writes your profile's config, and every worker started after it uses it, until you change it again;
+  `--clear` drops a choice. On Claude Code a model's name is stored as you gave it: Herdwright does not know which
+  models your Claude Code has.
+  <!-- test: test_hw_repo_instructions.py::ToolInsideItselfTests.test_the_manual_and_onboarding_leave_model_effort_and_sessions_to_the_user_and_name_the_command; test_hw_configure.py::OnClaudeCode.test_what_the_user_asked_for_is_stored_confirmed_and_used_by_every_later_worker; test_hw_configure.py::OnOpenCode.test_what_the_user_asked_for_is_stored_confirmed_and_used_by_the_next_worker; test_hw_configure.py::OnClaudeCode.test_clearing_a_choice_goes_back_to_claude_codes_own_default -->
+- **Per step.** Each of the four steps, and the coordinator, can have its own model and effort (on OpenCode:
+  variant): tell the coordinator, for example "plan on the strongest model, QA on a cheap one", or run
+  `bin/hw configure --step plan|build|qa|review|coordinator --model <m> --effort <e>`. A worker is started with its
+  step's choice; what a step lacks is what holds for every session, and with nothing set anywhere it is as above.
+  <!-- test: test_hw_configure.py::OnClaudeCode.test_each_step_runs_on_its_own_model_and_effort_and_what_it_lacks_is_what_holds_for_every_session; test_hw_configure.py::OnOpenCode.test_each_step_runs_on_its_own_model_and_variant_and_what_it_lacks_is_what_holds_for_every_session; test_hw_configure.py::OnClaudeCode.test_a_step_with_nothing_set_anywhere_starts_without_model_or_effort; test_hw_configure.py::OnClaudeCode.test_clearing_a_steps_choice_goes_back_to_what_holds_for_every_session; test_hw_repo_instructions.py::ToolInsideItselfTests.test_the_manual_and_the_skills_run_a_task_in_four_steps_and_say_when_it_is_small -->
+- **Sessions at once.** The limit counts Herdwright's own sessions of your runtime: the coordinator and the workers it
+  started that are still running. Your own sessions in herdr are not counted. A worker beyond the limit is not
+  started and its task stays queued, with the spawn's arguments. When the watcher closes a finished session, it starts
+  the queued spawns itself, as many as there are free slots: those of tasks with a ticket first, then the rest, oldest
+  first within each, each exactly as it was asked for and through
+  every check a spawn passes. One whose brief or branch changed since, or that a check now refuses, is not started: the
+  coordinator is told why, once. The template sets 3 for Claude Code. Not set: no limit.
+  <!-- test: test_hw.py::HwTests.test_max_running_counts_only_herdwrights_own_sessions_and_queues_the_rest; test_hw_conductor.py::FreedSlotTests.test_a_ticketed_wait_starts_before_an_unticketed_one_queued_earlier; test_hw_conductor.py::FreedSlotTests.test_queue_order_holds_within_ticketed_and_unticketed_work; test_hw_configure.py::TemplateTests.test_the_template_ships_no_model_effort_or_variant; test_hw_conductor.py::FreedSlotTests.test_waiting_spawns_start_in_start_order_until_no_slot_is_left; test_hw_conductor.py::FreedSlotTests.test_a_changed_brief_or_branch_is_not_started; test_hw_conductor.py::FreedSlotTests.test_a_refused_spawn_is_reported_once_and_the_next_one_is_tried -->
+- **The queue.** `bin/hw queue list` shows the queued spawns in the order they will start. When you ask for something
+  to go first, `bin/hw queue first <T>` puts that task's queued spawns at the head, ahead of ticketed work, until they
+  start; the latest one moved starts first. `bin/hw queue drop <T> [hat=]` drops one so it never starts.
+  <!-- test: test_hw.py::QueueCommandTests.test_list_shows_waits_in_start_order; test_hw_conductor.py::FreedSlotTests.test_a_wait_moved_to_the_head_starts_first; test_hw_conductor.py::FreedSlotTests.test_the_latest_move_is_at_the_head; test_hw_conductor.py::FreedSlotTests.test_a_move_holds_until_the_spawn_starts; test_hw_conductor.py::FreedSlotTests.test_a_dropped_wait_never_starts -->
+- `bin/hw start` shows what workers run on at the start of every session, each step's own choice included, and
+  whether plan approval is on.
+  <!-- test: test_hw_configure.py::StartSaysWhatWorkersRunOn.test_start_names_the_choices_and_a_new_limit_shows_on_the_next_start; test_hw_configure.py::StartSaysWhatWorkersRunOn.test_start_names_each_steps_own_choice_and_plan_approval_when_it_is_on -->
+
+The coordinator's own model: with nothing set for it, on Claude Code it is the model you start `claude` with, which
+workers do not inherit; on OpenCode the stored model. A choice for it (`--step coordinator`) holds from its next
+start. On OpenCode `bin/hw coordinator` opens the session on it. On Claude Code it is written to
+`.claude/settings.local.json` in Herdwright's folder (`model`, `effortLevel`), which `claude` reads when it starts
+there; the effort `max` cannot be stored that way, so it is refused.
+<!-- test: test_hw_configure.py::OnClaudeCode.test_the_coordinators_own_choice_is_written_where_its_claude_reads_it_at_the_next_start; test_hw_configure.py::OnOpenCode.test_the_coordinator_opens_on_its_own_model_and_variant; test_hw_coordinator.py::KitTests.test_the_config_dir_holds_model_variant_permissions_instructions_and_the_guard -->
+
+Neither runtime lets the coordinator change the model of its own running session: only you can, with `/model` in
+Claude Code or the model picker in OpenCode. That Claude Code picks up the two settings at its next start, and keeps
+`max` for one session only, is how Claude Code behaved when this was written, not something Herdwright's tests can show.
+<!-- note: how the runtimes behave; observed, not a tested mechanism -->
+
+## Tokens
+
+Every figure is in tokens, the four kinds kept apart because they cost differently:
+`in · out · cache-write · cache-read`, then their total. They come from `bin/hw-history`, the one reader of the
+runtimes' transcripts, which reads a transcript again only when it changed. No figure costs a model call.
+<!-- test: test_hw_tokens.py::TokenTests.test_status_reads_each_transcript_at_most_once; test_hw_tokens.py::TokenTests.test_full_status_session_line_shows_its_tokens -->
+
+- `bin/hw status` shows each open task's tokens so far, and says how many of its sessions could not be counted (no
+  runtime session id, or no transcript left). `bin/hw task show` adds each session's tokens and a "tokens by step"
+  block (plan, build, qa, review, analyst). A worker's DONE reaches the coordinator with the task's tokens so far and
+  that session's own.
+  <!-- test: test_hw_tokens.py::TokenTests.test_digest_line_shows_the_tasks_tokens_kept_apart; test_hw_tokens.py::TokenTests.test_digest_line_names_sessions_not_counted; test_hw_tokens.py::TokenTests.test_task_show_lists_tokens_per_session_and_per_step; test_hw_tokens.py::TokenTests.test_subagent_tokens_count_into_their_session; test_hw_tokens.py::TokenTests.test_done_text_carries_the_task_and_session_tokens -->
+- **Expected tokens**: when a task's first session starts, Herdwright tells you the range past tasks of its size took
+  (the middle half of the done tasks whose every session was counted, from at least 5 of them), or says plainly there
+  is no history yet or the task has no size. `bin/hw ready T<id>` shows the task's total and that range together.
+  <!-- test: test_hw_expected_tokens.py::ExpectedTokensTests.test_first_spawn_shows_the_range_of_past_tasks_of_its_size; test_hw_expected_tokens.py::ExpectedTokensTests.test_too_few_past_tasks_says_no_history_yet; test_hw_expected_tokens.py::ExpectedTokensTests.test_only_done_fully_counted_tasks_make_the_range; test_hw_expected_tokens.py::ExpectedTokensTests.test_a_task_without_a_size_gets_no_range; test_hw_expected_tokens.py::ExpectedTokensTests.test_a_later_session_prints_no_range; test_hw_ready.py::ReadyMessageTests.test_the_message_shows_the_tasks_token_total; test_hw_ready.py::ReadyMessageTests.test_a_token_total_names_sessions_not_counted; test_hw_ready.py::ReadyMessageTests.test_the_token_total_is_fresh -->
+- **The coordinator's own use** is reported apart, on a `Coordinator:` line in `status` (today, and since records
+  began), and is in no task's figure: one coordinator session serves every task at once. Each session that takes the
+  lock is recorded for this, so the count starts from the first start after this feature.
+  <!-- test: test_hw_tokens.py::TokenTests.test_status_shows_the_coordinators_use_apart; test_hw_tokens.py::TokenTests.test_acquiring_the_lock_records_the_coordinator_session_once; test_hw_tokens.py::TokenTests.test_worker_sessions_are_not_coordinator_use -->
+- **Where a task's tokens went**: `bin/hw-history insights --task T<id>` reads that task's transcripts and lists, largest
+  first, its cache reads against new input and its starts (each session's first call) in tokens, then its long command
+  output and its re-reads of one file in characters, each with the fix that would have saved most. The tokens of a
+  single result are not recorded, so they are named "not measured", never estimated; no file path or text is printed.
+  <!-- test: test_hw_insights.py::TokenRowTests.test_starts_sum_each_sessions_first_call; test_hw_insights.py::TokenRowTests.test_cache_reads_against_new_input; test_hw_insights.py::TokenRowTests.test_rows_are_largest_first_within_their_unit; test_hw_insights.py::CharacterRowTests.test_long_output_is_counted_in_characters; test_hw_insights.py::CharacterRowTests.test_rereads_count_read_and_shell_reads_of_one_path; test_hw_insights.py::NotMeasuredTests.test_unmeasured_figures_are_named_not_guessed; test_hw_insights.py::FixTests.test_each_fix_names_its_figure; test_hw_insights.py::FixTests.test_no_content_path_or_secret_in_the_output -->
+- **A token cap per task** is optional and off until you set one: `bin/hw task set T<id> token_cap=20M` (`<n>`,
+  `<n>k`, `<n>M`, `<n>G`; `off` removes it). It counts all four kinds together. When a task reaches it, the watcher
+  asks you once, tells the task's working sessions to stop at the end of their current step, and starts or prompts
+  nothing more for it. Lift it for that task (`token_cap=off`, or a higher cap) or for every task
+  (`bin/hw configure --token-cap off`; `on` holds each task's cap again), then answer the question: its sessions go on.
+  A cap that holds again later is reached again: you are asked again and its working sessions told to stop again.
+  <!-- test: test_hw_tokens.py::TokenTests.test_a_cap_that_holds_again_after_lifting_for_every_task_asks_again; test_hw_tokens.py::TokenTests.test_the_same_cap_set_again_after_lifting_asks_again; test_hw_tokens.py::TokenTests.test_a_cap_lifted_and_set_again_between_two_looks_asks_again; test_hw_tokens.py::TokenTests.test_a_token_cap_can_be_set_and_is_shown; test_hw_tokens.py::TokenTests.test_a_bad_token_cap_is_refused; test_hw_tokens.py::TokenTests.test_no_cap_raises_no_event; test_hw_tokens.py::TokenTests.test_reaching_the_cap_stops_the_workers_and_asks_once; test_hw_tokens.py::TokenTests.test_a_task_stopped_at_its_cap_starts_and_prompts_nothing; test_hw_tokens.py::TokenTests.test_lifting_one_tasks_cap_resumes_it; test_hw_tokens.py::TokenTests.test_lifting_the_cap_for_every_task -->
+
+## What the guards are, and what they are not
+
+A guard is a check before each tool call and each plain shell command. It stops a session doing by mistake what its
+role does not allow: a worker what its hat denies, the coordinator a change in a project repository.
+<!-- test: test_hw_deny.py::HookScriptTests.test_exit_2_with_the_reason_on_stderr_for_a_denied_call; test_hw_pretool.py::PretoolTests.test_only_the_lock_holder_is_constrained -->
+
+The coordinator's guard, and the guard of a hat that does not edit (review, QA), read a command line by a small grammar
+and refuse everything outside it; they do not try to understand the shell. What they read: plain words; text in single
+or double quotes; `$NAME` and `${NAME}`, but never in a program's name, in a path that is written or in a git argument;
+commands joined by `|`, `&&`, `||`, `;` or a new line; the redirects `>`, `>>`, `<`, `2>` and `2>>` to a path written
+out, and `2>&1`, `>&2`; `cd <path written out>` as a command of its own; a backslash before a character, or at the end
+of a line to continue it.
+<!-- test: test_hwshell.py::GrammarTests.test_what_the_grammar_reads; test_hwshell.py::GrammarTests.test_an_operator_is_never_a_quoted_word_and_a_redirect_leaves_its_file; test_hwshell.py::GrammarTests.test_a_word_knows_what_the_shell_would_expand; test_hw_pretool.py::PretoolTests.test_the_commands_the_coordinators_own_documents_name_keep_to_the_grammar; test_hw_pretool.py::PretoolTests.test_a_backslash_newline_joins_two_lines_as_the_shell_does; test_hw_deny.py::DecideTests.test_a_backslash_newline_joins_two_lines_as_the_shell_does -->
+
+Everything else is refused, whatever it would do: a here-document or here-string, `$( )` and backquotes, `<( )`,
+subshells and groups, `(( ))` and `$(( ))`, any other `${...}`, `&`, a comment, a brace expansion, a pattern (`*`, `?`)
+in a path that is written or in a git argument, `if`, `for`, `while`, `case` and functions, `eval`, `source`, `trap`,
+`alias`, `set`, `pushd`, `chroot`, `apply`, `compgen` and the like, a declaring builtin given a function option
+(`typeset -f`), a word where a program's name stands that does not begin as one (zsh's `-`; `cd +1`), a shell given
+`-c` or fed its input, any `cd` but the plain one, an option of a wrapper (`env`, `sudo`, `xargs`, `timeout`, ...) the
+guard does not know, a `sed` script that may write a file or run a program (`w`, GNU's `e`, `-f`), `find -execdir`,
+`mapfile -C`, and any character it does not know outside quotes. The refusal names what was met and how to write it
+instead: a message of several lines goes in quotes, a longer procedure in a script file. Some harmless command lines
+are refused with the rest, among them lines written by habit: `cd <dir>; git status` (write `cd <dir> && git status`),
+`sed -n '/[Vv]erdict/p' <file>` (use `grep`), `git clone --depth 1` (write `--depth=1`), `find ... -execdir ls`, `sed
+-l`, a value attached to a short git option that from a `/` on reads as a place the user can write outside the
+session's folders (`git commit -m"see/Users/<name>/notes"`: write `-m "see/..."`), and any short option of `git clone`
+or `git rebase` with an attached value that holds a `u` or an `x` (`git clone -bbugfix`: write `-b bugfix`). A hat that
+edits (build) is not held to the grammar: its command lines are read as far as they can be.
+<!-- test: test_hwshell.py::GrammarTests.test_every_construct_outside_the_grammar_is_refused_and_named; test_hwshell.py::GrammarTests.test_no_line_built_from_a_refused_construct_is_read; test_hwshell.py::GrammarTests.test_a_wrapper_takes_only_the_options_the_guard_knows; test_hw_pretool.py::PretoolTests.test_what_the_guard_cannot_read_with_certainty_is_refused; test_hw_pretool.py::PretoolTests.test_no_line_built_from_a_refused_construct_is_allowed; test_hw_pretool.py::PretoolTests.test_a_here_document_is_refused_and_its_text_goes_in_quotes; test_hw_pretool.py::PretoolTests.test_cd; test_hw_pretool.py::PretoolTests.test_on_a_real_shell_every_refused_route_reaches_the_project_repo; test_hw_deny.py::DecideTests.test_a_read_only_hat_is_refused_what_cannot_be_read_with_certainty; test_hw_deny.py::DecideTests.test_a_cd_is_followed_only_as_cd_and_and_at_the_head_of_the_line_into_a_folder_that_is_there; test_hwshell.py::GrammarTests.test_a_sed_script_that_may_write_a_file_or_run_a_program_is_refused_and_the_plain_forms_pass; test_hw_deny.py::DecideTests.test_no_line_built_from_a_refused_construct_passes_a_read_only_hat; test_hw_deny.py::DecideTests.test_a_hat_that_edits_is_not_held_to_the_grammar -->
+
+A `cd` may fail, and the next command then runs where the shell stood before. So the guards follow a `cd` in one form
+only: `cd <path> && ...` at the head of the line (nothing before it but another such `cd`), the path beginning with a
+letter, a digit, `_`, `/`, `.` or `~/`, holding no `..`, and being a directory that can be entered when the line is
+checked, asked of the path as it is written. It is followed up to the first `;`, `||` or new line. After any other
+`cd` the directory is unknown to the end of the line: every relative path given to a file-writing program or a
+redirect, and every git command, is refused. The guards resolve every other path before the line runs: a path that
+passes through one an earlier command of the same line moves, copies or links cannot be checked and is refused, a
+link's relative target is read from the folder that holds the link, on a disk that does not tell `WT` from `wt`
+neither do the guards, and a hat's guard knows macOS's second name of the data volume (`/System/Volumes/Data/...`).
+Run such a command as a command line of its own.
+<!-- test: test_hwshell.py::GrammarTests.test_a_cd_is_followed_only_before_and_and_into_a_folder_that_is_there_as_the_shell_walks_it; test_hwshell.py::GrammarTests.test_the_line_s_shell_is_followed_from_its_head_to_the_first_command_that_runs_either_way; test_hwshell.py::GrammarTests.test_a_path_walks_through_what_the_line_changed_as_the_shell_walks_it; test_hwshell.py::GrammarTests.test_the_paths_that_may_lead_elsewhere_after_a_command; test_hwshell.py::GrammarTests.test_a_link_writes_itself_and_what_it_points_to_read_from_the_folder_that_holds_it; test_hwshell.py::GrammarTests.test_paths_are_compared_without_regard_to_case_where_the_disk_does_not_tell_the_cases_apart; test_hw_pretool.py::PretoolTests.test_a_cd_is_followed_only_as_cd_and_and_at_the_head_of_the_line_into_a_folder_that_is_there; test_hw_pretool.py::PretoolTests.test_a_cd_before_a_write_is_followed; test_hw_pretool.py::PretoolTests.test_a_path_through_one_the_line_itself_changes_cannot_be_checked; test_hw_pretool.py::PretoolTests.test_find_execdir_is_refused_and_a_path_in_another_case_is_the_same_path_where_the_disk_does_not_tell_them_apart; test_hw_deny.py::DecideTests.test_a_cd_is_followed_only_as_cd_and_and_at_the_head_of_the_line_into_a_folder_that_is_there; test_hw_deny.py::DecideTests.test_a_path_through_one_the_line_itself_changes_cannot_be_checked; test_hw_deny.py::DecideTests.test_a_path_in_another_case_is_the_same_path_where_the_disk_does_not_tell_the_cases_apart; test_hw_deny.py::DecideTests.test_the_worktree_by_the_data_volume_s_second_name_is_the_worktree; test_hwshell.py::GrammarTests.test_the_data_volume_s_second_name_is_the_same_folder -->
+
+A write the grammar reads is checked wherever its path points: absolute, relative to the call's working directory, or
+after a `cd` the guard follows; behind a wrapper the guard lists (`env`, `sudo`, `xargs`, `timeout`, `nice`, `lockf`,
+`taskpolicy` and the like: only the wrappers listed in `bin/lib/hwshell.py` are looked through); as a redirect, a
+file-writing program (of `cp`, only its target, unless it links with `-l` or `-s`, or `--link` or `--symbolic-link` by
+a beginning of two letters or more), `dd of=` or a deleting `find`; and, for the coordinator, on a folder that holds a
+project repository. The guards do not read sed's language: a `sed` script that holds a `w` or an `e` (sed's commands to
+write a file and to run a program) is refused, unless it is one of the plain forms read in full (`s/a/b/`, `/regex/p`,
+`2,5d`, without `[`). What the guards allow of these forms, run on a real shell, leaves the repository as it was.
+<!-- test: test_hwshell.py::GrammarTests.test_the_wrappers_added_in_round_7_take_their_exact_options_and_a_lock_file_is_a_file_they_write; test_hwshell.py::GrammarTests.test_a_sed_script_that_may_write_a_file_or_run_a_program_is_refused_and_the_plain_forms_pass; test_hwshell.py::GrammarTests.test_of_a_copy_only_the_target_is_written; test_hwshell.py::GrammarTests.test_a_copy_that_links_writes_its_sources_too; test_hw_pretool.py::PretoolTests.test_a_program_behind_a_wrapper_the_guard_lists_is_read_and_a_sed_script_that_may_write_is_refused; test_hw_deny.py::DecideTests.test_of_a_copy_only_the_target_is_a_write_and_find_execdir_is_refused; test_hw_pretool.py::PretoolTests.test_on_a_real_shell_what_the_guard_allows_of_the_grammar_leaves_the_project_repo_as_it_was; test_hw_deny.py::DecideTests.test_on_a_real_shell_what_a_read_only_hat_is_allowed_of_the_grammar_leaves_its_worktree_as_it_was; test_hw_deny.py::DecideTests.test_cd_in_the_command_line_moves_where_relative_targets_resolve; test_hw_deny.py::DecideTests.test_an_opener_or_a_wrapper_before_a_write_does_not_hide_it; test_hw_deny.py::DecideTests.test_every_redirect_and_pipe_operator_is_read; test_hw_deny.py::DecideTests.test_writes_that_are_not_a_file_writers_first_word; test_hw_pretool.py::PretoolTests.test_a_cd_before_a_write_is_followed; test_hw_pretool.py::PretoolTests.test_every_redirect_and_pipe_operator_is_read; test_hw_pretool.py::PretoolTests.test_an_opener_or_a_wrapper_before_a_write_does_not_hide_it; test_hw_pretool.py::PretoolTests.test_a_project_repo_under_a_temp_dir_is_still_a_project_repo -->
+
+For a hat that does not edit, git only reads, wherever it runs: a read from the coordinator's allow list, each word
+written out, and a command line that runs git sets no `GIT_*` variable. There is one opening, the session's scratch
+folder, which the guard takes to be any folder under the temp directory that is outside the worktree, its repository
+and the checkout that holds the profile, and, in a project without worktrees, the folder `spawn` made for the session
+in the project folder (`T<id>-<agent>`, handed to its guard as `HW_SCRATCH`; there the session also writes files, and
+nowhere else in the project folder): `git clone <from> <to>` and `git init` that make the new repository there,
+and any git command in a repository there, as long as the folder after `-C` and every path it names lie in the scratch
+folder too (a path behind a group of short options, `-qo<path>`, included), it names no program for git to run (an
+option that does is known by any beginning git takes, `--exe` for `--exec`, and with its value attached, `-x<cmd>`),
+and it is no `push`, no `fetch` or `pull` with a refspec, no `config` of another file than the clone's own
+(`--global`, `--system`, `--file`) and no `apply --unsafe-paths`. The folder git runs in has to be there when the line
+is checked, or be made by a `git clone` or `git init` earlier on the line. A line that sets `HOME` names no path by `~`.
+<!-- test: test_hw_deny.py::DecideTests.test_git_only_reads_outside_the_scratch_folder_and_a_scratch_clone_keeps_to_it; test_hw_deny.py::DecideTests.test_the_scratch_folder_lies_under_the_temp_directory; test_hw_deny.py::DecideTests.test_a_hat_of_a_project_without_worktrees_works_in_the_scratch_folder_spawn_handed_it; test_hw_assign.py::SpawnTests.test_a_session_of_a_project_without_worktrees_is_handed_its_scratch_folder; test_hw_deny.py::DecideTests.test_another_worktree_of_the_same_repo_is_not_a_scratch_clone; test_hw_deny.py::DecideTests.test_on_a_real_shell_what_a_read_only_hat_is_allowed_of_the_grammar_leaves_its_worktree_as_it_was; test_hwshell.py::GrammarTests.test_a_guarded_name_is_found_by_the_set_of_names_asked_for; test_hw_deny.py::DecideTests.test_git_in_a_scratch_clone_stays_in_it_by_its_options_too; test_hw_deny.py::DecideTests.test_a_line_that_sets_home_names_no_path_by_a_tilde; test_hwshell.py::GrammarTests.test_a_path_git_is_given_is_found_behind_a_group_of_short_options; test_hwshell.py::GrammarTests.test_an_option_that_names_a_program_for_git_is_known_by_any_beginning_git_takes -->
+
+**The guards are not a sandbox.** They stop ordinary commands and refuse what they cannot read; they are not proof
+against a session that deliberately works around them, for example by writing a program and running it. Not followed: a
+write made by a program the guard does not know as a file writer (`python3 -c …`, `gzip`, `tar`, `uniq`, `awk`, `sort
+-o`, a script file), also behind a wrapper the guard does not list, a program git runs from its configuration (an
+alias, a pager, an editor, a hook), and on OpenCode the server's terminal route (`/api/pty`, with the server password
+any process of the same user can read from the process list) or a server the worker starts itself. What the coordinator
+is refused besides: a command line that names a variable git or a program would follow where the shell could set it
+(`GIT_*`, `PAGER`, `EDITOR`, `PATH`, `HOME` and the like), a git option or subcommand that names a program for git to
+run (`-c`, `--upload-pack`, `filter-branch`), and `git config` of any key but `user.name` and `user.email`. Known
+limits of the rules above: a `cd` on a relative path follows `CDPATH` when the session's environment already sets it;
+git in a scratch clone runs what that clone's own configuration and hooks name; `mapfile -C` is refused on reading
+bash's manual, not on a run (macOS ships bash 3.2, which has no `mapfile`); a folder is known by its path, in either
+case and by the data volume's second name, not by any other second name a disk may give it (another mount); a folder
+that is already there and that a line itself turns into a door to another repository (a `.git` file it writes there) is
+not seen, since the guard asks git about the folder before the line runs; GNU `cp` also takes `--l` for `--link`, a
+beginning of one letter, which the guards do not know; a scratch folder that `close` kept stays recorded as that
+session's, so a folder made under its name after somebody removed the kept one by hand still counts as its scratch; the
+files a review, QA or plan session may write in the profile are named by pattern (`briefs/*-plan.md`,
+`briefs/*-findings.md`), so it can write another task's plan or findings file, not only its own.
+<!-- note: the stated limit of the guards -->
+<!-- test: test_hw_deny.py::DecideTests.test_targets_the_shell_would_expand_cannot_be_checked; test_hw_pretool.py::PretoolTests.test_no_command_line_sets_a_variable_git_or_a_program_would_follow; test_hw_pretool.py::PretoolTests.test_only_git_reads_run_in_a_project_repo; test_hw_pretool.py::PretoolTests.test_a_refused_read_is_told_what_to_write_instead -->
+
+Review and QA by sessions that did not write the code, and the git hooks, do not depend on these checks.
+<!-- test: test_hooks.py::ReferenceTransaction.test_unreviewed_work_is_not_merged; test_hw_gates.py::MergeGateTests.test_a_review_that_changed_the_code_is_not_independent -->
+
+## On Claude Code
+
+- **The watcher is armed by hooks, not by the model.** A hook at the end of each of the coordinator's turns runs the
+  watcher inside the hook while sessions are tracked, which costs no model turn, and wakes the coordinator only for
+  an event that needs it. A second hook refuses the end of a turn that would leave tracked sessions without a watcher;
+  the coordinator then starts one in the background (`bin/hw watch --once`), which is the "arm the watcher" command
+  you may see it run after it starts a worker.
+  <!-- test: test_hw.py::HwTests.test_arm_hook_wakes_only_on_events_and_only_when_it_may; test_hw.py::HwTests.test_stop_guard_blocks_a_blind_turn_end_once -->
+- **Workers run in Claude Code's auto permission mode** (`claude --permission-mode auto`): nobody watches a worker's
+  pane, so it is not stopped to have each tool call approved by you. What holds it is its hat's guard, which refuses
+  what the hat may not do, and its questions to you. The coordinator runs in the mode your own `claude` starts in.
+  <!-- test: test_hw_assign.py::SpawnTests.test_a_claude_worker_is_started_in_auto_permission_mode; test_hw_assign.py::SpawnTests.test_build_records_the_session_and_writes_its_files -->
+- **What the coordinator hands to you to run.** Its guard lets it write in Herdwright's folder, your profile and the
+  temp directory only, and run nothing but git reads in your project repositories; changing a project is a worker's
+  job. Two things follow that it cannot do and gives you as a command to type yourself (with `!` in its prompt):
+  making a folder somewhere else, for example a worktree root that is not there yet (the first worker's start makes
+  it), and deleting a task's branch after its merge (`git branch -d`). A merged branch stays until you delete it.
+  <!-- test: test_hw_pretool.py::PretoolTests.test_file_writers; test_hw_pretool.py::PretoolTests.test_only_git_reads_run_in_a_project_repo -->
+  <!-- note: that it hands these two to the user, and that a merged branch stays, was observed in the install test -->
+
+## On OpenCode
+
+- **Use a paid or subscription model.** During testing the free OpenCode models hit an account-wide usage limit (HTTP
+  429) and every session stopped. A turn the provider refuses is reported with its error, but nothing runs until the
+  limit lifts.
+  <!-- note: observed during testing on 2026-11-11 -->
+  <!-- test: test_hw_assign.py::OpenCodeTests.test_a_turn_the_provider_refused_is_reported_with_its_error -->
+- **The mechanisms are tested; the model's obedience is not guaranteed.** Spawning, guards, the lock, the watcher and
+  relaying are code and are tested. Whether a model follows the manual is up to the model: in one trial a free model
+  followed a strict five-step order in 2 of 3 runs.
+  <!-- note: observed during testing; a statement of what is not promised -->
+- The coordinator is started with `bin/hw coordinator`, not plain `opencode`. It writes the session's config (model
+  and variant, permission rules, the profile's files as instructions, the guard plugin), starts a server for it, asks
+  the model for one call the guard always denies, and opens the TUI only when that call was stopped. `bin/hw start`
+  refuses an OpenCode session that was not opened this way.
+  <!-- test: test_hw_coordinator.py::KitTests.test_the_config_dir_holds_model_variant_permissions_instructions_and_the_guard; test_hw_coordinator.py::CommandTests.test_the_tui_opens_on_the_proven_session_and_the_server_and_record_end_with_it; test_hw_coordinator.py::CommandTests.test_a_session_whose_guard_is_not_live_is_never_opened; test_hw_coordinator.py::StartTests.test_start_refuses_an_opencode_session_the_coordinator_command_did_not_open -->
+- Session start is not a mechanism on OpenCode as it is on Claude Code. `bin/hw coordinator` loads your profile, your
+  lessons into the session as instructions, but `bin/hw start` (the first run for a new user; the lock
+  and the digest) is run by the model on its first turn, because the manual tells it to. If the first answer shows no
+  sign of it, say "run bin/hw start".
+  <!-- note: the difference between the runtimes at session start; that the files are instructions: test_hw_coordinator.py KitTests.test_the_config_dir_holds_model_variant_permissions_instructions_and_the_guard -->
+- A worker gets its own server, whose config holds Herdwright's rules and the hat's deny plugin. Before the brief the
+  worker is asked for one call that every hat denies; a worker whose guard does not stop it gets no brief and its
+  session is marked `failed`.
+  <!-- test: test_hw_assign.py::OpenCodeTests.test_runtime_opencode_starts_a_private_server_a_session_with_model_and_variant_and_the_tui; test_hw_assign.py::OpenCodeTests.test_the_canary_is_denied_before_the_tui_starts_and_the_brief_goes_through_the_server; test_hw_assign.py::OpenCodeTests.test_a_worker_whose_guard_is_not_live_gets_no_brief_and_is_marked_failed -->
+- The server password is kept out of the worker's shell, and the server's two shell routes run the same check as a
+  tool call. The coordinator's own session has the tool-call check only, because its server's shell is your own (`!`
+  in the TUI).
+  <!-- test: test_hw_deny.py::OpenCodePluginTests.test_a_shell_the_server_starts_for_any_caller_is_checked_and_never_holds_the_password -->
+- OpenCode has no hook that runs when a turn ends, so the watcher is one long-lived process, started by `start` and,
+  if it died, started again by `start` and by `spawn`. For each event that needs the coordinator it prompts the
+  coordinator's session through its server and keeps the id of the admitted message as a receipt; when that call fails
+  it types the prompt into the coordinator's herdr pane. An event left un-acked is sent again, three times at most. The
+  watcher ends when the coordinator loses the profile lock or its server stops.
+  <!-- test: test_e2e_wake.py::Wake.test_an_idle_coordinator_is_woken_through_its_server_and_the_receipt_is_kept; test_e2e_wake.py::Wake.test_when_the_server_refuses_the_wake_is_typed_into_the_pane; test_e2e_wake.py::Wake.test_an_event_left_unacked_wakes_again_three_times_at_most; test_e2e_wake.py::Wake.test_one_watcher_per_profile; test_e2e_wake.py::Wake.test_the_watcher_stops_when_its_coordinator_loses_the_lock; test_e2e_wake.py::Wake.test_the_watcher_ends_with_the_coordinators_server; test_e2e_wake.py::Hold.test_a_watcher_that_died_is_started_again_by_start_and_spawn -->
+- Not covered: a watcher that is killed while the coordinator is idle stays down until the next `start` or `spawn`; a
+  wake that arrives while a turn is running is admitted to the session's inbox, and how OpenCode then orders it was
+  not tested. An OpenCode worker has no turn-end guard: the watcher reports a worker that says done with an
+  incomplete plan.
+  <!-- note: what is not covered -->
+  <!-- test: test_hw_assign.py::WatcherAndStartTests.test_a_done_with_an_incomplete_plan_is_reported_and_a_raise_pr_step_is_not -->
+- An OpenCode worker reads the repository's `AGENTS.md` files and skills (`.opencode/skills`, `.claude/skills`); it
+  does not read `CLAUDE.md`. This, and everything above against the installed `opencode`, is checked by
+  `tests/smoke_opencode.py`, which is not part of the default test run because it needs a live herdr and starts model
+  turns: `cd tests && SMOKE_OPENCODE_MODEL=provider/model SMOKE_OPENCODE_VARIANT=<variant> python3 -m unittest -v smoke_opencode`. Three of its checks
+  need the model to do what it is asked, so they can fail without a fault in Herdwright.
+  <!-- smoke: smoke_opencode.py::OpenCodeWorkerSmoke.test_2_a_guarded_worker_runs_the_model_is_denied_and_reads_agents_md; smoke_opencode.py::OpenCodeCoordinatorSmoke.test_4_a_guarded_coordinator_starts_holds_the_lock_and_cannot_change_a_project_repo; smoke_opencode.py::OpenCodeCoordinatorSmoke.test_6_an_idle_coordinator_is_woken_through_its_server_with_a_receipt_by_the_one_watcher -->
+
+## How it is organised
+
+Everything outside `profile/` is **core**: the same for everyone. Everything about you lives in **`profile/`**, which
+exists only on your profile branch. The hooks refuse a commit on `main` that touches `profile/`.
+<!-- test: test_hooks.py::PreCommit.test_main_takes_core_but_no_profile; test_hooks.py::PreCommit.test_a_profile_branch_takes_profile_and_core -->
+
+| Path | What |
+|---|---|
+| `manual.md` | The coordinator's manual, one for both runtimes (Claude Code: the SessionStart hooks print it; OpenCode: `bin/hw coordinator` loads it as an instruction). Workers never get it |
+| `AGENTS.md` | The repo file every agent here reads (`CLAUDE.md` imports it), kept by the `maintain-context` skill |
+| `playbook.md`, `failure-modes.md` | Lessons about tools and workflow, read when a spawn or a watcher event is handled (`new-task`, `check-workers`) |
+| `.claude/skills/` | The coordinator's workflows: onboarding, new-task, check-workers, relay, wrap-up, learn |
+| `templates/` | The worker rules, the brief skeleton and the rules a first-run profile starts with |
+| `bin/hw` | The task database and herdr session driver (`bin/hw help`) |
+| `bin/hw-setup` | Prerequisite check and, on macOS, install; GitHub login; git guard hooks (`hooks/`), runtime |
+| `bin/hw-employee`, `bin/hw-deny` | Hats for workers (plan, build, review, qa, analyst): `hw spawn hat=`, `hw-employee finish`, each hat's deny policy |
+| `templates/hats/`, `templates/skills/` | Each hat's charter, deny policy and skills. A worker's first prompt names its hat's skills on either runtime, and `hw-employee skill show <name>` prints one |
+| `bin/hw-review` | The mechanical facts of a review and the check on its findings draft: `check-draft` refuses a review blocker that names no ground (`requirement`, `bug` or `rule <n>`) |
+| `bin/hw-core-sync` | Carries core improvements from your profile branch to `main` |
+| `bin/hw-public-push` | Refuses a push to a public remote that would publish a term from your deny-list |
+| `profile.template/` | The skeleton `bin/hw first-run` and onboarding copy to `profile/` |
+
+<!-- test: test_readme_claims.py::ReadmeClaims.test_every_path_the_table_names_exists; test_hw_repo_instructions.py::ToolInsideItselfTests.test_one_manual_serves_both_runtimes; test_hw_worker_skills.py::FirstPromptTests.test_claude_code; test_hw_worker_skills.py::FirstPromptTests.test_opencode; test_hw_review.py::DraftTests.test_a_blocker_names_an_objective_ground; test_hw_gates.py::CoreSyncCheckTests.test_check_lists_unsynced_core_commits_and_exits_1 -->
+
+**AI-DLC repositories.** Where the five lifecycle skills (`plan-change`, `implement-change`, `review-change`,
+`verify-change`, `maintain-context`) are all installed, at user level or in the repository, a plan, build, review or
+QA session follows them in place of Herdwright's overlapping ones. Its plan is the change folder's
+`ai-workspace/changes/<change>/plan.md` in the worktree, which `hw-plan check`, `bin/hw plan check` and the completion
+gate read, and its rules carry `templates/aidlc-layer.md`, which keeps questions, plan approval and verdicts within
+Herdwright's contract. Where any of the five is missing, nothing changes.
+<!-- test: test_hw_aidlc.py::DetectionTests.test_a_repo_with_the_five_skills_installed_at_user_level_is_aidlc; test_hw_aidlc.py::DetectionTests.test_with_any_of_the_five_missing_herdwrights_own_skills_apply; test_hw_aidlc.py::SkillTests.test_in_an_aidlc_worktree_each_hat_lists_the_aidlc_skill_and_not_the_overlapping_one; test_hw_aidlc.py::PlanPlaceTests.test_a_change_folder_plan_is_recorded_inside_the_worktree; test_hw_aidlc.py::PlanShapeTests.test_plan_check_accepts_an_aidlc_plan; test_hw_aidlc.py::GateTests.test_plan_check_and_the_build_gate_read_the_change_folder_plan; test_hw_aidlc.py::LayerTests.test_only_an_aidlc_workers_rules_carry_the_layer; test_hw_aidlc.py::LayerTests.test_the_layer_states_each_override -->
+
+Your profile holds `profile.md`, `rules.md` (your rules for workers), `lessons.md`, `knowledge/`, `config/`, `briefs/`,
+`db/` and `STATUS.md`. `bin/hw` reads `profile/` by default; set `HW_PROFILE_DIR` to point it at another profile, for
+example a throwaway one for testing.
+<!-- test: test_hw_setup.py::SetupCase.test_a_profile_kept_elsewhere_is_found_through_its_variable -->
+
+`bin/hw tidy` lists, as numbered items, the lines of `profile.md`, `lessons.md`, `knowledge/*.md` and
+`knowledge/repos/*.md` that could go: a line that repeats an earlier one (or the manual), a line of `profile.md` or
+`lessons.md` that cites a Herdwright file or test that may enforce it now, and an "as of" fact more than 30 days old. It changes nothing; `bin/hw tidy apply <n> ...`
+drops only the items named, and refuses if a file changed since. A stale item is for a hand rewrite: `apply` refuses
+it, and two items that would together drop every copy of a line. The start line suggests it from 90% of the budget.
+<!-- test: test_hw_tidy.py::TidyTests.test_apply_refuses_a_stale_item_and_changes_nothing; test_hw_tidy.py::TidyTests.test_apply_refuses_a_duplicate_with_an_item_that_drops_its_original; test_hw_tidy.py::TidyTests.test_each_item_shows_its_lines_reason_and_words_and_no_file_changes; test_hw_tidy.py::TidyTests.test_a_profile_line_that_repeats_the_manual_is_proposed_and_the_manual_is_never_changed; test_hw_tidy.py::TidyTests.test_a_line_citing_herdwright_code_that_exists_is_proposed_as_enforced; test_hw_tidy.py::TidyTests.test_enforced_lines_are_proposed_only_in_the_always_loaded_files; test_hw_tidy.py::TidyTests.test_an_as_of_fact_older_than_30_days_is_stale; test_hw_tidy.py::TidyTests.test_apply_drops_only_the_named_items; test_hw_tidy.py::TidyTests.test_apply_refuses_when_a_file_changed_since_the_proposal_and_changes_nothing; test_hw_tidy.py::TidyTests.test_the_budget_line_names_tidy_from_90_percent -->
+
+In `config/settings.json`: `runtime` (`claude` or `opencode`), `guard` (protected branches, commit format, public remotes) and
+`worker.deny_tools`, the tool names workers may not call. Replace the template's list with your own connectors' write
+tools.
+<!-- test: test_hw_coordinator.py::RuntimeTests.test_one_key_names_the_runtime_and_another_value_is_refused; test_hw_guard.py::HookTests.test_profile_settings_drive_branches_and_format; test_hw_assign.py::RenderedPolicyTests.test_claude_settings_deny_the_tools_the_profile_names -->
+
+## Tests
+
+`cd tests && python3 -B run_parallel.py` runs everything except the OpenCode smoke run. The tests use fakes of
+herdr, the runtimes and `gh` (`tests/fakes/`) and a throwaway profile: they need no account and start no model.
+<!-- test: test_e2e_fakes.py::Herdr.test_a_started_agent_is_listed_with_its_pane_session_and_launch_flags; test_e2e_fakes.py::Gh.test_only_a_listed_pull_request_can_be_read -->
+
+It runs each test class in its own process, 4 at a time, slowest first, and exits non-zero, with each failing class's
+output in full, when any test fails or a module does not import. `--jobs 8` is faster when the suite has the machine to
+itself (about 2.5 min instead of 4); it is not the default because two runs at once at 6 or 8 jobs starve the tests that
+wait on a real shell or a background process, and they time out. To run one module or class, or the whole suite in one
+process, use `python3 -B -m unittest -v <module[.Class]>` or `python3 -B -m unittest discover -v`.
+<!-- test: test_run_parallel.py::RunnerTests.test_a_failing_class_fails_the_run_and_its_failure_is_printed; test_run_parallel.py::RunnerTests.test_a_module_that_fails_to_import_fails_the_run -->
+
+## Branches
+
+- `main`: core only. The guard hooks refuse commits on `main` that touch `profile/` and pushes of a `main` that
+  contains it.
+  <!-- test: test_hooks.py::PreCommit.test_main_takes_core_but_no_profile; test_hooks.py::PrePush.test_a_main_that_holds_a_profile_is_not_pushed -->
+- `profile/<name>`: core and your profile. Herdwright runs here. Push it only to a remote you control and that may hold
+  your work data (usually a private one).
+  <!-- test: test_hooks.py::PreCommit.test_a_profile_branch_takes_profile_and_core -->
+- Improving Herdwright: a change that helps any user is committed as a core-only commit, and `bin/hw-core-sync`
+  cherry-picks it onto `main`. When a task branch merged your profile branch in to resolve a conflict, the commit
+  that conflicts on `main` takes your profile branch's version of the conflicted files, and one last commit, with the
+  merge commit's message, brings what the merge commit itself changed; the sync is refused, and `main` left as it
+  was, if `main` would then differ from your profile branch in a file it changed. Change folders
+  (`ai-workspace/changes/`) never go to `main`: a commit that changes them is picked without them. To get others' improvements, update
+  `main` (`git fetch && git branch -f main origin/main`, or pull in a separate worktree), then `git merge main` on your
+  profile branch. The merge gate reads verdicts from `profile/db/hw.db` in the checkout, so commit the profile before
+  a stash: `git stash` rolls the database back.
+  <!-- test: test_hw_gates.py::CoreSyncCheckTests.test_check_lists_unsynced_core_commits_and_exits_1; test_hw_gates.py::MergeHookTests.test_merging_main_into_the_profile_branch_is_not_gated; test_hw_gates.py::CoreSyncMergeResolutionTests.test_apply_takes_the_resolution_of_a_merge_commit_for_a_conflicting_pick; test_hw_gates.py::CoreSyncMergeResolutionTests.test_apply_refuses_when_main_would_differ_outside_what_merge_commits_changed; test_hw_gates.py::CoreSyncLeftOutTests.test_a_mixed_commit_is_picked_without_its_change_folder; test_hooks.py::ReferenceTransaction.test_a_branch_that_does_not_move_is_not_gated -->
+
+## Public remotes
+
+A public repository should hold nothing about your company or projects. List the remotes that are public as globs
+matched against the remote's push URL, in `guard.public_remotes` of `config/settings.json` (default: none), for
+example `["https://example.com/acme/*"]` (an SSH remote needs its own pattern; `*` also matches `/`, so that one
+covers deeper paths too). A push to one of them is scanned first and refused when what it adds names a term from your
+deny-list, `config/public-deny-list.txt` in your profile. Each hit is named by commit, place and term; the list itself
+is never printed.
+<!-- test: test_hw_public_push.py::Check.test_a_term_in_an_added_line_is_refused_with_commit_file_line_and_term; test_hw_public_push.py::Check.test_a_term_in_a_commit_message_is_refused; test_hw_public_push.py::Check.test_a_term_in_the_author_or_committer_is_refused; test_hw_public_push.py::Check.test_a_clean_push_passes; test_hw_public_push.py::Check.test_a_remote_that_is_not_public_is_not_scanned; test_hw_public_push.py::Check.test_an_invalid_regex_refuses_and_names_its_line_only -->
+
+The deny-list has one term per line, matched without regard to case: a plain line is literal text (`acme`, `repo-a`),
+a line starting `re:` is a regular expression (`re:acme-\d+`). Blank lines and lines starting `#` are skipped. With a
+public remote configured, a missing list or one without terms refuses every push to it. Keep the list in your profile
+only: pushed to a public remote, it would refuse itself.
+<!-- test: test_hw_public_push.py::DenyList.test_terms_are_case_insensitive_and_re_lines_are_regexes; test_hw_public_push.py::Check.test_a_missing_or_empty_list_refuses_a_public_push; test_hooks.py::PrePush.test_a_push_to_a_public_remote_is_scanned_like_the_manual_check -->
+
+What is scanned is what the push adds: the commits on none of the remote's refs this clone knows (fetch first for
+an exact answer), with their messages, author and committer names and emails, added lines and the paths they add, and
+the name of the pushed branch.
+<!-- test: test_hw_public_push.py::Check.test_only_commits_the_remote_does_not_have_are_scanned; test_hw_public_push.py::Check.test_a_term_in_the_path_of_a_new_empty_or_binary_file_is_refused -->
+
+Where it runs: the pre-push hook in `hooks/` (which `bin/hw-setup` installs in your Herdwright checkout, so it covers
+the checkout you push `main` from and every worker worktree of it), the pre-push hook `bin/hw-guard` installs in
+worker worktrees of your other repositories, and `bin/hw-core-sync --push`, which checks before it pushes `main`. Run
+it by hand before a push with `bin/hw-public-push check <remote> [<branch>]`; it gives the hook's verdict.
+<!-- test: test_hooks.py::PrePush.test_a_push_to_a_public_remote_is_scanned_like_the_manual_check; test_hw_guard.py::HookTests.test_a_push_to_a_public_remote_with_a_deny_listed_term_is_refused; test_hw_gates.py::CoreSyncCheckTests.test_push_to_a_public_remote_is_refused_on_a_deny_listed_term -->
+
+It is a check, not a seal: `git push --no-verify` skips the hooks, the message of an annotated tag and the content of
+binary files are not scanned, and a push by URL instead of a remote name scans the whole history.
+<!-- note: the stated limit of the check -->
+
+## Upgrading
+
+`git merge main` on your profile branch works with an older profile: columns and arguments of removed features are
+migrated or refused, never silently used. `profile/employees/`, the `employees`, `queue`, `inbox`, `threads` and
+`messages` tables and the `runtimes.json` config are unused now; delete them when you like.
+<!-- test: test_hw.py::HwTests.test_schema_migrates_old_sessions; test_hw_assign.py::SpawnTests.test_the_arguments_of_removed_features_are_refused_not_ignored; test_hw_employee.py::DbTests.test_a_database_from_before_hats_lost_their_identities_keeps_working -->
+
+- **Four steps (November 2026).** A task you add from now on starts with a plan session unless it is marked small.
+  Tasks that were already open keep running as before: their build writes its own plan. Your model, effort and
+  variant settings keep working for every step until you set one for a step.
+  <!-- test: test_hw_assign.py::FourStepTests.test_a_task_from_before_the_four_steps_keeps_the_flow_it_started_in; test_hw_assign.py::FourStepTests.test_a_task_is_normal_unless_it_is_marked_small; test_hw.py::HwTests.test_model_and_effort_come_from_claude_json_capped_by_its_ceiling -->
+- **Models (November 2026).** The template no longer ships a model, an effort, a variant or `effort_by_kind`. What
+  your `config/claude.json` already sets keeps working, `effort_by_kind` included when you have it. An OpenCode profile
+  that relied on the shipped model has none now: `bin/hw coordinator` asks for it once. `max_running` now also limits
+  OpenCode sessions when `config/opencode.json` sets it.
+  <!-- test: test_hw.py::HwTests.test_model_and_effort_come_from_claude_json_capped_by_its_ceiling; test_hw_coordinator.py::ModelQuestionTests.test_the_answer_opens_the_coordinator_on_that_model; test_hw.py::HwTests.test_max_running_counts_only_herdwrights_own_sessions_and_queues_the_rest -->
+- **Sessions at once (November 2026).** `max_running` counts only Herdwright's own sessions now, the coordinator and
+  its running workers; your other sessions in herdr no longer hold a task back. A limit you set to make room for them
+  can come down.
+  <!-- test: test_hw.py::HwTests.test_max_running_counts_only_herdwrights_own_sessions_and_queues_the_rest -->
+- **The rename from Zed.** Herdwright was called Zed until November 2026: the command was `bin/zed` with helpers
+  `bin/zed-*`, workers reported with `ZED:` markers, and settings were `ZED_*` environment variables. All of these are
+  now `bin/hw`, `bin/hw-*`, `HW:` and `HW_*`. Before you upgrade, let your worker sessions finish and close them, and
+  close the coordinator session and any watcher it left running: a session started by the old code keeps the old names
+  and cannot report to the new one.
+  <!-- steps -->
+- The first `bin/hw start` (on OpenCode, `bin/hw coordinator`) renames what your profile still calls by the old name,
+  once, and lists each rename: `db/zed.db` to `db/hw.db`, `.cache/zed.lock` to `.cache/hw.lock`, and the `zed-deny` and
+  `zed-pretool` plugin folders of OpenCode config folders under `.cache`. An old name next to its new one is left alone
+  and reported. Until `start` has run, a command that needs the database refuses rather than open an empty `db/hw.db`.
+  <!-- test: test_hw_rename.py::OldProfile.test_start_renames_the_old_names_once_and_says_so; test_hw_rename.py::OldProfile.test_an_old_name_next_to_its_new_one_is_left_alone_and_start_says_which_database_holds_the_tasks; test_hw_rename.py::OldProfile.test_before_the_first_start_a_database_command_refuses_and_creates_no_empty_database -->
+- While a live session of the old code still holds `.cache/zed.lock`, `start`, `coordinator` and `lock acquire` rename
+  and take nothing, say so and stop: close that session and run it again. An old lock file that is empty or damaged
+  counts as no lock.
+  <!-- test: test_hw_rename.py::OldProfile.test_while_a_live_session_of_the_old_code_holds_the_old_lock_start_renames_nothing_and_stops; test_hw_coordinator.py::CommandTests.test_a_live_coordinator_of_the_code_before_the_rename_stops_it_before_anything_is_renamed_or_started; test_hw_rename.py::OldProfile.test_lock_acquire_is_stopped_while_a_live_session_of_the_old_code_holds_the_old_lock; test_hw_rename.py::OldProfile.test_an_old_lock_file_that_is_empty_or_not_json_does_not_stop_start -->
+- When your profile is the checkout's own `profile/` folder, `start` also renames the sync point of the branch you are
+  on, `refs/zed/core-sync/<branch>`, to `refs/hw/core-sync/<branch>`. With the profile elsewhere (`HW_PROFILE_DIR`) no
+  git ref is touched: `start` names the old ref and prints the command that records it under the new name,
+  `bin/hw-core-sync --mark <commit>`, where `<commit>` is what `git rev-parse refs/zed/core-sync/<branch>` prints.
+  <!-- test: test_hw_rename.py::OldNamesInACheckout.test_on_its_own_profile_start_renames_the_sync_point_of_its_branch_once_and_no_other; test_hw_rename.py::OldNamesInACheckout.test_with_the_profile_elsewhere_start_touches_no_ref_of_the_checkout_and_says_how_to_keep_the_sync_point -->
+- The old `ZED_*` variables are not read: set `HW_PROFILE_DIR` where you set `ZED_PROFILE_DIR`. `start` names any that
+  are still set. When only `ZED_PROFILE_DIR` is set and no profile is found, `start` says so and tells the assistant not
+  to onboard you again.
+  <!-- test: test_hw_rename.py::OldNamesInACheckout.test_an_old_variable_is_not_read_and_start_names_it; test_hw_rename.py::OldNamesInACheckout.test_with_only_the_old_variable_set_start_says_one_thing_and_does_not_send_the_assistant_to_onboard -->
+- Git guard hooks installed in worktrees by the old code (`zed-hooks`) are not migrated: `bin/hw-guard audit` lists
+  those worktrees.
+  <!-- test: test_hw_guard.py::HookTests.test_audit_worktree_findings -->
+- **Hats, not names.** Workers wear a hat (`spawn hat=plan|build|review|qa|analyst`, default build); `spawn employee=` is refused.
+  Whether a reviewer or QA authored the code is checked when the session finishes, not when it is assigned.
+  <!-- test: test_hw_assign.py::SpawnTests.test_hat_defaults_to_build_and_a_review_takes_hat_only; test_hw_assign.py::SpawnTests.test_the_arguments_of_removed_features_are_refused_not_ignored; test_hw_finish.py::FinishTests.test_a_review_that_changed_the_code_is_its_author_and_gives_no_verdict -->
+- A hat session is known by the herdr pane that hosts its process (found through the process tree, not from
+  `$HERDR_PANE_ID`, `$HW_SESSION` or `$HW_HAT`, which are only claims and are refused when they disagree), so it can
+  finish only itself (`hw-employee finish`). The coordinator finishes a stuck worker with `--as-hw --session S<n>`,
+  accepted only from a process in the pane of the session that holds the profile lock, with the lock's pid among its
+  ancestors. `hw-deny` also refuses a hat session `--as-hw` and setting or unsetting the identity variables.
+  <!-- test: test_hw_finish.py::FinishTests.test_the_identity_comes_from_the_process_not_from_the_variables; test_hw_finish.py::FinishTests.test_a_session_finishes_only_itself; test_hw_finish.py::FinishTests.test_a_hat_claim_that_disagrees_with_the_panes_session_is_refused; test_hw_finish.py::FinishTests.test_a_forged_hw_pane_without_the_locks_process_among_the_ancestors_is_refused; test_hw_deny.py::DecideTests.test_a_hat_session_may_not_set_or_unset_the_variables_that_say_which_session_it_is -->
+- Out of scope: a worker that edits the herdr or database files directly, or runs its own script.
+  <!-- note: a stated limit -->
+- **Verdicts** given before the upgrade match no code (they attach to the tree outside `profile/`), so redo review
+  and QA for work still open.
+  <!-- test: test_hw_gates.py::MergeGateTests.test_refused_when_the_verdict_was_for_other_code; test_hw_gates.py::HwCheckoutMergeTests.test_a_profile_only_commit_after_clean_verdicts_keeps_the_merge_passing -->
+
+## New machine
+
+Clone, check out your profile branch from your remote, run `bin/hw-setup`, and start the coordinator in herdr. Worker
+sessions and worktrees from the old machine will not exist; respawn from their pushed branches. Re-store any tokens
+your profile names (see `profile/profile.md` and `playbook.md`).
+<!-- steps -->
+
+## Licence
+
+Apache License 2.0 (`LICENSE`), Copyright 2026 Sumit Kumar Pandit (`NOTICE`). Six files are ported from firstmate
+under the MIT licence: `THIRD_PARTY_LICENSES.md`.
+<!-- test: test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text; test_hw_release.py::LicenceTests.test_notice_names_the_project_and_firstmate; test_hw_release.py::LicenceTests.test_each_ported_file_attributes_firstmate -->
