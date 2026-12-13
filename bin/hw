@@ -2951,6 +2951,10 @@ INPUT_BOX = re.compile(r"^[❯┃╹]")       # the input box: with the footer u
 BLOCK_MAX_LINES = 80           # a marker with more text than this after it is old output, not a final report
 DONE_FIELDS = ("Summary", "Branch", "PR", "QA", "Follow-ups", "Learnings")
 NO_QA = re.compile(r"^\W*(none|n/?a|not (run|done|tested)|skipped|no qa|-)?\W*$", re.I)
+# A PR URL named in prose (the Summary): only a GitHub PR URL counts there (the shape bin/hw-pr
+# validates), or any https link in the summary would be registered as the task's PR. The PR: field
+# keeps its any-URL search in record_block.
+SUMMARY_PR_URL = re.compile(r"https?://github\.com/[^/\s]+/[^/\s]+/pull/\d+")
 WORKING_SCAN = 10              # seconds between looks at a working worker's screen for a new HW block
 LAPSE_GRACE = 30               # seconds a worker must stay idle without an HW block before it is nudged
 LAPSE_NUDGE = "Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING."
@@ -3149,7 +3153,7 @@ def record_block(conn, s, block, again=()):
     conn.execute("UPDATE sessions SET status='finished', summary=COALESCE(?, summary), updated_at=? WHERE id=?",
                  (summary or None, now(), sid))  # whose summary it is, for `ready` (T375)
     out = [f"HW:DONE · {summary}"]
-    url = re.search(r"https?://\S+", f.get("PR", ""))
+    url = re.search(r"https?://\S+", f.get("PR", "")) or SUMMARY_PR_URL.search(summary)
     qa = f.get("QA", "").strip()
     if url:
         url = url.group(0).rstrip(".,;)")
