@@ -117,6 +117,176 @@ class CrewTests(unittest.TestCase):
         self.assertEqual(crew.pr_flags(f, lambda u: "green"), [])
         self.assertTrue(crew.pr_flags(f, lambda u: 1 / 0)[0].startswith("pr-lookup-failed"))
 
+    def temp_profile(self, sessions):
+        prof = self.root / "profile"
+        (prof / "db").mkdir(parents=True)
+        conn = sqlite3.connect(prof / "db" / "hw.db")
+        conn.executescript(SCHEMA)
+        conn.execute("INSERT INTO tasks (id,title,status,created_at,updated_at) VALUES (9,'t','active','x','x')")
+        for s in sessions:
+            conn.execute("INSERT INTO sessions (task_id,repo,base,branch,worktree,agent,pane_id,status,created_at,updated_at) "
+                         "VALUES (9,'r','main',?,?,?,?,?,'2000-01-01 00:00','x')",
+                         (s["branch"], str(s["worktree"]), s["agent"], "zz:nope", s["status"]))
+        conn.commit()
+        conn.close()
+        return prof, {**os.environ, "HW_PROFILE_DIR": str(prof)}
+
+    def crew_cli(self, env, *args):
+        return subprocess.run([str(_load.HOME / "bin" / "hw-crew"), *args], env=env, capture_output=True, text=True)
+
+    def closed_profile(self):
+        return self.temp_profile([{"worktree": self.wt, "branch": "feat/x", "agent": "t9-x", "status": "closed"}])
+
+    def test_accepted_closed_finding_is_quiet_in_reconcile_and_state(self):
+        prof, env = self.closed_profile()
+        acc = self.crew_cli(env, "accept", "S1", "read-only report, local only")
+        self.assertEqual(acc.returncode, 0, acc.stderr)
+        self.assertIn("S1", acc.stdout)
+        rec = self.crew_cli(env, "reconcile")
+        self.assertEqual(rec.returncode, 0, rec.stdout + rec.stderr)
+        self.assertNotIn("closed-with-unlanded-work (", rec.stdout)  # the accepted-count line names the flag type; no finding line does
+        self.assertIn("accepted: 1", rec.stdout)
+        st = self.crew_cli(env, "state", "S1")
+        self.assertEqual(st.returncode, 0, st.stderr)
+        self.assertIn("accepted", st.stdout)
+        self.assertIn("read-only report, local only", st.stdout)
+        again = self.crew_cli(env, "accept", "S1", "read-only report, local only")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        rec = self.crew_cli(env, "reconcile")
+        self.assertIn("accepted: 1", rec.stdout)  # idempotent: still one acceptance, not two
+
+    def test_new_commit_re_reports_after_accept(self):
+        prof, env = self.closed_profile()
+        self.assertEqual(self.crew_cli(env, "accept", "S1", "local only").returncode, 0)
+        self.assertEqual(self.crew_cli(env, "reconcile").returncode, 0)
+        (self.wt / "b.txt").write_text("b\n")
+        sh("git", "add", "b.txt", cwd=self.wt)
+        sh("git", "commit", "-q", "-m", "more work", cwd=self.wt)
+        rec = self.crew_cli(env, "reconcile")
+        self.assertEqual(rec.returncode, 1)
+        self.assertIn("closed-with-unlanded-work", rec.stdout)
+        self.assertEqual(self.crew_cli(env, "accept", "S1", "local only, reviewed again").returncode, 0)
+        rec = self.crew_cli(env, "reconcile")
+        self.assertEqual(rec.returncode, 0, rec.stdout)
+        self.assertIn("accepted: 1", rec.stdout)  # replaced, not doubled
+
+    def test_new_dirty_change_re_reports_after_accept(self):
+        prof, env = self.closed_profile()
+        self.assertEqual(self.crew_cli(env, "accept", "S1", "local only").returncode, 0)
+        self.assertEqual(self.crew_cli(env, "reconcile").returncode, 0)
+        (self.wt / "dirty.txt").write_text("x")
+        rec = self.crew_cli(env, "reconcile")
+        self.assertEqual(rec.returncode, 1)
+        self.assertIn("closed-with-unlanded-work (1 uncommitted", rec.stdout)
+        (self.wt / "dirty.txt").unlink()
+        self.assertEqual(self.crew_cli(env, "accept", "S1", "local only").returncode, 0)
+        self.assertEqual(self.crew_cli(env, "reconcile").returncode, 0)
+        (self.wt / "a.txt").write_text("changed\n")  # editing an already-tracked dirty file is new dirty work too
+        rec = self.crew_cli(env, "reconcile")
+        self.assertEqual(rec.returncode, 1, rec.stdout)
+        self.assertIn("closed-with-unlanded-work (1 uncommitted", rec.stdout)
+
+    def test_acceptance_for_one_session_does_not_quiet_another(self):
+        wt2 = self.root / "wt2"
+        sh("git", "worktree", "add", "-q", "-b", "feat/y", str(wt2), "origin/main", cwd=self.root / "clone")
+        (wt2 / "c.txt").write_text("c\n")
+        sh("git", "add", "c.txt", cwd=wt2)
+        sh("git", "commit", "-q", "-m", "ABC-2 | Add c", cwd=wt2)
+        prof, env = self.temp_profile([
+            {"worktree": self.wt, "branch": "feat/x", "agent": "t9-x", "status": "closed"},
+            {"worktree": wt2, "branch": "feat/y", "agent": "t9-y", "status": "closed"}])
+        self.assertEqual(self.crew_cli(env, "accept", "S1", "deliberate").returncode, 0)
+        rec = self.crew_cli(env, "reconcile")
+        self.assertEqual(rec.returncode, 1, rec.stdout)
+        self.assertIn("accepted: 1", rec.stdout)
+        self.assertIn("S2", rec.stdout)
+        self.assertIn("closed-with-unlanded-work", rec.stdout)
+        self.assertNotIn("S1 T9", rec.stdout)
+
+    def test_accept_refuses_unknown_and_findingless_sessions(self):
+        prof, env = self.temp_profile(
+            [{"worktree": self.wt, "branch": "feat/x", "agent": "t9-x", "status": "running"}])
+        unknown = self.crew_cli(env, "accept", "S999", "nope")
+        self.assertEqual(unknown.returncode, 2)
+        self.assertIn("no session S999", unknown.stderr)
+        findingless = self.crew_cli(env, "accept", "S1", "nothing to accept")
+        self.assertEqual(findingless.returncode, 2)
+        self.assertIn("no closed-with-unlanded-work", findingless.stderr)
+        self.assertFalse((prof / ".cache" / "crew-accepted.json").exists())
+
+    def test_unaccept_restores_the_finding(self):
+        prof, env = self.closed_profile()
+        self.assertEqual(self.crew_cli(env, "accept", "S1", "local only").returncode, 0)
+        self.assertEqual(self.crew_cli(env, "reconcile").returncode, 0)
+        un = self.crew_cli(env, "unaccept", "S1")
+        self.assertEqual(un.returncode, 0, un.stderr)
+        rec = self.crew_cli(env, "reconcile")
+        self.assertEqual(rec.returncode, 1)
+        self.assertIn("closed-with-unlanded-work", rec.stdout)
+        again = self.crew_cli(env, "unaccept", "S1")
+        self.assertEqual(again.returncode, 2)
+        self.assertIn("no accepted", again.stderr)
+
+    def test_reconcile_json_reports_accepted(self):
+        prof, env = self.closed_profile()
+        self.assertEqual(self.crew_cli(env, "accept", "S1", "read-only report").returncode, 0)
+        rec = self.crew_cli(env, "reconcile", "--json")
+        self.assertEqual(rec.returncode, 0, rec.stderr)
+        data = json.loads(rec.stdout)
+        self.assertEqual(data["findings"], [])
+        self.assertEqual(data["accepted_count"], 1)
+        self.assertEqual(data["accepted"][0]["session"], 1)
+        self.assertEqual(data["accepted"][0]["task"], 9)
+        self.assertEqual(data["accepted"][0]["reason"], "read-only report")
+
+    def test_reconcile_accept_flag(self):
+        prof, env = self.closed_profile()
+        acc = self.crew_cli(env, "reconcile", "--accept", "S1", "deliberate local work")
+        self.assertEqual(acc.returncode, 0, acc.stderr)
+        rec = self.crew_cli(env, "reconcile")
+        self.assertEqual(rec.returncode, 0, rec.stdout)
+        self.assertNotIn("closed-with-unlanded-work (", rec.stdout)  # the accepted-count line names the flag type; no finding line does
+        self.assertIn("accepted: 1", rec.stdout)
+
+    def test_edit_inside_untracked_subdirectory_re_reports_after_accept(self):
+        prof, env = self.closed_profile()
+        (self.wt / "notes").mkdir()
+        (self.wt / "notes" / "a.md").write_text("one\n")
+        self.assertEqual(self.crew_cli(env, "accept", "S1", "local only").returncode, 0)
+        self.assertEqual(self.crew_cli(env, "reconcile").returncode, 0)
+        (self.wt / "notes" / "a.md").write_text("one, edited with new work\n")
+        rec = self.crew_cli(env, "reconcile")
+        self.assertEqual(rec.returncode, 1, rec.stdout + rec.stderr)
+        self.assertIn("closed-with-unlanded-work", rec.stdout)
+
+    def test_edit_to_non_ascii_untracked_file_re_reports_after_accept(self):
+        prof, env = self.closed_profile()
+        (self.wt / "caf\u00e9.txt").write_text("one\n")
+        self.assertEqual(self.crew_cli(env, "accept", "S1", "local only").returncode, 0)
+        self.assertEqual(self.crew_cli(env, "reconcile").returncode, 0)
+        (self.wt / "caf\u00e9.txt").write_text("one, edited with new work\n")
+        rec = self.crew_cli(env, "reconcile")
+        self.assertEqual(rec.returncode, 1, rec.stdout + rec.stderr)
+        self.assertIn("closed-with-unlanded-work", rec.stdout)
+
+    def test_accept_and_unaccept_by_agent_name(self):
+        prof, env = self.closed_profile()
+        self.assertEqual(self.crew_cli(env, "accept", "t9-x", "local only").returncode, 0)
+        self.assertEqual(self.crew_cli(env, "reconcile").returncode, 0)
+        un = self.crew_cli(env, "unaccept", "t9-x")
+        self.assertEqual(un.returncode, 0, un.stderr)
+        rec = self.crew_cli(env, "reconcile")
+        self.assertEqual(rec.returncode, 1)
+        self.assertIn("closed-with-unlanded-work", rec.stdout)
+
+    def test_unreadable_accepted_store_fails_towards_reporting(self):
+        prof, env = self.closed_profile()
+        (prof / ".cache" / "crew-accepted.json").mkdir(parents=True)
+        rec = self.crew_cli(env, "reconcile")
+        self.assertEqual(rec.returncode, 1, rec.stdout + rec.stderr)
+        self.assertIn("closed-with-unlanded-work", rec.stdout)
+        self.assertNotIn("Traceback", rec.stderr)
+
     def test_cli_against_a_temp_profile(self):
         prof = self.root / "profile"
         (prof / "db").mkdir(parents=True)
