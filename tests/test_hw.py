@@ -461,6 +461,54 @@ class HwTests(unittest.TestCase):
         self.z.record_block(conn, s, self.z.parse_block("HW:DONE\nSummary: built\nPR: not raised\nQA: ran it"))
         self.assertEqual(conn.execute("SELECT status FROM tasks").fetchone()[0], "active")
 
+    def test_record_block_done_ignores_a_non_pr_url_in_the_summary(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        self.z.record_block(conn, s, self.z.parse_block(
+            "HW:DONE\nSummary: built it, notes at https://example.com/docs\nPR: not raised\nQA: ran it"))
+        row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
+        self.assertEqual(tuple(row), (None, "active"))
+
+    def test_record_block_done_prefers_the_pr_field_over_a_url_in_the_summary(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        self.z.record_block(conn, s, self.z.parse_block(
+            "HW:DONE\nSummary: opened https://github.com/o/r/pull/7\nPR: https://github.com/o/r/pull/8\nQA: ran it"))
+        row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
+        self.assertEqual(tuple(row), ("https://github.com/o/r/pull/8", "pr_open"))
+
+    def test_record_block_done_registers_a_pr_url_named_only_in_the_summary(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        text = self.z.record_block(conn, s, self.z.parse_block(
+            "HW:DONE\nSummary: opened https://github.com/o/r/pull/7\nQA: ran it"))
+        self.assertIn("PR: https://github.com/o/r/pull/7", text)
+        row = conn.execute("SELECT s.pr_url, s.status, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
+        self.assertEqual(tuple(row), ("https://github.com/o/r/pull/7", "finished", "pr_open"))
+
+    def test_record_block_done_registers_the_summary_pr_url_when_the_pr_field_has_none(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        self.z.record_block(conn, s, self.z.parse_block(
+            "HW:DONE\nSummary: opened https://github.com/o/r/pull/9.\nPR: not raised\nQA: ran it"))
+        row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
+        self.assertEqual(tuple(row), ("https://github.com/o/r/pull/9", "pr_open"))
+
+    def test_record_block_done_with_a_summary_pr_url_and_no_qa_registers_it_without_opening_the_task(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        text = self.z.record_block(conn, s, self.z.parse_block(
+            "HW:DONE\nSummary: opened https://github.com/o/r/pull/10\nQA: none"))
+        self.assertIn("PR: https://github.com/o/r/pull/10", text)
+        self.assertIn("⚠", text)
+        row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
+        self.assertEqual(tuple(row), ("https://github.com/o/r/pull/10", "active"))
+
     def test_status_file_is_written_only_by_the_lock_holder(self):
         conn = self.session()
         with patch.object(self.z, "holds_lock", return_value=False), patch.object(self.z, "live_agents", return_value={}):
