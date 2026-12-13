@@ -176,6 +176,27 @@ class HwTests(unittest.TestCase):
         self.assertFalse({"employee", "origin", "verdict_sha"} & columns)  # a new DB has no column for a removed identity
         self.z.db().close()  # migrating twice is harmless
 
+    def test_token_index_uses_bin_hw_own_db_and_profile_paths(self):
+        # bin/hw is exec'd in setUp with this tmp profile, but hwlib was imported earlier and stays bound to
+        # the checkout's profile (which a fresh clone has no db under): token_index must use bin/hw's paths.
+        self.z.db().close()  # this profile's db exists; the hwlib-bound checkout profile has none in a fresh clone
+        bogus = self.root / "bogus-profile"
+        with patch.object(self.z.hwlib, "DB_PATH", bogus / "db" / "hw.db"), \
+                patch.object(self.z.hwlib, "PROFILE_DIR", bogus):
+            index = self.z.token_index(refresh=True)
+        self.assertEqual(index["sessions"], {})
+        self.assertTrue((self.z.PROFILE_DIR / ".cache" / "history" / "index.json").is_file())
+        self.assertFalse(bogus.exists())
+
+    def test_record_coordinator_uses_bin_hw_own_profile_path(self):
+        bogus = self.root / "bogus-profile"
+        with patch.object(self.z.hwlib, "DB_PATH", bogus / "db" / "hw.db"), \
+                patch.object(self.z.hwlib, "PROFILE_DIR", bogus):
+            self.z.record_coordinator({"agent_session": "coord-1"})
+        record = self.z.PROFILE_DIR / ".cache" / "history" / "coordinators.json"
+        self.assertEqual([c["session"] for c in json.loads(record.read_text())], ["coord-1"])
+        self.assertFalse(bogus.exists())
+
     def test_schema_renames_the_jira_column_to_ticket_and_keeps_its_rows(self):
         self.z.DB_PATH.parent.mkdir()
         conn = sqlite3.connect(self.z.DB_PATH)

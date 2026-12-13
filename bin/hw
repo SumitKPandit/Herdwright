@@ -576,7 +576,7 @@ def record_coordinator(caller):
     """Remember the runtime session id of a session that takes the lock, once, so hw-history counts the coordinator's own
     tokens (they are in no task's figure). Called under the lock's guard."""
     sid = caller.get("agent_session")
-    path = history.default_paths()["index"].parent / history.COORDINATORS_FILE
+    path = history_paths()["index"].parent / history.COORDINATORS_FILE
     recorded = read_json(path, [])
     if not sid or any(c.get("session") == sid for c in recorded):
         return
@@ -902,12 +902,21 @@ history = load_sibling("hw-history")  # the one transcript reader: every token f
 _token_index = None
 
 
+def history_paths():
+    """hw-history's paths, with the db and index of this profile: history.default_paths() binds them through
+    hwlib at import time, which need not be this module's DB_PATH/PROFILE_DIR (a test execs bin/hw in-process
+    with a throwaway profile; a fresh clone has no db under the checkout's profile at all)."""
+    paths = history.default_paths()
+    paths["db"], paths["index"] = DB_PATH, PROFILE_DIR / ".cache" / "history" / "index.json"
+    return paths
+
+
 def token_index(refresh=False):
     """hw-history's index of every session's tokens. refresh: bring it up to date first (hw-history reads only the
     transcripts that changed since); `status`, `task show` and the watcher do that once per run or look, everything
     else (STATUS.md on every DB write) reads it as it is, and builds it only when there is none yet."""
     global _token_index
-    paths = history.default_paths()
+    paths = history_paths()
     if not refresh and _token_index is None:
         _token_index = history.load_index(paths["index"])
     if refresh or _token_index is None:
