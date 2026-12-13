@@ -650,6 +650,10 @@ migrated or refused, never silently used. `profile/employees/`, the `employees`,
   are still set. When only `ZED_PROFILE_DIR` is set and no profile is found, `start` says so and tells the assistant not
   to onboard you again.
   <!-- test: test_hw_rename.py::OldNamesInACheckout.test_an_old_variable_is_not_read_and_start_names_it; test_hw_rename.py::OldNamesInACheckout.test_with_only_the_old_variable_set_start_says_one_thing_and_does_not_send_the_assistant_to_onboard -->
+- Old names inside `profile/rules.md` reach a worker rendered under the current names: `{{ZED_HOME}}` fills as
+  `{{HW_HOME}}`, and `ZED_*` variables, `ZED:` markers and `zed-*` helpers become `HW_*`, `HW:` and `hw-*`.
+  `rules.md` itself is left as written, so rendering it again gives the same kit.
+  <!-- test: test_hw_worker_rules.py::ProfileScopeTests.test_old_names_in_profile_rules_reach_a_worker_rendered; test_hw_worker_rules.py::ProfileScopeTests.test_rendering_old_names_is_idempotent_and_leaves_rules_md_unchanged; test_hw_worker_rules.py::ProfileScopeTests.test_a_word_that_only_contains_the_old_helper_prefix_is_left_alone -->
 - Git guard hooks installed in worktrees by the old code (`zed-hooks`) are not migrated: `bin/hw-guard audit` lists
   those worktrees.
   <!-- test: test_hw_guard.py::HookTests.test_audit_worktree_findings -->

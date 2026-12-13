@@ -1723,10 +1723,15 @@ def slugify(s, n=40):
 
 
 def worker_rules_text(hat):
-    """Core worker rules + the profile's rules.md sections for `hat`, with {{HW_HOME}} / {{PROFILE}} filled in."""
+    """Core worker rules + the profile's rules.md sections for `hat`, with {{HW_HOME}} / {{PROFILE}} filled in.
+    A profile from before the rename still writes {{ZED_HOME}}, `ZED_*`, `ZED:` markers and `zed-*` helpers
+    (issue #13): render those under the current names, leaving rules.md itself as written."""
     text = CORE_WORKER_RULES.read_text()
     if PROFILE_RULES.exists():
         text += "\n\n" + hwlib.profile_rules_for(hat, PROFILE_RULES.read_text())
+    text = text.replace(OLD_VARIABLES, "HW_").replace("ZED:", "HW:")
+    text = re.sub(r"\bbin/zed\b", "bin/hw", text)
+    text = re.sub(r"\bzed-", "hw-", text)
     return text.replace("{{HW_HOME}}", str(HW_HOME)).replace("{{PROFILE}}", str(PROFILE_DIR))
 
 
