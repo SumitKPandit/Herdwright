@@ -15,7 +15,7 @@ description: Pass the user's answers or new instructions to the right worker ses
    `hw-employee answers`, and the watcher prompts it with what it has not read once it is idle. Add `--redirect` only
    when you mean to change what it is doing now. If a prompt fails part-way, it says which questions are recorded and
    which are not: run it again for those only. If the worker is `blocked`, it's an approval UI: handle it with send-keys per the user's decision.
-3. A new instruction that answers no recorded question goes through `bin/hw prompt <S> "<text>"`.
+3. A new instruction that answers no recorded question goes through `bin/hw prompt <S> "<text>"` — but `prompt` refuses while the session or its task has an open question (it does not record answers): record the answers first with step 2 (the answer can say the question is superseded by the new instruction), then prompt.
 4. For the user's OK to **post** something (PR review/comment, ticket edit): save their words verbatim to a file and run
    `bin/hw relay-post <S> <words-file> --action "<exact action: repo, PR, text>"`. It sends their words plus the
    action so the auto-mode classifier sees the request. How to post and verify a PR review: `playbook.md`.

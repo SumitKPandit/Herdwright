@@ -542,6 +542,55 @@ class PromptTests(GateCase):
         self.assertEqual(self.mock_prompt_worker.call_args.args[1], "answer from the user")
         self.assertTrue(self.conn.execute("SELECT 1 FROM events WHERE kind='prompt'").fetchone())
 
+    def test_a_session_with_an_answered_question_is_still_prompted(self):
+        qid = self.z.add_question(self.conn, 20, self.sid, "Red or blue?")
+        self.z.answer_question(self.conn, self.z.question(self.conn, qid), "Blue.")
+        self.conn.commit()
+        with self.state("idle"):
+            self.z.cmd_prompt([f"S{self.sid}", "Blue."])
+        self.assertEqual(self.mock_prompt_worker.call_args.args, ("build-t20", "Blue."))
+
+    def test_another_tasks_open_question_does_not_block_a_prompt(self):
+        self.conn.execute("INSERT INTO questions(task_id,question,asked_at) VALUES (21,'Other task?',?)", ("2026-10-27 10:00",))
+        self.conn.commit()
+        with self.state("idle"):
+            self.z.cmd_prompt([f"S{self.sid}", "hello"])
+        self.assertEqual(self.mock_prompt_worker.call_args.args, ("build-t20", "hello"))
+
+    def dies(self, call, *texts):
+        self.output.seek(0)
+        self.output.truncate(0)
+        with self.assertRaises(SystemExit) as e:
+            call()
+        self.assertEqual(e.exception.code, 1)
+        for text in texts:
+            self.assertIn(text, self.output.getvalue())
+
+    def test_a_session_with_an_open_question_is_refused_and_told_to_relay(self):
+        qid = self.z.add_question(self.conn, 20, self.sid, "Red or blue?")
+        self.conn.commit()
+        with self.state("idle"):
+            self.dies(lambda: self.z.cmd_prompt([f"S{self.sid}", "Blue."]), f"Q{qid}", "relay")
+        self.mock_prompt_worker.assert_not_called()
+        self.assertEqual(self.conn.execute("SELECT status FROM questions WHERE id=?", (qid,)).fetchone()[0], "open")
+
+    def test_a_redirect_to_a_session_with_an_open_question_is_refused_and_told_to_relay(self):
+        qid = self.z.add_question(self.conn, 20, self.sid, "Red or blue?")
+        self.conn.commit()
+        for state_name in ("idle", "working"):  # --redirect is what lets a prompt reach a working session
+            with self.state(state_name):
+                self.dies(lambda: self.z.cmd_prompt([f"S{self.sid}", "--redirect", "Blue."]), f"Q{qid}", "relay")
+            self.mock_prompt_worker.assert_not_called()
+        self.assertEqual(self.conn.execute("SELECT status FROM questions WHERE id=?", (qid,)).fetchone()[0], "open")
+
+    def test_a_task_open_question_blocks_prompting_its_sessions(self):
+        qid = self.z.add_question(self.conn, 20, None, "Pick a port?")
+        self.conn.commit()
+        with self.state("idle"):
+            self.dies(lambda: self.z.cmd_prompt([f"S{self.sid}", "hello"]), f"Q{qid}", "relay")
+        self.mock_prompt_worker.assert_not_called()
+        self.assertEqual(self.conn.execute("SELECT status FROM questions WHERE id=?", (qid,)).fetchone()[0], "open")
+
     def test_relay_post_sends_the_users_words_and_the_action(self):
         words = self.root / "ok.txt"
         words.write_text("Yes, approve PR 7\n")
