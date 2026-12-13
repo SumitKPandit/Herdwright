@@ -149,6 +149,15 @@ class ProfileScopeTests(KitCase):
             "# Rules\n\n## Never\n- do not reach for a right-sized-tool when a plain one does\n")
         self.assertIn("a right-sized-tool when a plain one does", self.kit_text("build"))
 
+    def test_a_token_that_only_contains_the_old_variable_or_marker_prefix_is_left_alone(self):
+        (self.profile / "rules.md").write_text(
+            "# Rules\n\n## Never\n"
+            "- leave AZED_FOO and AZED:QUESTION alone; a standalone ZED_HOME and ZED:QUESTION still convert\n")
+        text = self.kit_text("build")
+        self.assertIn("- leave AZED_FOO and AZED:QUESTION alone; a standalone HW_HOME and HW:QUESTION still convert", text)
+        self.assertNotIn("AHW_FOO", text)
+        self.assertNotIn("AHW:QUESTION", text)
+
     def test_a_scoped_section_reaches_only_its_hats(self):
         (self.profile / "rules.md").write_text(
             "# Rules\n\n## Never\n- push to main\n\n## Branches\n<!-- hats: build -->\n- story/<ticket>\n")
