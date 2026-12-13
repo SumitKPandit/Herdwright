@@ -1965,8 +1965,13 @@ class HwTests(unittest.TestCase):
 
     def test_close_removes_scratch_but_not_the_project_folder(self):
         folder, scratch, conn = self.scratch_session()
-        (scratch / "clone").mkdir()
-        (scratch / "clone" / "big.bin").write_text("x")
+        clone = scratch / "clone"
+        self.git(scratch, "init", "-b", "main", str(clone))
+        (clone / "big.bin").write_text("x")
+        self.git(clone, "add", "."), self.git(clone, "commit", "-m", "mine")
+        remote = self.root / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        self.git(clone, "remote", "add", "origin", str(remote)), self.git(clone, "push", "-q", "origin", "main")
         (folder / "keep.md").write_text("docs")
         self.closing(conn, folder, in_place=True)
         self.assertFalse(scratch.exists())
@@ -1974,6 +1979,23 @@ class HwTests(unittest.TestCase):
         self.assertEqual(self.status(conn), "closed")
         # a folder that is gone is no session's scratch any more (hwlib.session_scratch)
         self.assertEqual(self.z.hwlib.session_scratch(conn, folder), [])
+
+    def test_close_removes_an_empty_scratch_folder(self):
+        folder, scratch, conn = self.scratch_session()
+        self.closing(conn, folder, in_place=True)
+        self.assertFalse(scratch.exists())
+        self.assertIn("removed scratch", self.output.getvalue())
+        self.assertEqual(self.status(conn), "closed")
+        self.assertEqual(self.z.hwlib.session_scratch(conn, folder), [])
+
+    def test_close_removes_scratch_holding_only_cache_folders(self):
+        folder, scratch, conn = self.scratch_session()
+        cache = scratch / "__pycache__"
+        cache.mkdir()
+        (cache / "a.cpython-314.pyc").write_text("cache")
+        self.closing(conn, folder, in_place=True)
+        self.assertFalse(scratch.exists())
+        self.assertEqual(self.status(conn), "closed")
 
     def test_close_forgets_a_scratch_folder_that_was_gone_before_it_ran(self):
         """Removed by hand before `close`, the folder stayed recorded, and one made later under its name counted."""
@@ -1994,6 +2016,43 @@ class HwTests(unittest.TestCase):
         self.assertIn("pr-1: commits not on any remote", self.output.getvalue())
         self.assertEqual(self.status(conn), "closed")
         self.assertEqual(self.z.hwlib.session_scratch(conn, folder), [str(scratch)])  # kept, so still its scratch
+
+    def test_close_keeps_scratch_clone_with_uncommitted_changes(self):
+        folder, scratch, conn = self.scratch_session()
+        clone = scratch / "pr-1"
+        self.git(scratch, "init", "-b", "main", str(clone))
+        (clone / "f").write_text("f")
+        self.git(clone, "add", "."), self.git(clone, "commit", "-m", "mine")
+        (clone / "f").write_text("changed")
+        self.closing(conn, folder, in_place=True)
+        self.assertTrue(clone.exists())
+        self.assertIn("pr-1: uncommitted changes", self.output.getvalue())
+        self.assertEqual(self.status(conn), "closed")
+        self.assertEqual(self.z.hwlib.session_scratch(conn, folder), [str(scratch)])  # kept, so still its scratch
+
+    def test_close_keeps_scratch_holding_only_a_plain_file(self):
+        """A worker's report written straight into the scratch folder is not deleted unseen (issue #31)."""
+        folder, scratch, conn = self.scratch_session(name="T1-qa")
+        report = scratch / "review-findings.md"
+        report.write_text("findings")
+        self.closing(conn, folder, in_place=True)
+        self.assertTrue(report.exists())
+        self.assertIn("kept scratch", self.output.getvalue())
+        self.assertIn("review-findings.md: file outside a git repo", self.output.getvalue())
+        self.assertEqual(self.status(conn), "closed")
+        self.assertEqual(self.z.hwlib.session_scratch(conn, folder), [str(scratch)])  # kept, so still its scratch
+
+    def test_close_keeps_scratch_holding_a_plain_file_in_a_subfolder(self):
+        folder, scratch, conn = self.scratch_session(name="T1-qa")
+        notes = scratch / "notes"
+        notes.mkdir()
+        report = notes / "report.md"
+        report.write_text("findings")
+        self.closing(conn, folder, in_place=True)
+        self.assertTrue(report.exists())
+        self.assertIn("kept scratch", self.output.getvalue())
+        self.assertIn("notes/report.md: file outside a git repo", self.output.getvalue())
+        self.assertEqual(self.status(conn), "closed")
 
     def test_scratch_outside_its_project_or_oddly_named_is_never_deleted(self):
         folder, scratch, conn = self.scratch_session(name="notes")
