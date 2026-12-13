@@ -2478,13 +2478,24 @@ def prompt_problem(s, redirect):
     return state, f"refused: S{s['id']} {reason}" if reason else None
 
 
-def send_prompt(conn, s, text, redirect, what):
-    """The one way Herdwright prompts a worker, after `prompt_problem` finds nothing against it."""
+def send_prompt(conn, s, text, redirect, what, check_open_questions=False):
+    """The one way Herdwright prompts a worker, after `prompt_problem` finds nothing against it.
+    `check_open_questions` (only `cmd_prompt` asks for it): refuse while the session or its task has an open
+    question, so a manual prompt cannot deliver an answer without recording it. Relay prompts before it records
+    its answers, so it does not ask."""
     if hold := token_cap_hold(conn, s["task_id"]):
         die(hold)
     state, problem = prompt_problem(s, redirect)
     if problem:
         die(problem)
+    if check_open_questions:
+        open_q = conn.execute("SELECT id FROM questions WHERE status='open' AND (session_id=? OR task_id=?) ORDER BY id",
+                              (s["id"], s["task_id"])).fetchall()
+        if open_q:
+            ids = ", ".join(f"Q{r[0]}" for r in open_q)
+            relay_example = " ".join(f'Q{r[0]} "<answer>"' for r in open_q)
+            die(f"prompt to S{s['id']} refused: it has open question(s) {ids}; record the user's answer(s) with "
+                f"`bin/hw relay {relay_example}` first (a prompt does not record an answer)")
     ok, err = prompt_worker(s["agent"], text)
     if not ok:
         die(f"prompt to S{s['id']} failed: {err.strip()}")
@@ -2495,7 +2506,8 @@ def send_prompt(conn, s, text, redirect, what):
 
 def cmd_prompt(args):
     """prompt <S|agent> [--redirect] (<text> | --file <path>) — prompt a worker; refuses a session that is `working`
-    unless --redirect (a prompt mid-task is injected at the next tool boundary and can drop the rest of its plan)."""
+    unless --redirect (a prompt mid-task is injected at the next tool boundary and can drop the rest of its plan),
+    and a session or task with an open question, directing to `relay` (a prompt does not record an answer)."""
     redirect, args = "--redirect" in args, [a for a in args if a != "--redirect"]
     if len(args) < 2:
         die("prompt <S|agent> [--redirect] (<text> | --file <path>)")
@@ -2503,7 +2515,7 @@ def cmd_prompt(args):
     require_lock()
     s = resolve_session(conn, session_ref(args[0]))
     text = Path(args[2]).read_text() if args[1] == "--file" and len(args) > 2 else " ".join(args[1:])
-    send_prompt(conn, s, text.strip(), redirect, "prompted by Herdwright")
+    send_prompt(conn, s, text.strip(), redirect, "prompted by Herdwright", check_open_questions=True)
 
 
 DECISIONS_HEADING = "## Decisions already made by the user"  # templates/brief.md
@@ -4863,7 +4875,8 @@ def cmd_help(args):
   landed <S|agent>                   landed-work test: pushed, nothing uncommitted, PR merged/closed, plan
                                      complete, no open questions; prints exactly what blocks closing
   prompt <S|agent> [--redirect] <text | --file F>
-                                     the way to prompt a worker: refused while it is `working` unless --redirect
+                                     the way to prompt a worker: refused while it is `working` unless --redirect,
+                                     and while it or its task has an open question (record the answer with `relay`)
   relay <Q> "<answer>" [<Q> "<answer>" …] [--redirect]
                                      the user's answers in one step: prompt each worker verbatim, record the answers,
                                      note them in the session's brief. A working worker is not prompted: it reads

@@ -19,6 +19,7 @@ depend on me. A new failure gets a row here and, where possible, a check in `bin
 | Two coordinators act at once; lost lock ignored | Enforced: profile lock; `LOCK LOST` stops the watcher |
 | Always-loaded files grow | Enforced: `start` prints the word count against the 2500 budget; prune or move content into a skill |
 | Prompting a `working` worker derails it | Enforced: `bin/hw prompt` refuses without `--redirect` |
+| Answering a worker by `prompt` leaves its question open, so the board still shows it waiting on you | Enforced: `bin/hw prompt` refuses while the session or its task has an open question, directing to `bin/hw relay`, which records the answer |
 | I do the work myself, or read long screens into my context | Practice: delegate anything beyond bookkeeping; `tail`/`grep` what I need |
 | A model does what a script could (publishing, checks, status) | Practice: before every brief list the deterministic steps and the access needed to script them |
 | "Done" without proof (no PR, no QA, unpublished) | Practice: done only with evidence; otherwise send it back |

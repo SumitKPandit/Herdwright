@@ -69,7 +69,7 @@ class Wake(DaemonCase):
         self.assertIn(f'woke the coordinator: {{"via": "api", "message": "{admitted[0]}"', self.log())
         self.assertIn("[E1] ", self.w.hw("start").stdout)  # still listed at a session start until it is acknowledged
         self.w.ack_all()
-        self.w.hw("prompt", "S1", "Blue.")  # the worker ends another turn with nothing new: no second wake
+        self.w.hw("relay", "Q1", "Blue.")  # the worker ends another turn with nothing new: no second wake (`prompt` refuses while Q1 is open)
         self.w.watch_state_changes(3)
         self.assertEqual((len(self.prompts()), len(self.w.wakes())), (1, 1))
 
