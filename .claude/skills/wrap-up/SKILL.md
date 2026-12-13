@@ -16,7 +16,7 @@ following the `learn` skill. Then `bin/hw close <S>`: it runs the same landed-wo
 isn't landed (`keep-worktree` closes just the session; never pass `force` or `force-unfinished` without the user's OK). Cleanup is automatic:
 close removes the landed worktree and, for in-place (non-git) projects, the session's scratch folder `<project>/T<id>-<agent>`,
 and prints what it removed or kept. Scratch is kept when a nested git repo in it has tracked changes or commits no remote
-has (`keep-scratch` keeps it regardless). Tell the user it was closed, what was kept and why, and where to resume from (PR/branch).
+has, and any file outside such a repo is kept and listed (`keep-scratch` keeps it regardless). Tell the user it was closed, what was kept and why, and where to resume from (PR/branch).
 
 Mark the task: `pr_open` while PRs await review/merge; `done` only when the user says it's done
 or the PR is merged (`bin/hw-pr state <url>`: verdict `merged`). Commit the profile.
