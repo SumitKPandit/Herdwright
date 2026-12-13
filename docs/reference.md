@@ -610,7 +610,7 @@ binary files are not scanned, and a push by URL instead of a remote name scans t
 
 `git merge main` on your profile branch works with an older profile: columns and arguments of removed features are
 migrated or refused, never silently used. `profile/employees/`, the `employees`, `queue`, `inbox`, `threads` and
-`messages` tables and the `runtimes.json` config are unused now; delete them when you like.
+`messages` tables are unused now; delete them when you like.
 <!-- test: test_hw.py::HwTests.test_schema_migrates_old_sessions; test_hw_assign.py::SpawnTests.test_the_arguments_of_removed_features_are_refused_not_ignored; test_hw_employee.py::DbTests.test_a_database_from_before_hats_lost_their_identities_keeps_working -->
 
 - **Four steps (November 2026).** A task you add from now on starts with a plan session unless it is marked small.

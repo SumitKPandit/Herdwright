@@ -162,8 +162,8 @@ class SpawnTests(AssignCase):
 
 
     def test_a_claude_worker_is_started_in_auto_permission_mode(self):
-        """The README says so. Nobody watches a worker's pane to approve its tool calls; its hat's guard
-        and its questions are what holds it."""
+        """A Claude worker is started in auto permission mode. Nobody watches a worker's pane to approve its
+        tool calls; its hat's guard and its questions are what holds it."""
         self.spawn("build")
         start = next(c for c in self.herdr_calls if c[:3] == ["herdr", "agent", "start"])
         self.assertEqual(start[start.index("--permission-mode") + 1], "auto")

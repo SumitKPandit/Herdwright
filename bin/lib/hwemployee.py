@@ -480,7 +480,8 @@ def worktree_unchanged(conn, s, remove_untracked=False):
                         "`hw-employee finish --remove-untracked` (it removes only what restores the worktree as the session "
                         "found it). If the code does need the change, ask Herdwright for a build. "
                         + (f"Uncommitted there now: {', '.join(uncommitted[:5])}{' …' if len(uncommitted) > 5 else '.'}"
-                           if uncommitted else "Nothing is uncommitted there: the change is committed."))
+                           if uncommitted else "Nothing is uncommitted there now: the difference is a committed change, or "
+                                               "something uncommitted at the start that is gone now."))
 
 
 def session_report(s):
