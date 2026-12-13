@@ -613,6 +613,11 @@ migrated or refused, never silently used. `profile/employees/`, the `employees`,
 `messages` tables and the `runtimes.json` config are unused now; delete them when you like.
 <!-- test: test_hw.py::HwTests.test_schema_migrates_old_sessions; test_hw_assign.py::SpawnTests.test_the_arguments_of_removed_features_are_refused_not_ignored; test_hw_employee.py::DbTests.test_a_database_from_before_hats_lost_their_identities_keeps_working -->
 
+- **Connector tools denied by name.** A profile from before the rename has no `worker.deny_tools` in
+  `config/settings.json` (the old code kept that list in code), so its workers are spawned with `"deny": []`
+  and may call a connector's write tools. `bin/hw start` warns when the setting is missing or empty; copy the
+  `worker.deny_tools` list from `profile.template/config/settings.json` if your profile uses such a connector.
+  <!-- test: test_hw.py::HwTests.test_start_warns_when_worker_deny_tools_is_missing_from_an_upgraded_profile; test_hw.py::HwTests.test_start_warns_when_worker_deny_tools_is_empty -->
 - **Four steps (November 2026).** A task you add from now on starts with a plan session unless it is marked small.
   Tasks that were already open keep running as before: their build writes its own plan. Your model, effort and
   variant settings keep working for every step until you set one for a step.
