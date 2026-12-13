@@ -248,6 +248,45 @@ class CrewTests(unittest.TestCase):
         self.assertNotIn("closed-with-unlanded-work (", rec.stdout)  # the accepted-count line names the flag type; no finding line does
         self.assertIn("accepted: 1", rec.stdout)
 
+    def test_edit_inside_untracked_subdirectory_re_reports_after_accept(self):
+        prof, env = self.closed_profile()
+        (self.wt / "notes").mkdir()
+        (self.wt / "notes" / "a.md").write_text("one\n")
+        self.assertEqual(self.crew_cli(env, "accept", "S1", "local only").returncode, 0)
+        self.assertEqual(self.crew_cli(env, "reconcile").returncode, 0)
+        (self.wt / "notes" / "a.md").write_text("one, edited with new work\n")
+        rec = self.crew_cli(env, "reconcile")
+        self.assertEqual(rec.returncode, 1, rec.stdout + rec.stderr)
+        self.assertIn("closed-with-unlanded-work", rec.stdout)
+
+    def test_edit_to_non_ascii_untracked_file_re_reports_after_accept(self):
+        prof, env = self.closed_profile()
+        (self.wt / "caf\u00e9.txt").write_text("one\n")
+        self.assertEqual(self.crew_cli(env, "accept", "S1", "local only").returncode, 0)
+        self.assertEqual(self.crew_cli(env, "reconcile").returncode, 0)
+        (self.wt / "caf\u00e9.txt").write_text("one, edited with new work\n")
+        rec = self.crew_cli(env, "reconcile")
+        self.assertEqual(rec.returncode, 1, rec.stdout + rec.stderr)
+        self.assertIn("closed-with-unlanded-work", rec.stdout)
+
+    def test_accept_and_unaccept_by_agent_name(self):
+        prof, env = self.closed_profile()
+        self.assertEqual(self.crew_cli(env, "accept", "t9-x", "local only").returncode, 0)
+        self.assertEqual(self.crew_cli(env, "reconcile").returncode, 0)
+        un = self.crew_cli(env, "unaccept", "t9-x")
+        self.assertEqual(un.returncode, 0, un.stderr)
+        rec = self.crew_cli(env, "reconcile")
+        self.assertEqual(rec.returncode, 1)
+        self.assertIn("closed-with-unlanded-work", rec.stdout)
+
+    def test_unreadable_accepted_store_fails_towards_reporting(self):
+        prof, env = self.closed_profile()
+        (prof / ".cache" / "crew-accepted.json").mkdir(parents=True)
+        rec = self.crew_cli(env, "reconcile")
+        self.assertEqual(rec.returncode, 1, rec.stdout + rec.stderr)
+        self.assertIn("closed-with-unlanded-work", rec.stdout)
+        self.assertNotIn("Traceback", rec.stderr)
+
     def test_cli_against_a_temp_profile(self):
         prof = self.root / "profile"
         (prof / "db").mkdir(parents=True)

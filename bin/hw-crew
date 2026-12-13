@@ -81,15 +81,17 @@ def git_facts(wt, base):
     stat = g("diff", "--shortstat", f"{base_ref}...HEAD").stdout.strip() if base_ref else ""
     nums = [int(x) for x in re.findall(r"(\d+) (?:files? changed|insertion|deletion)", stat)]
     held_by = g("branch", "--contains", "HEAD", "--format=%(refname:short)").stdout.split()  # local branches holding the head
+    # Enumerate untracked files individually for the fingerprint only: porcelain collapses an untracked
+    # directory to one entry and quotes non-ASCII names, so stat-ing its entries misses edits inside them.
     untracked = []
-    for ln in porcelain.splitlines():
-        if ln.startswith("?? "):
-            rel = ln[3:].strip().strip('"')
-            try:
-                st = (wt / rel).stat()
-                untracked.append(f"{rel}:{st.st_size}:{st.st_mtime_ns}")
-            except OSError:
-                untracked.append(f"{rel}:missing")
+    for rel in g("ls-files", "--others", "--exclude-standard", "-z").stdout.split("\0"):
+        if not rel:
+            continue
+        try:
+            st = (wt / rel).stat()
+            untracked.append(f"{rel}:{st.st_size}:{st.st_mtime_ns}")
+        except OSError:
+            untracked.append(f"{rel}:missing")
     # the unlanded state's fingerprint: a new commit (HEAD / unpushed shas), a dirty change (porcelain,
     # diff hash, untracked size/mtime) or a moved branch changes it, so an accepted finding re-reports
     tracked_dirty = any(ln.strip() and not ln.startswith("?? ") for ln in porcelain.splitlines())
@@ -112,7 +114,10 @@ def accepted_path():
 def load_accepted():
     """Accepted-finding records from the profile's .cache store; [] when there is none (or it is unreadable,
     which fails towards reporting the finding again rather than hiding it)."""
-    records = hwlib.read_json(accepted_path(), []) or []
+    try:
+        records = hwlib.read_json(accepted_path(), []) or []
+    except OSError:  # e.g. the store path is a directory: report the findings again rather than crash
+        return []
     return [r for r in records if isinstance(r, dict)] if isinstance(records, list) else []
 
 
