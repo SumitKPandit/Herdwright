@@ -576,7 +576,7 @@ def record_coordinator(caller):
     """Remember the runtime session id of a session that takes the lock, once, so hw-history counts the coordinator's own
     tokens (they are in no task's figure). Called under the lock's guard."""
     sid = caller.get("agent_session")
-    path = history.default_paths()["index"].parent / history.COORDINATORS_FILE
+    path = history_paths()["index"].parent / history.COORDINATORS_FILE
     recorded = read_json(path, [])
     if not sid or any(c.get("session") == sid for c in recorded):
         return
@@ -902,12 +902,21 @@ history = load_sibling("hw-history")  # the one transcript reader: every token f
 _token_index = None
 
 
+def history_paths():
+    """hw-history's paths, with the db and index of this profile: history.default_paths() binds them through
+    hwlib at import time, which need not be this module's DB_PATH/PROFILE_DIR (a test execs bin/hw in-process
+    with a throwaway profile; a fresh clone has no db under the checkout's profile at all)."""
+    paths = history.default_paths()
+    paths["db"], paths["index"] = DB_PATH, PROFILE_DIR / ".cache" / "history" / "index.json"
+    return paths
+
+
 def token_index(refresh=False):
     """hw-history's index of every session's tokens. refresh: bring it up to date first (hw-history reads only the
     transcripts that changed since); `status`, `task show` and the watcher do that once per run or look, everything
     else (STATUS.md on every DB write) reads it as it is, and builds it only when there is none yet."""
     global _token_index
-    paths = history.default_paths()
+    paths = history_paths()
     if not refresh and _token_index is None:
         _token_index = history.load_index(paths["index"])
     if refresh or _token_index is None:
@@ -1714,10 +1723,16 @@ def slugify(s, n=40):
 
 
 def worker_rules_text(hat):
-    """Core worker rules + the profile's rules.md sections for `hat`, with {{HW_HOME}} / {{PROFILE}} filled in."""
+    """Core worker rules + the profile's rules.md sections for `hat`, with {{HW_HOME}} / {{PROFILE}} filled in.
+    A profile from before the rename still writes {{ZED_HOME}}, `ZED_*`, `ZED:` markers and `zed-*` helpers
+    (issue #13): render those under the current names, leaving rules.md itself as written."""
     text = CORE_WORKER_RULES.read_text()
     if PROFILE_RULES.exists():
         text += "\n\n" + hwlib.profile_rules_for(hat, PROFILE_RULES.read_text())
+    text = re.sub(r"\bZED_", "HW_", text)
+    text = re.sub(r"\bZED:", "HW:", text)
+    text = re.sub(r"\bbin/zed\b", "bin/hw", text)
+    text = re.sub(r"\bzed-", "hw-", text)
     return text.replace("{{HW_HOME}}", str(HW_HOME)).replace("{{PROFILE}}", str(PROFILE_DIR))
 
 
@@ -1727,6 +1742,17 @@ def claude_launch(agent, model, effort, kit):
     return ["--permission-mode", "auto", "-n", agent, "--append-system-prompt-file", str(kit["rules"]),
             "--add-dir", str(PROFILE_DIR), *(["--model", model] if model else []), *(["--effort", effort] if effort else []),
             "--settings", str(kit["claude_settings"])]
+
+
+def worker_deny_tools():
+    """The tool names no worker may call by name (`worker.deny_tools` in the profile's config/settings.json,
+    e.g. a connector's write tools); [] when the profile sets none, or sets `worker`/`deny_tools` to a
+    malformed shape (a non-dict worker would crash, a non-list deny_tools would deny single characters)."""
+    worker = hwlib.settings().get("worker")
+    if not isinstance(worker, dict):
+        return []
+    deny_tools = worker.get("deny_tools")
+    return deny_tools if isinstance(deny_tools, list) else []
 
 
 def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None, plan=None):
@@ -1754,7 +1780,7 @@ def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_p
     if hat == hwlib.PLAN_HAT and (writes := hwlib.plan_session_writes(plan, worktree)):
         identity["HW_PLAN"] = writes[0]  # an AI-DLC plan session's guard lets it write its plan and the context (hwdeny)
     env = [f"{k}={v}" for k, v in (identity | hwlib.NO_BYTECODE).items()]  # no `__pycache__/` from a worker's test runs
-    deny_tools = (hwlib.settings().get("worker") or {}).get("deny_tools") or []
+    deny_tools = worker_deny_tools()
     if runtime == "opencode":
         config_dir = hwdeny.opencode_plugin(out / f"{agent}-opencode", HW_HOME, identity, deny_tools)
         (config_dir / "AGENTS.md").write_text(rules + "\n\n" + OPENCODE_RULES_NOTE)
@@ -2217,7 +2243,9 @@ def cmd_spawn(args):
     text += hat_intro(conn, hat, tid, plan, analyst_paths, worktree)
     if scratch:
         text += (f"Your scratch folder is {scratch}: keep every clone, download and temporary file there and nowhere "
-                 f"else in the project; Herdwright deletes it when your session closes. ")
+                 f"else in the project; Herdwright deletes it when your session closes unless it holds unique work "
+                 f"(a clone with uncommitted changes or commits no remote has, or a file outside a clone), "
+                 f"which it keeps and lists. ")
     text += "Then start."
     if runtime == "opencode":  # admitted by the worker's server, not typed into its screen: the message id is the receipt
         try:
@@ -2450,13 +2478,24 @@ def prompt_problem(s, redirect):
     return state, f"refused: S{s['id']} {reason}" if reason else None
 
 
-def send_prompt(conn, s, text, redirect, what):
-    """The one way Herdwright prompts a worker, after `prompt_problem` finds nothing against it."""
+def send_prompt(conn, s, text, redirect, what, check_open_questions=False):
+    """The one way Herdwright prompts a worker, after `prompt_problem` finds nothing against it.
+    `check_open_questions` (only `cmd_prompt` asks for it): refuse while the session or its task has an open
+    question, so a manual prompt cannot deliver an answer without recording it. Relay prompts before it records
+    its answers, so it does not ask."""
     if hold := token_cap_hold(conn, s["task_id"]):
         die(hold)
     state, problem = prompt_problem(s, redirect)
     if problem:
         die(problem)
+    if check_open_questions:
+        open_q = conn.execute("SELECT id FROM questions WHERE status='open' AND (session_id=? OR task_id=?) ORDER BY id",
+                              (s["id"], s["task_id"])).fetchall()
+        if open_q:
+            ids = ", ".join(f"Q{r[0]}" for r in open_q)
+            relay_example = " ".join(f'Q{r[0]} "<answer>"' for r in open_q)
+            die(f"prompt to S{s['id']} refused: it has open question(s) {ids}; record the user's answer(s) with "
+                f"`bin/hw relay {relay_example}` first (a prompt does not record an answer)")
     ok, err = prompt_worker(s["agent"], text)
     if not ok:
         die(f"prompt to S{s['id']} failed: {err.strip()}")
@@ -2467,7 +2506,8 @@ def send_prompt(conn, s, text, redirect, what):
 
 def cmd_prompt(args):
     """prompt <S|agent> [--redirect] (<text> | --file <path>) — prompt a worker; refuses a session that is `working`
-    unless --redirect (a prompt mid-task is injected at the next tool boundary and can drop the rest of its plan)."""
+    unless --redirect (a prompt mid-task is injected at the next tool boundary and can drop the rest of its plan),
+    and a session or task with an open question, directing to `relay` (a prompt does not record an answer)."""
     redirect, args = "--redirect" in args, [a for a in args if a != "--redirect"]
     if len(args) < 2:
         die("prompt <S|agent> [--redirect] (<text> | --file <path>)")
@@ -2475,7 +2515,7 @@ def cmd_prompt(args):
     require_lock()
     s = resolve_session(conn, session_ref(args[0]))
     text = Path(args[2]).read_text() if args[1] == "--file" and len(args) > 2 else " ".join(args[1:])
-    send_prompt(conn, s, text.strip(), redirect, "prompted by Herdwright")
+    send_prompt(conn, s, text.strip(), redirect, "prompted by Herdwright", check_open_questions=True)
 
 
 DECISIONS_HEADING = "## Decisions already made by the user"  # templates/brief.md
@@ -2923,6 +2963,10 @@ INPUT_BOX = re.compile(r"^[❯┃╹]")       # the input box: with the footer u
 BLOCK_MAX_LINES = 80           # a marker with more text than this after it is old output, not a final report
 DONE_FIELDS = ("Summary", "Branch", "PR", "QA", "Follow-ups", "Learnings")
 NO_QA = re.compile(r"^\W*(none|n/?a|not (run|done|tested)|skipped|no qa|-)?\W*$", re.I)
+# A PR URL named in prose (the Summary): only a GitHub PR URL counts there (the shape bin/hw-pr
+# validates), or any https link in the summary would be registered as the task's PR. The PR: field
+# keeps its any-URL search in record_block.
+SUMMARY_PR_URL = re.compile(r"https?://github\.com/[^/\s]+/[^/\s]+/pull/\d+")
 WORKING_SCAN = 10              # seconds between looks at a working worker's screen for a new HW block
 LAPSE_GRACE = 30               # seconds a worker must stay idle without an HW block before it is nudged
 LAPSE_NUDGE = "Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING."
@@ -3121,7 +3165,7 @@ def record_block(conn, s, block, again=()):
     conn.execute("UPDATE sessions SET status='finished', summary=COALESCE(?, summary), updated_at=? WHERE id=?",
                  (summary or None, now(), sid))  # whose summary it is, for `ready` (T375)
     out = [f"HW:DONE · {summary}"]
-    url = re.search(r"https?://\S+", f.get("PR", ""))
+    url = re.search(r"https?://\S+", f.get("PR", "")) or SUMMARY_PR_URL.search(summary)
     qa = f.get("QA", "").strip()
     if url:
         url = url.group(0).rstrip(".,;)")
@@ -3978,6 +4022,17 @@ def context_line():
     return line + ("; `bin/hw tidy` proposes what to prune" if total >= budget * TIDY_SUGGEST_SHARE else "")
 
 
+def deny_tools_line():
+    """The `start` note when no worker tool is denied by name, or None when `worker.deny_tools` names some.
+    A profile from before the rename has no such key (the old code kept the list in code), so its workers
+    would silently get `deny: []` and could call a connector's write tools."""
+    if worker_deny_tools():
+        return None
+    return ("NO WORKER TOOL IS DENIED BY NAME: `config/settings.json` sets no `worker.deny_tools` (or it is empty), so workers "
+            "get `\"deny\": []` and may call a connector's write tools. Copy the `worker.deny_tools` list from "
+            "`profile.template/config/settings.json` if your profile uses such a connector.")
+
+
 def cmd_doctor(args):
     """doctor [--quiet] — the always-loaded context budget (the pre-commit hook runs it). Exits 1 when over."""
     words, budget = context_words()
@@ -4711,7 +4766,9 @@ def cmd_start(args, from_hook=False):
         print(old_coordinator_note(holder))
         return
     notes = migrate_old_names()
-    if hwlib.git(HW_HOME, "branch", "--show-current").stdout.strip() == "main":
+    own_profile = (HW_HOME / "profile").resolve()
+    external_profile = bool(os.environ.get("HW_PROFILE_DIR")) and PROFILE_DIR != own_profile
+    if hwlib.git(HW_HOME, "branch", "--show-current").stdout.strip() == "main" and not external_profile:
         notes.append("ON `main`: it holds core only. Herdwright runs on the profile's branch; switch before any commit.")
     if non_interactive():
         notes.append("NON-INTERACTIVE RUN (`claude -p`): it takes no lock. Read-only: no watcher, no prompting workers, no commits.")
@@ -4726,6 +4783,8 @@ def cmd_start(args, from_hook=False):
     conn = db()
     if hwlib.settings().get("setup_pending") and conn.execute("SELECT 1 FROM tasks LIMIT 1").fetchone():
         notes.append(SETUP_PENDING)  # from the first task on, until onboarding runs `setup-done`
+    if deny_note := deny_tools_line():
+        notes.append(deny_note)
     lock = read_lock()
     out = [f"assistant name: {hwlib.assistant_name()}",
            f"Herdwright home {HW_HOME} · profile {PROFILE_DIR}",
@@ -4816,7 +4875,8 @@ def cmd_help(args):
   landed <S|agent>                   landed-work test: pushed, nothing uncommitted, PR merged/closed, plan
                                      complete, no open questions; prints exactly what blocks closing
   prompt <S|agent> [--redirect] <text | --file F>
-                                     the way to prompt a worker: refused while it is `working` unless --redirect
+                                     the way to prompt a worker: refused while it is `working` unless --redirect,
+                                     and while it or its task has an open question (record the answer with `relay`)
   relay <Q> "<answer>" [<Q> "<answer>" …] [--redirect]
                                      the user's answers in one step: prompt each worker verbatim, record the answers,
                                      note them in the session's brief. A working worker is not prompted: it reads

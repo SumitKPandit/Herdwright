@@ -235,7 +235,7 @@ the database again every 3 s, so it shows each change without a reload. A second
 
 - **Needs input**, pinned across the top: open questions, tasks waiting on you, plans awaiting your approval (when
   plan approval is on) and tasks ready for your review, with the PR's link.
-  <!-- test: test_hw_board.py::BoardColumnTests.test_a_task_with_an_open_question_needs_input_and_keeps_its_stage; test_hw_board.py::BoardColumnTests.test_a_task_waiting_on_the_user_needs_input; test_hw_board.py::BoardColumnTests.test_a_general_question_needs_input; test_hw_board.py::BoardColumnTests.test_a_plan_awaiting_approval_needs_input_until_approved; test_hw_board.py::BoardColumnTests.test_a_checked_plan_needs_no_input_when_approval_is_off; test_hw_board.py::BoardColumnTests.test_a_task_with_an_open_pr_needs_input_as_ready_for_review -->
+  <!-- test: test_hw_board.py::BoardColumnTests.test_a_task_with_an_open_question_needs_input_and_keeps_its_stage; test_hw_board.py::BoardColumnTests.test_a_task_waiting_on_the_user_needs_input; test_hw_board.py::BoardColumnTests.test_a_general_question_needs_input; test_hw_board.py::BoardColumnTests.test_a_plan_awaiting_approval_needs_input_until_approved; test_hw_board.py::BoardColumnTests.test_a_checked_plan_needs_no_input_when_approval_is_off; test_hw_board.py::BoardColumnTests.test_a_task_with_an_open_pr_needs_input_as_ready_for_review; test_hw_board.py::BoardColumnTests.test_a_task_whose_done_summary_named_its_pr_needs_input_as_ready_for_review -->
 - **The columns**: Backlog, Planning, Building, Verifying, Reviewing and Done, each task in the step it is in or last
   reached; Done shows the newest 10 and counts the rest. Cancelled tasks are not shown. Each card shows the task's
   tokens so far, all four kinds summed, with no hats, sessions or plan steps.
@@ -610,9 +610,14 @@ binary files are not scanned, and a push by URL instead of a remote name scans t
 
 `git merge main` on your profile branch works with an older profile: columns and arguments of removed features are
 migrated or refused, never silently used. `profile/employees/`, the `employees`, `queue`, `inbox`, `threads` and
-`messages` tables and the `runtimes.json` config are unused now; delete them when you like.
+`messages` tables are unused now; delete them when you like.
 <!-- test: test_hw.py::HwTests.test_schema_migrates_old_sessions; test_hw_assign.py::SpawnTests.test_the_arguments_of_removed_features_are_refused_not_ignored; test_hw_employee.py::DbTests.test_a_database_from_before_hats_lost_their_identities_keeps_working -->
 
+- **Connector tools denied by name.** A profile from before the rename has no `worker.deny_tools` in
+  `config/settings.json` (the old code kept that list in code), so its workers are spawned with `"deny": []`
+  and may call a connector's write tools. `bin/hw start` warns when the setting is missing or empty; copy the
+  `worker.deny_tools` list from `profile.template/config/settings.json` if your profile uses such a connector.
+  <!-- test: test_hw.py::HwTests.test_start_warns_when_worker_deny_tools_is_missing_from_an_upgraded_profile; test_hw.py::HwTests.test_start_warns_when_worker_deny_tools_is_empty -->
 - **Four steps (November 2026).** A task you add from now on starts with a plan session unless it is marked small.
   Tasks that were already open keep running as before: their build writes its own plan. Your model, effort and
   variant settings keep working for every step until you set one for a step.
@@ -650,6 +655,11 @@ migrated or refused, never silently used. `profile/employees/`, the `employees`,
   are still set. When only `ZED_PROFILE_DIR` is set and no profile is found, `start` says so and tells the assistant not
   to onboard you again.
   <!-- test: test_hw_rename.py::OldNamesInACheckout.test_an_old_variable_is_not_read_and_start_names_it; test_hw_rename.py::OldNamesInACheckout.test_with_only_the_old_variable_set_start_says_one_thing_and_does_not_send_the_assistant_to_onboard -->
+- Old names inside `profile/rules.md` reach a worker rendered under the current names: `{{ZED_HOME}}` fills as
+  `{{HW_HOME}}`, and standalone `ZED_*` variables, `ZED:` markers and `zed-*` helpers become `HW_*`, `HW:` and `hw-*`
+  (word-boundary guarded, so a token merely containing an old prefix such as `AZED_FOO` is left alone).
+  `rules.md` itself is left as written, so rendering it again gives the same kit.
+  <!-- test: test_hw_worker_rules.py::ProfileScopeTests.test_old_names_in_profile_rules_reach_a_worker_rendered; test_hw_worker_rules.py::ProfileScopeTests.test_rendering_old_names_is_idempotent_and_leaves_rules_md_unchanged; test_hw_worker_rules.py::ProfileScopeTests.test_a_word_that_only_contains_the_old_helper_prefix_is_left_alone; test_hw_worker_rules.py::ProfileScopeTests.test_a_token_that_only_contains_the_old_variable_or_marker_prefix_is_left_alone -->
 - Git guard hooks installed in worktrees by the old code (`zed-hooks`) are not migrated: `bin/hw-guard audit` lists
   those worktrees.
   <!-- test: test_hw_guard.py::HookTests.test_audit_worktree_findings -->

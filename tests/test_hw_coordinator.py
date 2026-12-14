@@ -543,6 +543,11 @@ class StartTests(CoordinatorCase):
         self.start(env={"CLAUDE_CODE_SESSION_ID": "c1"})
         self.assertEqual(self.output.getvalue().strip(), self.first_run_note("`bin/hw start` again, and ask them for a first task"))
 
+    def test_no_main_warning_when_profile_is_outside_the_checkout(self):
+        self.settings({"runtime": "claude"})
+        self.start(env={"CLAUDE_CODE_SESSION_ID": "c1", "HW_PROFILE_DIR": str(self.profile)}, branch="main")
+        self.assertNotIn("ON `main`: it holds core only.", self.output.getvalue())
+
     CLAUDE = {"CLAUDE_CODE_SESSION_ID": "c1"}
 
     def test_the_session_start_hook_runs_start_for_a_known_user_under_the_session_claude_code_names(self):

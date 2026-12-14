@@ -237,6 +237,33 @@ class FinishTests(AssignDb):
         Path(wt, "seen.py").write_text("x = 1\n")
         self.assertEqual(self.finish()[0], 0)
 
+    def test_a_plan_session_is_not_told_a_gone_start_file_was_committed(self):
+        """Nothing uncommitted now, yet the state differs: either a change was committed, or something
+        uncommitted at the start is gone now. The refusal must not claim the committed one for the gone case."""
+        _, wt, _ = self.planned()
+        Path(wt, "seen.py").write_text("x = 1\n")
+        self.git(wt, "add", ".")
+        self.git(wt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "a file")
+        Path(wt, "before.txt").write_text("lay there when the session began\n")  # uncommitted at the start
+        self.conn.execute("UPDATE sessions SET core_start=? WHERE id=1", (hwlib.worktree_state(wt),))
+        self.conn.commit()
+        Path(wt, "before.txt").unlink()  # gone now; nothing is uncommitted there
+        code, _, err = self.finish()
+        self.assertEqual(code, 1)
+        self.assertIn("changed during this plan session", err)
+        self.assertIn("Nothing is uncommitted there now: the difference is a committed change, or something "
+                      "uncommitted at the start that is gone now.", err)
+        self.assertNotIn("the change is committed.", err)
+        self.conn.execute("UPDATE sessions SET core_start=? WHERE id=1", (hwlib.worktree_state(wt),))
+        self.conn.commit()  # a clean start, then a committed change: the same true sentence
+        Path(wt, "seen.py").write_text("x = 2\n")
+        self.git(wt, "add", ".")
+        self.git(wt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "a change")
+        code, _, err = self.finish()
+        self.assertEqual(code, 1)
+        self.assertIn("Nothing is uncommitted there now: the difference is a committed change, or something "
+                      "uncommitted at the start that is gone now.", err)
+
     def test_a_cache_folder_a_test_run_leaves_behind_does_not_hold_a_plan_session_back_and_any_other_change_still_does(self):
         """A project whose `.gitignore` does not name `__pycache__/` stalled on it. A cache folder no
         file of which is tracked is not a change; a tracked file in a folder of that name is code like any other."""

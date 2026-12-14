@@ -119,6 +119,45 @@ class ProfileScopeTests(KitCase):
         self.assertIn(f"- see {self.profile}/knowledge and {HOME}/bin", text)
         self.assertNotIn("{{", text)
 
+    OLD_RULES = ("# Rules\n\n## Reporting\n"
+                 "- home is {{ZED_HOME}}; read answers with `{{ZED_HOME}}/bin/zed-employee answers`\n"
+                 "- wait for CI with `bin/zed-pr wait <pr-url>`; start with `bin/zed start`\n"
+                 "- the session is named by ZED_PROFILE_DIR, ZED_SESSION and ZED_HAT\n"
+                 "- report with ZED:QUESTION, ZED:BLOCKED or ZED:DONE, in your ZED: block\n")
+
+    def test_old_names_in_profile_rules_reach_a_worker_rendered(self):
+        (self.profile / "rules.md").write_text(self.OLD_RULES)
+        text = self.kit_text("build")
+        self.assertIn(f"- home is {HOME}; read answers with `{HOME}/bin/hw-employee answers`", text)
+        self.assertIn("- wait for CI with `bin/hw-pr wait <pr-url>`; start with `bin/hw start`", text)
+        self.assertIn("- the session is named by HW_PROFILE_DIR, HW_SESSION and HW_HAT", text)
+        self.assertIn("- report with HW:QUESTION, HW:BLOCKED or HW:DONE, in your HW: block", text)
+        self.assertNotRegex(text, r"ZED[:_]")
+        self.assertNotRegex(text, r"(?<![A-Za-z])zed-")
+        self.assertNotIn("bin/zed", text)
+
+    def test_rendering_old_names_is_idempotent_and_leaves_rules_md_unchanged(self):
+        rules = self.profile / "rules.md"
+        rules.write_text(self.OLD_RULES)
+        first = self.kit_text("build")
+        self.assertNotIn("{{ZED_HOME}}", first)
+        self.assertEqual(first, self.kit_text("build"))
+        self.assertEqual(rules.read_text(), self.OLD_RULES)
+
+    def test_a_word_that_only_contains_the_old_helper_prefix_is_left_alone(self):
+        (self.profile / "rules.md").write_text(
+            "# Rules\n\n## Never\n- do not reach for a right-sized-tool when a plain one does\n")
+        self.assertIn("a right-sized-tool when a plain one does", self.kit_text("build"))
+
+    def test_a_token_that_only_contains_the_old_variable_or_marker_prefix_is_left_alone(self):
+        (self.profile / "rules.md").write_text(
+            "# Rules\n\n## Never\n"
+            "- leave AZED_FOO and AZED:QUESTION alone; a standalone ZED_HOME and ZED:QUESTION still convert\n")
+        text = self.kit_text("build")
+        self.assertIn("- leave AZED_FOO and AZED:QUESTION alone; a standalone HW_HOME and HW:QUESTION still convert", text)
+        self.assertNotIn("AHW_FOO", text)
+        self.assertNotIn("AHW:QUESTION", text)
+
     def test_a_scoped_section_reaches_only_its_hats(self):
         (self.profile / "rules.md").write_text(
             "# Rules\n\n## Never\n- push to main\n\n## Branches\n<!-- hats: build -->\n- story/<ticket>\n")

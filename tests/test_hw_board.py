@@ -185,6 +185,14 @@ class BoardColumnTests(BoardCase):
         self.assertEqual((item["task"], item["kind"], item["url"]), (f"T{t}", "ready for review", "https://github.com/o/r/pull/7"))
         self.assertEqual(self.where(t), ["Reviewing"])
 
+    def test_a_task_whose_done_summary_named_its_pr_needs_input_as_ready_for_review(self):
+        t = self.task()
+        s = self.session(t, "build")
+        self.z.record_block(self.conn, s, self.z.parse_block(
+            "HW:DONE\nSummary: opened https://github.com/o/r/pull/3\nQA: ran the suite"))
+        self.assertEqual([(i["kind"], i["url"]) for i in self.needs() if i["task"] == f"T{t}"],
+                         [("ready for review", "https://github.com/o/r/pull/3")])
+
     def test_not_started_and_parked_tasks_are_in_the_backlog(self):
         intake, parked, active = self.task("intake"), self.task("parked"), self.task("active")
         board = self.board()

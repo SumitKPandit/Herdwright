@@ -47,7 +47,9 @@ class HwlibTests(unittest.TestCase):
         its R in the second status column."""
         with tempfile.TemporaryDirectory() as wt:
             Path(wt, "old.txt").write_text("the same words in both\n" * 20)
-            for args in (["init", "-q"], ["add", "."], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init"]):
+            # renames pinned on locally: the user's config may turn them off, and this case is about one git records
+            for args in (["init", "-q"], ["config", "status.renames", "true"], ["config", "diff.renames", "true"],
+                         ["add", "."], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init"]):
                 subprocess.run(["git", "-C", wt, *args], check=True, capture_output=True)
             Path(wt, "old.txt").rename(Path(wt, "new.txt"))
             subprocess.run(["git", "-C", wt, "add", "-N", "new.txt"], check=True, capture_output=True)
@@ -77,7 +79,7 @@ class PlanGateTests(unittest.TestCase):
 
     def test_merge_push_and_pr_steps_are_exempt_and_others_are_not(self):
         for title in ("Raise the draft PR. Done when: url", "Merge the branch after review", "Push the branch", "Open a pull request",
-                      "Create PR", "Push to origin (no force)", "Push main to origin ff-only", "Push `120baef:main` from the worktree",
+                      "Create PR", "Push to origin (no force)", "Push main to origin ff-only", "Push `abc1234:main` from the worktree",
                       "Raise a draft PR against main", "Open draft PR vs main with what/why", "Open the PR \u2014 then wait", "Wait for CI [after-review]",
                       "Merge profile after review [AFTER-REVIEW]"):
             self.assertTrue(hwlib.step_exempt(self.steps(f"- [ ] 1. {title}")[0]), title)

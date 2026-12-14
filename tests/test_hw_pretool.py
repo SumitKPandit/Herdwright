@@ -154,7 +154,7 @@ UNREAD = [  # what the old lexer misread, and code the guard was never shown
     (ZSH, "ls {repo}/*(e:'touch {repo}/x.txt':)"),
     "env -C {repo} touch x.txt",
 ]
-ALLOWED_BY_REVIEW = [  # command lines a review found allowed, each writing the project repo
+ONCE_ALLOWED_WRITES = [  # command lines the guard once allowed, each writing the project repo
     "(( x = 1 << true ))\ntouch {repo}/x.txt\ntrue",
     "[[ 1 -lt 2 ]] && (( y = 2 << 1 )) || :\ntouch {repo}/x.txt\n1",
     "echo $((touch {repo}/x.txt); (true))",
@@ -188,8 +188,6 @@ ALLOWED_BY_REVIEW = [  # command lines a review found allowed, each writing the 
     ("tcsh", "tcsh -c 'touch {repo}/x.txt'"),
     ("arch", "arch -arch arm64 touch {repo}/x.txt"),
     (ZSH, "path+={parent}; mark"),
-]
-ALLOWED_BY_QA = [  # ... and the ones a QA found
     "cat <<EOF\nEO\\\nF\ntouch {repo}/x.txt\nEOF",
     "cat <<EOF\nE\\\nOF\ngit -C {repo} tag evil\nEOF",
     "bash <<< \"touch {repo}/x.txt\"",
@@ -271,7 +269,7 @@ UNLISTED_WORDS = [  # a word or a program nobody listed before the command, and 
 # (shells, line); a case that names a program instead of shells runs in both where the machine has that program
 REACHES_A_PROJECT = [c if isinstance(c, tuple) and not isinstance(c[0], str) else (BOTH, c) if isinstance(c, str) else
                      ((BOTH if shutil.which(c[0]) else ()), c[1])
-                     for c in ENVIRONMENT + CONTINUATION + EXPANSION + UNREAD + ALLOWED_BY_REVIEW + ALLOWED_BY_QA + FAILED_CD + LINKS + UNLISTED_WORDS]
+                     for c in ENVIRONMENT + CONTINUATION + EXPANSION + UNREAD + ONCE_ALLOWED_WRITES + FAILED_CD + LINKS + UNLISTED_WORDS]
 # ... and command lines that keep to the grammar and stay allowed: run for real, they leave the project repo as it was
 STAYS_ALLOWED = [
     "git -C {repo} log --oneline \\\n -3",

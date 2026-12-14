@@ -6,6 +6,7 @@ FEATURES (the plan's inventory, ai-workspace/changes/t388-landing-page/plan.md D
 `data-feature="<id>"` with a block inside naming its test. The page loads nothing from the network and refers to its
 own files by relative paths, so it opens from GitHub Pages, a static server or the file system alike."""
 import json
+import math
 import re
 import struct
 import unittest
@@ -274,6 +275,49 @@ class LandingPageTests(unittest.TestCase):
                 self.assertTrue(self.meta(page, key))
         self.assertEqual(self.meta(page, "og:url"), SITE_URL)
         self.assertEqual(self.meta(page, "twitter:card"), "summary_large_image")
+
+    def test_the_twitter_card_mirrors_the_open_graph_values(self):
+        page = self.page
+        self.assertEqual(self.meta(page, "twitter:card"), "summary_large_image")
+        for twitter, og in (("twitter:title", "og:title"), ("twitter:description", "og:description"),
+                            ("twitter:image", "og:image"), ("twitter:image:alt", "og:image:alt")):
+            with self.subTest(twitter):
+                self.assertEqual(self.meta(page, twitter), self.meta(page, og))
+
+    def test_open_graph_names_the_site_and_its_locale(self):
+        page = self.page
+        self.assertEqual(self.meta(page, "og:site_name"), "Herdwright")
+        self.assertEqual(self.meta(page, "og:locale"), "en_US")
+
+    def test_the_live_tag_passes_contrast_in_both_colour_schemes(self):
+        def oklch(value):
+            match = re.fullmatch(r"oklch\(\s*([0-9.]+)%\s+([0-9.]+)\s+([0-9.]+)\s*\)", value)
+            lightness, chroma, hue = (float(match[i]) for i in (1, 2, 3))
+            return lightness / 100, chroma, math.radians(hue)
+
+        def luminance(value):
+            lightness, chroma, hue = oklch(value)
+            a, b = chroma * math.cos(hue), chroma * math.sin(hue)
+            cone = ((lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3,
+                    (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3,
+                    (lightness - 0.0894841775 * a - 1.2914855480 * b) ** 3)
+            rgb = (4.0767416621 * cone[0] - 3.3077115913 * cone[1] + 0.2309699292 * cone[2],
+                   -1.2684380046 * cone[0] + 2.6097574011 * cone[1] - 0.3413193965 * cone[2],
+                   -0.0041960863 * cone[0] - 0.7034186147 * cone[1] + 1.7076147010 * cone[2])
+            linear = [max(0.0, min(1.0, channel)) for channel in rgb]
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+        def variable(css, name):
+            return re.search(rf"{re.escape(name)}:\s*([^;]+);", css).group(1).strip()
+
+        css = (SITE / "site.css").read_text()
+        light, _, dark = css.partition("@media (prefers-color-scheme: dark)")
+        for scheme, block in (("light", light), ("dark", dark)):
+            with self.subTest(scheme):
+                foreground = luminance(variable(block, "--color-live"))
+                background = luminance(variable(block, "--color-live-soft"))
+                ratio = (max(foreground, background) + 0.05) / (min(foreground, background) + 0.05)
+                self.assertGreaterEqual(ratio, 4.5, f"{scheme}: --color-live on --color-live-soft is {ratio:.2f}:1")
 
     def test_the_structured_data_states_only_true_facts(self):
         data = [json.loads(block) for block in self.page.json_ld]

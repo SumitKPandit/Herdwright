@@ -41,7 +41,10 @@ repeat), and flags a usage limit and wakes me once. Each event it prints is
      or a behaviour to protect goes back to a plan session. With plan approval on, the user sees the plan first.
    - a PR URL → `bin/hw-pr state <url>` instead of reading the PR by hand. Before accepting a PR as ready
      for review: `bin/hw-pr ready-check <url>`; send the worker back if it lists problems.
-   - when the DB and reality may disagree → `bin/hw-crew reconcile` (also run by `bin/hw start`).
+   - when the DB and reality may disagree → `bin/hw-crew reconcile` (also run by `bin/hw start`). A
+     `closed-with-unlanded-work` finding the user has reviewed as deliberate → `bin/hw-crew accept <S> "<reason>"`
+     (coordinator action; stays quiet until that worktree's unlanded state changes, then reports again);
+     `bin/hw-crew unaccept <S>` reverses it.
    - a `blocked` prompt the watcher left to me → read it with `--source visible`. If the user or the
      profile already authorizes this routine, in-scope operation, answer with `herdr agent send-keys`
      (a one-time approval, never a remembered blanket permission) and verify. Otherwise describe exactly

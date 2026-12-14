@@ -176,6 +176,27 @@ class HwTests(unittest.TestCase):
         self.assertFalse({"employee", "origin", "verdict_sha"} & columns)  # a new DB has no column for a removed identity
         self.z.db().close()  # migrating twice is harmless
 
+    def test_token_index_uses_bin_hw_own_db_and_profile_paths(self):
+        # bin/hw is exec'd in setUp with this tmp profile, but hwlib was imported earlier and stays bound to
+        # the checkout's profile (which a fresh clone has no db under): token_index must use bin/hw's paths.
+        self.z.db().close()  # this profile's db exists; the hwlib-bound checkout profile has none in a fresh clone
+        bogus = self.root / "bogus-profile"
+        with patch.object(self.z.hwlib, "DB_PATH", bogus / "db" / "hw.db"), \
+                patch.object(self.z.hwlib, "PROFILE_DIR", bogus):
+            index = self.z.token_index(refresh=True)
+        self.assertEqual(index["sessions"], {})
+        self.assertTrue((self.z.PROFILE_DIR / ".cache" / "history" / "index.json").is_file())
+        self.assertFalse(bogus.exists())
+
+    def test_record_coordinator_uses_bin_hw_own_profile_path(self):
+        bogus = self.root / "bogus-profile"
+        with patch.object(self.z.hwlib, "DB_PATH", bogus / "db" / "hw.db"), \
+                patch.object(self.z.hwlib, "PROFILE_DIR", bogus):
+            self.z.record_coordinator({"agent_session": "coord-1"})
+        record = self.z.PROFILE_DIR / ".cache" / "history" / "coordinators.json"
+        self.assertEqual([c["session"] for c in json.loads(record.read_text())], ["coord-1"])
+        self.assertFalse(bogus.exists())
+
     def test_schema_renames_the_jira_column_to_ticket_and_keeps_its_rows(self):
         self.z.DB_PATH.parent.mkdir()
         conn = sqlite3.connect(self.z.DB_PATH)
@@ -439,6 +460,54 @@ class HwTests(unittest.TestCase):
         s = conn.execute("SELECT * FROM sessions").fetchone()
         self.z.record_block(conn, s, self.z.parse_block("HW:DONE\nSummary: built\nPR: not raised\nQA: ran it"))
         self.assertEqual(conn.execute("SELECT status FROM tasks").fetchone()[0], "active")
+
+    def test_record_block_done_ignores_a_non_pr_url_in_the_summary(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        self.z.record_block(conn, s, self.z.parse_block(
+            "HW:DONE\nSummary: built it, notes at https://example.com/docs\nPR: not raised\nQA: ran it"))
+        row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
+        self.assertEqual(tuple(row), (None, "active"))
+
+    def test_record_block_done_prefers_the_pr_field_over_a_url_in_the_summary(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        self.z.record_block(conn, s, self.z.parse_block(
+            "HW:DONE\nSummary: opened https://github.com/o/r/pull/7\nPR: https://github.com/o/r/pull/8\nQA: ran it"))
+        row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
+        self.assertEqual(tuple(row), ("https://github.com/o/r/pull/8", "pr_open"))
+
+    def test_record_block_done_registers_a_pr_url_named_only_in_the_summary(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        text = self.z.record_block(conn, s, self.z.parse_block(
+            "HW:DONE\nSummary: opened https://github.com/o/r/pull/7\nQA: ran it"))
+        self.assertIn("PR: https://github.com/o/r/pull/7", text)
+        row = conn.execute("SELECT s.pr_url, s.status, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
+        self.assertEqual(tuple(row), ("https://github.com/o/r/pull/7", "finished", "pr_open"))
+
+    def test_record_block_done_registers_the_summary_pr_url_when_the_pr_field_has_none(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        self.z.record_block(conn, s, self.z.parse_block(
+            "HW:DONE\nSummary: opened https://github.com/o/r/pull/9.\nPR: not raised\nQA: ran it"))
+        row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
+        self.assertEqual(tuple(row), ("https://github.com/o/r/pull/9", "pr_open"))
+
+    def test_record_block_done_with_a_summary_pr_url_and_no_qa_registers_it_without_opening_the_task(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='active'")
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        text = self.z.record_block(conn, s, self.z.parse_block(
+            "HW:DONE\nSummary: opened https://github.com/o/r/pull/10\nQA: none"))
+        self.assertIn("PR: https://github.com/o/r/pull/10", text)
+        self.assertIn("⚠", text)
+        row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
+        self.assertEqual(tuple(row), ("https://github.com/o/r/pull/10", "active"))
 
     def test_status_file_is_written_only_by_the_lock_holder(self):
         conn = self.session()
@@ -725,6 +794,50 @@ class HwTests(unittest.TestCase):
         started = " ".join(" ".join(map(str, cmd)) for cmd in commands)
         for script in ("hw-crew", "hw-core-sync", "hw-guard"):  # real ones would read the user's own profile (T357)
             self.assertNotIn(f"bin/{script}", started)
+
+    def start_digest(self, settings):
+        self.enterContext(patch.object(self.z.hwlib, "PROFILE_DIR", self.root))  # the cached hwlib module keeps the checkout's profile path (AssignCase patches it the same way)
+        (self.root / "config").mkdir(exist_ok=True)
+        (self.root / "config" / "settings.json").write_text(json.dumps(settings))
+        real_run = self.z.run
+        with patch.object(self.z, "cmd_lock"), patch.object(self.z, "holds_lock", return_value=True), \
+                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
+                patch.object(self.z, "script_findings", return_value=[]), \
+                patch.object(self.z, "run", side_effect=lambda cmd, *a, **k: real_run(cmd, *a, **k)):
+            self.output.seek(0)
+            self.output.truncate(0)
+            self.z.cmd_start([])
+        return self.output.getvalue()
+
+    def test_start_warns_when_worker_deny_tools_is_missing_from_an_upgraded_profile(self):
+        self.session()  # a profile from before the rename: settings with no worker key at all
+        out = self.start_digest({})
+        self.assertIn("worker.deny_tools", out)
+        self.assertIn("profile.template/config/settings.json", out)
+        out = self.start_digest({"worker": {"deny_tools": ["tracker_createIssue"]}})
+        self.assertNotIn("worker.deny_tools", out)  # the key is set: start stays silent about it
+
+    def test_start_warns_when_worker_deny_tools_is_empty(self):
+        self.session()
+        out = self.start_digest({"worker": {"deny_tools": []}})
+        self.assertIn("worker.deny_tools", out)
+        self.assertIn("profile.template/config/settings.json", out)
+
+    def test_start_warns_when_worker_is_malformed(self):
+        self.session()
+        for worker in ("oops", 42, ["tracker_createIssue"]):
+            with self.subTest(worker=worker):
+                out = self.start_digest({"worker": worker})
+                self.assertIn("worker.deny_tools", out)
+                self.assertIn("profile.template/config/settings.json", out)
+
+    def test_start_warns_when_worker_deny_tools_is_not_a_list(self):
+        self.session()
+        for deny_tools in ("tracker_createIssue", {"tracker_createIssue": True}, 42):
+            with self.subTest(deny_tools=deny_tools):
+                out = self.start_digest({"worker": {"deny_tools": deny_tools}})
+                self.assertIn("worker.deny_tools", out)
+                self.assertIn("profile.template/config/settings.json", out)
 
     def test_second_watcher_is_refused(self):
         with patch.object(self.z, "require_lock"), patch.object(self.z, "claim_watcher", return_value=False), \
@@ -1944,8 +2057,13 @@ class HwTests(unittest.TestCase):
 
     def test_close_removes_scratch_but_not_the_project_folder(self):
         folder, scratch, conn = self.scratch_session()
-        (scratch / "clone").mkdir()
-        (scratch / "clone" / "big.bin").write_text("x")
+        clone = scratch / "clone"
+        self.git(scratch, "init", "-b", "main", str(clone))
+        (clone / "big.bin").write_text("x")
+        self.git(clone, "add", "."), self.git(clone, "commit", "-m", "mine")
+        remote = self.root / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        self.git(clone, "remote", "add", "origin", str(remote)), self.git(clone, "push", "-q", "origin", "main")
         (folder / "keep.md").write_text("docs")
         self.closing(conn, folder, in_place=True)
         self.assertFalse(scratch.exists())
@@ -1953,6 +2071,23 @@ class HwTests(unittest.TestCase):
         self.assertEqual(self.status(conn), "closed")
         # a folder that is gone is no session's scratch any more (hwlib.session_scratch)
         self.assertEqual(self.z.hwlib.session_scratch(conn, folder), [])
+
+    def test_close_removes_an_empty_scratch_folder(self):
+        folder, scratch, conn = self.scratch_session()
+        self.closing(conn, folder, in_place=True)
+        self.assertFalse(scratch.exists())
+        self.assertIn("removed scratch", self.output.getvalue())
+        self.assertEqual(self.status(conn), "closed")
+        self.assertEqual(self.z.hwlib.session_scratch(conn, folder), [])
+
+    def test_close_removes_scratch_holding_only_cache_folders(self):
+        folder, scratch, conn = self.scratch_session()
+        cache = scratch / "__pycache__"
+        cache.mkdir()
+        (cache / "a.cpython-314.pyc").write_text("cache")
+        self.closing(conn, folder, in_place=True)
+        self.assertFalse(scratch.exists())
+        self.assertEqual(self.status(conn), "closed")
 
     def test_close_forgets_a_scratch_folder_that_was_gone_before_it_ran(self):
         """Removed by hand before `close`, the folder stayed recorded, and one made later under its name counted."""
@@ -1973,6 +2108,43 @@ class HwTests(unittest.TestCase):
         self.assertIn("pr-1: commits not on any remote", self.output.getvalue())
         self.assertEqual(self.status(conn), "closed")
         self.assertEqual(self.z.hwlib.session_scratch(conn, folder), [str(scratch)])  # kept, so still its scratch
+
+    def test_close_keeps_scratch_clone_with_uncommitted_changes(self):
+        folder, scratch, conn = self.scratch_session()
+        clone = scratch / "pr-1"
+        self.git(scratch, "init", "-b", "main", str(clone))
+        (clone / "f").write_text("f")
+        self.git(clone, "add", "."), self.git(clone, "commit", "-m", "mine")
+        (clone / "f").write_text("changed")
+        self.closing(conn, folder, in_place=True)
+        self.assertTrue(clone.exists())
+        self.assertIn("pr-1: uncommitted changes", self.output.getvalue())
+        self.assertEqual(self.status(conn), "closed")
+        self.assertEqual(self.z.hwlib.session_scratch(conn, folder), [str(scratch)])  # kept, so still its scratch
+
+    def test_close_keeps_scratch_holding_only_a_plain_file(self):
+        """A worker's report written straight into the scratch folder is not deleted unseen (issue #31)."""
+        folder, scratch, conn = self.scratch_session(name="T1-qa")
+        report = scratch / "review-findings.md"
+        report.write_text("findings")
+        self.closing(conn, folder, in_place=True)
+        self.assertTrue(report.exists())
+        self.assertIn("kept scratch", self.output.getvalue())
+        self.assertIn("review-findings.md: file outside a git repo", self.output.getvalue())
+        self.assertEqual(self.status(conn), "closed")
+        self.assertEqual(self.z.hwlib.session_scratch(conn, folder), [str(scratch)])  # kept, so still its scratch
+
+    def test_close_keeps_scratch_holding_a_plain_file_in_a_subfolder(self):
+        folder, scratch, conn = self.scratch_session(name="T1-qa")
+        notes = scratch / "notes"
+        notes.mkdir()
+        report = notes / "report.md"
+        report.write_text("findings")
+        self.closing(conn, folder, in_place=True)
+        self.assertTrue(report.exists())
+        self.assertIn("kept scratch", self.output.getvalue())
+        self.assertIn("notes/report.md: file outside a git repo", self.output.getvalue())
+        self.assertEqual(self.status(conn), "closed")
 
     def test_scratch_outside_its_project_or_oddly_named_is_never_deleted(self):
         folder, scratch, conn = self.scratch_session(name="notes")

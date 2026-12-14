@@ -14,7 +14,7 @@
   --color-ink: oklch(32% 0.012 60); --color-ink-2: oklch(40% 0.012 60); --color-muted: oklch(50% 0.014 60);
   --color-rule: oklch(89% 0.014 85); --color-hover: oklch(94% 0.016 85);
   --color-accent: oklch(64% 0.17 42); --color-accent-ink: oklch(22% 0.01 60); --color-accent-soft: oklch(93% 0.045 55); --color-accent-rule: oklch(88% 0.04 55);
-  --color-focus: oklch(60% 0.17 40); --color-live: oklch(52% 0.13 150); --color-live-soft: oklch(93% 0.04 150);
+  --color-focus: oklch(60% 0.17 40); --color-live: oklch(44% 0.13 150); --color-live-soft: oklch(93% 0.04 150);
   --font-outlier: ui-monospace, "SF Mono", Menlo, monospace;
   --radius-card: 12px; --radius-pill: 999px; --tracking-display: -0.025em;
 }
