@@ -128,7 +128,14 @@ def command_head(command):
 # --- Claude Code
 
 def empty_counts():
-    return {"calls": Counter(), "commands": Counter(), "messages": {}, "models": Counter(), "start": None, "end": None}
+    return {"calls": Counter(), "commands": Counter(), "messages": {}, "models": Counter(), "start": None, "end": None,
+            "context": None}
+
+
+def last_context(counts):
+    """The context of the last call in counts (input + cache read + cache write), or None without a call."""
+    last = next(reversed(counts["messages"].values()), None)
+    return last and last["input"] + last["cache_read"] + last["cache_write"]
 
 
 def read_claude_file(path):
@@ -257,6 +264,8 @@ def claude_session(path):
                     raise
                 continue  # a broken sub-agent transcript does not hide its session
             merge(total, part)
+            if n == 0:
+                total["context"] = last_context(part)  # the session's own context; a sub-agent's is its own
         return total, len(subagents)
     return fingerprint(files), read
 
@@ -328,6 +337,7 @@ class OpenCode:
                 counts["calls"]["skill"] += 1
             elif typ == "assistant":
                 self.assistant(counts, n, d, created)
+        counts["context"] = last_context(counts)
         return counts
 
     @staticmethod
@@ -456,7 +466,8 @@ def summarize(counts):
     top_model = counts["models"].most_common(1)
     return {"start": counts["start"], "end": counts["end"], "calls": dict(counts["calls"]), "tokens": tokens, "tokens_by_day": by_day,
             "commands": [[h, n] for h, n in sorted(counts["commands"].items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_COMMANDS]],
-            "transcript_model": top_model[0][0] if top_model else None}
+            "transcript_model": top_model[0][0] if top_model else None,
+            **({"context": counts["context"]} if counts.get("context") is not None else {})}
 
 
 def write_atomic(path, data):

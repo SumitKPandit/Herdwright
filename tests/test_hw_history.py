@@ -414,6 +414,46 @@ class UsageTests(unittest.TestCase):
             self.assertIn(word, out)
 
 
+def context_usage(n):
+    """A call's usage whose context (input + cache read + cache write) is n tokens."""
+    return {"input_tokens": 10, "output_tokens": 500, "cache_read_input_tokens": n - 30, "cache_creation_input_tokens": 20}
+
+
+class ContextTests(unittest.TestCase):
+    """T392: a session's context is the size of the last call of its own transcript, on both runtimes."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.fx = Fixture(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_context_is_the_last_call_of_the_own_transcript(self):
+        self.fx.session(1, 7, "build", "aaaa-1111")
+        self.fx.claude_transcript("aaaa-1111", assistant("m1", "2026-11-01T09:01:00Z", usage=context_usage(100_000))
+                                  + assistant("m2", "2026-11-01T09:30:00Z", usage=context_usage(320_000)))
+        write_jsonl(self.fx.claude / "-home-dev-widget" / "aaaa-1111" / "subagents" / "agent-1.jsonl",
+                    assistant("sub1", "2026-11-01T09:40:00Z", usage=context_usage(900_000)))
+        self.assertEqual(self.fx.run_index()["sessions"]["S1"]["context"], 320_000)
+
+    def test_opencode_context_is_its_last_assistant_row(self):
+        conn = sqlite3.connect(self.fx.opencode)
+        conn.execute("CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,"
+                     " time_created INTEGER, time_updated INTEGER, data TEXT)")
+        rows = [("assistant", {"tokens": {"input": 10, "output": 5, "cache": {"read": 99_970, "write": 20}}}),
+                ("shell", {"command": "ls"}),
+                ("assistant", {"tokens": {"input": 10, "output": 5, "cache": {"read": 319_970, "write": 20}}}),
+                ("user", {"text": "go on"})]
+        for n, (typ, data) in enumerate(rows):
+            conn.execute("INSERT INTO session_message VALUES (?,?,?,?,?,?,?)",
+                         (f"m{n}", "ses_ctx", typ, n, 1793500000000 + n, 1793500000000 + n, json.dumps(data)))
+        conn.commit()
+        conn.close()
+        self.fx.session(3, 9, "build", "ses_ctx", runtime="opencode")
+        self.assertEqual(self.fx.run_index()["sessions"]["S3"]["context"], 320_000)
+
+
 class LastTextTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())

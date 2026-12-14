@@ -65,6 +65,8 @@ class TokenTests(unittest.TestCase):
         self.enterContext(contextlib.redirect_stderr(self.output))
         self.conn = self.z.db()
         self.addCleanup(self.conn.close)
+        (self.root / "config").mkdir()  # these calls carry millions of tokens: the hand-over (test_hw_handover) is off
+        (self.root / "config" / "settings.json").write_text(json.dumps({"handover_tokens": "off"}))
 
     # --- fixtures
 

@@ -2,7 +2,8 @@
 
 The decisions are functions of the DB, so a crashed watcher loses nothing and a re-run does nothing twice. The only
 effects are `bin/hw` commands run through `cli`, the same entry points a person uses, so every gate applies unchanged.
-A finished hat session is closed once it has run `hw-employee finish` (its herdr pane and spend are settled).
+A finished hat session is closed once it has run `hw-employee finish` (its herdr pane and spend are settled). A build
+that handed over (`hw-employee handover`) is closed once its turn ends and a fresh build is started on its worktree.
 """
 import hashlib
 import os
@@ -34,6 +35,37 @@ def finished_sessions(conn):
     for s in conn.execute("SELECT * FROM sessions WHERE status='finished' AND external=0 AND hat IS NOT NULL ORDER BY id"):
         (done if hwlib.finish_ran(conn, s["id"]) else waiting).append(s)
     return done, waiting
+
+
+def handed_over_sessions(conn, idle):
+    """Builds that recorded a hand-over (`hw-employee handover`) and whose turn has ended (their id in idle)."""
+    return [s for s in conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user') AND external=0 "
+                                    "AND hat='build' ORDER BY id") if s["id"] in idle and hwlib.handed_over(conn, s["id"])]
+
+
+def replace_handed_over(conn, cli, s, mine):
+    """Close a handed-over build keeping its worktree, and spawn a fresh build with its arguments and runtime there:
+    its first prompt names the note (bin/hw: hat_intro). Returns a wake line, or None when the fresh build started."""
+    tag = f"S{s['id']} T{s['task_id']}"
+    rc, out = _run(conn, cli, ["close", f"S{s['id']}", "keep-worktree"])
+    if rc != 0:
+        if mine.setdefault("close_failed", {}).get(str(s["id"])) == out:
+            return None
+        mine["close_failed"][str(s["id"])] = out
+        return f"{tag} handed over but close failed: {out.strip().splitlines()[-1] if out.strip() else rc}"
+    rid = s["claude_session_id"] or ""
+    runtime = ["runtime=" + ("opencode" if rid.startswith("ses_") else "claude")] if rid else []  # unknown: the install's
+    args = [str(s["task_id"]), f"repo={s['repo']}", f"base={s['base']}", f"branch={s['branch']}", f"brief={s['brief']}",
+            "hat=build", *runtime]
+    rc, out = _run(conn, cli, ["spawn", *args])
+    if rc == 0:
+        new = conn.execute("SELECT text FROM events WHERE task_id=? AND kind='spawn' ORDER BY id DESC", (s["task_id"],)).fetchone()
+        _event(conn, s["task_id"], f"S{s['id']} handed over: closed; started {new[0].split()[0] if new else 'a fresh build'} "
+                                   "on its worktree")
+        return None
+    why = "it waits for a slot (queued)" if rc == 75 else (out.strip().splitlines() or [f"spawn exited {rc}"])[-1]
+    _event(conn, s["task_id"], f"S{s['id']} handed over: closed; fresh build not started: {why}")
+    return f"{tag} handed over and was closed; its fresh build did not start: {why} (bin/hw spawn {shlex.join(args)})"
 
 
 QUEUED_AS = "; queued as: spawn "
@@ -139,13 +171,17 @@ def start_waiting(conn, cli, closed):
     return [f"{', '.join(closed)} closed: a slot is free; " + "; ".join(parts)]
 
 
-def tick(conn, alerts, cli, clock=time.time):
-    """One conductor pass for the watcher. Closes finished sessions that ran `finish` (keeping their worktree: review and
-    QA read it) and flags one that has not after FINISH_WAIT. A close that frees a slot while a spawn waits for one wakes
+def tick(conn, alerts, cli, clock=time.time, idle=frozenset()):
+    """One conductor pass for the watcher. Replaces each handed-over build whose turn ended (idle: the ids of sessions
+    idle or done at this look) with a fresh one (replace_handed_over). Closes finished sessions that ran `finish`
+    (keeping their worktree: review and QA read it) and flags one that has not after FINISH_WAIT. A close that frees a slot while a spawn waits for one wakes
     starts the waiting spawns (start_waiting) and says what it did in one line. Returns the lines that need Herdwright."""
     mine = alerts.setdefault("conductor", {})
     waiting_since = mine.setdefault("finishing", {})
     wakes, closed = [], []
+    for s in handed_over_sessions(conn, idle):
+        if line := replace_handed_over(conn, cli, s, mine):
+            wakes.append(line)
     done, waiting = finished_sessions(conn)
     for s in done:
         waiting_since.pop(str(s["id"]), None)

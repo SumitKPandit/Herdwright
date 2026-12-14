@@ -26,6 +26,16 @@ refuses or skips a held task; `token_cap_check` — the watcher's question and s
 Find all: `grep -n "token_cap_hold\|task_over_cap" bin/hw`
 Checked by: `tests/test_hw_tokens.py`
 
+## Per-session token checks in the watcher
+Rule: the watcher checks every live session's tokens on each look: the task's cap (`token_cap_check`) and a build's
+hand-over level (`handover_check`); each prompts a working session once and keeps what it did in the `alerts` dict.
+Lives in: `bin/hw: health_events` — calls both; `tokens_wanted` — when the index is refreshed; `handover_level`,
+`HANDOVER_TOKENS`, `HANDOVER_IGNORED`; `bin/lib/hwemployee.py: handover`; `bin/lib/hwconductor.py: handed_over_sessions,
+replace_handed_over` (needs the watcher's `idle` set); `bin/hw: hat_intro` — the fresh build's note line.
+Find all: `grep -rn "handover\|token_cap_check" bin`
+Checked by: `tests/test_hw_tokens.py`, `tests/test_hw_handover.py`, `tests/test_hw_employee.py: HandoverTests`,
+`tests/test_hw_conductor.py: HandoverTests`
+
 ## The coordinator's always-loaded context
 Rule: the coordinator, and no worker, gets `manual.md`, `profile.md` and `lessons.md` at every session start; together
 they have a word budget. `AGENTS.md` is not among them: it is the repo file, under maintain-context's own budget.

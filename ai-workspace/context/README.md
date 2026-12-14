@@ -15,14 +15,14 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
 ## Codemap
 | Module | Path | Purpose | Depends on | Entry point |
 |---|---|---|---|---|
-| hw | `bin/hw` | task DB, spawn (and a repo's worktree setup recipe), watch, relay, close, plan check, token figures and cap, the ready message on a finished task, the board (`board_data`, `BoardHandler`; `start` runs `board serve` through `board_line`) | hw-history, hwconductor, hwdeny, hwemployee, hwgates, hwlib, hwpr, hwrunner, hwtidy | `bin/hw help` |
-| hw-history | `bin/hw-history` | the one transcript reader: an incremental index of each session's tokens, tools and commands, the coordinator's use; `insights`: where one task's tokens went, read on demand; `last_text`: the text a Claude Code turn ended with, which the watcher reads to tell this turn's HW:WAITING (`bin/hw: turn_text`, read before the turn-end re-check, then `turn_wait`); `bin/hw` loads it as a module (`load_sibling`) | hwlib | `hw-history --help` |
-| hw-employee | `bin/hw-employee`, `bin/lib/hwemployee.py` | a hat session's skills and `finish` | hwlib, hwrunner | `hw-employee --help` |
+| hw | `bin/hw` | task DB, spawn (and a repo's worktree setup recipe), watch, relay, close, plan check, token figures and cap, a build's hand-over ask (`handover_check`), the ready message on a finished task, the board (`board_data`, `BoardHandler`; `start` runs `board serve` through `board_line`) | hw-history, hwconductor, hwdeny, hwemployee, hwgates, hwlib, hwpr, hwrunner, hwtidy | `bin/hw help` |
+| hw-history | `bin/hw-history` | the one transcript reader: an incremental index of each session's tokens, tools and commands and its context (`context`: the last call of its own transcript), the coordinator's use; `insights`: where one task's tokens went, read on demand; `last_text`: the text a Claude Code turn ended with, which the watcher reads to tell this turn's HW:WAITING (`bin/hw: turn_text`, read before the turn-end re-check, then `turn_wait`); `bin/hw` loads it as a module (`load_sibling`) | hwlib | `hw-history --help` |
+| hw-employee | `bin/hw-employee`, `bin/lib/hwemployee.py` | a hat session's skills, `finish` and a build's `handover` | hwlib, hwrunner | `hw-employee --help` |
 | hw-deny | `bin/hw-deny`, `bin/lib/hwdeny.py` | a hat's deny policy as a PreToolUse hook or OpenCode plugin | hwgates, hwlib, hwshell | hook |
 | hw-pretool | `bin/hw-pretool` | keeps the coordinator from doing the work itself | hwdeny, hwlib, hwshell | hook |
 | hw-plan | `bin/hw-plan` | plan check, tick and progress | hwlib | `hw-plan --help` |
 | gates | `bin/lib/hwgates.py` | written rules turned into refusals (assignment, merge gate) | hwemployee, hwlib | library |
-| conductor | `bin/lib/hwconductor.py` | moves a task from plan to build to review/QA | hwlib | library |
+| conductor | `bin/lib/hwconductor.py` | moves a task from plan to build to review/QA; replaces a handed-over build with a fresh one (`replace_handed_over`) | hwlib | library |
 | tidy | `bin/lib/hwtidy.py` | finds the profile lines `bin/hw tidy` proposes to drop (duplicate, enforced, stale) and drops accepted ones from text | none | library |
 | shared | `bin/lib/hwlib.py` | paths, git, plans, answers, AI-DLC detection | hwrunner (`live_agents`) | library |
 | runner | `bin/lib/hwrunner.py` | the one module that runs herdr; another runner is added here | hwlib (`run_bounded`) | library |
