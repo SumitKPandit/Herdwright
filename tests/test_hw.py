@@ -1343,6 +1343,31 @@ class HwTests(unittest.TestCase):
         self.assertEqual(self.waits_logged(), [])
         self.assertIn("lapse", json.loads(self.z.WATCH_STATE_PATH.with_name("watch-alerts.json").read_text())["1"])
 
+    def test_a_watcher_stopped_while_saving_leaves_what_it_saw_last_readable(self):
+        """T394: a watcher stopped (SIGTERM) while it saves its state must not leave a half-written file, which makes
+        every later `watch` die on invalid JSON."""
+        state, alerts = self.z.WATCH_STATE_PATH, self.z.WATCH_STATE_PATH.with_name("watch-alerts.json")
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text('{"1": {"state": "idle", "sequence": 3}}')
+        alerts.write_text('{"1": {}}')
+        write_text = Path.write_text
+
+        class Stopped(BaseException):
+            pass
+
+        def stopped_while_writing(path, text, *args, **kwargs):
+            if path.name.startswith(("watch-state", "watch-alerts")):
+                write_text(path, "", *args, **kwargs)  # opened and truncated, then the stop arrives
+                raise Stopped
+            return write_text(path, text, *args, **kwargs)
+
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
+                patch.object(self.z, "live_agents", return_value={}), \
+                patch.object(Path, "write_text", stopped_while_writing), self.assertRaises(Stopped):
+            self.z.cmd_watch(["--once", "0.01"])
+        self.assertEqual(json.loads(state.read_text()), {"1": {"state": "idle", "sequence": 3}})
+        self.assertEqual(json.loads(alerts.read_text()), {"1": {}})
+
     def test_a_wait_repeated_in_the_next_turn_never_wakes_the_coordinator(self):
         """A worker waits (turn 4), is prompted, and answers with the same block (turn 5): neither turn is a lapse."""
         wait = "HW:WAITING\nthe full test suite"
