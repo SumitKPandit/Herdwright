@@ -47,7 +47,8 @@ busy pane shell after 2 s instead of 30 s (`bin/hw: PANE_SHELL_SECONDS`) and ski
 start (`bin/hw: SPAWN_SHELL_SECONDS`) and replaces `board_line`, so `start` starts no board server (a real one holds a port
 and outlives the world; `tests/test_hw.py: HwTests` and `tests/test_hw_assign.py: AssignCase` stub it the same way,
 `tests/test_hw_board.py` starts and stops its own); a world file `herdr-busy` makes new panes busy
-(`tests/fakes/bin/herdr`).
+(`tests/fakes/bin/herdr`). Git in a world and in `tests/real_shell.py` runs its auto-maintenance in the foreground
+(`maintenance.autoDetach=false`): a detached one outlives its command and writes into the folder while the test removes it.
 
 ## Docs index
 - `README.md` (repo root): the one-screen front page (at most 300 words); `docs/reference.md`: the full reference

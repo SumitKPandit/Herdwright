@@ -60,7 +60,10 @@ def clean_env(home, **extra):
     return env | {"PATH": f"{FAKES / 'bin'}{os.pathsep}{env['PATH']}", "HOME": str(home), "PYTHONDONTWRITEBYTECODE": "1",
                   "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
                   "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
-                  "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.invalid", "FAKE_PYCACHE_DIR": PYCACHE} | extra
+                  "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.invalid", "FAKE_PYCACHE_DIR": PYCACHE,
+                  # a detached `git maintenance run --auto` outlives its command and writes into the world while the
+                  # test removes it (T394); origin.git sets it too, as a push's receiving side drops GIT_CONFIG_*
+                  "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "maintenance.autoDetach", "GIT_CONFIG_VALUE_0": "false"} | extra
 
 
 def free_port():
@@ -98,6 +101,7 @@ def template():
         git("add", "-A", cwd=root / REPO)
         git("commit", "-q", "-m", "Start", cwd=root / REPO)
         git("init", "-q", "--bare", "origin.git", cwd=root)
+        git("config", "maintenance.autoDetach", "false", cwd=root / "origin.git")
         git("remote", "add", "origin", str(root / "origin.git"), cwd=root / REPO)
         git("push", "-q", "origin", BASE, cwd=root / REPO)
     return Path(_template.name).resolve()
