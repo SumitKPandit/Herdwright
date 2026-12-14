@@ -212,6 +212,19 @@ class OpenCode(FakeCase):
         self.assertEqual(len(self.w.agent("worker")["prompts"]), 2)
 
 
+class Git(FakeCase):
+    def test_git_in_the_world_runs_its_maintenance_in_the_foreground(self):
+        """A detached `git maintenance run --auto` outlived the command that started it and wrote into the world's
+        repo while the test removed it: `Directory not empty` at cleanup on a busy machine (T394, QA S1519)."""
+        trace = self.w.root / "trace"
+        env = self.w.env() | {"GIT_TRACE": str(trace)}  # unlike GIT_CONFIG_*, git passes it to the receiving side too
+        for line in ("git commit -q --allow-empty -m x", "git push -q origin HEAD:refs/heads/other"):
+            subprocess.run(line, shell=True, cwd=self.w.repo, env=env, check=True, capture_output=True)
+        runs = [l for l in trace.read_text().splitlines() if "maintenance run" in l]
+        self.assertTrue(runs)
+        self.assertEqual([l for l in runs if "--detach" in l], [])
+
+
 class Gh(FakeCase):
     def test_only_a_listed_pull_request_can_be_read(self):
         url = "https://github.com/acme/demo/pull/7"
