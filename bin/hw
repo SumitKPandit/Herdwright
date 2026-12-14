@@ -39,6 +39,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import urllib.request
 from collections import namedtuple
 from datetime import datetime, timezone
@@ -654,6 +655,14 @@ def record_coordinator(caller):
 LOCK_GUARD_WAIT = 10  # seconds `lock` waits for another process to let go of the lock guard
 
 
+class LockGuardHeld(SystemExit):
+    """`lock` gave up waiting for the lock guard: says nothing about who holds the lock itself."""
+
+    def __init__(self, msg):
+        super().__init__(1)
+        self.msg = msg
+
+
 def take_lock_guard(guard):
     """Hold the lock guard (an open file) and write this pid in it; die naming the holder's pid when another process
     keeps it past LOCK_GUARD_WAIT (a hung `bin/hw`)."""
@@ -665,8 +674,10 @@ def take_lock_guard(guard):
         except BlockingIOError:
             if time.monotonic() >= deadline:
                 guard.seek(0)
-                die(f"the lock guard {guard.name} has been held for over {LOCK_GUARD_WAIT} s by pid "
-                    f"{guard.read().strip() or 'unknown'}: if that process is hung, stop it and run this again")
+                msg = (f"the lock guard {guard.name} has been held for over {LOCK_GUARD_WAIT} s by pid "
+                       f"{guard.read().strip() or 'unknown'}: if that process is hung, stop it and run this again")
+                print(f"hw: {msg}", file=sys.stderr)
+                raise LockGuardHeld(msg) from None
             time.sleep(0.1)
     guard.truncate(0)  # in append mode a write goes to the end, which is 0 now
     guard.write(f"{os.getpid()}\n")
@@ -1175,8 +1186,12 @@ def session_plan_files(s):
     return [plan] if plan and plan.is_file() else []
 
 
+HERDR_UNREACHABLE = types.MappingProxyType({})  # live_agents() when herdr failed: empty, but told apart from "no agent"
+
+
 def live_agents():
-    return herdr_agents() or {}
+    agents = herdr_agents()
+    return HERDR_UNREACHABLE if agents is None else agents
 
 
 def pr_line(s):
@@ -4035,10 +4050,9 @@ GONE_LOOKS = 20  # looks in a row (~60 s at WATCH_SECONDS) a session's agent is 
 def gone_events(conn, s, live, alerts):
     """Close a session whose agent is gone (killed, crashed, its pane closed), keeping its worktree and scratch, and say
     so once: missing from GONE_LOOKS looks in a row in which herdr answered (`live`, live_agents()). A look where herdr
-    lists no agent at all counts nothing: it failed, as the coordinator's own pane is always one. External sessions
-    are the user's (cmd_adopt): never closed."""
+    could not be reached (HERDR_UNREACHABLE) counts nothing. External sessions are the user's (cmd_adopt): never closed."""
     seen = alerts.setdefault(s["id"], {})
-    if s["external"] or not live:
+    if s["external"] or live is HERDR_UNREACHABLE:
         return []
     if s["pane_id"] in live:
         seen.pop("gone_looks", None)
@@ -5051,6 +5065,8 @@ def cmd_start(args, from_hook=False):
     else:
         try:
             cmd_lock(["acquire", *(["--take-over"] if "--take-over" in args else [])])
+        except LockGuardHeld as e:
+            notes.append(f"NOT THE ACTIVE HERDWRIGHT: the lock could not be checked, {e.msg}. Read-only until then.")
         except SystemExit as e:
             notes.append("NOT THE ACTIVE HERDWRIGHT: the lock is held by another live session. Read-only: no watcher, "
                          "no prompting workers, no commits. Ask the user: stay read-only or `bin/hw start --take-over`.")

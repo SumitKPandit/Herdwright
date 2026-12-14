@@ -2387,8 +2387,20 @@ class HwTests(unittest.TestCase):
     def test_no_session_is_closed_while_herdr_cannot_be_reached(self):
         conn, s = self.gone_session()
         alerts, n = {}, self.z.GONE_LOOKS
-        self.assertEqual(self.look_gone(conn, s, alerts, {}, 2 * n), ([], []))  # live_agents() turns None into {}
+        with patch.object(self.z, "herdr_agents", return_value=None):
+            unreachable = self.z.live_agents()
+        self.assertEqual(dict(unreachable), {})
+        self.assertEqual(self.look_gone(conn, s, alerts, unreachable, 2 * n), ([], []))
         self.assertEqual(self.look_gone(conn, s, alerts, self.OTHER, n - 1), ([], []))  # a look without herdr counts nothing
+
+    def test_a_session_is_closed_when_herdr_answers_with_no_agent_at_all(self):
+        conn, s = self.gone_session()
+        with patch.object(self.z, "herdr_agents", return_value={}):
+            none_running = self.z.live_agents()
+        lines, calls = self.look_gone(conn, s, {}, none_running, self.z.GONE_LOOKS)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("GONE", lines[0])
+        self.assertEqual(len(calls), 1)
 
     def test_an_external_session_whose_pane_is_gone_is_not_closed(self):
         conn, s = self.gone_session(external=1)
@@ -2530,6 +2542,24 @@ class HwTests(unittest.TestCase):
         self.assertFalse(t.is_alive(), "lock status still waits on the guard after 5 s")
         code, out = result["out"]
         self.assertNotEqual(code, 0)
+        self.assertIn("4242", out)
+
+    def test_start_with_the_lock_guard_held_says_so_not_that_another_session_holds_the_lock(self):
+        import fcntl
+        self.session()
+        self.z.LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+        guard = open(self.z.LOCK_PATH.with_suffix(".guard"), "w")
+        self.addCleanup(guard.close)
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        guard.write("4242\n")
+        guard.flush()
+        with patch.object(self.z, "LOCK_GUARD_WAIT", 0.2), patch.object(self.z, "non_interactive", return_value=False), \
+                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
+                patch.object(self.z, "script_findings", return_value=[]):
+            self.z.cmd_start([])
+        out = self.output.getvalue()
+        self.assertNotIn("held by another live session", out)
+        self.assertIn("lock guard", out)
         self.assertIn("4242", out)
 
 

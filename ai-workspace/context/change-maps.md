@@ -138,17 +138,20 @@ test_pr_snapshot_gives_up_on_a_hanging_gh`
 
 ## The watcher tells a fault
 Rule (T401, from the T398 fault drill): a session whose agent is missing from `GONE_LOOKS` looks in a row in which
-herdr listed any agent is closed as `hw close S<n> keep-worktree keep-scratch` (through `hw_cli`), with one GONE event;
+herdr answered (`live_agents()` is `HERDR_UNREACHABLE` when it failed; an empty list counts) is closed as `hw close S<n> keep-worktree keep-scratch` (through `hw_cli`), with one GONE event;
 external sessions keep their `→ gone` line and are never closed. A PR gh cannot read on `PR_UNREAD_LOOKS` polls in a
 row is told once, and again when it can be read; a PR turning CONFLICTING (on the first look too; UNKNOWN keeps the
 last known value) is told once per change. A lock file that cannot be parsed reads as `CORRUPT_LOCK`: held by an
 unknown session, so acquiring needs `--take-over` and every message says corrupt. `lock` waits at most
-`LOCK_GUARD_WAIT` for the guard and names the pid written in it. The wake-queue guard still blocks.
-Lives in: `bin/hw: gone_events, cmd_watch, pr_events, read_lock, describe, require_lock, take_lock_guard, cmd_lock`.
+`LOCK_GUARD_WAIT` for the guard and names the pid written in it (`LockGuardHeld`, which `start` reports as such, not as another
+session's lock). The wake-queue guard still blocks.
+Lives in: `bin/hw: gone_events, cmd_watch, pr_events, read_lock, describe, require_lock, take_lock_guard, cmd_lock,
+cmd_start, live_agents`.
 Checked by: `tests/test_hw.py: HwTests.test_a_session_whose_agent_stays_gone_is_closed_with_one_event,
 test_no_session_is_closed_while_herdr_cannot_be_reached, test_a_pr_unread_three_times_in_a_row_raises_one_event,
 test_a_pr_that_turns_conflicting_raises_one_event, test_a_corrupt_lock_is_not_acquired_without_take_over,
-test_a_held_lock_guard_ends_lock_with_the_holders_pid`, `tests/test_e2e_loop.py: test_a_vanished_pane_is_reported_once`
+test_a_held_lock_guard_ends_lock_with_the_holders_pid, test_a_session_is_closed_when_herdr_answers_with_no_agent_at_all,
+test_start_with_the_lock_guard_held_says_so_not_that_another_session_holds_the_lock`, `tests/test_e2e_loop.py: test_a_vanished_pane_is_reported_once`
 
 ## The stall alarm
 Rule: a working session raises STALL after `STALL_MINUTES` awake minutes with no progress mark (its start or its own
