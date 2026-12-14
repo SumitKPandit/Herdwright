@@ -648,6 +648,28 @@ def read_json(path, default):
         die(f"invalid JSON in {path}: {e}")
 
 
+def read_state(path, default):
+    """A state file the watcher keeps in .cache, and the line that tells Herdwright when it was cut short (a kill or a
+    full disk mid-write; else None): such a file is moved aside to <name>.corrupt and `default` used, so the watcher,
+    `start`, `ack` and the hooks run on instead of dying on it every time."""
+    try:
+        return json.loads(path.read_text()), None
+    except FileNotFoundError:
+        return default, None
+    except ValueError as e:
+        aside = path.with_name(path.name + ".corrupt")
+        os.replace(path, aside)
+        return default, f"STATE FILE CUT: {path.name} could not be read ({e}); moved aside to {aside} and started afresh"
+
+
+def write_state(path, data):
+    """Write a state file whole or not at all (renamed into place), so read_state never sees it half written."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data))
+    os.replace(tmp, path)
+
+
 def install_runtime():
     """The one runtime this install runs on, Herdwright and its workers alike: `runtime` in the profile's config/settings.json
     (bin/hw-setup writes it from what is installed). Not set: OpenCode when it is the only one installed, else
@@ -2759,13 +2781,16 @@ def close_workspace(ws_id):
         die(f"could not close herdr workspace {ws_id}:\n{r.stdout}{r.stderr}")
 
 
+PR_READ_SECONDS = 20  # a half-open network must not hang the watcher on `gh`
+
+
 def pr_snapshot(url):
     """State of a PR as {"state": open|merged|closed, "reviews": n (reviews + comments), "checks": failing|passing|pending|None,
     "review_decision": GitHub's or None, "mergeable": GitHub's or None}, or None if it can't be read. GitHub through `gh`
     (hwpr, the same command as bin/hw-pr); no model tokens."""
     try:
         if "github.com" in url:
-            r = run(hwpr.view_command(url), check=False)
+            r = hwlib.run_bounded(hwpr.view_command(url), timeout=PR_READ_SECONDS)
             if r.returncode:
                 return None
             d = json.loads(r.stdout)
@@ -3413,11 +3438,14 @@ def wake_queue():
     WAKE_QUEUE_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(WAKE_QUEUE_PATH.with_suffix(".guard"), "w") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
-        q = read_json(WAKE_QUEUE_PATH, {"next": 1, "events": []})
+        q, cut = read_state(WAKE_QUEUE_PATH, {"next": 1, "events": []})
         q.setdefault("turn", 0)
         q.setdefault("running", True)  # a queue from before turns were counted: the first Stop counts
+        if cut:  # never shown: due at once, so whoever reads the queue next shows it
+            q["events"].append({"id": q["next"], "ts": now(), "text": cut, "shown": 0, "acked": False})
+            q["next"] += 1
         yield q
-        WAKE_QUEUE_PATH.write_text(json.dumps(q))
+        write_state(WAKE_QUEUE_PATH, q)
 
 
 def mark_shown(q, e):
@@ -3619,11 +3647,13 @@ def cmd_watch(args):
         print(line, flush=True)
     if once and again:
         return True
-    saved = read_json(WATCH_STATE_PATH, None)
+    saved, cut_state = read_state(WATCH_STATE_PATH, None)
     prev = {int(k): v for k, v in saved.items()} if saved is not None else {}
     first = saved is None
     alerts_path = WATCH_STATE_PATH.with_name("watch-alerts.json")
-    alerts = {int(k) if k.isdigit() else k: v for k, v in read_json(alerts_path, {}).items()}  # health alerts already reported, kept across runs
+    saved_alerts, cut_alerts = read_state(alerts_path, {})
+    alerts = {int(k) if k.isdigit() else k: v for k, v in saved_alerts.items()}  # health alerts already reported, kept across runs
+    cut = [line for line in (cut_state, cut_alerts) if line]  # told in the first look's events
     token_refreshed = -TOKEN_REFRESH_SECONDS
     while True:
         if not holds_lock():
@@ -3637,7 +3667,7 @@ def cmd_watch(args):
         if daemon and not server_alive(record):
             print("COORDINATOR GONE: its OpenCode server has stopped, so there is no session to wake. The watcher ends.", flush=True)
             return False
-        events, conn = [], None
+        events, conn, cut = cut, None, []
         try:
             conn = db()
             sessions = conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user')").fetchall()
@@ -3649,51 +3679,61 @@ def cmd_watch(args):
                 token_index(refresh=True)
                 token_refreshed = time.monotonic()
             for s in sessions:
-                a = live.get(s["pane_id"])
-                state = a["agent_status"] if a else "gone"
-                key = s["id"]
-                for line in health_events(conn, s, a, state, alerts):
-                    events.append(line)
-                snapshot = {"state": state, "sequence": a.get("state_change_seq") if a else None}
-                status_events(conn, s, alerts, events, not (state in ("idle", "done") and prev.get(key) == snapshot))
-                if prev.get(key) != snapshot:
-                    line = None
-                    if not first and state in ("idle", "done", "blocked", "unknown", "gone"):
-                        line = f"S{s['id']} T{s['task_id']} {s['agent']} → {state}"
-                    elif first and state in ("idle", "done", "blocked", "gone"):
-                        line = f"S{s['id']} T{s['task_id']} {s['agent']} is {state} (at watch start)"
-                    if line and state != "gone":
-                        screen = read_screen(s["agent"])
-                        if state == "blocked":
-                            prompt = prompt_summary(screen)
-                            if hwgates.may_auto_approve(s) and auto_approve(conn, s, screen, alerts):
-                                line = None  # handled by rule; logged, no need to wake Herdwright
-                            else:
-                                line += f" · prompt: {prompt}" if prompt else ""
-                        elif state in ("idle", "done"):
-                            recent = read_screen(s["agent"], "recent-unwrapped", 150)
-                            said = turn_text(s)
-                            if (live_agents().get(s["pane_id"]) or {}).get("state_change_seq") != snapshot["sequence"]:
-                                continue  # its turn moved on during the reads: judge them together next look
-                            line = settle_turn(conn, s, screen, alerts, line, snapshot["sequence"], recent, said)
-                            conn.commit()  # a block it recorded is stored with its announcement, like the status file's
-                        hit = line and state not in ("idle", "done") and limit_line(screen)
-                        if hit:
-                            line += f" · possible usage limit: {hit}"
-                    if line:
+                try:  # one session that cannot be looked at must not hide the others
+                    a = live.get(s["pane_id"])
+                    state = a["agent_status"] if a else "gone"
+                    key = s["id"]
+                    for line in health_events(conn, s, a, state, alerts):
                         events.append(line)
-                    prev[key] = snapshot
-                if state == "working" and (line := scan_working(conn, s, alerts)):
-                    events.append(line)
-                if state in ("idle", "done") and not s["external"] and (line := deliver_answers(conn, s, snapshot["sequence"], alerts)):
-                    events.append(line)
-                lapse = lapse_tick(s, state, snapshot["sequence"], alerts)
-                if lapse:
-                    kind, text = lapse
-                    if kind == "nudge":
-                        log_event(conn, s["task_id"], "auto", text)
-                    else:
-                        events.append(text)
+                    snapshot = {"state": state, "sequence": a.get("state_change_seq") if a else None}
+                    status_events(conn, s, alerts, events, not (state in ("idle", "done") and prev.get(key) == snapshot))
+                    if prev.get(key) != snapshot:
+                        line = None
+                        if not first and state in ("idle", "done", "blocked", "unknown", "gone"):
+                            line = f"S{s['id']} T{s['task_id']} {s['agent']} → {state}"
+                        elif first and state in ("idle", "done", "blocked", "gone"):
+                            line = f"S{s['id']} T{s['task_id']} {s['agent']} is {state} (at watch start)"
+                        if line and state != "gone":
+                            screen = read_screen(s["agent"])
+                            if state == "blocked":
+                                prompt = prompt_summary(screen)
+                                if hwgates.may_auto_approve(s) and auto_approve(conn, s, screen, alerts):
+                                    line = None  # handled by rule; logged, no need to wake Herdwright
+                                else:
+                                    line += f" · prompt: {prompt}" if prompt else ""
+                            elif state in ("idle", "done"):
+                                recent = read_screen(s["agent"], "recent-unwrapped", 150)
+                                said = turn_text(s)
+                                if (live_agents().get(s["pane_id"]) or {}).get("state_change_seq") != snapshot["sequence"]:
+                                    continue  # its turn moved on during the reads: judge them together next look
+                                line = settle_turn(conn, s, screen, alerts, line, snapshot["sequence"], recent, said)
+                                conn.commit()  # a block it recorded is stored with its announcement, like the status file's
+                            hit = line and state not in ("idle", "done") and limit_line(screen)
+                            if hit:
+                                line += f" · possible usage limit: {hit}"
+                        if line:
+                            events.append(line)
+                        prev[key] = snapshot
+                    if state == "working" and (line := scan_working(conn, s, alerts)):
+                        events.append(line)
+                    if state in ("idle", "done") and not s["external"] and (line := deliver_answers(conn, s, snapshot["sequence"], alerts)):
+                        events.append(line)
+                    lapse = lapse_tick(s, state, snapshot["sequence"], alerts)
+                    if lapse:
+                        kind, text = lapse
+                        if kind == "nudge":
+                            log_event(conn, s["task_id"], "auto", text)
+                        else:
+                            events.append(text)
+                except Exception as e:
+                    print(f"watch error: S{s['id']}: {e}", file=sys.stderr, flush=True)
+                    error = f"{type(e).__name__}: {e}"
+                    seen = alerts.setdefault(s["id"], {})
+                    seen["look_error"] = [error, seen["look_error"][1] + 1 if seen.get("look_error", [None])[0] == error else 1]
+                    if seen["look_error"][1] == 2:  # told once, when it lasts: a passing failure is read again quietly
+                        events.append(f"S{s['id']} T{s['task_id']} {s['agent']} · the watcher could not look at this session: {error}")
+                else:
+                    alerts.get(s["id"], {}).pop("look_error", None)
             for s in open_prs:
                 events.extend(pr_events(conn, s, alerts))
             events += hwconductor.tick(conn, alerts, hw_cli)
@@ -3707,9 +3747,8 @@ def cmd_watch(args):
         shown = queue_add(events) + (queue_represent(due_by_reply(record)) if daemon else [])
         # What this look has seen is saved as soon as its events are queued, before the wake (a call that can take
         # long): a watcher stopped in between would have its successor read the same reports and raise them again.
-        WATCH_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        WATCH_STATE_PATH.write_text(json.dumps(prev))
-        alerts_path.write_text(json.dumps(alerts))
+        write_state(WATCH_STATE_PATH, prev)
+        write_state(alerts_path, alerts)
         for line in shown:
             print(line, flush=True)
         if daemon and shown:

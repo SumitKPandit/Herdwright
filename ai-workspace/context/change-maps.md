@@ -110,6 +110,18 @@ test_a_status_question_read_after_its_turn_was_settled_does_not_swallow_the_next
 test_a_turn_is_judged_by_its_own_text_when_the_next_turn_ends_after_the_recheck`, `tests/test_e2e_wake.py`,
 `tests/test_e2e_loop.py: test_a_question_whose_screen_copy_is_reworded_is_reported_once`
 
+## The watcher survives a fault
+Rule (T399, from the T398 fault drill): the state files in `.cache` (`wake-queue.json`, `watch-state.json`,
+`watch-alerts.json`) are written whole (`write_state`: tmp + `os.replace`); one that cannot be parsed is moved to
+`<name>.corrupt`, its default used, and a `STATE FILE CUT` event says so (`read_state`; the wake queue's note goes
+in unshown, so the next reader shows it). Each session's look has its own `try`: a failure is told once
+(`look_error` in its alerts) when the same error comes on two looks in a row; the other sessions are still reported.
+The PR read runs `gh` with a time limit (`PR_READ_SECONDS`); a timeout reads as "could not be read".
+Lives in: `bin/hw: read_state, write_state, wake_queue, cmd_watch, pr_snapshot`.
+Checked by: `tests/test_hw.py: HwTests.test_a_cut_state_file_is_moved_aside_and_reported_once,
+test_a_cut_wake_queue_is_moved_aside_and_reported, test_one_failing_session_does_not_hide_the_others,
+test_pr_snapshot_gives_up_on_a_hanging_gh`
+
 ## The stall alarm
 Rule: a working session raises STALL after `STALL_MINUTES` awake minutes with no progress mark (its start or its own
 plan file's last change; an older plan never lengthens it). Time asleep is left out (T393): `time_asleep` reads the

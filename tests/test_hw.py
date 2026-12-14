@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from unittest.mock import patch
@@ -1636,6 +1637,77 @@ class HwTests(unittest.TestCase):
         self.assertRegex(self.output.getvalue(), r"\[E1\] S1 T1 qa is idle")
         self.assertEqual(len(self.z.queue_pending()), 1)
 
+    def test_a_cut_state_file_is_moved_aside_and_reported_once(self):
+        self.session()
+        state, alerts = self.z.WATCH_STATE_PATH, self.z.WATCH_STATE_PATH.with_name("watch-alerts.json")
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text('{"1": {"sta')  # a kill or a full disk mid-write
+        alerts.write_text("")
+        agent = {"agent_status": "idle", "state_change_seq": 10}
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
+                patch.object(self.z, "claim_watcher", return_value=True), \
+                patch.object(self.z, "live_agents", return_value={"qa:p1": agent}), \
+                patch.object(self.z, "read_screen", return_value=self.DONE_SCREEN):
+            self.assertTrue(self.z.cmd_watch(["--once", "0.01"]))
+            self.z.cmd_ack(["--all"])
+            with patch.object(self.z.time, "sleep", side_effect=InterruptedError("no new event")), \
+                    self.assertRaises(InterruptedError):
+                self.z.cmd_watch(["--once", "0.01"])
+        out = self.output.getvalue()
+        for path in (state, alerts):
+            self.assertEqual(out.count(f"{path.name} could not be read"), 1, out)
+            self.assertTrue(path.with_name(path.name + ".corrupt").exists())
+            json.loads(path.read_text())  # written whole again
+        self.assertIn("S1 T1 qa is idle", out)
+
+    def test_a_cut_wake_queue_is_moved_aside_and_reported(self):
+        self.z.WAKE_QUEUE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        self.z.WAKE_QUEUE_PATH.write_text("")
+        pending = self.z.queue_pending()
+        self.assertEqual(len(pending), 1)
+        self.assertIn("wake-queue.json could not be read", pending[0]["text"])
+        self.assertTrue(self.z.WAKE_QUEUE_PATH.with_name("wake-queue.json.corrupt").exists())
+        self.assertEqual(len(self.z.queue_pending()), 1)  # said once
+        self.assertIn("wake-queue.json could not be read", self.z.queue_represent()[0])  # shown by the next reader
+
+    def test_one_failing_session_does_not_hide_the_others(self):
+        conn = self.session()
+        conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,brief,plan,created_at,"
+                     "updated_at) SELECT task_id,repo,base,branch,worktree,'qa2','qa-ws','qa:p2',brief,plan,?,? FROM sessions",
+                     (self.z.now(), self.z.now()))
+        conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
+        conn.commit()
+        self.z.STATUS_DIR.mkdir(parents=True)
+        unreadable = self.z.STATUS_DIR / "S1.log"
+        unreadable.write_text("done: x\n")
+        unreadable.chmod(0)
+        self.addCleanup(unreadable.chmod, 0o644)
+        (self.z.STATUS_DIR / "S2.log").write_text("needs-decision: Which greeting?\n")
+        agent = {"agent_status": "working", "state_change_seq": 3}
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
+                patch.object(self.z, "claim_watcher", return_value=True), \
+                patch.object(self.z, "live_agents", return_value={"qa:p1": agent, "qa:p2": agent}), \
+                patch.object(self.z, "read_screen", return_value="busy"), \
+                patch.object(self.z.time, "sleep", side_effect=InterruptedError("the look reported nothing")):
+            self.assertTrue(self.z.cmd_watch(["--once", "0.01"]))
+            self.assertNotIn("could not look", self.output.getvalue())  # once may pass: it is read again next look
+            self.assertTrue(self.z.cmd_watch(["--once", "0.01"]))  # it lasts: told
+            with self.assertRaises(InterruptedError):  # and only once
+                self.z.cmd_watch(["--once", "0.01"])
+        out = self.output.getvalue()
+        self.assertIn("Q1: Which greeting?", out)
+        self.assertEqual(len(re.findall(r"\[E\d+\] S1 T1 qa · the watcher could not look at this session", out)), 1, out)
+
+    def test_pr_snapshot_gives_up_on_a_hanging_gh(self):
+        bin_dir = self.root / "fake-bin"
+        bin_dir.mkdir()
+        (bin_dir / "gh").write_text("#!/bin/sh\nsleep 10\n")
+        (bin_dir / "gh").chmod(0o755)
+        started = time.monotonic()
+        with patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}), patch.object(self.z, "PR_READ_SECONDS", 0.5):
+            self.assertIsNone(self.z.pr_snapshot("https://github.com/o/r/pull/1"))
+        self.assertLess(time.monotonic() - started, 5)
+
     def test_model_and_effort_come_from_claude_json_capped_by_its_ceiling(self):
         self.assertEqual(self.z.pick_model("story"), (None, None))  # nothing set, nothing passed: Claude Code's own default
         self.config({"model": "claude-opus-5-5", "effort": "high", "effort_by_kind": {"bug": "medium", "design": "max"}})
@@ -1878,12 +1950,12 @@ class HwTests(unittest.TestCase):
     def test_pr_snapshot_reads_github_only(self):
         gh = json.dumps({"state": "OPEN", "reviews": [{}], "comments": [{}, {}],
                          "statusCheckRollup": [{"conclusion": "SUCCESS"}, {"conclusion": "FAILURE"}]})
-        with patch.object(self.z, "run", return_value=subprocess.CompletedProcess([], 0, gh, "")):
+        with patch.object(self.z.hwlib, "run_bounded", return_value=subprocess.CompletedProcess([], 0, gh, "")):
             self.assertEqual(self.z.pr_snapshot("https://github.com/o/r/pull/1"),
                              {"state": "open", "reviews": 3, "checks": "failing", "review_decision": None, "mergeable": None})
-        with patch.object(self.z, "run", return_value=subprocess.CompletedProcess([], 1, "", "no")):
+        with patch.object(self.z.hwlib, "run_bounded", return_value=subprocess.CompletedProcess([], 1, "", "no")):
             self.assertIsNone(self.z.pr_snapshot("https://github.com/o/r/pull/1"))
-        with patch.object(self.z, "run") as run:
+        with patch.object(self.z.hwlib, "run_bounded") as run:
             for other in ("https://example.com/x", "https://bitbucket.org/ws/repo/pull-requests/7"):
                 self.assertIsNone(self.z.pr_snapshot(other))
             run.assert_not_called()
@@ -1906,7 +1978,7 @@ class HwTests(unittest.TestCase):
         def gh(cmd, *a, **kw):
             asked.append(cmd[cmd.index("--json") + 1])
             return subprocess.CompletedProcess(cmd, 1, "", "no")
-        with patch.object(self.z, "run", side_effect=gh):
+        with patch.object(self.z.hwlib, "run_bounded", side_effect=gh):
             self.z.pr_snapshot("https://github.com/acme/web-app/pull/1")
         pr = _load.load("hw-pr")
         with patch.object(pr.hwlib, "run_bounded", side_effect=lambda cmd, **kw: (gh(cmd), pr.hwlib.Result(1, "", "no"))[1]):
