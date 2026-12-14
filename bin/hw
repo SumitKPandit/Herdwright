@@ -607,7 +607,7 @@ def heal_lock(h, caller):
         return h
     healed = h | {key: caller[key] for key in ("agent_session", "pid")}
     healed.pop("claude_session", None)
-    tmp = LOCK_PATH.with_suffix(".tmp")
+    tmp = LOCK_PATH.with_suffix(".tmp")  # not write_state: the lock is kept indented, as `acquire` writes it
     tmp.write_text(json.dumps(healed, indent=2) + "\n")
     os.replace(tmp, LOCK_PATH)
     print(f"hw: lock in pane {pane} healed: session {session_of(h) or '-'} -> {caller['agent_session']}",
@@ -3778,9 +3778,7 @@ def claim_watcher():
         f.close()
         return False
     _watcher_lock = f
-    tmp = WATCHER_PID_PATH.with_suffix(".tmp")  # renamed into place: `watcher_alive` never reads it half written
-    tmp.write_text(json.dumps({"pid": os.getpid(), "started": now()}))
-    os.replace(tmp, WATCHER_PID_PATH)
+    write_state(WATCHER_PID_PATH, {"pid": os.getpid(), "started": now()})  # whole: `watcher_alive` never reads it half written
     atexit.register(lambda: WATCHER_PID_PATH.unlink(missing_ok=True))
     return True
 
@@ -4503,7 +4501,7 @@ def arm_watcher():
                          start_new_session=True)
     for _ in range(20):
         time.sleep(0.25)
-        if (pid := watcher_alive()) and pid > 0:  # -1: it holds the lock but has not written its pid yet
+        if (pid := watcher_alive()) and pid > 0:  # -1: it holds the lock but has not written its pid yet (T394)
             return pid
     return None
 
@@ -4606,10 +4604,8 @@ def serve_board():
             time.sleep(0.25)
     port = board_port()
     server = board_server(port)
-    tmp = BOARD_PID_PATH.with_suffix(".tmp")  # renamed into place: `board_alive` never reads it half written
-    tmp.write_text(json.dumps({"pid": os.getpid(), "port": port, "home": str(HW_HOME), "code": board_code(),
-                              "started": now()}))
-    os.replace(tmp, BOARD_PID_PATH)
+    write_state(BOARD_PID_PATH, {"pid": os.getpid(), "port": port, "home": str(HW_HOME), "code": board_code(),
+                                 "started": now()})  # whole: `board_alive` never reads it half written
     atexit.register(lambda: BOARD_PID_PATH.unlink(missing_ok=True))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so the pid file goes too
     server.serve_forever()
