@@ -1,9 +1,12 @@
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -38,9 +41,11 @@ class RunnerTests(unittest.TestCase):
             (Path(tmp.name) / name).write_text(textwrap.dedent(body))
         return Path(tmp.name)
 
-    def run_runner(self, folder, *args):
+    def run_runner(self, folder, *args, slot=None):
+        """Its own slot by default, so this nested run never waits on the full run that contains it."""
+        env = {**os.environ, "HW_TEST_RUN_SLOT": str(slot or folder / ".slot")}
         r = subprocess.run([sys.executable, "-B", str(RUNNER), *args], cwd=folder, capture_output=True, text=True,
-                           timeout=120)
+                           timeout=120, env=env)
         return r.returncode, r.stdout + r.stderr
 
     def discover_count(self, folder):
@@ -113,6 +118,97 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.total(out), self.discover_count(folder))
         recorded = json.loads((folder / ".timings.json").read_text())
         self.assertEqual(sorted(recorded), ["test_one.First", "test_one.Second", "test_two.Third"])
+
+
+WAITING = "waiting for the test run in "
+
+
+class QueueTests(unittest.TestCase):
+    """One run at a time on the machine: a second run waits for the slot, which a dead run never keeps."""
+    folder, run_runner, total = RunnerTests.folder, RunnerTests.run_runner, RunnerTests.total
+
+    def setUp(self):
+        self.shared = self.folder({})
+        self.slot = self.shared / "test-run.slot"
+        self.marks = self.shared / "marks"
+        self.marks.mkdir()
+
+    def holding_folder(self):
+        """A folder whose one test marks that it started, then holds until the test writes `release`."""
+        return self.folder({"test_hold.py": f"""
+            import time, unittest
+            from pathlib import Path
+            MARKS = Path({str(self.marks)!r})
+            class Holds(unittest.TestCase):
+                def test_holds(self):
+                    (MARKS / "first-started").write_text(str(time.time()))
+                    deadline = time.monotonic() + 60
+                    while not (MARKS / "release").exists() and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    (MARKS / "first-ended").write_text(str(time.time()))
+            """})
+
+    def marking_folder(self):
+        """PASSING plus a test that records when it started."""
+        return self.folder({**PASSING, "test_mark.py": f"""
+            import time, unittest
+            from pathlib import Path
+            class Marks(unittest.TestCase):
+                def test_marks(self): (Path({str(self.marks)!r}) / "second-started").write_text(str(time.time()))
+            """})
+
+    def start_holder(self):
+        holder = self.holding_folder()
+        p = subprocess.Popen([sys.executable, "-B", str(RUNNER)], cwd=holder, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, start_new_session=True,
+                             env={**os.environ, "HW_TEST_RUN_SLOT": str(self.slot)})
+        self.addCleanup(lambda: p.poll() is None and os.killpg(p.pid, signal.SIGKILL))
+        self.addCleanup(p.stdout.close)
+        deadline = time.monotonic() + 60
+        while not (self.marks / "first-started").exists():
+            self.assertLess(time.monotonic(), deadline, "the holding run never started its test")
+            self.assertIsNone(p.poll(), p.stdout.read() if p.poll() is not None else "")
+            time.sleep(0.05)
+        return holder, p
+
+    def test_a_lone_run_does_not_wait(self):
+        code, out = self.run_runner(self.marking_folder(), slot=self.slot)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(WAITING, out)
+        self.assertEqual(self.total(out), 5)
+
+    def test_a_run_whose_holder_was_killed_does_not_block_the_next(self):
+        _, holder = self.start_holder()
+        os.killpg(holder.pid, signal.SIGKILL)
+        holder.wait(timeout=30)
+        code, out = self.run_runner(self.marking_folder(), slot=self.slot)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(WAITING, out)
+        self.assertEqual(self.total(out), 5)
+
+    def test_a_second_run_waits_for_the_first_then_runs(self):
+        holder_folder, holder = self.start_holder()
+        second = subprocess.Popen([sys.executable, "-B", str(RUNNER)], cwd=self.marking_folder(), stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True, start_new_session=True,
+                                  env={**os.environ, "HW_TEST_RUN_SLOT": str(self.slot)})
+        self.addCleanup(lambda: second.poll() is None and os.killpg(second.pid, signal.SIGKILL))
+        first_line = second.stdout.readline()
+        self.assertIn(f"{WAITING}{holder_folder.resolve()} (pid {holder.pid}, started ", first_line)
+        self.assertFalse((self.marks / "second-started").exists(), "the second run started a test while waiting")
+        (self.marks / "release").write_text("")
+        out = first_line + second.communicate(timeout=120)[0]
+        self.assertEqual(holder.wait(timeout=60), 0)
+        self.assertEqual(second.returncode, 0, out)
+        self.assertEqual(self.total(out), 5)
+        first_ended = float((self.marks / "first-ended").read_text())
+        self.assertGreaterEqual(float((self.marks / "second-started").read_text()), first_ended)
+
+    def test_a_left_over_slot_file_does_not_make_a_run_wait(self):
+        self.slot.write_text("pid 999999 folder /nowhere started 00:00:00\n")
+        code, out = self.run_runner(self.marking_folder(), slot=self.slot)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(WAITING, out)
+        self.assertEqual(self.total(out), 5)
 
 
 if __name__ == "__main__":

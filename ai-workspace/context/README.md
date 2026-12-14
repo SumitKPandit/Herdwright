@@ -35,7 +35,9 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
 
 ## Run and test
 `cd tests && python3 -B run_parallel.py` (docs/reference.md "Tests"): each test class in its own process, 4 at a time (`--jobs N`
-for more), slowest first by the seconds kept in `tests/.timings.json` (gitignored). Unit tests load scripts with
+for more), slowest first by the seconds kept in `tests/.timings.json` (gitignored). One run at a time per machine: a second
+run waits on an flock on the temp folder's `herdwright-test-run.slot` (`HW_TEST_RUN_SLOT` overrides; `RunnerTests`
+sets it so nested runs don't wait on the outer one). Unit tests load scripts with
 `tests/_load.py`, which also points `hwlib.USER_SKILLS` at a folder that does not exist, so installed skills never make
 a test repo AI-DLC.
 End-to-end tests start the real `bin/hw` through `tests/fakes/run_hw.py`, which keeps `bin/hw` and `bin/lib` compiled in

@@ -6,13 +6,21 @@ Each class runs as `python3 -B -m unittest -v <module.Class>` (a module that doe
 its import error is shown). The run fails when it finds no class, or any class fails or ends without a unittest
 summary; each failing class's output is printed in full. Each class's seconds are kept in .timings.json (not
 committed) to order the next run: classes with no record first, then the slowest.
+
+One run at a time on the machine: a run holds an flock on a slot file (the temp folder's herdwright-test-run.slot,
+or $HW_TEST_RUN_SLOT) and a second run waits for it, saying which run it waits for. The kernel frees the lock when
+its holder dies, so a killed run never blocks the next.
 """
 import argparse
 import concurrent.futures
+import contextlib
+import fcntl
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -62,12 +70,35 @@ def read_timings():
         return {}
 
 
+@contextlib.contextmanager
+def hold_the_test_slot():
+    """Wait until no other run holds the slot, then hold it until the run ends."""
+    # shortcut: flock gives no first-come order among 3+ waiters; add a ticket file if that ever matters
+    path = Path(os.environ.get("HW_TEST_RUN_SLOT") or Path(tempfile.gettempdir()) / "herdwright-test-run.slot")
+    with open(path, "a+") as slot:
+        try:
+            fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            slot.seek(0)
+            print(f"waiting for the test run in {slot.read().strip() or 'another folder'}", flush=True)
+            fcntl.flock(slot, fcntl.LOCK_EX)
+        slot.truncate(0)
+        slot.write(f"{Path.cwd()} (pid {os.getpid()}, started {time.strftime('%H:%M:%S')})\n")
+        slot.flush()
+        yield
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--jobs", type=int, default=DEFAULT_JOBS, help=f"classes run at once (default {DEFAULT_JOBS})")
     jobs = parser.parse_args(argv).jobs
     if jobs < 1:
         parser.error("--jobs must be at least 1")
+    with hold_the_test_slot():
+        return run_all(jobs)
+
+
+def run_all(jobs):
     started = time.monotonic()
     units = slowest_first(runnable_units(Path.cwd()), read_timings())
     if not units:

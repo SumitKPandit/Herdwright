@@ -556,6 +556,12 @@ wait on a real shell or a background process, and they time out. To run one modu
 process, use `python3 -B -m unittest -v <module[.Class]>` or `python3 -B -m unittest discover -v`.
 <!-- test: test_run_parallel.py::RunnerTests.test_a_failing_class_fails_the_run_and_its_failure_is_printed; test_run_parallel.py::RunnerTests.test_a_module_that_fails_to_import_fails_the_run -->
 
+One run at a time on the machine: a run started while another runs prints `waiting for the test run in <folder> (pid
+<n>, started <HH:MM:SS>)` and starts its tests when that run ends. A killed run frees the slot at once, a left-over
+slot file does not hold it, and a lone run does not wait. The slot is `herdwright-test-run.slot` in the temp folder;
+`HW_TEST_RUN_SLOT` names another file.
+<!-- test: test_run_parallel.py::QueueTests.test_a_second_run_waits_for_the_first_then_runs; test_run_parallel.py::QueueTests.test_a_run_whose_holder_was_killed_does_not_block_the_next; test_run_parallel.py::QueueTests.test_a_left_over_slot_file_does_not_make_a_run_wait; test_run_parallel.py::QueueTests.test_a_lone_run_does_not_wait -->
+
 ## Branches
 
 - `main`: core only. The guard hooks refuse commits on `main` that touch `profile/` and pushes of a `main` that
