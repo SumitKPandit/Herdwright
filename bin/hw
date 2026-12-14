@@ -4503,7 +4503,7 @@ def arm_watcher():
                          start_new_session=True)
     for _ in range(20):
         time.sleep(0.25)
-        if pid := watcher_alive():
+        if (pid := watcher_alive()) and pid > 0:  # -1: it holds the lock but has not written its pid yet
             return pid
     return None
 

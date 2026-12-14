@@ -404,6 +404,13 @@ class StartTests(CoordinatorCase):
             self.z.arm_watcher()
             self.assertEqual(log.read_text(), "short\n")
 
+    def test_the_watcher_is_reported_by_its_pid_not_the_moment_it_holds_the_lock_before_writing_it(self):
+        """T394: `claim_watcher` takes the lock, then writes its pid file; a look in between sees -1 (busy machine)."""
+        (self.profile / ".cache").mkdir(parents=True, exist_ok=True)
+        with patch.object(self.z.subprocess, "Popen"), patch.object(self.z.time, "sleep"), \
+                patch.object(self.z, "watcher_alive", side_effect=[None, -1, 4321]):
+            self.assertEqual(self.z.arm_watcher(), 4321)
+
     def test_start_starts_the_long_lived_watcher_when_none_runs_and_says_so(self):
         """OpenCode has no Stop hook to re-arm a watcher: `start` is what starts it, with or without tracked work."""
         self.proven()
