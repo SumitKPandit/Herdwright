@@ -3787,6 +3787,29 @@ def hw_cli(args):
     return r.returncode, r.stdout + r.stderr
 
 
+def time_asleep():
+    """(seconds since boot, seconds of them asleep), or None where the OS has no pair of clocks to tell (then the stall
+    clock counts wall time). macOS: CLOCK_MONOTONIC counts sleep and CLOCK_UPTIME_RAW does not; Linux: CLOCK_BOOTTIME
+    counts suspend and CLOCK_MONOTONIC does not."""
+    for with_sleep, without in (("CLOCK_MONOTONIC", "CLOCK_UPTIME_RAW"), ("CLOCK_BOOTTIME", "CLOCK_MONOTONIC")):
+        if hasattr(time, with_sleep) and hasattr(time, without):
+            since_boot = time.clock_gettime(getattr(time, with_sleep))
+            return since_boot, since_boot - time.clock_gettime(getattr(time, without))
+    return None
+
+
+def seconds_asleep_since(seen, mark):
+    """Seconds the machine slept since the watcher first saw `mark`, a session's last progress (its start or its plan's
+    last change), from the time_asleep reading kept in `seen` then. 0 with no sleep clock, and after a reboot."""
+    clock, kept = time_asleep(), seen.get("asleep_at")
+    if not clock:
+        return 0
+    if not kept or kept[0] != mark.isoformat() or clock[0] < kept[1]:  # a new mark, or the since-boot clock went back
+        seen["asleep_at"] = [mark.isoformat(), *clock]
+        return 0
+    return clock[1] - kept[2]
+
+
 def health_events(conn, s, a, state, alerts):
     """Deterministic checks the watcher runs on every live session: no plan progress while working (a worker idle on
     HW:WAITING raises nothing: its wait was logged once, when it appeared), the task's token cap (token_cap_check),
@@ -3795,10 +3818,11 @@ def health_events(conn, s, a, state, alerts):
     tag = f"S{s['id']} T{s['task_id']} {s['agent']}"
     now = datetime.now()
     started = datetime.strptime(s["created_at"], "%Y-%m-%d %H:%M")
+    plans = session_plan_files(s)
+    last = max([started] + [datetime.fromtimestamp(p.stat().st_mtime) for p in plans])
+    asleep = seconds_asleep_since(seen, last)  # read in every state, so a mark set while idle is timed from when it was seen
     if state == "working":
-        plans = session_plan_files(s)
-        last = max([started] + [datetime.fromtimestamp(p.stat().st_mtime) for p in plans])
-        idle = int((now - last).total_seconds() // 60)
+        idle = int(((now - last).total_seconds() - asleep) // 60)
         what = "no plan file yet" if not plans else "no plan progress"
         producing = idle >= STALL_MINUTES and output_files_since(s["worktree"], time.time() - STALL_MINUTES * 60) > 0
         if idle >= STALL_MINUTES and not producing and seen.get("stall") != last.isoformat():

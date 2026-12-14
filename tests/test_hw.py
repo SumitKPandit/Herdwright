@@ -3,6 +3,7 @@ import io
 import json
 import re
 import os
+from datetime import datetime, timedelta
 from pathlib import Path
 import shutil
 import sqlite3
@@ -1121,6 +1122,36 @@ class HwTests(unittest.TestCase):
             self.assertEqual(self.z.health_events(conn, s, None, "idle", alerts), [])
             self.z.settle_turn(conn, s, "", alerts, "S1 T1 qa → idle", 6, "HW:QUESTION\n1. Which greeting?", None)
             self.assertNotIn("waiting", alerts[s["id"]])  # a later block ends the wait
+
+    def test_the_stall_alarm_does_not_count_time_the_machine_slept(self):
+        """Idle time is wall time since the last plan progress minus the time asleep since then (T393: the Mac slept
+        6.5 h under two fresh builds and both raised STALL). A real stall, or a machine with no sleep clock, still does."""
+        conn = self.session()
+        plan = self.root / "briefs" / "T1-scratch-plan.md"
+        plan.parent.mkdir(parents=True, exist_ok=True)
+        plan.write_text("- [x] 1. a step ~5 min\n- [ ] 2. the next ~5 min\n")
+        ticked = datetime.fromtimestamp(plan.stat().st_mtime)
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+
+        def check(minutes_later, clock_then, clock_now):
+            alerts = {}
+            for at, clock in ((ticked + timedelta(minutes=1), clock_then), (ticked + timedelta(minutes=minutes_later), clock_now)):
+                class At(datetime):
+                    @classmethod
+                    def now(cls, tz=None):
+                        return at
+                with patch.object(self.z, "datetime", At), patch.object(self.z, "time_asleep", return_value=clock), \
+                        patch.object(self.z, "output_files_since", return_value=0), patch.object(self.z, "note_session_id"):
+                    out = self.z.health_events(conn, s, None, "working", alerts)
+            return out
+
+        boot, minute = 1000.0, 60.0
+        self.assertEqual(check(400, (boot, 0.0), (boot + 400 * minute, 395 * minute)), [])  # 395 of 400 minutes asleep
+        stalled = check(400, (boot, 0.0), (boot + 400 * minute, 0.0))  # awake all along: a real stall
+        self.assertEqual(len(stalled), 1)
+        self.assertIn("STALL: no plan progress for 400 min", stalled[0])
+        self.assertIn("for 400 min", check(400, None, None)[0])  # no sleep clock on this OS: wall time, as before
+        self.assertIn("for 400 min", check(400, (boot, 0.0), (5 * minute, 1.0))[0])  # rebooted since: wall time
 
     def test_a_turn_after_a_wait_that_ends_with_no_block_is_a_lapse(self):
         """The HW:WAITING of the turn before is still on screen; the new turn ended with no block of its own, so the

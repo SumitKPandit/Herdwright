@@ -110,6 +110,16 @@ test_a_status_question_read_after_its_turn_was_settled_does_not_swallow_the_next
 test_a_turn_is_judged_by_its_own_text_when_the_next_turn_ends_after_the_recheck`, `tests/test_e2e_wake.py`,
 `tests/test_e2e_loop.py: test_a_question_whose_screen_copy_is_reworded_is_reported_once`
 
+## The stall alarm
+Rule: a working session raises STALL after `STALL_MINUTES` awake minutes with no progress mark (its start or its own
+plan file's last change; an older plan never lengthens it). Time asleep is left out (T393): `time_asleep` reads the
+OS clocks since boot that count and skip sleep (macOS `CLOCK_MONOTONIC` - `CLOCK_UPTIME_RAW`, Linux `CLOCK_BOOTTIME` -
+`CLOCK_MONOTONIC`), kept per session in watch-alerts as `asleep_at` when a mark is first seen. No such clocks, a
+reboot since, or sleep before the watcher saw the mark: counted as wall time.
+Lives in: `bin/hw: health_events, time_asleep, seconds_asleep_since, output_files_since`.
+Checked by: `tests/test_hw.py: HwTests.test_the_stall_alarm_does_not_count_time_the_machine_slept,
+test_a_worker_waiting_on_its_own_run_raises_no_stall_and_a_working_one_still_does, test_a_long_wait_raises_no_stall`
+
 ## What the README says
 Rule: every block of the README and `docs/reference.md` names what backs it, and some tests hold its exact sentences and commands.
 Lives in: `tests/test_readme_claims.py: ReadmeClaims` — markers, table paths, stated limits; `tests/test_hw_worker_skills.py:
