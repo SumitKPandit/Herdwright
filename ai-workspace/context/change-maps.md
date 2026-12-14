@@ -108,7 +108,9 @@ the state again: if `state_change_seq` moved during the screen reads, it judges 
 next look (T364). The Claude Code transcript's last text (`turn_text`, which `turn_wait` uses to tell this turn's
 HW:WAITING) is read with the screen, before that re-check, and passed in: read later, a turn that ended in between
 would be judged by the next turn's text (T371). `cmd_spawn` commits the session row as `running` before it hands over the brief, so a look can
-see a worker idle before its first prompt; that raises nothing (`is_young`).
+see a worker idle before its first prompt; that raises nothing (`is_young`). The status file is read from a byte
+offset kept with a hash of the bytes before it (`status_read` in watch-alerts): a file rewritten with `>` no longer
+matches and is read again from its start; an old line count (`status_lines`) is turned into an offset once (T401).
 Lives in: `bin/hw: cmd_watch` — the look; `status_events, new_status_lines, status_blocks` — the status file;
 `settle_turn, turn_text, turn_wait, scan_working, parse_block, status_copy, block_known, record_block` — the screen at a turn's end; `lapse_tick, is_young` — no block;
 `cmd_spawn` — the row, then the brief.
@@ -118,7 +120,9 @@ test_a_first_turn_ending_mid_look_is_reported_from_the_status_file, test_a_later
 test_a_reworded_screen_copy_of_a_status_question_is_no_second_question,
 test_a_status_question_read_after_its_turn_was_settled_does_not_swallow_the_next_turns_question,
 test_a_turn_is_judged_by_its_own_text_when_the_next_turn_ends_after_the_recheck`, `tests/test_e2e_wake.py`,
-`tests/test_e2e_loop.py: test_a_question_whose_screen_copy_is_reworded_is_reported_once`
+`tests/test_e2e_loop.py: test_a_question_whose_screen_copy_is_reworded_is_reported_once`,
+`tests/test_hw.py: HwTests.test_a_status_file_rewritten_shorter_is_read_from_its_start,
+test_a_status_file_rewritten_longer_is_read_from_its_start, test_a_line_count_kept_before_the_upgrade_is_not_read_again`
 
 ## The watcher survives a fault
 Rule (T399, from the T398 fault drill): the state files in `.cache` (`wake-queue.json`, `watch-state.json`,
@@ -132,15 +136,31 @@ Checked by: `tests/test_hw.py: HwTests.test_a_cut_state_file_is_moved_aside_and_
 test_a_cut_wake_queue_is_moved_aside_and_reported, test_one_failing_session_does_not_hide_the_others,
 test_pr_snapshot_gives_up_on_a_hanging_gh`
 
+## The watcher tells a fault
+Rule (T401, from the T398 fault drill): a session whose agent is missing from `GONE_LOOKS` looks in a row in which
+herdr listed any agent is closed as `hw close S<n> keep-worktree keep-scratch` (through `hw_cli`), with one GONE event;
+external sessions keep their `→ gone` line and are never closed. A PR gh cannot read on `PR_UNREAD_LOOKS` polls in a
+row is told once, and again when it can be read; a PR turning CONFLICTING (on the first look too; UNKNOWN keeps the
+last known value) is told once per change. A lock file that cannot be parsed reads as `CORRUPT_LOCK`: held by an
+unknown session, so acquiring needs `--take-over` and every message says corrupt. `lock` waits at most
+`LOCK_GUARD_WAIT` for the guard and names the pid written in it. The wake-queue guard still blocks.
+Lives in: `bin/hw: gone_events, cmd_watch, pr_events, read_lock, describe, require_lock, take_lock_guard, cmd_lock`.
+Checked by: `tests/test_hw.py: HwTests.test_a_session_whose_agent_stays_gone_is_closed_with_one_event,
+test_no_session_is_closed_while_herdr_cannot_be_reached, test_a_pr_unread_three_times_in_a_row_raises_one_event,
+test_a_pr_that_turns_conflicting_raises_one_event, test_a_corrupt_lock_is_not_acquired_without_take_over,
+test_a_held_lock_guard_ends_lock_with_the_holders_pid`, `tests/test_e2e_loop.py: test_a_vanished_pane_is_reported_once`
+
 ## The stall alarm
 Rule: a working session raises STALL after `STALL_MINUTES` awake minutes with no progress mark (its start or its own
 plan file's last change; an older plan never lengthens it). Time asleep is left out (T393): `time_asleep` reads the
 OS clocks since boot that count and skip sleep (macOS `CLOCK_MONOTONIC` - `CLOCK_UPTIME_RAW`, Linux `CLOCK_BOOTTIME` -
 `CLOCK_MONOTONIC`), kept per session in watch-alerts as `asleep_at` when a mark is first seen. No such clocks, a
-reboot since, or sleep before the watcher saw the mark: counted as wall time.
+reboot since, or sleep before the watcher saw the mark: counted as wall time. A stall that lasts is told again every
+2 × `STALL_MINUTES` of wall time (`stall_at`, T401).
 Lives in: `bin/hw: health_events, time_asleep, seconds_asleep_since, output_files_since`.
 Checked by: `tests/test_hw.py: HwTests.test_the_stall_alarm_does_not_count_time_the_machine_slept,
-test_a_worker_waiting_on_its_own_run_raises_no_stall_and_a_working_one_still_does, test_a_long_wait_raises_no_stall`
+test_a_worker_waiting_on_its_own_run_raises_no_stall_and_a_working_one_still_does, test_a_long_wait_raises_no_stall,
+test_a_stall_that_lasts_is_reported_again_every_hour`
 
 ## What the README says
 Rule: every block of the README and `docs/reference.md` names what backs it, and some tests hold its exact sentences and commands.

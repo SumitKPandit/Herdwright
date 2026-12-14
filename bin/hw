@@ -330,11 +330,18 @@ def old_coordinator():
     holding it (the code was upgraded under it) is not another coordinator."""
     try:
         h = json.loads(OLD_LOCK_PATH.read_text())
-    except (FileNotFoundError, ValueError):  # empty or cut short by a crashed write: no holder, as for the new lock
+    except (FileNotFoundError, ValueError):  # empty or cut short by a crashed write: no holder (migrate_old_names drops it)
         return None
     if not isinstance(h, dict) or "pid" not in h or same_holder(h, me()):
         return None
     return h if holder_alive(h) else None
+
+
+def old_lock_readable():
+    try:
+        return isinstance(json.loads(OLD_LOCK_PATH.read_text()), dict)
+    except ValueError:
+        return False
 
 
 def old_coordinator_note(holder):
@@ -401,6 +408,9 @@ def migrate_old_names():
     for old_name, new_name in OLD_PLUGIN_FOLDERS.items():
         pairs += [(folder, folder.with_name(new_name)) for folder in sorted((PROFILE_DIR / ".cache").glob(f"**/plugins/{old_name}"))]
     notes = migrate_old_database()
+    if OLD_LOCK_PATH.exists() and not old_lock_readable():  # renamed, it would read as a corrupt lock held by nobody known
+        OLD_LOCK_PATH.unlink()
+        notes.append(f"removed {OLD_LOCK_PATH} (the old lock, empty or cut short: it had no holder)")
     for old, new in pairs:
         if not old.exists():
             continue
@@ -553,7 +563,9 @@ def same_holder(a, b):
 def holder_alive(h):
     """False once the holder's herdr pane is gone or runs another session. With a pane and a session the
     pane decides (the recorded pid may be a short-lived helper); a pane without a session, or no herdr,
-    leaves the pid to decide: it must still exist."""
+    leaves the pid to decide: it must still exist. A corrupt lock's holder is unknown, so it counts as alive."""
+    if h.get("corrupt"):
+        return True
     record = pane_record(h.get("pane"))
     if record == GONE:
         return False
@@ -569,11 +581,17 @@ def holder_alive(h):
     return True
 
 
+CORRUPT_LOCK = {"corrupt": True}  # read_lock() of a lock file cut short: held by a session nobody can name
+
+
 def read_lock():
     try:
-        return json.loads(LOCK_PATH.read_text())
-    except (FileNotFoundError, ValueError):
+        h = json.loads(LOCK_PATH.read_text())
+    except FileNotFoundError:
         return None
+    except ValueError:
+        return CORRUPT_LOCK
+    return h if isinstance(h, dict) else CORRUPT_LOCK
 
 
 def heal_lock(h, caller):
@@ -603,6 +621,8 @@ def holds_lock():
 
 
 def describe(h):
+    if h.get("corrupt"):
+        return f"the lock file {LOCK_PATH} is corrupt, so who holds it is unknown"
     return (f"pane {h.get('pane') or '-'}, Claude session {session_of(h) or '-'}, "
             f"pid {h.get('pid')}, since {h.get('acquired_at')}")
 
@@ -611,6 +631,8 @@ def require_lock():
     if holds_lock():
         return
     h = read_lock()
+    if h and h.get("corrupt"):
+        die(f"{describe(h)}. This session is read-only: to become Herdwright run `bin/hw lock acquire --take-over`.")
     if h and holder_alive(h):
         die(f"another session is acting as Herdwright for this profile ({describe(h)}). This session is "
             "read-only: status/list/show work; to become Herdwright run `bin/hw lock acquire --take-over`.")
@@ -629,6 +651,28 @@ def record_coordinator(caller):
     path.write_text(json.dumps(recorded + [{"session": sid, "acquired_at": now()}], indent=1) + "\n")
 
 
+LOCK_GUARD_WAIT = 10  # seconds `lock` waits for another process to let go of the lock guard
+
+
+def take_lock_guard(guard):
+    """Hold the lock guard (an open file) and write this pid in it; die naming the holder's pid when another process
+    keeps it past LOCK_GUARD_WAIT (a hung `bin/hw`)."""
+    deadline = time.monotonic() + LOCK_GUARD_WAIT
+    while True:
+        try:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                guard.seek(0)
+                die(f"the lock guard {guard.name} has been held for over {LOCK_GUARD_WAIT} s by pid "
+                    f"{guard.read().strip() or 'unknown'}: if that process is hung, stop it and run this again")
+            time.sleep(0.1)
+    guard.truncate(0)  # in append mode a write goes to the end, which is 0 now
+    guard.write(f"{os.getpid()}\n")
+    guard.flush()
+
+
 def cmd_lock(args):
     """lock status | lock acquire [--take-over] | lock release"""
     sub = args[0] if args else "status"
@@ -636,8 +680,8 @@ def cmd_lock(args):
     if sub == "acquire" and (holder := old_coordinator()):  # a second lock next to the one a live old session holds
         die(old_coordinator_note(holder))
     LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with open(LOCK_PATH.with_suffix(".guard"), "w") as guard:
-        fcntl.flock(guard, fcntl.LOCK_EX)  # serialise read-modify-write of the lock file
+    with open(LOCK_PATH.with_suffix(".guard"), "a+") as guard:  # not truncated: it names the pid that holds it
+        take_lock_guard(guard)  # serialise read-modify-write of the lock file
         h, caller = read_lock(), me()
         h = heal_lock(h, caller) if h else h
         alive = bool(h) and holder_alive(h)
@@ -650,7 +694,8 @@ def cmd_lock(args):
                               "you_hold_it": bool(h) and same_holder(h, caller), "you": caller}, indent=2))
         elif sub == "acquire":
             if h and not same_holder(h, caller) and "--take-over" not in args:
-                print(f"hw: the lock is held by a live session ({describe(h)}). Choose: stay read-only, "
+                print(f"hw: {describe(h)}." if h.get("corrupt") else f"hw: the lock is held by a live session ({describe(h)}).",
+                      "Choose: stay read-only, "
                       "or `bin/hw lock acquire --take-over` (its watcher will exit and it must step down).",
                       file=sys.stderr)
                 sys.exit(2)
@@ -659,7 +704,7 @@ def cmd_lock(args):
                 print("you already hold the lock")
                 return
             LOCK_PATH.write_text(json.dumps(caller | {"acquired_at": now()}, indent=2) + "\n")
-            print("took over the lock from " + describe(h) if h else "acquired the lock")
+            print("replaced a corrupt lock file" if h and h.get("corrupt") else "took over the lock from " + describe(h) if h else "acquired the lock")
         elif sub == "release":
             if not (h and same_holder(h, caller)):
                 die("you don't hold the lock")
@@ -3157,15 +3202,24 @@ STATUS_LINE = re.compile(r"^(done|needs-decision|blocked):\s*(.*)$", re.I)
 
 def new_status_lines(s, alerts):
     """Complete lines a worker has appended to its status file (profile/.cache/status/S<id>.log) since the last
-    look. The file is the primary report channel: it works in any agent state and needs no screen parsing."""
+    look. The file is the primary report channel: it works in any agent state and needs no screen parsing. What was read
+    is kept as a byte offset and a hash of those bytes: a file rewritten (`>`, shorter or longer) no longer starts with
+    them, and is read again from its start."""
     try:
-        text = (STATUS_DIR / f"S{s['id']}.log").read_text(errors="replace")
+        data = (STATUS_DIR / f"S{s['id']}.log").read_bytes()
     except FileNotFoundError:
         return []
-    lines = text[:text.rfind("\n") + 1].splitlines()  # a half-written last line waits for its newline
     seen = alerts.setdefault(s["id"], {})
-    new, seen["status_lines"] = lines[seen.get("status_lines", 0):], len(lines)
-    return new
+    if "status_lines" in seen:  # a line count kept by a watcher from before the offset: the same lines, as bytes
+        count = seen.pop("status_lines")
+        offset = len(b"".join(data.splitlines(keepends=True)[:count]))
+        seen["status_read"] = [offset, hashlib.sha1(data[:offset]).hexdigest()]
+    offset, digest = seen.get("status_read", [0, None])
+    if hashlib.sha1(data[:offset]).hexdigest() != digest:
+        offset = 0
+    end = data.rfind(b"\n") + 1  # a half-written last line waits for its newline
+    seen["status_read"] = [end, hashlib.sha1(data[:end]).hexdigest()]
+    return data[offset:end].decode(errors="replace").splitlines()
 
 
 def status_blocks(lines):
@@ -3196,7 +3250,8 @@ def status_events(conn, s, alerts, events, turn_open=True):
     """Record the blocks of the lines a worker has appended to its status file since the last look and add their
     events to `events`, each as soon as it is stored. Its asking counts for status_copy only while `turn_open`: a
     line read after the watcher settled its turn would pair with the next turn's block and swallow it."""
-    mark = alerts.setdefault(s["id"], {}).get("status_lines", 0)
+    seen = alerts.setdefault(s["id"], {})
+    mark = {key: seen[key] for key in ("status_lines", "status_read") if key in seen}
     try:
         for block in status_blocks(new_status_lines(s, alerts)):
             alerts[s["id"]]["nudges"] = 0
@@ -3209,7 +3264,9 @@ def status_events(conn, s, alerts, events, turn_open=True):
             if report:
                 events.append(f"S{s['id']} T{s['task_id']} {s['agent']} · status file: HW:{block['kind']}\n{report}")
     except Exception:
-        alerts[s["id"]]["status_lines"] = mark  # not stored: the next look reads these lines again
+        for key in ("status_lines", "status_read"):  # not stored: the next look reads these lines again
+            alerts[s["id"]].pop(key, None)
+        alerts[s["id"]].update(mark)
         raise
 
 
@@ -3433,26 +3490,34 @@ def scan_working(conn, s, alerts):
 
 
 PR_POLL_SECONDS = 300  # how often the watcher looks at a session's open PR (gh: no model tokens)
+PR_UNREAD_LOOKS = 3  # PR looks in a row gh fails on before the watcher says so (~15 min)
 OPEN_PRS = ("SELECT * FROM sessions WHERE pr_url IS NOT NULL AND status!='closed' AND external=0 "
             "AND COALESCE(pr_state,'open')='open'")
 
 
 def pr_events(conn, s, alerts):
-    """Zero-token PR polling: lines for a PR that was merged or closed, got new reviews or comments, or whose
-    checks started failing. The first look only records the baseline."""
+    """Zero-token PR polling: lines for a PR that was merged or closed, got new reviews or comments, whose checks
+    started failing or that turned conflicting, and for one gh could not read PR_UNREAD_LOOKS times in a row (and when
+    it can again). The first look only records the baseline, but failing checks and a conflict are told on it too."""
     seen = alerts.setdefault(s["id"], {})
     if time.time() - seen.get("pr_at", 0) < PR_POLL_SECONDS:
         return []
     seen["pr_at"] = time.time()
     snap = pr_snapshot(s["pr_url"])
+    tag = f"S{s['id']} T{s['task_id']} {s['agent']} · PR {s['pr_url']}"
     if snap is None:
-        return []
+        seen["pr_unread"] = seen.get("pr_unread", 0) + 1
+        if seen["pr_unread"] != PR_UNREAD_LOOKS:
+            return []
+        out = [f"{tag} cannot be read: gh failed on {PR_UNREAD_LOOKS} looks in a row (about "
+               f"{PR_UNREAD_LOOKS * PR_POLL_SECONDS // 60} min); its merge, reviews and checks go unseen until it can"]
+        log_event(conn, s["task_id"], "pr", out[0])
+        return out
+    out = [f"{tag} can be read again"] if seen.pop("pr_unread", 0) >= PR_UNREAD_LOOKS else []
     before, seen["pr"] = seen.get("pr"), snap
     conn.execute("UPDATE sessions SET pr_seen=? WHERE id=?", (json.dumps(
         {"checks": snap["checks"], "review_decision": snap.get("review_decision"), "mergeable": snap.get("mergeable"),
          "at": now()}), s["id"]))
-    tag = f"S{s['id']} T{s['task_id']} {s['agent']} · PR {s['pr_url']}"
-    out = []
     if snap["state"] != "open":
         conn.execute("UPDATE sessions SET pr_state=? WHERE id=?", (snap["state"], s["id"]))
         out.append(f"{tag} was {snap['state']} (the task is the user's to mark done; `wrap-up` when ready)")
@@ -3462,6 +3527,10 @@ def pr_events(conn, s, alerts):
             out.append(f"{tag} has {snap['reviews'] - before['reviews']} new review(s)/comment(s)")
         if snap["checks"] == "failing" and (before or {}).get("checks") != "failing":
             out.append(f"{tag} has failing checks")
+        if snap.get("mergeable") in ("MERGEABLE", "CONFLICTING"):  # UNKNOWN (GitHub still computing) keeps the last known
+            if snap["mergeable"] == "CONFLICTING" and seen.get("mergeable") != "CONFLICTING":
+                out.append(f"{tag} has merge conflicts with its base")
+            seen["mergeable"] = snap["mergeable"]
     for line in out:
         log_event(conn, s["task_id"], "pr", line)
     return out
@@ -3761,7 +3830,8 @@ def cmd_watch(args):
     while True:
         if not holds_lock():
             h = read_lock()
-            lost = ("LOCK LOST: " + (f"another session took over as Herdwright ({describe(h)})" if h else "the Herdwright lock was released")
+            lost = ("LOCK LOST: " + ("the lock file is corrupt, so who holds it is unknown" if h and h.get("corrupt") else
+                                     f"another session took over as Herdwright ({describe(h)})" if h else "the Herdwright lock was released")
                     + ". Stop acting as Herdwright: no watcher, relaying or commits; read-only from now on.")
             print(lost, flush=True)
             if daemon and server_alive(record):
@@ -3792,12 +3862,17 @@ def cmd_watch(args):
                         events.append(line)
                     snapshot = {"state": state, "sequence": a.get("state_change_seq") if a else None}
                     status_events(conn, s, alerts, events, not (state in ("idle", "done") and prev.get(key) == snapshot))
+                    if gone := gone_events(conn, s, live, alerts):
+                        events += gone
+                        continue
                     if prev.get(key) != snapshot:
                         line = None
                         if not first and state in ("idle", "done", "blocked", "unknown", "gone"):
                             line = f"S{s['id']} T{s['task_id']} {s['agent']} → {state}"
                         elif first and state in ("idle", "done", "blocked", "gone"):
                             line = f"S{s['id']} T{s['task_id']} {s['agent']} is {state} (at watch start)"
+                        if state == "gone" and not s["external"]:
+                            line = None  # gone_events tells it once the agent stays gone
                         if line and state != "gone":
                             screen = read_screen(s["agent"])
                             if state == "blocked":
@@ -3954,6 +4029,33 @@ def seconds_asleep_since(seen, mark):
     return clock[1] - kept[2]
 
 
+GONE_LOOKS = 20  # looks in a row (~60 s at WATCH_SECONDS) a session's agent is missing before the watcher closes it
+
+
+def gone_events(conn, s, live, alerts):
+    """Close a session whose agent is gone (killed, crashed, its pane closed), keeping its worktree and scratch, and say
+    so once: missing from GONE_LOOKS looks in a row in which herdr answered (`live`, live_agents()). A look where herdr
+    lists no agent at all counts nothing: it failed, as the coordinator's own pane is always one. External sessions
+    are the user's (cmd_adopt): never closed."""
+    seen = alerts.setdefault(s["id"], {})
+    if s["external"] or not live:
+        return []
+    if s["pane_id"] in live:
+        seen.pop("gone_looks", None)
+        seen.pop("gone_told", None)
+        return []
+    seen["gone_looks"] = looks = seen.get("gone_looks", 0) + 1
+    if looks < GONE_LOOKS or seen.get("gone_told"):
+        return []
+    seen["gone_told"] = True
+    conn.commit()  # cmd_close writes through a connection of its own
+    code, out = hw_cli(["close", f"S{s['id']}", "keep-worktree", "keep-scratch"])
+    tag = f"S{s['id']} T{s['task_id']} {s['agent']} · GONE: its agent has been gone for {looks} looks"
+    if code:
+        return [f"{tag}, but the session could not be closed: {(out.strip().splitlines() or [f'exit {code}'])[0]}"]
+    return [f"{tag}; closed the session, worktree kept at {s['worktree']}"]
+
+
 def health_events(conn, s, a, state, alerts):
     """Deterministic checks the watcher runs on every live session: no plan progress while working (a worker idle on
     HW:WAITING raises nothing: its wait was logged once, when it appeared), the task's token cap (token_cap_check), a
@@ -3969,8 +4071,10 @@ def health_events(conn, s, a, state, alerts):
         idle = int(((now - last).total_seconds() - asleep) // 60)
         what = "no plan file yet" if not plans else "no plan progress"
         producing = idle >= STALL_MINUTES and output_files_since(s["worktree"], time.time() - STALL_MINUTES * 60) > 0
-        if idle >= STALL_MINUTES and not producing and seen.get("stall") != last.isoformat():
-            seen["stall"] = last.isoformat()
+        again = (seen.get("stall") == last.isoformat()
+                 and time.time() - seen.setdefault("stall_at", time.time()) >= 2 * STALL_MINUTES * 60)
+        if idle >= STALL_MINUTES and not producing and (seen.get("stall") != last.isoformat() or again):
+            seen["stall"], seen["stall_at"] = last.isoformat(), time.time()  # one that lasts is told again every hour
             out.append(f"{tag} · STALL: {what} for {idle} min while working (check for re-tooling or repeated work)")
     if state == "blocked":
         since = datetime.fromisoformat(seen.setdefault("blocked_since", now.isoformat()))

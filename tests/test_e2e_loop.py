@@ -393,8 +393,13 @@ class Watch(LoopCase):
         s = self.w.started(BRANCH, turns=[[{"pause": True}]])
         self.assertNotIn("[E", self.w.watch_ticks(2))
         self.w.kill_pane(s["agent"])
-        self.reported_once(self.w.watch_once().stdout, "S1 T1 build-t1 → gone")
-        self.assertIn("agent=GONE", self.w.hw("session", "list").stdout)
+        first = self.w.watch_once().stdout
+        self.assertNotIn("→ gone", first)
+        self.reported_once(first, "S1 T1 build-t1 · GONE: its agent has been gone for",
+                           f"closed the session, worktree kept at {s['worktree']}")
+        self.assertEqual(self.w.session(s["session"])["status"], "closed")
+        self.assertTrue(os.path.isdir(s["worktree"]))
+        self.assertNotIn("waits on S1", self.w.hw("status").stdout)
 
     def test_a_done_without_qa_is_flagged(self):
         pr = "https://github.com/acme/demo/pull/7"

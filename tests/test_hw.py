@@ -2315,6 +2315,224 @@ class HwTests(unittest.TestCase):
                     self.assertEqual(self.z.live_agents(), {})
 
 
+    # ---- T401 (fault drill second tier, F5 to F11)
+
+    def status_file(self, text):
+        conn = self.session()
+        self.z.STATUS_DIR.mkdir(parents=True, exist_ok=True)
+        (self.z.STATUS_DIR / "S1.log").write_text(text)
+        return conn.execute("SELECT * FROM sessions").fetchone()
+
+    def test_a_status_file_rewritten_shorter_is_read_from_its_start(self):
+        s, alerts = self.status_file("note: a\nnote: b\nnote: c\n"), {}
+        self.assertEqual(len(self.z.new_status_lines(s, alerts)), 3)
+        (self.z.STATUS_DIR / "S1.log").write_text("done: Added the greeting; pr=none; qa=ran it\n")  # `>`, not `>>`
+        self.assertEqual(self.z.new_status_lines(s, alerts), ["done: Added the greeting; pr=none; qa=ran it"])
+        self.assertEqual(self.z.new_status_lines(s, alerts), [])
+
+    def test_a_status_file_rewritten_longer_is_read_from_its_start(self):
+        s, alerts = self.status_file("note: a\n"), {}
+        self.assertEqual(self.z.new_status_lines(s, alerts), ["note: a"])
+        (self.z.STATUS_DIR / "S1.log").write_text("needs-decision: Which colour?\nneeds-decision: Which size?\n")
+        self.assertEqual(self.z.new_status_lines(s, alerts), ["needs-decision: Which colour?", "needs-decision: Which size?"])
+
+    def test_a_line_count_kept_before_the_upgrade_is_not_read_again(self):
+        s = self.status_file("note: a\nnote: b\nblocked: Need a login\n")
+        alerts = {1: {"status_lines": 2}}  # what a watcher from before the byte offset kept
+        self.assertEqual(self.z.new_status_lines(s, alerts), ["blocked: Need a login"])
+        self.assertEqual(self.z.new_status_lines(s, alerts), [])
+
+    def gone_session(self, status="running", external=0):
+        conn = self.session()
+        conn.execute("UPDATE sessions SET status=?, external=?", (status, external))
+        conn.commit()
+        return conn, conn.execute("SELECT * FROM sessions").fetchone()
+
+    def look_gone(self, conn, s, alerts, live, looks, answer=(0, "closed S1\n")):
+        """`looks` looks of the watcher's gone check with herdr listing `live`: (event lines, hw_cli calls)."""
+        with patch.object(self.z, "hw_cli", return_value=answer) as cli:
+            lines = [line for _ in range(looks) for line in self.z.gone_events(conn, s, live, alerts)]
+        return lines, [c.args[0] for c in cli.call_args_list]
+
+    OTHER = {"w9:p9": {"agent_status": "working"}}  # herdr answered: the coordinator's own pane is listed
+
+    def test_a_session_whose_agent_stays_gone_is_closed_with_one_event(self):
+        conn, _ = self.gone_session()
+        for status in ("running", "waiting_user"):
+            with self.subTest(status=status):
+                conn.execute("UPDATE sessions SET status=?", (status,))
+                s, alerts, n = conn.execute("SELECT * FROM sessions").fetchone(), {}, self.z.GONE_LOOKS
+                lines, calls = self.look_gone(conn, s, alerts, self.OTHER, n - 1)
+                self.assertEqual((lines, calls), ([], []))
+                lines, calls = self.look_gone(conn, s, alerts, self.OTHER, 3)
+                self.assertEqual(calls, [["close", "S1", "keep-worktree", "keep-scratch"]])
+                self.assertEqual(lines, [f"S1 T1 qa · GONE: its agent has been gone for {n} looks; closed the session, "
+                                         f"worktree kept at {self.root}"])
+
+    def test_a_gone_session_that_cannot_be_closed_is_reported_once(self):
+        conn, s = self.gone_session()
+        lines, calls = self.look_gone(conn, s, {}, self.OTHER, self.z.GONE_LOOKS + 3,
+                                      answer=(1, "hw: S1 is not landed …\n  - more\n"))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("could not be closed: hw: S1 is not landed …", lines[0])
+
+    def test_a_pane_seen_again_starts_the_gone_count_over(self):
+        conn, s = self.gone_session()
+        alerts, n = {}, self.z.GONE_LOOKS
+        self.look_gone(conn, s, alerts, self.OTHER, n - 1)
+        self.look_gone(conn, s, alerts, self.OTHER | {"qa:p1": {"agent_status": "working"}}, 1)
+        self.assertEqual(self.look_gone(conn, s, alerts, self.OTHER, n - 1), ([], []))
+
+    def test_no_session_is_closed_while_herdr_cannot_be_reached(self):
+        conn, s = self.gone_session()
+        alerts, n = {}, self.z.GONE_LOOKS
+        self.assertEqual(self.look_gone(conn, s, alerts, {}, 2 * n), ([], []))  # live_agents() turns None into {}
+        self.assertEqual(self.look_gone(conn, s, alerts, self.OTHER, n - 1), ([], []))  # a look without herdr counts nothing
+
+    def test_an_external_session_whose_pane_is_gone_is_not_closed(self):
+        conn, s = self.gone_session(external=1)
+        self.assertEqual(self.look_gone(conn, s, {}, self.OTHER, 2 * self.z.GONE_LOOKS), ([], []))
+        agent = {"agent_status": "working", "state_change_seq": 1}
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
+                patch.object(self.z, "claim_watcher", return_value=True), patch.object(self.z, "hw_cli") as cli, \
+                patch.object(self.z, "note_session_id"), patch.object(self.z, "output_files_since", return_value=1), \
+                patch.object(self.z, "live_agents", side_effect=[{"qa:p1": agent, **self.OTHER}, self.OTHER]):
+            self.z.cmd_watch(["--once", "0.01"])
+        self.assertIn("S1 T1 qa → gone", self.output.getvalue())
+        cli.assert_not_called()
+
+    def pr_looks(self, *snaps):
+        """The PR events of one look per snapshot (None: gh failed), in order."""
+        conn = self.session()
+        conn.execute("UPDATE sessions SET pr_url='https://github.com/o/r/pull/1', status='finished'")
+        conn.commit()
+        alerts, out = {}, []
+        for snap in snaps:
+            with patch.object(self.z, "PR_POLL_SECONDS", 0), patch.object(self.z, "pr_snapshot", return_value=snap):
+                out.append(self.z.pr_events(conn, conn.execute("SELECT * FROM sessions").fetchone(), alerts))
+        return out
+
+    OPEN = {"state": "open", "reviews": 0, "checks": "passing", "mergeable": "MERGEABLE"}
+
+    def test_a_pr_unread_three_times_in_a_row_raises_one_event(self):
+        looks = self.pr_looks(self.OPEN, None, None, None, None)
+        self.assertEqual([len(l) for l in looks], [0, 0, 0, 1, 0])
+        self.assertIn("PR https://github.com/o/r/pull/1 cannot be read", looks[3][0])
+
+    def test_a_pr_read_again_after_the_failure_event_is_reported_once(self):
+        looks = self.pr_looks(None, None, None, self.OPEN, self.OPEN)
+        self.assertEqual([len(l) for l in looks], [0, 0, 1, 1, 0])
+        self.assertIn("can be read again", looks[3][0])
+
+    def test_two_failed_pr_reads_raise_nothing(self):
+        self.assertEqual(self.pr_looks(None, None, self.OPEN, None, None), [[]] * 5)
+
+    def conflict(self, value):
+        return dict(self.OPEN, mergeable=value)
+
+    def test_a_pr_that_turns_conflicting_raises_one_event(self):
+        looks = self.pr_looks(self.OPEN, self.conflict("CONFLICTING"), self.conflict("CONFLICTING"))
+        self.assertEqual([len(l) for l in looks], [0, 1, 0])
+        self.assertIn("PR https://github.com/o/r/pull/1 has merge conflicts", looks[1][0])
+
+    def test_a_pr_conflicting_at_the_first_look_is_reported(self):
+        self.assertEqual([len(l) for l in self.pr_looks(self.conflict("CONFLICTING"))], [1])
+
+    def test_unknown_between_two_conflicting_reads_raises_nothing(self):
+        looks = self.pr_looks(self.conflict("CONFLICTING"), self.conflict("UNKNOWN"), self.conflict("CONFLICTING"))
+        self.assertEqual([len(l) for l in looks[1:]], [0, 0])
+
+    def test_a_pr_conflicting_again_after_being_mergeable_is_reported_again(self):
+        looks = self.pr_looks(self.conflict("CONFLICTING"), self.OPEN, self.conflict("CONFLICTING"))
+        self.assertEqual([len(l) for l in looks], [1, 0, 1])
+
+    CORRUPT = '{"pane": "w1:p1", "agent_ses'
+
+    def lock_as_another(self, *args):
+        """`bin/hw lock <args>` from a session in pane w2:p2 over a cut lock file: (exit code, output)."""
+        self.z.LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+        self.z.LOCK_PATH.write_text(self.CORRUPT) if not self.z.LOCK_PATH.exists() else None
+        env = {"CLAUDE_PID": str(os.getpid()), "CLAUDE_CODE_SESSION_ID": "mine", "HERDR_PANE_ID": "w2:p2"}
+        out = io.StringIO()
+        with patch.dict(os.environ, env, clear=True), self.pane("mine"), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            try:
+                self.z.cmd_lock(list(args))
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue()
+
+    def test_a_corrupt_lock_is_not_acquired_without_take_over(self):
+        code, out = self.lock_as_another("acquire")
+        self.assertEqual(code, 2)
+        self.assertIn("corrupt", out)
+        self.assertIn("--take-over", out)
+        self.assertEqual(self.z.LOCK_PATH.read_text(), self.CORRUPT)
+
+    def test_take_over_replaces_a_corrupt_lock(self):
+        code, out = self.lock_as_another("acquire", "--take-over")
+        self.assertEqual(code, 0)
+        self.assertIn("replaced a corrupt lock file", out)
+        self.assertEqual(self.z.read_lock()["agent_session"], "mine")
+
+    def test_a_corrupt_lock_is_named_corrupt_by_status_and_writes(self):
+        code, out = self.lock_as_another("status")
+        self.assertIn('"corrupt"', out)
+        self.assertNotIn('"holder": null', out)
+        env = {"CLAUDE_PID": str(os.getpid()), "CLAUDE_CODE_SESSION_ID": "mine", "HERDR_PANE_ID": "w2:p2"}
+        with patch.dict(os.environ, env, clear=True), self.pane("mine"), self.assertRaises(SystemExit):
+            self.z.require_lock()
+        self.assertIn("corrupt", self.output.getvalue())
+        self.assertIn("--take-over", self.output.getvalue())
+
+    def test_the_watcher_says_a_corrupt_lock_is_corrupt(self):
+        self.z.LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+        self.z.LOCK_PATH.write_text(self.CORRUPT)
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "claim_watcher", return_value=True), \
+                self.assertRaises(SystemExit):
+            self.z.cmd_watch(["--once", "0.01"])
+        self.assertIn("LOCK LOST: the lock file is corrupt", self.output.getvalue())
+
+    def test_a_stall_that_lasts_is_reported_again_every_hour(self):
+        conn = self.session()
+        s, alerts, real = conn.execute("SELECT * FROM sessions").fetchone(), {}, time.time()
+        later = [0]
+        with patch.object(self.z, "output_files_since", return_value=0), patch.object(self.z, "note_session_id"), \
+                patch.object(self.z.time, "time", side_effect=lambda: real + later[0]):
+            self.assertEqual(len(self.z.health_events(conn, s, None, "working", alerts)), 1)
+            later[0] = 59 * 60
+            self.assertEqual(self.z.health_events(conn, s, None, "working", alerts), [])
+            later[0] = 60 * 60
+            again = self.z.health_events(conn, s, None, "working", alerts)
+            self.assertEqual(len(again), 1)
+            self.assertIn("STALL", again[0])
+            self.assertEqual(self.z.health_events(conn, s, None, "working", alerts), [])
+
+    def test_a_held_lock_guard_ends_lock_with_the_holders_pid(self):
+        import fcntl
+        import threading
+        self.z.LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+        guard = open(self.z.LOCK_PATH.with_suffix(".guard"), "w")
+        self.addCleanup(guard.close)
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        guard.write("4242\n")
+        guard.flush()
+        result = {}
+
+        def lock_status():
+            result["out"] = self.lock_as_another("status")
+        with patch.object(self.z, "LOCK_GUARD_WAIT", 0.2, create=True):
+            t = threading.Thread(target=lock_status, daemon=True)
+            t.start()
+            t.join(5)
+        self.assertFalse(t.is_alive(), "lock status still waits on the guard after 5 s")
+        code, out = result["out"]
+        self.assertNotEqual(code, 0)
+        self.assertIn("4242", out)
+
+
 class DatabaseFailureTests(unittest.TestCase):
     """T400: a database that is locked or corrupt is named in one plain line, never a traceback (drill T398, F4)."""
     setUp = HwTests.setUp
