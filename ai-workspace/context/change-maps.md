@@ -144,7 +144,7 @@ row is told once, and again when it can be read; a PR turning CONFLICTING (on th
 last known value) is told once per change. A lock file that cannot be parsed reads as `CORRUPT_LOCK`: held by an
 unknown session, so acquiring needs `--take-over` and every message says corrupt. `lock` waits at most
 `LOCK_GUARD_WAIT` for the guard and names the pid written in it (`LockGuardHeld`, which `start` reports as such, not as another
-session's lock). The wake-queue guard still blocks.
+session's lock, and calls itself read-only only when it does not hold the lock). The wake-queue guard still blocks.
 Lives in: `bin/hw: gone_events, cmd_watch, pr_events, read_lock, describe, require_lock, take_lock_guard, cmd_lock,
 cmd_start, live_agents`.
 Checked by: `tests/test_hw.py: HwTests.test_a_session_whose_agent_stays_gone_is_closed_with_one_event,

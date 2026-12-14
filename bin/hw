@@ -5066,7 +5066,8 @@ def cmd_start(args, from_hook=False):
         try:
             cmd_lock(["acquire", *(["--take-over"] if "--take-over" in args else [])])
         except LockGuardHeld as e:
-            notes.append(f"NOT THE ACTIVE HERDWRIGHT: the lock could not be checked, {e.msg}. Read-only until then.")
+            notes.append(f"LOCK NOT RE-CHECKED: {e.msg}." if holds_lock() else
+                         f"NOT THE ACTIVE HERDWRIGHT: the lock could not be checked, {e.msg}. Read-only until then.")
         except SystemExit as e:
             notes.append("NOT THE ACTIVE HERDWRIGHT: the lock is held by another live session. Read-only: no watcher, "
                          "no prompting workers, no commits. Ask the user: stay read-only or `bin/hw start --take-over`.")

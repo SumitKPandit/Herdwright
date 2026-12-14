@@ -2544,9 +2544,9 @@ class HwTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("4242", out)
 
-    def test_start_with_the_lock_guard_held_says_so_not_that_another_session_holds_the_lock(self):
+    def start_with_the_lock_guard_held(self):
+        """Hold the lock guard as pid 4242 would, run `hw start`; returns what it printed."""
         import fcntl
-        self.session()
         self.z.LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
         guard = open(self.z.LOCK_PATH.with_suffix(".guard"), "w")
         self.addCleanup(guard.close)
@@ -2557,10 +2557,24 @@ class HwTests(unittest.TestCase):
                 patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
                 patch.object(self.z, "script_findings", return_value=[]):
             self.z.cmd_start([])
-        out = self.output.getvalue()
+        return self.output.getvalue()
+
+    def test_start_with_the_lock_guard_held_says_so_not_that_another_session_holds_the_lock(self):
+        self.session()
+        out = self.start_with_the_lock_guard_held()
         self.assertNotIn("held by another live session", out)
         self.assertIn("lock guard", out)
         self.assertIn("4242", out)
+
+    def test_start_with_the_lock_guard_held_by_the_lock_holder_does_not_say_it_is_read_only(self):
+        """Review S1510: this session holds the lock, so start goes on as the active Herdwright and must say no other."""
+        self.session()
+        self.z.cmd_lock(["acquire"])
+        out = self.start_with_the_lock_guard_held()
+        self.assertIn("held by this session", out)
+        self.assertIn("4242", out)
+        self.assertNotIn("NOT THE ACTIVE HERDWRIGHT", out)
+        self.assertNotIn("Read-only", out)
 
 
 class DatabaseFailureTests(unittest.TestCase):
