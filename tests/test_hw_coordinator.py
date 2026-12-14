@@ -1,12 +1,17 @@
 """The install's runtime setting, the coordinator on OpenCode (`bin/hw coordinator`, and `start` in its session) and
 `bin/hw relay`. OpenCode's server is the fake from test_hw_assign; tests/smoke_opencode.py runs the same flow against
 the installed `opencode`."""
+import contextlib
 import json
 import re
 import os
+import shutil
+import sqlite3
 import stat
 import subprocess
+import threading
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -607,6 +612,76 @@ class StartTests(CoordinatorCase):
             self.assertIn("\nNON-INTERACTIVE RUN (`claude -p`): it takes no lock. Read-only: no watcher, no prompting workers, "
                           "no commits.\n", self.output.getvalue())
         self.start(env=self.CLAUDE | {"CLAUDE_CODE_ENTRYPOINT": "cli"}, hook=[]).assert_called_once_with(["acquire"])
+
+    def test_a_non_interactive_start_makes_no_copy(self):
+        """T400 D6: the day's copy of the database is made only by an attended start; `claude -p` changes nothing."""
+        self.settings({"runtime": "claude"})
+        self.start(env=self.CLAUDE | {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}, hook=[])
+        self.assertFalse((self.profile / ".cache" / "db-backups").exists())
+
+    def copies(self):
+        folder = self.profile / ".cache" / "db-backups"
+        return sorted(p.name for p in folder.iterdir()) if folder.exists() else []
+
+    def today_copy(self):
+        return f"hw-{datetime.now():%Y-%m-%d}.db"
+
+    def test_start_makes_one_copy_a_day(self):
+        self.settings({"runtime": "claude"})
+        conn = self.z.db()
+        conn.execute("INSERT INTO tasks (title, created_at, updated_at) VALUES ('Keep me', 'now', 'now')")
+        conn.commit()
+        conn.close()
+        self.start(env=self.CLAUDE, hook=[])
+        self.assertEqual(self.copies(), [self.today_copy()])
+        copy = self.profile / ".cache" / "db-backups" / self.today_copy()
+        with contextlib.closing(sqlite3.connect(copy)) as read:
+            self.assertIn(("Keep me",), read.execute("SELECT title FROM tasks").fetchall())
+        made = copy.stat().st_mtime_ns
+        self.start(env=self.CLAUDE, hook=[])
+        self.assertEqual(copy.stat().st_mtime_ns, made)  # the second start of the day copies nothing
+
+    def test_the_first_start_on_a_new_database_makes_its_copy_without_waiting(self):
+        """The suite hung (2026-12-14): on a new database `db` returns with a write still open, and a copy made through
+        that connection (`Connection.backup`) waited on it for ever."""
+        self.settings({"runtime": "claude"})
+        self.z.DB_PATH.unlink(missing_ok=True)
+        run = threading.Thread(target=self.start, kwargs={"env": self.CLAUDE, "hook": []}, daemon=True)
+        run.start()
+        run.join(30)
+        self.assertFalse(run.is_alive(), "start hung on the day's copy")
+        self.assertEqual(self.copies(), [self.today_copy()])
+
+    def old_copy(self):
+        folder = self.profile / ".cache" / "db-backups"
+        folder.mkdir(parents=True)
+        self.z.db().close()
+        shutil.copy(self.z.DB_PATH, folder / "hw-2026-01-01.db")
+        return folder / "hw-2026-01-01.db"
+
+    def test_only_the_newest_copies_are_kept(self):
+        """D2 (user, 2026-12-14): one copy; yesterday's is deleted once today's is made."""
+        self.settings({"runtime": "claude"})
+        self.old_copy()
+        self.start(env=self.CLAUDE, hook=[])
+        self.assertEqual(self.copies(), [self.today_copy()])
+
+    def test_a_damaged_database_is_not_copied(self):
+        """A file that opens but fails its check must never replace a good copy."""
+        self.settings({"runtime": "claude"})
+        old = self.old_copy()
+        conn = self.z.db()
+        conn.execute("CREATE TABLE junk (x)")
+        conn.executemany("INSERT INTO junk VALUES (?)", [("y" * 500,)] * 200)
+        conn.commit()
+        conn.close()
+        size = self.z.DB_PATH.stat().st_size
+        with open(self.z.DB_PATH, "r+b") as f:  # a page of the junk table: start reads the rest as before
+            f.seek(size - 4096 * 3)
+            f.write(os.urandom(4096))
+        self.start(env=self.CLAUDE, hook=[])
+        self.assertEqual(self.copies(), [old.name])
+        self.assertIn(f"failed its check, so no copy was made today; the latest copy is {old}", self.output.getvalue())
 
     def test_playbook_and_failure_modes_are_not_loaded_at_start(self):
         """They apply at a spawn or a watcher event, so the skills of those moments name them (new-task, check-workers)."""

@@ -111,6 +111,14 @@ to a model. The tests show the manual says them; no test can promise a model fol
   <!-- note: worker startup -->
 - `bin/hw start` refuses because of an old lock: close the old session and run it again.
   <!-- note: migration from the old name -->
+- A command says the task database "is locked by another process": another `bin/hw` command is writing it; wait for it
+  to finish and run yours again.
+  <!-- test: test_hw.py::DatabaseFailureTests.test_a_locked_database_says_so_in_one_line; test_hw.py::DatabaseFailureTests.test_a_watcher_on_a_locked_database_says_so -->
+- A command says the task database "cannot be read": the file `db/hw.db` is damaged. The line ends with the `cp` command
+  that puts back the latest daily copy: the first attended `bin/hw start` of each day copies the database to
+  `.cache/db-backups/hw-<date>.db` once it passes SQLite's check, and then deletes the older copy, so one copy is kept.
+  A file that fails the check is not copied, and `start` says so. Work recorded since the copy was made is lost.
+  <!-- test: test_e2e_loop.py::DatabaseFailure.test_a_corrupt_database_gives_one_plain_line; test_e2e_loop.py::DatabaseFailure.test_the_daily_copy_restores_the_tasks; test_hw_coordinator.py::StartTests.test_start_makes_one_copy_a_day; test_hw_coordinator.py::StartTests.test_only_the_newest_copies_are_kept; test_hw_coordinator.py::StartTests.test_a_damaged_database_is_not_copied; test_hw_coordinator.py::StartTests.test_a_non_interactive_start_makes_no_copy -->
 
 ## What you need
 
@@ -434,6 +442,10 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
   the coordinator then starts one in the background (`bin/hw watch --once`), which is the "arm the watcher" command
   you may see it run after it starts a worker.
   <!-- test: test_hw.py::HwTests.test_arm_hook_wakes_only_on_events_and_only_when_it_may; test_hw.py::HwTests.test_stop_guard_blocks_a_blind_turn_end_once -->
+- **A database the hooks cannot read stops the turn once.** The second hook then refuses the end of the turn with the
+  database's plain line (once per stop, so it never loops), so the coordinator tells you; the end-of-turn hook reports
+  it without waking the coordinator.
+  <!-- test: test_hw.py::HwTests.test_stop_guard_blocks_with_the_reason_when_the_database_fails; test_hw.py::HwTests.test_arm_reports_a_database_failure_without_waking -->
 - **Workers run in Claude Code's auto permission mode** (`claude --permission-mode auto`): nobody watches a worker's
   pane, so it is not stopped to have each tool call approved by you. What holds it is its hat's guard, which refuses
   what the hat may not do, and its questions to you. The coordinator runs in the mode your own `claude` starts in.

@@ -59,6 +59,8 @@ import hwtidy  # noqa: E402
 HW_HOME = Path(__file__).resolve().parent.parent
 PROFILE_DIR = Path(os.environ.get("HW_PROFILE_DIR") or HW_HOME / "profile").expanduser().resolve()
 DB_PATH = PROFILE_DIR / "db" / "hw.db"
+DB_WAIT_SECONDS = 10  # how long a command waits for another process writing the database
+DB_COPIES_PATH = PROFILE_DIR / ".cache" / "db-backups"  # the daily copy (T400 D1: .cache is not committed)
 STATUS_PATH = PROFILE_DIR / "STATUS.md"
 PROJECTS_PATH = PROFILE_DIR / "config" / "projects.json"
 CORE_WORKER_RULES = HW_HOME / "templates" / "worker-rules.md"
@@ -417,7 +419,7 @@ def db():
     require_profile()
     hwlib.refuse_old_database("hw")
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, timeout=10)  # waits up to 10s if another process is writing
+    conn = sqlite3.connect(DB_PATH, timeout=DB_WAIT_SECONDS)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
     task_cols = [r["name"] for r in conn.execute("PRAGMA table_info(tasks)")]
@@ -432,6 +434,49 @@ def db():
             conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {decl}")
     hwlib.ensure_session_schema(conn)
     return conn
+
+
+def latest_copy():
+    return max(DB_COPIES_PATH.glob("hw-*.db"), default=None)  # named by date, so the greatest name is the newest
+
+
+def database_failure(error):
+    """The one plain line for a database a command cannot use (T400): the cause and what to do, never a traceback."""
+    if "locked" in str(error):
+        return f"the task database {DB_PATH} is locked by another process: wait for it to finish, then run the command again."
+    copy = latest_copy()
+    fix = (f"restore the latest daily copy: `cp {shlex.quote(str(copy))} {shlex.quote(str(DB_PATH))}`" if copy
+           else "there is no daily copy yet (`bin/hw start` makes one each day)")
+    return f"the task database {DB_PATH} cannot be read: {error}. To recover, {fix}."
+
+
+def keep_daily_copy():
+    """On the first start of a day, copy the database once it passes its check, then delete every older copy: one
+    copy is kept (T400 D2, user 2026-12-14). A file that fails its check is not copied, so a good copy is never lost.
+    Returns the start note when no copy could be made."""
+    today = DB_COPIES_PATH / f"hw-{datetime.now():%Y-%m-%d}.db"
+    if today.exists():
+        return []
+    partial = today.with_suffix(".part")  # renamed only once whole, so a cut-off copy never counts as the day's
+    try:
+        # its own connection: start's may hold an open write, which a copy through it waits on for ever
+        # (Connection.backup retries without end); VACUUM INTO gives up after the busy timeout instead
+        with contextlib.closing(sqlite3.connect(DB_PATH, timeout=DB_WAIT_SECONDS)) as source:
+            check = source.execute("PRAGMA quick_check").fetchone()[0]
+            if check == "ok":
+                DB_COPIES_PATH.mkdir(parents=True, exist_ok=True)
+                partial.unlink(missing_ok=True)
+                source.execute("VACUUM INTO ?", (str(partial),))
+    except sqlite3.DatabaseError as e:
+        check = str(e)
+    if check != "ok":
+        return [f"THE TASK DATABASE {DB_PATH} failed its check, so no copy was made today; the latest copy is "
+                f"{latest_copy() or 'none'}. Reason: {check}. Tell the user."]
+    partial.replace(today)
+    for old in DB_COPIES_PATH.glob("hw-*.db"):
+        if old != today:
+            old.unlink()
+    return []
 
 
 def die(msg):
@@ -3936,7 +3981,7 @@ def cmd_hook(args):
             return
         if mode == "arm":
             queue_end_turn()  # every turn of Herdwright counts, with work tracked or not, so the count keeps up
-        if not has_tracked_work() or (mode == "stop-guard" and data.get("stop_hook_active")):
+        if (mode == "stop-guard" and data.get("stop_hook_active")) or not has_tracked_work():  # the flag first: never loops
             return
         if mode == "stop-guard":
             started = time.time()
@@ -3973,6 +4018,9 @@ def cmd_hook(args):
             sys.exit(2)
     except SystemExit:
         raise
+    except sqlite3.DatabaseError as e:  # stop-guard blocks with the reason; arm does not wake: it runs after every turn
+        print(f"hw: {database_failure(e)}", file=sys.stderr)
+        sys.exit(2 if mode == "stop-guard" else 1)
     except Exception as e:  # a broken hook must never wedge a turn: report it without blocking
         print(f"hw hook {mode}: {e}", file=sys.stderr)
         sys.exit(1)
@@ -4844,6 +4892,8 @@ def cmd_start(args, from_hook=False):
             if e.code not in (1, 2):
                 raise
     conn = db()
+    if not non_interactive() and holds_lock():
+        notes += keep_daily_copy()
     if hwlib.settings().get("setup_pending") and conn.execute("SELECT 1 FROM tasks LIMIT 1").fetchone():
         notes.append(SETUP_PENDING)  # from the first task on, until onboarding runs `setup-done`
     if deny_note := deny_tools_line():
@@ -5014,7 +5064,10 @@ def main(argv):
     if not argv or argv[0] not in COMMANDS:
         cmd_help([])
         sys.exit(0 if not argv else 2)
-    COMMANDS[argv[0]](argv[1:])
+    try:
+        COMMANDS[argv[0]](argv[1:])
+    except sqlite3.DatabaseError as e:
+        die(database_failure(e))
 
 
 if __name__ == "__main__":

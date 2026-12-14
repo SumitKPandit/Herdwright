@@ -59,6 +59,7 @@ tests, with the coordinator and the workers on Claude Code, then on OpenCode.
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -909,6 +910,37 @@ class FirstRun(LoopCase):
         self.assertEqual([c for c in calls if c.startswith("gh ") or re.search(one_shot, c)], [])  # no `gh auth`, no one-shot run
         self.assertEqual(self.w.git("ls-remote", "origin").stdout, origin_before)  # nothing pushed
 
+
+class DatabaseFailure(LoopCase):
+    """T400 (drill T398, F4): a database that cannot be read is named in one plain line, and the day's copy restores it."""
+
+    def plain_failure(self, *args):
+        r = self.w.hw(*args, check=False)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)
+        return r.stderr
+
+    def test_a_corrupt_database_gives_one_plain_line(self):
+        db = self.w.profile / "db" / "hw.db"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        db.write_bytes(b"not a database at all " * 100)
+        for args in (["status"], ["task", "list"], ["watch", "--once"], ["start"]):
+            with self.subTest(args=args):
+                line = self.plain_failure(*args)
+                self.assertIn(f"{db} cannot be read: file is not a database", line)
+                self.assertIn("no daily copy yet", line)
+
+    def test_the_daily_copy_restores_the_tasks(self):
+        self.w.task("Keep me")
+        self.w.hw("start")
+        db = self.w.profile / "db" / "hw.db"
+        db.write_bytes(b"not a database at all " * 100)
+        line = self.plain_failure("task", "list")
+        restore = re.search(r"`(cp [^`]+)`", line)
+        self.assertTrue(restore, line)
+        subprocess.run(shlex.split(restore.group(1)), check=True)
+        self.assertIn("Keep me", self.w.hw("task", "list").stdout)
 
 per_runtime(globals(), Record, Brief, Spawn, Watch, Relay, Answers, Close, Lock, Merge, FourSteps, FirstRun)
 

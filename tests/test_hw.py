@@ -1050,6 +1050,32 @@ class HwTests(unittest.TestCase):
         self.z.queue_add(["S1 asks", "S2 asks"])
         self.assertEqual([e["id"] for e in self.z.queue_pending()], [1, 2])
 
+    def test_stop_guard_blocks_with_the_reason_when_the_database_fails(self):
+        """A corrupt database made the guard exit 1, which Claude Code does not block on: the turn ended blind."""
+        self.z.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        self.z.DB_PATH.write_bytes(b"not a database at all " * 100)
+        for said, code in (({}, 2), ({"stop_hook_active": True}, 0)):  # once per stop: never loops
+            with self.subTest(said=said), patch.object(self.z, "hook_input", return_value=said), \
+                    patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "GUARD_WAIT", 0):
+                try:
+                    self.z.cmd_hook(["stop-guard"])
+                    self.assertEqual(code, 0)
+                except SystemExit as e:
+                    self.assertEqual(e.code, code)
+        printed = self.output.getvalue()
+        self.assertIn(f"{self.z.DB_PATH} cannot be read: file is not a database", printed)
+        self.assertEqual(printed.count("cannot be read"), 1)
+
+    def test_arm_reports_a_database_failure_without_waking(self):
+        """D4: exit 1 with the plain line, not 2: arm runs after every turn, so waking would loop while the file is bad."""
+        self.z.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        self.z.DB_PATH.write_bytes(b"not a database at all " * 100)
+        with patch.object(self.z, "hook_input", return_value={}), patch.object(self.z, "holds_lock", return_value=True):
+            with self.assertRaises(SystemExit) as raised:
+                self.z.cmd_hook(["arm"])
+        self.assertEqual(raised.exception.code, 1)
+        self.assertIn(f"hw: the task database {self.z.DB_PATH} cannot be read: file is not a database", self.output.getvalue())
+
     def test_broken_hook_never_blocks(self):
         code, _ = self.hook("arm", watch=lambda args: 1 / 0)
         self.assertEqual(code, 1)
@@ -2287,6 +2313,46 @@ class HwTests(unittest.TestCase):
                 with patch.object(self.z.hwrunner, "run", **effect):
                     self.assertIsNone(self.z.herdr_agents())
                     self.assertEqual(self.z.live_agents(), {})
+
+
+class DatabaseFailureTests(unittest.TestCase):
+    """T400: a database that is locked or corrupt is named in one plain line, never a traceback (drill T398, F4)."""
+    setUp = HwTests.setUp
+
+    def test_other_errors_are_not_reworded(self):
+        """Only a database failure becomes the plain line: any other error still raises as before."""
+        with patch.dict(self.z.COMMANDS, {"status": lambda args: 1 / 0}):
+            with self.assertRaises(ZeroDivisionError):
+                self.z.main(["status"])
+
+    def failure_line(self, argv):
+        """Run `bin/hw <argv>` in process; returns what it printed, after asserting it exited 1 with no traceback."""
+        with self.assertRaises(SystemExit) as raised:
+            self.z.main(argv)
+        self.assertEqual(raised.exception.code, 1)
+        printed = self.output.getvalue()
+        self.assertNotIn("Traceback", printed)
+        self.assertEqual(len(printed.strip().splitlines()), 1, printed)
+        return printed
+
+    def locked(self):
+        """Another process holds the database with a write lock; the wait for it is cut short."""
+        self.z.db().close()
+        holder = sqlite3.connect(self.z.DB_PATH)
+        holder.execute("BEGIN EXCLUSIVE")
+        self.addCleanup(holder.close)
+        return patch.object(self.z, "DB_WAIT_SECONDS", 0.1, create=True)
+
+    def test_a_locked_database_says_so_in_one_line(self):
+        with self.locked():
+            printed = self.failure_line(["task", "add", "A title"])
+        self.assertIn(f"{self.z.DB_PATH} is locked by another process", printed)
+        self.assertIn("run the command again", printed)
+
+    def test_a_watcher_on_a_locked_database_says_so(self):
+        with self.locked():
+            printed = self.failure_line(["watch", "--once"])
+        self.assertIn("is locked by another process", printed)
 
 
 class QueueCommandTests(unittest.TestCase):
