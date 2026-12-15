@@ -24,6 +24,7 @@ async function open(): Promise<void> {
     chat.show(event);
     void needs.coordinatorEvent(event, chat.lastReply);
   });
+  if (ready.problem) chat.show({ type: "notice", text: ready.problem, takeOver: false });
   themeSwitch();
 }
 

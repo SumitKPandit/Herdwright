@@ -6,6 +6,8 @@ import type { NeedsItem, PermissionRequest } from "../shared/types.ts";
 export type Store = { getItem(key: string): string | null; setItem(key: string, value: string): void };
 export type Card = NeedsItem & { key: string; sent: boolean; reply: string | null };
 
+export type Action = "Send" | "Approve" | "Open PR" | "Later" | "Allow" | "Deny";
+
 export const LATER_KEY = "herdwright-app-later";
 
 const QUESTION = /^(Q\d+)\b/;
@@ -82,11 +84,19 @@ export class NeedsModel {
     return this.card(key)?.url ?? null;
   }
 
-  actions(key: string): string[] {
+  /** The card's buttons, in order: the view draws exactly these. */
+  actions(key: string): Action[] {
     if (this.asks.some((p) => p.id === key)) return ["Allow", "Deny"];
-    const kind = this.card(key)?.kind;
-    const first = kind === "question" ? ["Send"] : kind === "plan awaiting approval" ? ["Approve"] : kind === "ready for review" ? ["Open PR"] : [];
+    const card = this.card(key);
+    if (!card || card.sent) return [];
+    const first: Action[] = card.kind === "question" ? ["Send"] : card.kind === "plan awaiting approval" ? ["Approve"]
+      : card.kind === "ready for review" && card.url ? ["Open PR"] : [];
     return [...first, "Later"];
+  }
+
+  /** Nothing open, put off or asking: the pane may say nothing needs the user. */
+  get empty(): boolean {
+    return this.cards.length + this.asks.length === 0;
   }
 
   putOff(key: string): void {

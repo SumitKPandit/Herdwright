@@ -1,7 +1,7 @@
 // Claude Code: the Claude Agent SDK runs the coordinator in Herdwright's home with the same settings and hooks as
 // `claude` in a terminal (decision Q4). Each turn opens with a `system init` message and closes with a `result`;
 // a turn the Stop hook's asyncRewake starts arrives the same way with no input (plan, Decisions: turn markers).
-import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
+import { query as sdkQuery, type Query as SdkQuery, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Driver, DriverEvent } from "./driver.ts";
 
 export type Query = typeof sdkQuery;
@@ -25,7 +25,7 @@ export class ClaudeCodeDriver implements Driver {
   private readonly waiting = new Map<string, (allow: boolean) => void>();
   private nudge: (() => void) | null = null;
   private closed = false;
-  private messages: AsyncGenerator<unknown> & { close?: () => void } | null = null;
+  private messages: SdkQuery | null = null;
   private reading: Promise<void> = Promise.resolve();
   private emit: (event: DriverEvent) => void = () => {};
 
@@ -37,7 +37,7 @@ export class ClaudeCodeDriver implements Driver {
     this.emit = listener;
     const query = this.options.query ?? sdkQuery;
     this.messages = query({
-      prompt: this.input() as never,
+      prompt: this.input(),
       options: {
         cwd: this.options.home,
         settingSources: ["user", "project", "local"],
@@ -45,7 +45,7 @@ export class ClaudeCodeDriver implements Driver {
         env: { ...(this.options.env ?? process.env), HW_DESKTOP_APP: "1" },
         canUseTool: (tool, input, { signal, toolUseID }) => this.ask(tool, input, signal, toolUseID),
       },
-    }) as never;
+    });
     this.reading = this.read();
   }
 
@@ -63,12 +63,12 @@ export class ClaudeCodeDriver implements Driver {
   async stop(): Promise<void> {
     this.closed = true;
     this.nudge?.();
-    const timer = setTimeout(() => this.messages?.close?.(), STOP_WAIT_MS);
+    const timer = setTimeout(() => this.messages?.close(), STOP_WAIT_MS);
     await this.reading;
     clearTimeout(timer);
   }
 
-  private async *input() {
+  private async *input(): AsyncGenerator<SDKUserMessage> {
     while (!this.closed) {
       const text = this.inbox.shift();
       if (text !== undefined) {
@@ -107,12 +107,16 @@ export class ClaudeCodeDriver implements Driver {
   private ask(tool: string, input: Record<string, unknown>, signal: AbortSignal, toolUseID?: string) {
     const id = toolUseID ?? `ask-${Date.now()}`;
     return new Promise<{ behavior: "allow"; updatedInput: Record<string, unknown> } | { behavior: "deny"; message: string }>((resolve) => {
-      this.waiting.set(id, (allow) => resolve(allow ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: DENIED }));
-      signal.addEventListener("abort", () => {
+      const aborted = () => {
         this.waiting.delete(id);
         this.emit({ type: "permission-closed", id });
         resolve({ behavior: "deny", message: DENIED });
+      };
+      this.waiting.set(id, (allow) => {
+        signal.removeEventListener("abort", aborted);
+        resolve(allow ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: DENIED });
       });
+      signal.addEventListener("abort", aborted, { once: true });
       this.emit({ type: "permission", request: { id, tool, input: describe(input) } });
     });
   }

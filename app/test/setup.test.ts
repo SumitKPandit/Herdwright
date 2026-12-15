@@ -165,3 +165,41 @@ test("naming makes the profile and stores the name", async () => {
     { problem: "hw: usage: hw first-run <name>: a short name of lowercase letters, digits and hyphens, e.g. sam" });
   assert.equal(refused.calls.length, 1);
 });
+
+// Addendum 1, F3: setup never runs hw-setup or first-run in a folder whose profile a live session holds.
+const PROFILE_MD = `${FOLDER}/profile/profile.md`;
+const lockStatus = (holder: Record<string, unknown> | null, alive: boolean | null, mine = false) =>
+  ({ code: 0, output: `${JSON.stringify({ holder, holder_alive: alive, you_hold_it: mine, you: {} }, null, 2)}\n` });
+const LIVE = { pane: "w1:p1", pid: 12758, acquired_at: "2026-12-15 21:00" };
+
+test("a profile a live session holds stops setup before hw-setup and first-run", async () => {
+  const run = deps({ [`${FOLDER}/bin/hw lock status`]: lockStatus(LIVE, true) }, { [PROFILE_MD]: "" });
+  const checked = await checkTools(FOLDER, "claude", run.d, () => {});
+  assert.equal(checked.held, "Another Herdwright session holds this profile (pane w1:p1, pid 12758, since 2026-12-15 21:00).");
+  const installed = await installTools(FOLDER, "claude", run.d, () => {});
+  assert.equal(installed.held, checked.held);
+  assert.deepEqual(await makeProfile(FOLDER, "sam", "", run.d), { problem: checked.held });
+  assert.deepEqual(run.calls.map((c) => c.args.join(" ")), ["lock status", "lock status", "lock status"]);
+});
+
+test("a stale or own lock, or no profile yet, lets setup run", async () => {
+  for (const [status, files] of [
+    [lockStatus(null, null), { [PROFILE_MD]: "" }],
+    [{ code: 0, output: `cleared stale lock (pane -, pid 1)\n${lockStatus(null, null).output}` }, { [PROFILE_MD]: "" }],
+    [lockStatus(LIVE, true, true), { [PROFILE_MD]: "" }],
+    [{ code: 1, output: "hw: no profile\n" }, {}],
+  ] as const) {
+    const run = deps({ [`${FOLDER}/bin/hw lock status`]: status, [`${FOLDER}/bin/hw-setup --runtime claude`]: { code: 0, output: CLEAN } }, { ...files });
+    const report = await checkTools(FOLDER, "claude", run.d, () => {});
+    assert.equal(report.held, undefined, status.output);
+    assert.ok(run.calls.some((c) => c.command === `${FOLDER}/bin/hw-setup`), status.output);
+  }
+});
+
+test("a lock nobody can read stops setup, with bin/hw's words", async () => {
+  const run = deps({ [`${FOLDER}/bin/hw lock status`]: { code: 1, output: "hw: the lock guard has been held for over 10 s by pid 9\n" } }, { [PROFILE_MD]: "" });
+  const report = await checkTools(FOLDER, "claude", run.d, () => {});
+  assert.equal(report.held, "Could not tell whether another session holds this profile: hw: the lock guard has been held for over 10 s by pid 9");
+  const corrupt = deps({ [`${FOLDER}/bin/hw lock status`]: lockStatus({ corrupt: true }, false) }, { [PROFILE_MD]: "" });
+  assert.equal((await checkTools(FOLDER, "claude", corrupt.d, () => {})).held, "The profile's lock file is corrupt, so who holds it is unknown.");
+});

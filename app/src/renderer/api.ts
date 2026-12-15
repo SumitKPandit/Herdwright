@@ -1,5 +1,6 @@
 // What the preload bridge gives the window (src/preload/preload.cts).
 import type { CoordinatorEvent } from "../shared/types.ts";
+import type { MainView } from "../main/main-view.ts";
 
 export type ShownEvent = CoordinatorEvent & { html?: string };
 export type BoardAnswer = { ok: true; body: string } | { ok: false; problem: string };
@@ -8,7 +9,7 @@ export type Api = {
   send(text: string): Promise<void>;
   answerPermission(id: string, allow: boolean): Promise<void>;
   onCoordinator(listener: (event: ShownEvent) => void): void;
-  ready(): Promise<{ view: "main"; assistant: string } | { view: "setup" }>;
+  ready(): Promise<MainView | { view: "setup" }>;
   board(path: string): Promise<BoardAnswer>;
   open(url: string): Promise<void>;
   openBoard(): Promise<void>;

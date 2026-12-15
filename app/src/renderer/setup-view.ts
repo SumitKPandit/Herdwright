@@ -4,7 +4,7 @@ import { api, byId, element } from "./api.ts";
 import { nextStep, type SetupReport, type Step } from "../main/setup.ts";
 
 type Runtime = "claude" | "opencode";
-type Report = SetupReport & { code: number };
+type Report = SetupReport & { code: number; held?: string };
 
 const STEPS: [Step, string][] = [["folder", "Folder"], ["tools", "Tools and sign-ins"], ["runtime", "Runtime"], ["model", "Model"], ["name", "Name"]];
 const call = <T>(name: string, ...args: unknown[]) => api.setup(name, ...args) as Promise<T>;
@@ -52,6 +52,7 @@ export class SetupView {
       this.output = this.root.appendChild(element("pre", "output"));
       await this.took(await call<Report>("check", this.concrete()));
     }
+    if (this.report?.held) return this.heldStep(this.report.held);
     const step = nextStep({ folder: this.folder, report: this.report, runtime: this.runtime, modelNeeded: this.modelNeeded, profile: this.profile });
     if (step === "folder") this.folderStep();
     else if (step === "runtime") this.runtimeStep();
@@ -83,6 +84,14 @@ export class SetupView {
       }),
     );
     this.root.append(problem, output);
+  }
+
+  /** The folder's profile is in use: setup changes nothing in it. The main view's chat offers the take-over. */
+  private heldStep(held: string): void {
+    this.screen("tools", "This profile is in use", `${held} Setup changes nothing while it runs. Open Herdwright read-only; its chat offers to take over.`);
+    this.actions(this.button("Open read-only", "primary", async () => {
+      await call("finish");
+    }));
   }
 
   private runtimeStep(): void {

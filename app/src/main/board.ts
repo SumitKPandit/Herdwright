@@ -22,8 +22,19 @@ export async function boardGet(profile: string, path: string): Promise<{ ok: tru
   try {
     const response = await fetch(`${boardUrl(profile)}${path}`, { signal: AbortSignal.timeout(5000) });
     if (!response.ok) return { ok: false, problem: `the board answered ${response.status}` };
-    return { ok: true, body: await response.text() };
+    const body = await response.text();
+    if (path.endsWith(".json") && !parses(body)) return { ok: false, problem: "the board's answer is not JSON" };
+    return { ok: true, body };
   } catch (error) {
     return { ok: false, problem: `the board is not answering (${(error as Error).message})` };
+  }
+}
+
+function parses(body: string): boolean {
+  try {
+    JSON.parse(body);
+    return true;
+  } catch {
+    return false;
   }
 }

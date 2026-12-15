@@ -68,7 +68,29 @@ export function readReport(output: string): SetupReport {
   return report;
 }
 
-async function setup(folder: string, args: string[], deps: SetupDeps, onLine: (line: string) => void): Promise<SetupReport & { code: number }> {
+/** Why setup must not touch the folder: its profile is held by a live session other than this app (`bin/hw lock
+ * status`), or nobody can tell. Null when it is free. A lock needs a profile (bin/hw lock: require_profile). */
+export async function profileHolder(folder: string, deps: SetupDeps): Promise<string | null> {
+  if (!deps.exists(`${folder}/profile/profile.md`)) return null;
+  const result = await deps.run(`${folder}/bin/hw`, ["lock", "status"], { cwd: folder });
+  const unknown = `Could not tell whether another session holds this profile: ${result.output.trim()}`;
+  if (result.code !== 0) return unknown;
+  let status: { holder: Record<string, unknown> | null; holder_alive: boolean | null; you_hold_it: boolean };
+  try {
+    status = JSON.parse(result.output.slice(result.output.indexOf("{"))); // after any "cleared stale lock" line
+  } catch {
+    return unknown;
+  }
+  const { holder } = status;
+  if (!holder || status.you_hold_it) return null;
+  if (holder.corrupt) return "The profile's lock file is corrupt, so who holds it is unknown.";
+  if (!status.holder_alive) return null;
+  return `Another Herdwright session holds this profile (pane ${holder.pane ?? "-"}, pid ${holder.pid}, since ${holder.acquired_at}).`;
+}
+
+async function setup(folder: string, args: string[], deps: SetupDeps, onLine: (line: string) => void): Promise<SetupReport & { code: number; held?: string }> {
+  const held = await profileHolder(folder, deps);
+  if (held) return { ...readReport(""), code: 1, held };
   const result = await deps.run(`${folder}/bin/hw-setup`, args, { cwd: folder, onLine });
   return { ...readReport(result.output), code: result.code };
 }
@@ -76,12 +98,12 @@ async function setup(folder: string, args: string[], deps: SetupDeps, onLine: (l
 const runtimeArgs = (runtime: Runtime | null) => (runtime ? ["--runtime", runtime] : []);
 
 /** bin/hw-setup without --yes: checks and names each install line, installs nothing. */
-export async function checkTools(folder: string, runtime: Runtime | null, deps: SetupDeps, onLine: (line: string) => void): Promise<SetupReport & { code: number }> {
+export async function checkTools(folder: string, runtime: Runtime | null, deps: SetupDeps, onLine: (line: string) => void): Promise<SetupReport & { code: number; held?: string }> {
   return setup(folder, runtimeArgs(runtime), deps, onLine);
 }
 
 /** The user's one yes: bin/hw-setup --yes. */
-export async function installTools(folder: string, runtime: Runtime | null, deps: SetupDeps, onLine: (line: string) => void): Promise<SetupReport & { code: number }> {
+export async function installTools(folder: string, runtime: Runtime | null, deps: SetupDeps, onLine: (line: string) => void): Promise<SetupReport & { code: number; held?: string }> {
   return setup(folder, ["--yes", ...runtimeArgs(runtime)], deps, onLine);
 }
 
@@ -112,6 +134,8 @@ export async function storeModel(folder: string, model: string, variant: string 
 /** The profile, named after the user (`bin/hw first-run`), then what the assistant is called (`bin/hw name --set`;
  * blank keeps the default, as `name --ask` does). User, Q1163: the name screen asks both. */
 export async function makeProfile(folder: string, userName: string, assistantName: string, deps: SetupDeps): Promise<{ problem: string } | null> {
+  const held = await profileHolder(folder, deps);
+  if (held) return { problem: held };
   const made = await deps.run(`${folder}/bin/hw`, ["first-run", userName.trim()], { cwd: folder });
   if (made.code !== 0) return { problem: made.output.trim() };
   if (!assistantName.trim()) return null;
