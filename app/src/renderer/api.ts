@@ -6,7 +6,7 @@ export type ShownEvent = CoordinatorEvent & { html?: string };
 export type BoardAnswer = { ok: true; body: string } | { ok: false; problem: string };
 
 export type Api = {
-  send(text: string): Promise<void>;
+  send(text: string): Promise<boolean>; // false: not sent, the coordinator has stopped
   answerPermission(id: string, allow: boolean): Promise<void>;
   onCoordinator(listener: (event: ShownEvent) => void): void;
   ready(): Promise<MainView | { view: "setup" }>;
