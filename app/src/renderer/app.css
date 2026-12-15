@@ -3,7 +3,9 @@
  * axes: light/grotesk-sans/warm · posture: calm · contrast: pass · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V3 · weakest: V, a working window has no picture; the list's order and the reading measure carry it */
 /* The list does not collapse to a menu under 60rem (Hallmark flow.md, the shell): the user chose the clamped list and its hide button (T422 Q4a) */
-/* tokens copied from board/index.html so the app and the board read as one product; keep the two in step */
+/* tokens copied from board/index.html so the app and the board read as one product; keep the two in step, except the
+ * app's own contrast overrides (T422 design F2, F3: text 4.5:1, marks 3:1): light --color-muted, --color-accent,
+ * --color-focus, --color-mark; dark --color-accent-soft. The board keeps its values. */
 @font-face { font-family: "Red Hat Display"; src: url("fonts/RedHatDisplay.ttf") format("truetype"); font-weight: 300 900; font-display: swap; }
 @font-face { font-family: "Red Hat Text"; src: url("fonts/RedHatText.ttf") format("truetype"); font-weight: 300 700; font-display: swap; }
 :root {
@@ -12,12 +14,12 @@
   --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px;
   --text-xs: 0.8125rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.75rem;
   --dur-micro: 120ms; --dur-short: 200ms; --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --list: clamp(16rem, 24vw, 22rem); --measure: 68ch; --container: 1920px;
+  --list: clamp(16rem, 24vw, 22rem); --measure: 30.5rem; /* about 68 characters of Red Hat Text a line (Q1198); ch is its zero, which is wider */ --container: 1920px;
   --color-paper: oklch(96.5% 0.012 85); --color-paper-2: oklch(99.5% 0.004 85); --color-paper-3: oklch(93.5% 0.014 85);
-  --color-ink: oklch(32% 0.012 60); --color-ink-2: oklch(40% 0.012 60); --color-muted: oklch(54% 0.014 60);
+  --color-ink: oklch(32% 0.012 60); --color-ink-2: oklch(40% 0.012 60); --color-muted: oklch(50% 0.014 60);
   --color-rule: oklch(89% 0.014 85); --color-hover: oklch(94% 0.016 85);
-  --color-accent: oklch(64% 0.17 42); --color-accent-ink: oklch(99% 0.004 85); --color-accent-soft: oklch(93% 0.045 55); --color-accent-rule: oklch(88% 0.04 55);
-  --color-focus: oklch(60% 0.17 40); --color-mark: #e0612f; /* the logo's own orange, both themes (app/build/icon.svg) */ --color-live: oklch(58% 0.13 150); --color-error: oklch(52% 0.18 28);
+  --color-accent: oklch(56% 0.16 42); --color-accent-ink: oklch(99% 0.004 85); --color-accent-soft: oklch(93% 0.045 55); --color-accent-rule: oklch(88% 0.04 55);
+  --color-focus: oklch(52% 0.16 40); --color-mark: #cf5626; /* the logo's orange (app/build/icon.svg #e0612f), a shade deeper on the light list for 3:1 */ --color-live: oklch(58% 0.13 150); --color-error: oklch(52% 0.18 28);
   --font-display: "Red Hat Display", "Red Hat Text", ui-sans-serif, sans-serif; --font-body: "Red Hat Text", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
   --radius-card: 12px; --radius-control: 8px; --radius-pill: 999px; --rule-hair: 1px;
@@ -28,8 +30,8 @@
   --color-paper: oklch(27% 0.05 256); --color-paper-2: oklch(30% 0.055 256); --color-paper-3: oklch(33% 0.055 255);
   --color-ink: oklch(92% 0.02 240); --color-ink-2: oklch(86% 0.025 242); --color-muted: oklch(74% 0.035 244);
   --color-rule: oklch(36% 0.05 253); --color-hover: oklch(30% 0.055 256);
-  --color-accent: oklch(82% 0.07 240); --color-accent-ink: oklch(25% 0.05 256); --color-accent-soft: oklch(33% 0.07 254); --color-accent-rule: oklch(40% 0.07 252);
-  --color-focus: oklch(82% 0.07 240); --color-live: oklch(80% 0.12 160); --color-error: oklch(78% 0.12 28);
+  --color-accent: oklch(82% 0.07 240); --color-accent-ink: oklch(25% 0.05 256); --color-accent-soft: oklch(36.5% 0.085 250); --color-accent-rule: oklch(40% 0.07 252);
+  --color-focus: oklch(82% 0.07 240); --color-mark: #e0612f; --color-live: oklch(80% 0.12 160); --color-error: oklch(78% 0.12 28);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -56,9 +58,10 @@ button.primary { color: var(--color-accent-ink); background: var(--color-accent)
 button.primary:hover { background: var(--color-focus); border-color: var(--color-focus); }
 button.primary:disabled { color: var(--color-muted); background: var(--color-paper-3); border-color: var(--color-rule); }
 button.quiet { border-color: transparent; font-weight: 500; }
-textarea, input, select { width: 100%; min-height: 40px; font: inherit; color: var(--color-ink); background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-control); padding: var(--space-xs) var(--space-sm); transition: border-color var(--dur-micro) ease-out; }
+button.outline { color: var(--color-ink); border-color: var(--color-accent); } /* noticed, yet not a second primary (design F13) */
+textarea, input, select { width: 100%; min-height: 40px; font: inherit; color: var(--color-ink); background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-muted); border-radius: var(--radius-control); padding: var(--space-xs) var(--space-sm); transition: border-color var(--dur-micro) ease-out; }
 textarea { resize: vertical; min-height: 4.5rem; line-height: 1.45; }
-textarea:hover, input:hover, select:hover { border-color: var(--color-muted); }
+textarea:hover, input:hover, select:hover { border-color: var(--color-ink-2); }
 textarea:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; border-color: transparent; }
 textarea[aria-invalid="true"], input[aria-invalid="true"] { border-color: var(--color-error); }
 .hint { font-size: var(--text-xs); color: var(--color-muted); }
@@ -73,12 +76,12 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 
 /* the list: who, then Needs you, Later, Conversation, Workers; the board and the theme at its foot */
 .list { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; min-width: 0; background: var(--color-paper-3); border-right: var(--rule-hair) solid var(--color-rule); }
-.who-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: 52px auto; column-gap: var(--space-xs); align-items: center; padding: 0 var(--space-xs) var(--space-xs) var(--window-buttons); -webkit-app-region: drag; }
+.who-bar { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-rows: 52px; column-gap: var(--space-xs); align-items: center; padding: 0 var(--space-xs) 0 var(--window-buttons); -webkit-app-region: drag; }
 .who-bar button { -webkit-app-region: no-drag; }
 .logo { width: 22px; height: 22px; fill: var(--color-mark); }
-.who-bar h1, .strip h1 { font-size: var(--text-lg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.who-bar .state { grid-column: 1 / -1; font-size: var(--text-sm); color: var(--color-muted); }
-.who-bar .state, .strip .state { min-width: 0; }
+.who-bar h1, .who-strip h1 { font-size: var(--text-lg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who-bar .state, .who-strip .state { min-width: 0; font-size: var(--text-sm); color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* beside the name (design F14) */
+.who-bar .state::before, .who-strip .state::before { content: "· "; }
 .state.waiting { color: var(--color-focus); font-weight: 600; }
 .sections { overflow-y: auto; min-height: 0; padding: var(--space-xs) var(--space-xs) var(--space-md); display: grid; gap: var(--space-md); align-content: start; }
 .sections h2 { padding: 0 var(--space-xs) var(--space-2xs); font-family: var(--font-body); font-size: var(--text-sm); font-weight: 600; letter-spacing: 0; color: var(--color-muted); }
@@ -91,10 +94,10 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .row .age { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: var(--text-xs); color: var(--color-muted); }
 .row .waiting { color: var(--color-focus); font-weight: 600; }
 .row.new .meta { color: var(--color-ink); font-weight: 700; }
-.row[aria-current="true"] { background: var(--color-paper); }
+.row.new .title { font-weight: 700; } /* the new-reply mark: weight and colour only (Q1181, design F15) */
+.row[aria-current="true"] { background: var(--color-paper); box-shadow: inset 3px 0 0 var(--color-accent); } /* the bar carries the 3:1 (design F3) */
 .row.permission { background: var(--color-accent-soft); }
 .row.permission .title { color: var(--color-ink); font-weight: 600; }
-.row.permission[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--color-accent-rule); }
 @starting-style { .rows.cards-rows .row { opacity: 0; transform: translateY(6px); } }
 .rows.cards-rows .row { transition: opacity var(--dur-short) var(--ease-out), transform var(--dur-short) var(--ease-out), background-color var(--dur-micro) ease-out; }
 .list-foot { display: flex; align-items: center; gap: var(--space-xs); padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); font-size: var(--text-sm); }
@@ -102,17 +105,15 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 [data-theme="dark"] .to-dark, :root:not([data-theme="dark"]) .to-light { display: none; }
 
 /* the content: a header, then the selected item */
-.content { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; min-height: 0; }
-.strip { display: flex; align-items: center; gap: var(--space-sm); min-height: 52px; padding: 0 var(--space-md) 0 var(--window-buttons); background: var(--color-paper-3); border-bottom: var(--rule-hair) solid var(--color-rule); -webkit-app-region: drag; }
-.strip .state { font-size: var(--text-sm); color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.strip .tools { margin-left: auto; display: flex; gap: var(--space-xs); -webkit-app-region: no-drag; }
-.content-head { display: flex; align-items: center; gap: var(--space-sm); min-height: 52px; padding: var(--space-xs) var(--space-lg); border-bottom: var(--rule-hair) solid var(--color-rule); -webkit-app-region: drag; }
+.content { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+.content-head { display: flex; align-items: center; gap: var(--space-sm); min-height: 52px; min-width: 0; padding: var(--space-xs) var(--space-lg); border-bottom: var(--rule-hair) solid var(--color-rule); -webkit-app-region: drag; }
+.window.list-hidden .content-head { padding-left: var(--window-buttons); }
+.content-head .who-strip { display: flex; align-items: center; gap: var(--space-xs); min-width: 0; padding-right: var(--space-sm); border-right: var(--rule-hair) solid var(--color-rule); }
 .content-head h2 { font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.content-head p { font-size: var(--text-sm); color: var(--color-muted); white-space: nowrap; }
-.content-head .tools { margin-left: auto; display: flex; gap: var(--space-xs); -webkit-app-region: no-drag; }
-.detail { grid-row: 3; min-height: 0; min-width: 0; }
-.strip { grid-row: 1; }
-.content-head { grid-row: 2; }
+.content-head p { font-size: var(--text-sm); color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.content-head .tools { display: flex; gap: var(--space-xs); -webkit-app-region: no-drag; }
+.content-head #content-tools { margin-left: auto; }
+.detail { min-height: 0; min-width: 0; }
 .state-note { font-size: var(--text-sm); color: var(--color-muted); }
 .state-note.error { color: var(--color-error); }
 
@@ -123,7 +124,7 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .turns > li, .turn .body { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; row-gap: var(--space-2xs); align-content: start; }
 .turns > li > *, .turn .body > * { grid-column: 2; min-width: 0; }
 .turn .body > :is(table, pre, .frame, .wide) { grid-column: 2 / -1; justify-self: start; max-width: 100%; }
-.turn .body > .frame { display: block; width: 100%; height: 160px; border: 0; } /* the frame posts its own height (frames.ts) */
+.turn .body > .frame { display: block; width: 100%; max-width: calc(var(--measure) * 4 / 3); height: 160px; border: 0; } /* the frame posts its own height (frames.ts); the column plus a third (design F8) */
 .turn .who { font-size: var(--text-xs); color: var(--color-muted); }
 .turn .who a { font-weight: 600; }
 .turn.user .who, .turn.user .bubble { justify-self: end; }
@@ -133,6 +134,8 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .turn.notice .bubble { padding: var(--space-xs) var(--space-md); font-size: var(--text-sm); color: var(--color-ink); background: var(--color-paper-3); border-radius: var(--radius-card); white-space: pre-wrap; overflow-wrap: anywhere; }
 .turn.done p { font-size: var(--text-sm); color: var(--color-ink-2); }
 .turn.done b { color: var(--color-ink); }
+.empty-line { margin: 20vh auto 0; max-width: var(--measure); text-align: center; color: var(--color-muted); } /* one plain line (design F12, Q1203) */
+.turns:not(:empty) + .empty-line { display: none; }
 .composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-xs); align-items: end; max-width: calc(var(--measure) + 2 * var(--space-lg)); width: 100%; margin-inline: auto; padding: var(--space-sm) var(--space-lg) var(--space-lg); }
 
 /* a reply's formatted content */
@@ -147,7 +150,8 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .prose pre { padding: var(--space-sm); background: var(--color-paper-3); border-radius: var(--radius-control); overflow-x: auto; }
 .prose table { display: block; overflow-x: auto; border-collapse: collapse; font-size: var(--text-sm); }
 .prose th, .prose td { padding: var(--space-2xs) var(--space-sm); border-bottom: var(--rule-hair) solid var(--color-rule); text-align: left; vertical-align: top; }
-.prose th { color: var(--color-muted); font-weight: 600; }
+.prose :is(th, td) { overflow-wrap: normal; word-break: normal; } /* words stay whole; the table scrolls sideways (design F7) */
+.prose th { color: var(--color-muted); font-weight: 600; white-space: nowrap; }
 .prose blockquote { margin: 0; padding-left: var(--space-sm); border-left: 2px solid var(--color-accent-rule); color: var(--color-ink-2); }
 
 /* a question in a reply: the recommended option first, the others with their why, then the user's own words */
@@ -169,8 +173,8 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .activity details[open] summary .icon { transform: rotate(90deg); }
 .activity summary b { color: var(--color-ink-2); font-weight: 600; }
 .activity summary time { margin-left: auto; white-space: nowrap; }
-.activity ol { display: grid; gap: var(--space-sm); padding: 0 var(--space-sm) var(--space-sm); }
-.activity ol > li { display: grid; gap: var(--space-2xs); padding-top: var(--space-xs); border-top: var(--rule-hair) solid var(--color-rule); font-size: var(--text-sm); }
+.activity ol { display: grid; gap: var(--space-2xs); padding: 0 var(--space-sm) var(--space-sm); }
+.activity ol > li { display: grid; grid-template-columns: 5ch minmax(0, 1fr); gap: var(--space-xs); align-items: baseline; font-size: var(--text-sm); } /* one row an entry, the time on its left (design F10) */
 .activity ol time { font-size: var(--text-xs); color: var(--color-muted); }
 
 /* a card, at the content's full height: its text at the reading measure, the answer below */
@@ -179,6 +183,7 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .card-view .lead, .card-view .text > :first-child { font-family: var(--font-display); font-size: var(--text-lg); font-weight: 600; color: var(--color-ink); }
 .card-view .reply { font-size: var(--text-sm); color: var(--color-ink-2); padding: var(--space-xs) var(--space-sm); border-left: 2px solid var(--color-accent-rule); background: var(--color-paper-2); }
 .card-view .input { margin: 0; font-family: var(--font-mono); font-size: var(--text-sm); color: var(--color-ink); white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--space-sm); background: var(--color-paper-3); border-radius: var(--radius-control); max-height: 50vh; overflow-y: auto; }
+.card-view .plan { padding: var(--space-md); background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); }
 .card-view .actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: center; }
 .card-view .sent { font-size: var(--text-sm); color: var(--color-muted); }
 .card-view.permission .lead { color: var(--color-ink); }

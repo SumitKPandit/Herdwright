@@ -6,8 +6,11 @@ import { Marked, type Tokens } from "marked";
 import { FRAME_PAGE } from "./frame-scheme.ts";
 
 // the coordinator's raw HTML is shown as text, never as markup
-const escaping = { html: ({ text }: Tokens.HTML | Tokens.Tag) => escapeHtml(text) };
-const markdown = new Marked({ renderer: { ...escaping, code: (token: Tokens.Code) => block(token) } });
+function rawHtmlAsText({ text }: { text: string }): string {
+  return escapeHtml(text);
+}
+const escaping = { html: rawHtmlAsText };
+const markdown = new Marked({ renderer: { ...escaping, code: block } });
 const cardMarkdown = new Marked({ renderer: escaping }); // a card's text: formatted, its blocks shown as code (Q12)
 
 export function renderReply(text: string): string {
@@ -47,7 +50,7 @@ function question(text: string): string | false {
 }
 
 function frame(kind: string, source: string): string {
-  return `<iframe class="frame" sandbox="allow-scripts allow-popups" src="${FRAME_PAGE}" data-kind="${kind}"`
+  return `<iframe class="frame" sandbox="allow-scripts" src="${FRAME_PAGE}" data-kind="${kind}"`
     + ` data-source="${escapeHtml(source)}" title="${kind === "mermaid" ? "Diagram" : "Sample"}"></iframe>\n`;
 }
 

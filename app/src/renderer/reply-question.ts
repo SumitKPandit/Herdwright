@@ -17,6 +17,11 @@ export class ReplyQuestion {
     return this.give(text.trim());
   }
 
+  /** The answer did not reach the coordinator: the question may be answered again. */
+  notSent(): void {
+    this.answer = null;
+  }
+
   private give(answer: string): { send: string } | { problem: string } {
     if (this.answer !== null) return { problem: "Already answered." };
     if (!answer) return { problem: "Write an answer first." };

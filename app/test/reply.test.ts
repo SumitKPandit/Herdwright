@@ -48,7 +48,7 @@ test("a mermaid block and an html block become sandboxed frames", () => {
   const frames = [...html.matchAll(/<iframe[^>]*>/g)].map((m) => m[0]);
   assert.equal(frames.length, 2, html);
   for (const frame of frames) {
-    assert.match(frame, / sandbox="allow-scripts allow-popups"/);
+    assert.match(frame, / sandbox="allow-scripts"/, "no popups: a block opens a page only through a clicked link (Q1201)");
     assert.doesNotMatch(frame, /allow-same-origin/);
     assert.match(frame, / src="herdwright-frame:\/\/frame\/frame\.html"/);
   }

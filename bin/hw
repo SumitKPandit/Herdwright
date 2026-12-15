@@ -4524,6 +4524,7 @@ _board_tokens = {"at": 0.0, "lock": threading.Lock()}
 
 
 BOARD_SCREEN_PATH = re.compile(r"/screen/S([0-9]+)")
+BOARD_PLAN_PATH = re.compile(r"/plan/T([0-9]+)")
 
 
 class BoardHandler(BaseHTTPRequestHandler):
@@ -4553,6 +4554,8 @@ class BoardHandler(BaseHTTPRequestHandler):
             body, kind = json.dumps(running_workers()).encode(), "application/json"
         elif (screen := BOARD_SCREEN_PATH.fullmatch(self.path)) and (agent := running_agent(int(screen.group(1)))):
             body, kind = read_screen(agent).encode(), "text/plain; charset=utf-8"
+        elif (plan := BOARD_PLAN_PATH.fullmatch(self.path)) and (text := plan_to_approve(int(plan.group(1)))) is not None:
+            body, kind = text.encode(), "text/markdown; charset=utf-8"
         elif (font := BOARD_FONT_PATH.fullmatch(self.path)) and (BOARD_FONTS / font.group(1)).is_file():
             body, kind = (BOARD_FONTS / font.group(1)).read_bytes(), "font/ttf"
         else:
@@ -4585,6 +4588,19 @@ def running_workers():
                             "WHERE s.status IN ('running','waiting_user') ORDER BY s.id").fetchall()
     return [{"session": f"S{r['id']}", "task": f"T{r['task_id']}", "title": r["title"], "hat": r["hat"], "state": r["status"]}
             for r in rows]
+
+
+def plan_to_approve(task):
+    """The text of the task's plan that waits on the user's approval, or None: the desktop app's plan card shows it
+    before Approve (T422 design F4). The file is the one the plan session recorded, never a path from the request."""
+    with contextlib.closing(db()) as conn:
+        if not plan_awaits_approval(conn, task):
+            return None
+        path = Path(hwlib.written_plans(conn, task)[0]["plan"])
+    try:
+        return path.read_text()
+    except OSError:
+        return None
 
 
 def running_agent(session):
