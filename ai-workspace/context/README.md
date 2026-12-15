@@ -31,6 +31,7 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
 | worker texts | `templates/` | worker rules, brief templates, shared skills, `aidlc-layer.md` | | |
 | board page | `board/index.html` | the board's one page: inline HTML, CSS and script that draws `/board.json` every 3 s, naming no column itself; its fonts are `board/fonts/` (SIL OFL 1.1, listed in THIRD_PARTY_LICENSES.md), served by the board at `/fonts/`; loads nothing from the network | | served by `bin/hw board serve` |
 | landing page | `docs/index.html` | the public site GitHub Pages serves from `main`'s `/docs` (`docs/CNAME`, `docs/.nojekyll`): static HTML with `docs/site.css`, `docs/tokens.css`, `docs/base.css`, the decorative canvas script `docs/herd.js` and `docs/fonts/` (WOFF2, SIL OFL 1.1); every block names its test like `README.md`, checked by `tests/test_landing_page.py`; loads nothing from the network | | GitHub Pages |
+| desktop app | `app/` | the macOS window (Electron, TypeScript): main process `app/src/main/` (the coordinator module `coordinator/coordinator.ts` and its two runtime drivers `claude-code.ts` (Agent SDK) and `opencode.ts` (`bin/hw coordinator --serve`), `board.ts` reads the board server, `setup.ts` runs `bin/hw-setup` and `bin/hw` for first launch, `quit.ts`); the window `app/src/renderer/` (models without the DOM `needs.ts`, `workers.ts`; their views `*-view.ts`, `chat.ts`); the fixed coordinator messages `app/src/shared/messages.ts`; every rule stays in `bin/` | `bin/hw` (`coordinator --serve`, `/board.json`, `/workers.json`, `/screen/S<n>`), `bin/hw-setup` | `npm --prefix app start`; dmg: `npm --prefix app run dist` |
 | git hooks | `hooks/` | commit format, budget and public-push checks | `bin/hw-guard` | git |
 
 ## Run and test
@@ -50,6 +51,9 @@ and outlives the world; `tests/test_hw.py: HwTests` and `tests/test_hw_assign.py
 `FAKE_HW_PROGRAM`, as `tests/test_hw_rename.py: OldNamesInACheckout` does); a world file `herdr-busy` makes new panes busy and `herdr-slow`
 makes every call slow (`tests/fakes/bin/herdr`). Git in a world and in `tests/real_shell.py` runs its auto-maintenance in the foreground
 (`maintenance.autoDetach=false`): a detached one outlives its command and writes into the folder while the test removes it.
+The app's tests run through `tests/test_app.py` and need `npm --prefix app ci` once; its fakes are `app/test/fakes.ts`
+(the Agent SDK's `query`, an OpenCode server, `coordinator --serve`), and `app/test/real/` runs the drivers on the real
+runtimes in a scratch folder, never this profile.
 For the same reason a watcher a test stops (`World.stop`, `stop_watcher`) is ended with its whole process group.
 
 ## Docs index

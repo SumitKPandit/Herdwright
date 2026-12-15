@@ -36,8 +36,13 @@ export class OpenCodeDriver implements Driver {
       let out = "";
       child.stdout!.on("data", (chunk: Buffer) => {
         out += chunk.toString();
-        const line = out.split("\n").find((l) => l.startsWith("{") && out.includes(`${l}\n`));
-        if (line) resolve(JSON.parse(line));
+        const line = out.split("\n").slice(0, -1).find((l) => l.startsWith("{")); // whole lines only
+        if (!line) return;
+        try {
+          resolve(JSON.parse(line));
+        } catch {
+          reject(new Error(`bin/hw coordinator --serve printed a line that is not JSON: ${line}`));
+        }
       });
       child.on("exit", () => reject(new Error(this.stderr.trim() || "bin/hw coordinator --serve ended before it opened a session.")));
     });
