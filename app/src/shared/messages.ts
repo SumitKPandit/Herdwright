@@ -6,9 +6,9 @@ export const OPENING = "Opened from the Herdwright app.";
 export const TAKE_OVER = "Take over as the active Herdwright (bin/hw start --take-over), from the app.";
 
 export function answerMessage(question: string, answer: string): string {
-  throw new Error("not built yet");
+  return `Answer to ${question}, from its card, relay verbatim: ${answer}`;
 }
 
 export function approveMessage(task: string): string {
-  throw new Error("not built yet");
+  return `Approve ${task}'s plan (bin/hw plan approve), from its card.`;
 }

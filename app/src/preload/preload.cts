@@ -1,4 +1,17 @@
-// A sandboxed preload runs as CommonJS, so electron is loaded with require.
-const { contextBridge } = require("electron") as typeof import("electron");
+// The window's only way to reach the main process: a few named calls (context isolation on, no Node in the page).
+const { contextBridge, ipcRenderer } = require("electron") as typeof import("electron");
 
-contextBridge.exposeInMainWorld("herdwright", {});
+contextBridge.exposeInMainWorld("herdwright", {
+  send: (text: string) => ipcRenderer.invoke("chat:send", text),
+  answerPermission: (id: string, allow: boolean) => ipcRenderer.invoke("permission:answer", id, allow),
+  onCoordinator: (listener: (event: unknown) => void) => {
+    ipcRenderer.on("coordinator", (_event, value) => listener(value));
+  },
+  ready: () => ipcRenderer.invoke("window:ready"),
+  board: (path: string) => ipcRenderer.invoke("board:get", path),
+  open: (url: string) => ipcRenderer.invoke("open:external", url),
+  setup: (call: string, ...args: unknown[]) => ipcRenderer.invoke(`setup:${call}`, ...args),
+  onSetupLine: (listener: (line: string) => void) => {
+    ipcRenderer.on("setup:line", (_event, line) => listener(line));
+  },
+});

@@ -1,0 +1,30 @@
+// What the preload bridge gives the window (src/preload/preload.cts).
+import type { CoordinatorEvent } from "../shared/types.ts";
+
+export type ShownEvent = CoordinatorEvent & { html?: string };
+export type BoardAnswer = { ok: true; body: string } | { ok: false; problem: string };
+
+export type Api = {
+  send(text: string): Promise<void>;
+  answerPermission(id: string, allow: boolean): Promise<void>;
+  onCoordinator(listener: (event: ShownEvent) => void): void;
+  ready(): Promise<{ view: "main"; assistant: string } | { view: "setup" }>;
+  board(path: string): Promise<BoardAnswer>;
+  open(url: string): Promise<void>;
+  setup(call: string, ...args: unknown[]): Promise<unknown>;
+  onSetupLine(listener: (line: string) => void): void;
+};
+
+export const api = (window as unknown as { herdwright: Api }).herdwright;
+
+/** An element by id; the page's HTML has every one the views use. */
+export function byId<T extends HTMLElement = HTMLElement>(id: string): T {
+  return document.getElementById(id) as T;
+}
+
+export function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
