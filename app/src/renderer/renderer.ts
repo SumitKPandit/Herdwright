@@ -2,6 +2,7 @@
 import { api, byId } from "./api.ts";
 import { ChatView } from "./chat.ts";
 import { NeedsView } from "./needs-view.ts";
+import { WorkersView } from "./workers-view.ts";
 
 const THEME_KEY = "herdwright-app-theme";
 
@@ -16,6 +17,7 @@ async function open(): Promise<void> {
   document.title = ready.assistant;
   const chat = new ChatView(ready.assistant);
   const needs = new NeedsView(ready.assistant);
+  new WorkersView();
   api.onCoordinator((event) => {
     chat.show(event);
     void needs.coordinatorEvent(event, chat.lastReply);

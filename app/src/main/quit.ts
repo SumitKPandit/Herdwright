@@ -3,7 +3,12 @@
 export type QuitQuestion = { message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number };
 
 export function quitQuestion(running: number): QuitQuestion | null {
-  throw new Error("not built yet");
+  if (running === 0) return null;
+  return {
+    message: running === 1 ? "1 worker is still running." : `${running} workers are still running.`,
+    detail: "They continue unwatched: no one answers their questions or starts review until you reopen Herdwright.",
+    buttons: ["Stay", "Quit anyway"], defaultId: 0, cancelId: 0,
+  };
 }
 
 /** Whether to quit: asks when workers run, and on quit ends the coordinator and nothing else. */
@@ -12,5 +17,8 @@ export async function confirmQuit(deps: {
   ask(question: QuitQuestion): Promise<number>;
   stopCoordinator(): Promise<void>;
 }): Promise<boolean> {
-  throw new Error("not built yet");
+  const question = quitQuestion(await deps.runningWorkers());
+  if (question && question.buttons[await deps.ask(question)] !== "Quit anyway") return false;
+  await deps.stopCoordinator();
+  return true;
 }
