@@ -1,9 +1,9 @@
-// Checks on the built window (addendum 1). F1: every classic script runs as a classic script, and the theme script
-// sets light or dark before the first paint: the saved choice, else the system's. The bar clears the window buttons.
+// Checks on the built window (Q1200). F1: every classic script runs as a classic script, and the theme script
+// sets light or dark before the first paint: the saved choice, else the system's. T422: the inbox layout.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 
@@ -40,9 +40,72 @@ test("the theme follows the system when nothing is saved, and the saved choice o
 // about 78 px in (the user saw the assistant's name under them, round 2).
 const WINDOW_BUTTONS_END = 78;
 
-test("the bar's content starts right of the macOS window buttons", () => {
-  const css = readFileSync(join(RENDERER, "app.css"), "utf8");
-  const bar = /\n\.bar \{([^}]*)\}/.exec(css)?.[1] ?? "";
-  const padding = /padding-left: var\(--window-buttons\)/.test(bar) ? /--window-buttons: (\d+)px/.exec(css)?.[1] : undefined;
-  assert.ok(padding && Number(padding) > WINDOW_BUTTONS_END, `.bar {${bar}} must pad its left by --window-buttons, over ${WINDOW_BUTTONS_END}px`);
+const css = readFileSync(join(RENDERER, "app.css"), "utf8");
+const rule = (selector: string) => new RegExp(`\\n${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+
+// Story 1 (Q6): the logo sits beside the assistant's name, at the top of the list, right of the window buttons.
+test("the logo and the assistant's name clear the macOS window buttons", () => {
+  const top = /<header class="who-bar"[^>]*>([\s\S]*?)<\/header>/.exec(html)?.[1] ?? "";
+  assert.match(top, /<svg class="logo"[\s\S]*<\/svg>\s*<h1 id="assistant">/, "the logo right before the name");
+  const padding = /padding: [^;]* var\(--window-buttons\);/.test(rule(".who-bar")) ? /--window-buttons: (\d+)px/.exec(css)?.[1] : undefined;
+  assert.ok(padding && Number(padding) > WINDOW_BUTTONS_END, `.who-bar {${rule(".who-bar")}} must pad its left by --window-buttons, over ${WINDOW_BUTTONS_END}px`);
+  const strip = rule(".strip");
+  assert.match(strip, /padding: [^;]* var\(--window-buttons\);/, "the strip shown with the list hidden clears them too");
+  assert.doesNotMatch(css, /\n\.bar \{/, "no other bar is drawn under the buttons");
+});
+
+// Story 1 (Q4a): two columns, the list clamped, the content the rest.
+test("the content area takes the rest of the window, also on a 13-inch screen", () => {
+  assert.match(css, /--list: clamp\(16rem, 24vw, 22rem\);/);
+  assert.match(rule(".window"), /grid-template-columns: var\(--list\) minmax\(0, 1fr\);/);
+  assert.doesNotMatch(css, /--pane-side/);
+});
+
+// Story 1 (Q4a): prose at 45 to 75 characters a line (68ch); wide content is not held to it.
+test("prose keeps a readable line length; wide content does not", () => {
+  const measure = /--measure: (\d+)ch;/.exec(css)?.[1];
+  assert.ok(measure && Number(measure) >= 45 && Number(measure) <= 75, `--measure in ch between 45 and 75, got ${measure}`);
+  assert.match(rule(".turns"), /var\(--measure\)/, "the chat's turns");
+  assert.match(rule(".composer"), /max-width: [^;]*var\(--measure\)/, "the composer");
+  assert.match(rule(".card-view .measure"), /max-width: var\(--measure\);/, "a card's text");
+  assert.match(css, /\.turn \.body > :is\(table, pre, \.frame[^)]*\) \{[^}]*grid-column: 2 \/ -1;/, "tables, code and frames run past the measure");
+  assert.doesNotMatch(rule(".worker-view pre"), /--measure/, "a worker's screen is not held to it");
+});
+
+// Story 2 (Q1a, Q1200): the frame page posts back only its height; its CSP comes only from the scheme's header
+// (frame-scheme.test.ts), and the window may frame that scheme and nothing else.
+test("the frame page posts back only its height, under one CSP", () => {
+  const frame = readFileSync(join(RENDERER, "frame.html"), "utf8");
+  assert.doesNotMatch(frame, /Content-Security-Policy/, "no second policy in the page");
+  const script = readFileSync(join(RENDERER, "frame.js"), "utf8");
+  const posts = [...script.matchAll(/postMessage\(([^;]*)\)/g)].map((m) => m[1]);
+  assert.ok(posts.length > 0 && posts.every((p) => /^\{ height: [^,}]+ \}, "\*"$/.test(p)), posts.join(" | "));
+  const csp = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)?.[1] ?? "";
+  assert.match(csp, /frame-src herdwright-frame:(;|$)/, csp);
+});
+
+// Story 2 (Q1a): Mermaid's one browser bundle is copied; the package itself is not shipped.
+test("the Mermaid bundle is copied and the package is not shipped whole", () => {
+  assert.ok(existsSync(join(RENDERER, "mermaid.min.js")));
+  const pkg = JSON.parse(readFileSync(join(import.meta.dirname, "..", "package.json"), "utf8"));
+  assert.ok(pkg.devDependencies.mermaid, "mermaid is a dev dependency");
+  assert.equal(pkg.dependencies.mermaid, undefined);
+});
+
+// Story 2 (Q1a, Q1200): in a real window, an html block's script runs but is sealed in: no window, bridge or
+// storage, no request out, a link opens the system browser; a diagram draws; the scheme serves nothing else.
+test("a reply's frames are sealed in a real window", { timeout: 90_000 }, () => {
+  const electron = join(import.meta.dirname, "..", "node_modules", ".bin", "electron");
+  const output = execFileSync(electron, [join(import.meta.dirname, "electron", "frame-sandbox.mjs")], { encoding: "utf8", timeout: 80_000 });
+  const result = JSON.parse(/^RESULT (.*)$/m.exec(output)?.[1] ?? "null");
+  assert.ok(result, output);
+  const [sample, diagram] = result.frames;
+  assert.deepEqual(result.frames.map((f: { origin: string }) => f.origin), ["null", "null"], "opaque origins");
+  assert.equal(sample.ran, "yes", "the block's own script runs");
+  assert.deepEqual(result.seal, { parentDocument: "blocked", bridge: "blocked", storage: "blocked", fetch: "failed", img: "failed" });
+  assert.deepEqual(result.hits, [], "no request reached the network: fetch, image or form");
+  assert.deepEqual(result.opened, ["https://example.com/from-frame"], "a link opens in the system browser; the form opens nothing");
+  assert.equal(diagram.svg, true, "the mermaid block draws");
+  assert.ok(result.heights.every((h: number) => h > 20 && h !== 160), `frames take their posted height: ${result.heights}`);
+  assert.deepEqual(result.notFound, { "frame.html": 200, "index.html": 404, "../package.json": 404, "%2e%2e/main/main.js": 404 });
 });

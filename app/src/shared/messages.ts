@@ -12,3 +12,8 @@ export function answerMessage(question: string, answer: string): string {
 export function approveMessage(task: string): string {
   return `Approve ${task}'s plan (bin/hw plan approve), from its card.`;
 }
+
+/** The user answered a question block in one of the coordinator's replies (plan T422, Q1a). */
+export function replyAnswerMessage(question: string, answer: string): string {
+  return `Answer to "${question}", from your reply: ${answer}`;
+}
