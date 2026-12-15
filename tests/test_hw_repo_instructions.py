@@ -214,13 +214,15 @@ class ToolInsideItselfTests(AssignCase):
         # coordinator's instructions), not from CLAUDE.md or AGENTS.md, which every agent in the repo reads
         # (test_hw_coordinator proves the delivery, tests/smoke_opencode.py and a Claude Code run the loading itself)
         self.assertEqual((HOME / "CLAUDE.md").read_text(), "@AGENTS.md\n")
+        # The runtime differences live in the reference, and `bin/hw start` prints what this runtime needs (T424:
+        # the always-loaded word budget had no room for them)
         manual = MANUAL.read_text()
-        differences = manual[manual.index("## Runtime differences"):manual.index("## Talking to the user")]
-        for part in ("**Claude Code.**", "**OpenCode.**", "`bin/hw coordinator`", "Stop\n  hooks", "`.claude/settings.json`"):
-            self.assertIn(part, differences)
-        rest = manual.replace(differences, "")
+        self.assertIn('`docs/reference.md` ("On Claude Code", "On OpenCode")', manual)
+        reference = (HOME / "docs" / "reference.md").read_text()
+        for heading in ("## On Claude Code", "## On OpenCode"):
+            self.assertIn(heading, reference)
         for runtime_only in ("Stop hook", "run_in_background", "PreToolUse", "bin/hw coordinator", "claude.json", "opencode.json"):
-            self.assertNotIn(runtime_only, rest, "runtime-specific text belongs under Runtime differences")
+            self.assertNotIn(runtime_only, manual, "runtime-specific text belongs in docs/reference.md")
         self.assertIn("Skills in `.claude/skills/` (both runtimes load them from there)", manual)
 
     def test_the_manual_and_the_skills_run_a_task_in_four_steps_and_say_when_it_is_small(self):
@@ -258,10 +260,12 @@ class ToolInsideItselfTests(AssignCase):
         manual = " ".join(MANUAL.read_text().split())
         for part in ("Herdwright ships no model or effort; I never pick one.",
                      "I run `bin/hw configure --model <m> --effort <e> --max-sessions <n>` with their values",
-                     "`--clear <key>` drops a choice) and tell them its output. It holds for every later spawn.",
-                     "what is not set there is not passed, so the user's own Claude Code default applies",
-                     "so a model is needed: `coordinator` asks for it once, in the terminal"):
+                     "`--clear <key>` drops a choice) and tell them its output. It holds for every later spawn."):
             self.assertIn(part, manual)
+        reference = " ".join((HOME / "docs" / "reference.md").read_text().split())  # the runtime differences (T424)
+        for part in ("so it runs on the default of your own Claude Code settings",
+                     "the first `bin/hw coordinator` asks once which model and variant to use"):
+            self.assertIn(part, reference)
         onboarding = " ".join((HOME / ".claude" / "skills" / "onboarding" / "SKILL.md").read_text().split())
         for part in ("Model and effort: do not ask and do not choose.", "`bin/hw-setup --runtime claude|opencode`",
                      "`cp -Rn profile.template/. profile/`", "only for what the user asked for"):

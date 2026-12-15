@@ -960,7 +960,7 @@ class OpenCodeTests(AssignCase):
                 patch.object(self.z, "arm_watcher", side_effect=lambda: armed.append(1)):
             self.z.cmd_start([])
         self.assertEqual(armed, [])
-        self.assertIn("watcher: NOT RUNNING — arm it: bin/hw watch --once (background)", self.output.getvalue())
+        self.assertIn("watcher: NOT RUNNING — arm it: run `bin/hw watch --once` with Bash run_in_background", self.output.getvalue())
 
 
 class RenderedPolicyTests(AssignCase):
