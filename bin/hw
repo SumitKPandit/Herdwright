@@ -5134,7 +5134,7 @@ def cmd_start(args, from_hook=False):
                    f"watcher: was NOT RUNNING; started now, pid {started}" if started else
                    f"watcher: NOT RUNNING and it did not start: read {PROFILE_DIR / '.cache' / 'watch.log'}")
     else:
-        out.append(f"watcher: {'alive, pid ' + str(watcher) if watcher else 'NOT RUNNING' + (' — arm it: bin/hw watch --once (background)' if running else '')}")
+        out.append(f"watcher: {'alive, pid ' + str(watcher) if watcher else 'NOT RUNNING' + (' — arm it: run `bin/hw watch --once` with Bash run_in_background' if running and runtime == 'claude' else '')}")
     if holds_lock():  # the active Herdwright starts the board, as it does the watcher
         out.append(board_line())
     out.append(context_line())
