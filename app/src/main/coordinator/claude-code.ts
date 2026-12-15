@@ -9,6 +9,7 @@ export type Query = typeof sdkQuery;
 const DENIED = "The user denied this in the Herdwright app.";
 const READ_ONLY = "NOT THE ACTIVE HERDWRIGHT";
 const STOP_WAIT_MS = 5000;
+const STOPPED = "The coordinator stopped. Quit and reopen the app to start it again.";
 
 type Message = {
   type: string;
@@ -83,10 +84,12 @@ export class ClaudeCodeDriver implements Driver {
     try {
       for await (const message of this.messages!) this.translate(message as Message);
     } catch (error) {
-      if (!this.closed) this.emit({ type: "ended", text: `The coordinator stopped: ${(error as Error).message}` });
+      if (this.closed) return;
+      console.error(error); // Claude Code's raw stderr: for a developer, not the window (QA S1561 G3)
+      this.emit({ type: "ended", text: STOPPED });
       return;
     }
-    if (!this.closed) this.emit({ type: "ended", text: "The coordinator stopped." });
+    if (!this.closed) this.emit({ type: "ended", text: STOPPED });
   }
 
   private translate(message: Message): void {

@@ -67,6 +67,7 @@ export function fakeQuery() {
   const out: unknown[] = [];
   let wake: (() => void) | null = null;
   let ended = false;
+  let failure: Error | null = null;
   const fake = {
     calls: 0,
     options: null as null | Record<string, unknown> & { canUseTool?: CanUseTool },
@@ -74,6 +75,7 @@ export function fakeQuery() {
     inputEnded: false,
     push(...messages: unknown[]) { out.push(...messages); wake?.(); },
     end() { ended = true; wake?.(); },
+    fail(message: string) { failure = new Error(message); wake?.(); },
     query: (({ prompt, options }: { prompt: AsyncIterable<{ message: { content: string } }>; options: Record<string, unknown> }) => {
       fake.calls++;
       fake.options = options;
@@ -85,6 +87,7 @@ export function fakeQuery() {
       return (async function* () {
         while (true) {
           while (out.length) yield out.shift();
+          if (failure) throw failure;
           if (ended) return;
           await new Promise<void>((resolve) => { wake = resolve; });
         }

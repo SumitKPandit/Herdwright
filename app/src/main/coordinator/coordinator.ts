@@ -39,13 +39,15 @@ export class Coordinator {
     await this.deliver(OPENING);
   }
 
-  async send(text: string): Promise<void> {
-    if (this.ended) return;
+  /** False when the coordinator has stopped: the message was not taken. */
+  async send(text: string): Promise<boolean> {
+    if (this.ended) return false;
     const id = ++this.nextId;
     const wait = this.busy || this.permissions.size > 0;
     this.emit({ type: "user", id, text, queued: wait });
     if (wait) this.queued.push({ id, text });
     else await this.deliver(text);
+    return true;
   }
 
   async answerPermission(id: string, allow: boolean): Promise<void> {
@@ -71,6 +73,7 @@ export class Coordinator {
       this.appTurn = false;
       this.emit({ type: "notice", text: `The message did not reach the coordinator: ${(error as Error).message}`, takeOver: false });
       this.emit({ type: "state", state: "idle" });
+      this.sendNext();
     }
   }
 

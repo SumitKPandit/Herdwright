@@ -199,3 +199,33 @@ test("a turn's end delivers a queued message before it reports idle", async () =
   assert.deepEqual(driver.sent.at(-1), "Answer to Q1");
   assert.ok(!events.slice(from).some((e) => e.type === "state" && e.state === "idle"), JSON.stringify(events.slice(from)));
 });
+
+test("messages queued behind a send that failed are delivered, in order", async () => {
+  const { driver, coordinator } = await onFake();
+  driver.sendError = "the server answered 500";
+  const first = coordinator.send("first");
+  await coordinator.send("second");
+  await first;
+  await settle();
+  assert.deepEqual(driver.sent, [OPENING, "second"]);
+});
+
+test("a message sent after the coordinator stopped is refused, so the window keeps it", async () => {
+  const { driver, events, coordinator } = await onFake();
+  driver.emit({ type: "ended", text: "The coordinator stopped." });
+  assert.equal(await coordinator.send("hello"), false);
+  assert.equal(events.some((e) => e.type === "user" && e.text === "hello"), false);
+});
+
+test("a message the coordinator takes is accepted", async () => {
+  const { coordinator } = await onFake();
+  assert.equal(await coordinator.send("hello"), true);
+});
+
+test("Claude Code ending with an error says so plainly, without its raw stderr", async () => {
+  const { events, fake } = await onClaudeCode();
+  fake.fail("Claude Code process exited with code 143. stderr: Ignoring 14 permissions.allow entries … /Users/so");
+  await until(() => events.some((e) => e.type === "state" && e.state === "ended"), "the end");
+  const notice = events.findLast((e) => e.type === "notice") as { text: string };
+  assert.equal(notice.text, "The coordinator stopped. Quit and reopen the app to start it again.");
+});
