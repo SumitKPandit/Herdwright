@@ -4779,7 +4779,12 @@ def coordinator_record():
 def cmd_coordinator(args):
     """coordinator — open Herdwright's own session on OpenCode (the Claude Code equivalent is `claude` in Herdwright's home): writes
     the session's config, starts its server, proves the guard with a canary and opens the TUI on the session. A
-    session whose guard is not proven is not opened. The server stops when the TUI is closed."""
+    session whose guard is not proven is not opened. The server stops when the TUI is closed.
+    coordinator --serve — the same, for the desktop app: no TUI; prints one JSON line {url, password, session} and keeps
+    the server until its stdin closes."""
+    serve = args == ["--serve"]
+    if args and not serve:
+        die("usage: hw coordinator [--serve]")
     if os.environ.get("HW_SESSION"):
         die(f"this is worker session {os.environ['HW_SESSION']}, not Herdwright: `coordinator` is for the user's own terminal.")
     if install_runtime() != "opencode":
@@ -4801,13 +4806,19 @@ def cmd_coordinator(args):
     kit = coordinator_kit()
     for sig in (signal.SIGHUP, signal.SIGTERM):  # a closed terminal must not leave the server behind
         signal.signal(sig, lambda number, frame: sys.exit(128 + number))
-    print(f"starting the coordinator on {kit['model']} ({kit['variant'] or 'its default variant'}) and proving its guard: one model turn …", flush=True)
+    print(f"starting the coordinator on {kit['model']} ({kit['variant'] or 'its default variant'}) and proving its guard: one model turn …",
+          file=sys.stderr if serve else sys.stdout, flush=True)
     process, session, problem = open_coordinator(kit)
     try:
         if problem:
             die(f"the coordinator was not opened: {problem}")
-        tui = os.environ | {"OPENCODE_CONFIG_DIR": str(kit["config_dir"]), "OPENCODE_PASSWORD": kit["server"]["password"]}
-        code = subprocess.call(["opencode", "--server", kit["server"]["url"], "--session", session], env=tui, cwd=HW_HOME)
+        if serve:  # the desktop app talks to the session through the server until it closes our stdin
+            print(json.dumps({"url": kit["server"]["url"], "password": kit["server"]["password"], "session": session}), flush=True)
+            sys.stdin.read()
+            code = 0
+        else:
+            tui = os.environ | {"OPENCODE_CONFIG_DIR": str(kit["config_dir"]), "OPENCODE_PASSWORD": kit["server"]["password"]}
+            code = subprocess.call(["opencode", "--server", kit["server"]["url"], "--session", session], env=tui, cwd=HW_HOME)
     finally:
         process.terminate()
         try:
