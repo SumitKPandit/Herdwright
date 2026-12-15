@@ -7,7 +7,7 @@ import { Coordinator } from "../../src/main/coordinator/coordinator.ts";
 import { OpenCodeDriver } from "../../src/main/coordinator/opencode.ts";
 
 const [home, serve] = process.argv.slice(2);
-let opened: { url: string; password: string; session: string } | null = null;
+let opened: Record<"url" | "password" | "session", string> | null = null;
 let ends = 0;
 const driver = new OpenCodeDriver({
   home,
