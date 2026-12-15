@@ -60,5 +60,5 @@ repeat), and flags a usage limit and wakes me once. Each event it prints is
 3. **Ack what you handled:** `bin/hw ack E<id> …` (or `--all`). An un-acked event is shown again once a whole turn of
    yours has ended with it in front of you.
 4. Commit the profile if anything changed.
-5. The watcher is kept running as the manual's "Runtime differences" say for this install's runtime.
+5. The watcher is kept running as `docs/reference.md` "On Claude Code" and "On OpenCode" say for this install's runtime.
    One watcher at a time; a second exits with `WATCH_ALREADY_RUNNING`.

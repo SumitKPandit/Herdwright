@@ -65,5 +65,5 @@ description: Intake a new piece of work from the user, record it, write a brief 
    against the brief, record `bin/hw plan check <T> ok` (and the user's approval, when they switched it on; with a brief
    per repo, each plan on its own: `repo=<repo>`), then
    spawn `hat=build`; after the build, `hat=qa` and `hat=review` together.
-5. Make sure the watcher is running (see the manual, "Runtime differences"). Tell the user: T-id, session(s),
+5. Make sure the watcher is running (`bin/hw start` says how on this runtime; `docs/reference.md` "On Claude Code", "On OpenCode"). Tell the user: T-id, session(s),
    worktree, branch and model. Commit the profile.
