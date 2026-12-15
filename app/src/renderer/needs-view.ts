@@ -62,7 +62,7 @@ export class NeedsView {
     const note = byId("needs-note");
     note.className = "state-note";
     note.textContent = "Nothing needs you.";
-    note.hidden = !this.loaded || open.length + permissions.length > 0;
+    note.hidden = !this.loaded || !this.model.empty;
     byId("needs-count").textContent = open.length + permissions.length ? String(open.length + permissions.length) : "";
     byId("permissions").replaceChildren(...permissions.map((p) => this.permissionCard(p)));
     this.keepFocus(() => byId("cards").replaceChildren(...open.map((c) => this.card(c))));
@@ -101,16 +101,13 @@ export class NeedsView {
     item.append(head, element("p", "text", card.text));
     if (card.reply) item.append(element("p", "reply", card.reply));
     const actions = element("div", "actions");
-    if (card.sent) {
-      actions.append(element("span", "sent", `Sent to ${this.assistant}.`));
-    } else if (card.kind === "question") {
-      this.answerBox(card, item, actions);
-    } else if (card.kind === "plan awaiting approval") {
-      actions.append(this.button("Approve", "primary", () => this.sendFor(this.model.approve(card.key))));
-    } else if (card.kind === "ready for review" && card.url) {
-      actions.append(this.button("Open PR", "", () => void api.open(this.model.link(card.key)!)));
+    if (card.sent) actions.append(element("span", "sent", `Sent to ${this.assistant}.`));
+    for (const action of this.model.actions(card.key)) {
+      if (action === "Send") this.answerBox(card, item, actions);
+      else if (action === "Approve") actions.append(this.button("Approve", "primary", () => this.sendFor(this.model.approve(card.key))));
+      else if (action === "Open PR") actions.append(this.button("Open PR", "", () => void api.open(this.model.link(card.key)!)));
+      else if (action === "Later") actions.append(this.button("Later", "quiet", () => { this.model.putOff(card.key); this.draw(); }));
     }
-    if (!card.sent) actions.append(this.button("Later", "quiet", () => { this.model.putOff(card.key); this.draw(); }));
     item.append(actions);
     return item;
   }
@@ -152,7 +149,9 @@ export class NeedsView {
       for (const b of actions.querySelectorAll("button")) b.disabled = true;
       void api.answerPermission(request.id, allow);
     };
-    actions.append(this.button("Allow", "primary", answer(true)), this.button("Deny", "", answer(false)));
+    for (const action of this.model.actions(request.id)) {
+      actions.append(action === "Allow" ? this.button("Allow", "primary", answer(true)) : this.button("Deny", "", answer(false)));
+    }
     item.append(actions);
     return item;
   }

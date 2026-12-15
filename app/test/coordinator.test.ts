@@ -6,7 +6,7 @@ import { ClaudeCodeDriver } from "../src/main/coordinator/claude-code.ts";
 import { OpenCodeDriver } from "../src/main/coordinator/opencode.ts";
 import { OPENING, TAKE_OVER } from "../src/shared/messages.ts";
 import type { CoordinatorEvent } from "../src/shared/types.ts";
-import { FakeOpenCodeServer, fakeQuery, fakeServe, sdk, until } from "./fakes.ts";
+import { FakeDriver, FakeOpenCodeServer, fakeQuery, fakeServe, sdk, settle, turnEnds, until } from "./fakes.ts";
 
 const HOME = "/Users/someone/herdwright";
 
@@ -24,9 +24,9 @@ async function onClaudeCode() {
       await until(() => events.filter((e) => e.type === "reply").length >= texts.length, "the replies");
     },
     end: async () => {
-      const ends = events.filter((e) => e.type === "state" && e.state === "idle").length;
+      const ends = turnEnds(events);
       fake.push(sdk.result());
-      await until(() => events.filter((e) => e.type === "state" && e.state === "idle").length > ends, "the turn's end");
+      await until(() => turnEnds(events) > ends, "the turn's end");
     },
   };
   return { coordinator, events, fake, runtime };
@@ -52,9 +52,9 @@ async function onOpenCode(t: { after(fn: () => unknown): void }) {
       await until(() => events.filter((e) => e.type === "reply").length >= replies + texts.length, "the replies");
     },
     end: async () => {
-      const ends = events.filter((e) => e.type === "state" && e.state === "idle").length;
+      const ends = turnEnds(events);
       server.succeeded();
-      await until(() => events.filter((e) => e.type === "state" && e.state === "idle").length > ends, "the turn's end");
+      await until(() => turnEnds(events) > ends, "the turn's end");
     },
   };
   return { coordinator, events, server, serve, runtime };
@@ -164,4 +164,38 @@ test("a second OpenCode coordinator is refused and nothing is started", async ()
   assert.deepEqual(events.at(-1), { type: "state", state: "ended" });
   await coordinator.send("hello");
   assert.equal(events.some((e) => e.type === "user"), false);
+});
+
+/** The coordinator on a FakeDriver, after the opening message's turn. */
+async function onFake() {
+  const driver = new FakeDriver();
+  const events: CoordinatorEvent[] = [];
+  const coordinator = new Coordinator(driver, (e) => events.push(e));
+  await coordinator.start();
+  driver.startTurn();
+  driver.endTurn();
+  return { driver, events, coordinator };
+}
+
+test("a message that does not reach the coordinator is told, and the next one is delivered", async () => {
+  const { driver, events, coordinator } = await onFake();
+  driver.sendError = "the server answered 500";
+  await coordinator.send("first");
+  const notice = events.find((e) => e.type === "notice") as { text: string } | undefined;
+  assert.match(notice?.text ?? "", /did not reach the coordinator: the server answered 500/);
+  assert.deepEqual(events.at(-1), { type: "state", state: "idle" });
+  await coordinator.send("hello");
+  assert.deepEqual(driver.sent, [OPENING, "hello"]);
+  assert.equal((events.findLast((e) => e.type === "user") as { queued: boolean }).queued, false);
+});
+
+test("a turn's end delivers a queued message before it reports idle", async () => {
+  const { driver, events, coordinator } = await onFake();
+  driver.startTurn();
+  await coordinator.send("Answer to Q1");
+  const from = events.length;
+  driver.endTurn();
+  await settle();
+  assert.deepEqual(driver.sent.at(-1), "Answer to Q1");
+  assert.ok(!events.slice(from).some((e) => e.type === "state" && e.state === "idle"), JSON.stringify(events.slice(from)));
 });

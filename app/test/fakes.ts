@@ -10,6 +10,10 @@ import type { Driver, DriverEvent } from "../src/main/coordinator/driver.ts";
 
 export const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
+/** Turn ends so far: each reports idle, or delivers the next queued message instead (addendum 1, R3). */
+export const turnEnds = (events: { type: string; state?: string }[]) =>
+  events.filter((e) => (e.type === "state" && e.state === "idle") || e.type === "delivered").length;
+
 export async function until(check: () => boolean, what: string): Promise<void> {
   for (let i = 0; i < 200; i++) {
     if (check()) return;
@@ -24,13 +28,19 @@ export class FakeDriver implements Driver {
   answers: [string, boolean][] = [];
   stopped = false;
   startError: string | null = null;
+  sendError: string | null = null; // the next send rejects with it, once
   private listener: ((event: DriverEvent) => void) | null = null;
 
   async start(listener: (event: DriverEvent) => void) {
     this.listener = listener;
     if (this.startError) throw new Error(this.startError);
   }
-  async send(text: string) { this.sent.push(text); }
+  async send(text: string) {
+    const error = this.sendError;
+    this.sendError = null;
+    if (error) throw new Error(error);
+    this.sent.push(text);
+  }
   async answerPermission(id: string, allow: boolean) { this.answers.push([id, allow]); }
   async stop() { this.stopped = true; }
 

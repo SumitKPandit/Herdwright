@@ -7,6 +7,7 @@
 @font-face { font-family: "Red Hat Text"; src: url("fonts/RedHatText.ttf") format("truetype"); font-weight: 300 700; font-display: swap; }
 :root {
   color-scheme: light;
+  --window-buttons: 88px; /* the bar starts after macOS's close, minimise and zoom (hiddenInset title bar) */
   --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px;
   --text-xs: 0.8125rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.75rem;
   --dur-micro: 120ms; --dur-short: 200ms; --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -64,7 +65,7 @@ textarea[aria-invalid="true"], input[aria-invalid="true"] { border-color: var(--
 
 /* the window: a top bar over three panes */
 .window { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
-.bar { display: flex; align-items: center; gap: var(--space-md); min-height: 52px; padding: var(--space-xs) var(--space-lg); border-bottom: var(--rule-hair) solid var(--color-rule); -webkit-app-region: drag; }
+.bar { display: flex; align-items: center; gap: var(--space-md); min-height: 52px; padding: var(--space-xs) var(--space-lg); padding-left: var(--window-buttons); border-bottom: var(--rule-hair) solid var(--color-rule); -webkit-app-region: drag; }
 .bar h1 { font-size: var(--text-lg); }
 .bar .state { font-size: var(--text-sm); color: var(--color-muted); }
 .bar .tools { margin-left: auto; display: flex; gap: var(--space-xs); -webkit-app-region: no-drag; }
