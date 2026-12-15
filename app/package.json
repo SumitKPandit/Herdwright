@@ -22,5 +22,27 @@
     "electron-builder": "^26.18.0",
     "typescript": "^7.0.2"
   },
-  "type": "module"
+  "type": "module",
+  "build": {
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "package.json"
+    ],
+    "asar": false,
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "identity": "-",
+      "hardenedRuntime": false
+    }
+  }
 }
