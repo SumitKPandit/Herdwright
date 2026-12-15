@@ -356,6 +356,43 @@ class BoardServerTests(BoardServerCase):
             self.assertEqual(self.request(path=path)[0], 404, path)
 
 
+
+class WorkerRouteTests(BoardServerCase):
+    """T417: the desktop app's Workers pane reads the running workers and a worker's screen from the board server."""
+
+    def test_workers_json_lists_running_and_waiting_sessions_only(self):
+        one, two, done = self.task(title="One"), self.task(title="Two"), self.task(title="Done one")
+        s1, s2 = self.session(one, "build", "running"), self.session(two, "review", "waiting_user")
+        self.session(done, "build", "finished")
+        self.session(done, "qa", "closed")
+        status, body = self.request(path="/workers.json")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), [
+            {"session": f"S{s1['id']}", "task": f"T{one}", "title": "One", "hat": "build", "state": "running"},
+            {"session": f"S{s2['id']}", "task": f"T{two}", "title": "Two", "hat": "review", "state": "waiting_user"}])
+
+    def test_screen_route_returns_the_workers_screen_and_404s_an_unknown_one(self):
+        t = self.task()
+        s = self.session(t, "build", "running")
+        gone = self.session(t, "qa", "closed")
+        with patch.object(self.z, "read_screen", side_effect=lambda agent, *a: f"screen of {agent}\n") as read:
+            status, body = self.request(path=f"/screen/S{s['id']}")
+            self.assertEqual((status, body.decode()), (200, f"screen of {s['agent']}\n"))
+            for path in (f"/screen/S{gone['id']}", "/screen/S999", "/screen/x", "/screen/"):
+                self.assertEqual(self.request(path=path)[0], 404, path)
+        read.assert_called_once_with(s["agent"])
+
+    def test_new_routes_refuse_another_host_and_writes(self):
+        s = self.session(self.task(), "build", "running")
+        with patch.object(self.z, "read_screen", return_value="secret screen"):
+            for path in ("/workers.json", f"/screen/S{s['id']}"):
+                status, body = self.request(path=path, host="evil.example")
+                self.assertEqual(status, 403, path)
+                self.assertNotIn(b"secret", body)
+                self.assertNotIn(b"Widget", body)
+                for method in ("POST", "PUT", "DELETE", "PATCH"):
+                    self.assertEqual(self.request(method, path)[0], 405, (method, path))
+
 class BoardPageTests(BoardCase):
     def page(self):
         return (HOME / "board" / "index.html").read_text()

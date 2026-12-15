@@ -257,6 +257,15 @@ class SetupCase(unittest.TestCase):
         self.assertEqual(self.installs(), ["brew install gh", "brew install python@3.14", self.HERDR])
         self.assertRegex(r.stdout, rf"(?m)^install +herdr: {re.escape(self.HERDR)} \| sh$")
 
+    def test_yes_without_a_terminal_installs_every_missing_tool(self):
+        """T417: the desktop app's setup screen has no terminal: its one yes is --yes."""
+        r = self.setup(missing=["herdr", "gh", "python3"], args=["--yes", "--runtime", "claude"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for tool in ("herdr", "gh", "python3"):
+            self.assertRegex(r.stdout, rf"(?m)^ok +{tool}$")
+        self.assertEqual(r.stderr, "")  # nothing asked
+        self.assertEqual(self.installs(), ["brew install gh", "brew install python@3.14", self.HERDR])
+
     def test_a_no_installs_nothing_and_names_each_install_line(self):
         for typed in ("n\n", "\n"):
             with self.subTest(typed=typed):
