@@ -31,17 +31,26 @@ test("the list's sections, in order", () => {
   model.boardRead();
   model.workersRead([worker("S1", "T1"), worker("S2", "T5"), worker("S3", "T6")]);
   const s = model.sections(NOW);
-  assert.deepEqual(s.needs.map((r) => r.title), ["Q1 (Engineering): which base branch?", "Q2 (Engineering): which base branch?"]);
+  assert.deepEqual(s.needs.map((r) => r.title), ["which base branch?", "which base branch?"], "the number and owner leave the title (design F5)");
   assert.deepEqual(s.later.map((r) => r.title), ["Board shows token caps"]);
-  assert.equal(s.conversation.title, "Zed");
+  assert.equal(s.conversation.title, "Conversation", "the name shows only at the list's top (design F11, Q1205)");
   assert.deepEqual(s.workers.map((r) => r.key), ["worker:S1", "worker:S2", "worker:S3"]);
-  assert.deepEqual(s.needs[0].meta, ["T1", "question"]);
+  assert.deepEqual(s.needs[0].meta, ["T1", "question", "Engineering"]);
   assert.equal(s.needs[0].age, "1 h ago");
 
   const empty = inbox();
   empty.model.boardRead();
   assert.equal(empty.model.sections(NOW).needsNote, "Nothing. You are free.");
   assert.deepEqual(empty.model.sections(NOW).later, []);
+});
+
+test("a question's number and owner leave its title; one without an owner keeps its words", () => {
+  const { needs, model } = inbox();
+  needs.update([{ ...question(3, "2026-12-15 09:00"), text: "Q3 Which base branch? …" }, { ...question(4, "2026-12-15 09:10"), text: "Q4 (Product, Design): Which colour?" }]);
+  model.boardRead();
+  const rows = model.sections(NOW).needs;
+  assert.deepEqual(rows.map((r) => [r.title, r.meta]), [["Which base branch? …", ["T1", "question"]], ["Which colour?", ["T1", "question", "Product, Design"]]]);
+  assert.deepEqual(rows.map((r) => r.number), ["Q3", "Q4"]);
 });
 
 test("a permission card leads Needs you and takes no selection", () => {

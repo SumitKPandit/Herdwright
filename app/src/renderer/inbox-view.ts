@@ -80,6 +80,10 @@ export class InboxView {
     this.draw();
   }
 
+  private stateWords(): string {
+    return this.needs.permissions.length ? WAITING_ON_PERMISSION : STATES[this.state];
+  }
+
   private async pollBoard(): Promise<void> {
     const answer = await api.board("/board.json");
     this.problems.board = answer.ok ? null : answer.problem;
@@ -115,16 +119,18 @@ export class InboxView {
 
   private draw(): void {
     const sections = this.model.sections(new Date());
-    const state = this.needs.permissions.length ? WAITING_ON_PERMISSION : STATES[this.state];
+    const state = this.stateWords();
     for (const id of ["state", "strip-state"]) {
       byId(id).textContent = state;
+      byId(id).title = state; // may be cut short beside the name
       byId(id).classList.toggle("waiting", state === WAITING_ON_PERMISSION);
     }
     const hidden = this.model.listHidden;
     byId("main").classList.toggle("list-hidden", hidden);
-    byId("strip").hidden = !hidden;
+    byId("strip").hidden = !hidden; // with the list hidden, the content header holds the logo, the name and the state
+    byId("show-list").hidden = !hidden;
     const strip = byId<HTMLButtonElement>("strip-needs");
-    strip.hidden = sections.waiting === 0;
+    strip.hidden = !hidden || sections.waiting === 0;
     strip.textContent = `Needs you (${sections.waiting})`;
     if (this.menuSays !== !hidden) api.listShown((this.menuSays = !hidden));
 
@@ -182,8 +188,8 @@ export class InboxView {
     const worker = this.workers.rows.find((w) => `worker:${w.session}` === key) ?? null;
     this.screen.show(worker);
     if (kind === "conversation") {
-      byId("content-title").textContent = this.assistant;
-      byId("content-meta").textContent = this.state === "working" ? `${this.assistant} is working…` : "";
+      byId("content-title").textContent = "Conversation"; // the name is at the list's top only (Q1205)
+      byId("content-meta").textContent = this.stateWords(); // one state in the window (design F9)
       byId("content-tools").replaceChildren();
       this.drawnContent = key;
       return;

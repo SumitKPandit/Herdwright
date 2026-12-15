@@ -1,11 +1,11 @@
 // The window's list (layout C) without the DOM: its sections, what is selected, the conversation's new-reply mark and
 // whether the list is hidden. Cards and permissions come from NeedsModel, workers from /workers.json.
-import { age, type Card, type NeedsModel, type Store } from "./needs.ts";
+import { age, questionParts, type Card, type NeedsModel, type Store } from "./needs.ts";
 import type { Worker } from "../shared/types.ts";
 
 /** A row's key: "conversation", "card:<card key>", "permission:<id>" or "worker:<session>". */
 export type RowKey = string;
-export type Row = { key: RowKey; title: string; meta: string[]; age?: string; accent?: boolean; waiting?: boolean; new?: boolean };
+export type Row = { key: RowKey; title: string; meta: string[]; age?: string; accent?: boolean; waiting?: boolean; new?: boolean; number?: string };
 export type Sections = { needs: Row[]; needsNote: string | null; later: Row[]; conversation: Row; workers: Row[]; waiting: number };
 
 export const LIST_HIDDEN_KEY = "herdwright-app-list-hidden";
@@ -98,7 +98,11 @@ export class InboxModel {
 
   sections(now: Date): Sections {
     const { open, later, permissions } = this.needs;
-    const card = (c: Card): Row => ({ key: `card:${c.key}`, title: firstLine(c.text), meta: [c.task ?? "", KINDS[c.kind] ?? c.kind].filter(Boolean), age: age(c.since, now) });
+    const card = (c: Card): Row => {
+      const { number, owner, text } = questionParts(c);
+      return { key: `card:${c.key}`, title: firstLine(text), meta: [c.task ?? "", KINDS[c.kind] ?? c.kind, owner ?? ""].filter(Boolean),
+        age: age(c.since, now), ...(number ? { number } : {}) };
+    };
     const needs = [
       ...permissions.map((p): Row => ({ key: `permission:${p.id}`, title: `${this.assistant} wants to use ${p.tool}`, meta: ["permission"], accent: true })),
       ...open.map(card),
@@ -107,7 +111,7 @@ export class InboxModel {
       needs,
       needsNote: !this.opened ? "Reading the board…" : needs.length ? null : "Nothing. You are free.",
       later: later.map(card),
-      conversation: { key: CONVERSATION, title: this.assistant, meta: this.preview ? [this.preview] : [], new: this.unread },
+      conversation: { key: CONVERSATION, title: "Conversation", meta: this.preview ? [this.preview] : [], new: this.unread }, // the name is at the list's top only (Q1205)
       workers: this.workers.map((w) => ({
         key: `worker:${w.session}`, title: `${w.task} ${w.title}`, meta: [w.session, w.hat, WORKER_STATES[w.state] ?? w.state],
         waiting: w.state === "waiting_user",
