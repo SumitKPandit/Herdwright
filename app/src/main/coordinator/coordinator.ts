@@ -1,32 +1,121 @@
-// The coordinator as the window sees it: one session on the install's runtime. Messages typed while it works wait
-// here and go one at a time; a turn the app did not start is a wake.
+// The coordinator as the window sees it: one session on the install's runtime. Messages typed while it works, or
+// while it waits on a permission card, wait here and go one at a time; a turn the app did not start is a wake.
+import { OPENING } from "../../shared/messages.ts";
 import type { CoordinatorEvent } from "../../shared/types.ts";
-import type { Driver } from "./driver.ts";
+import { ClaudeCodeDriver } from "./claude-code.ts";
+import type { Driver, DriverEvent } from "./driver.ts";
+import { OpenCodeDriver } from "./opencode.ts";
 
 export type Runtime = "claude" | "opencode";
 
+export function driverFor(runtime: Runtime, home: string): Driver {
+  return runtime === "opencode" ? new OpenCodeDriver({ home }) : new ClaudeCodeDriver({ home });
+}
+
 export class Coordinator {
+  private busy = false; // a turn runs, or the message the app sent has not started one yet
+  private appTurn = false; // the next turn is the one the app's message starts
+  private ended = false;
+  private nextId = 0;
+  private readonly queued: { id: number; text: string }[] = [];
+  private readonly permissions = new Set<string>();
+  private readonly driver: Driver;
+  private readonly emit: (event: CoordinatorEvent) => void;
+
   constructor(driver: Driver, listener: (event: CoordinatorEvent) => void) {
-    throw new Error("not built yet");
+    this.driver = driver;
+    this.emit = listener;
   }
 
+  /** Starts the coordinator and sends the opening message, so it leads with what needs the user. */
   async start(): Promise<void> {
-    throw new Error("not built yet");
+    this.emit({ type: "state", state: "starting" });
+    try {
+      await this.driver.start((event) => this.handle(event));
+    } catch (error) {
+      this.end((error as Error).message);
+      return;
+    }
+    await this.deliver(OPENING);
   }
 
   async send(text: string): Promise<void> {
-    throw new Error("not built yet");
+    if (this.ended) return;
+    const id = ++this.nextId;
+    const wait = this.busy || this.permissions.size > 0;
+    this.emit({ type: "user", id, text, queued: wait });
+    if (wait) this.queued.push({ id, text });
+    else await this.deliver(text);
   }
 
   async answerPermission(id: string, allow: boolean): Promise<void> {
-    throw new Error("not built yet");
+    await this.driver.answerPermission(id, allow);
+    this.closePermission(id);
   }
 
   async stop(): Promise<void> {
-    throw new Error("not built yet");
+    if (this.ended) return;
+    this.ended = true;
+    await this.driver.stop();
+    this.emit({ type: "state", state: "ended" });
   }
-}
 
-export function driverFor(runtime: Runtime, home: string): Driver {
-  throw new Error("not built yet");
+  private async deliver(text: string): Promise<void> {
+    this.busy = true;
+    this.appTurn = true;
+    this.emit({ type: "state", state: "working" });
+    await this.driver.send(text);
+  }
+
+  private handle(event: DriverEvent): void {
+    switch (event.type) {
+      case "turn-start":
+        this.emit({ type: "turn", wake: !this.appTurn });
+        this.appTurn = false;
+        this.busy = true;
+        this.emit({ type: "state", state: "working" });
+        break;
+      case "reply":
+        this.emit({ type: "reply", text: event.text });
+        break;
+      case "turn-end":
+        this.busy = false;
+        this.emit({ type: "state", state: "idle" });
+        this.sendNext();
+        break;
+      case "permission":
+        this.permissions.add(event.request.id);
+        this.emit({ type: "permission", request: event.request });
+        break;
+      case "permission-closed":
+        this.closePermission(event.id);
+        break;
+      case "notice":
+        this.emit({ type: "notice", text: event.text, takeOver: event.takeOver });
+        break;
+      case "ended":
+        if (!this.ended) this.end(event.text);
+        break;
+    }
+  }
+
+  private closePermission(id: string): void {
+    if (!this.permissions.delete(id)) return;
+    this.emit({ type: "permission-closed", id });
+    if (!this.busy) this.sendNext();
+  }
+
+  private sendNext(): void {
+    if (this.ended || this.busy || this.permissions.size > 0) return;
+    const next = this.queued.shift();
+    if (!next) return;
+    this.emit({ type: "delivered", id: next.id });
+    void this.deliver(next.text);
+  }
+
+  private end(text: string): void {
+    this.ended = true;
+    this.emit({ type: "notice", text, takeOver: false });
+    this.emit({ type: "state", state: "ended" });
+  }
 }
