@@ -29,3 +29,8 @@
 | recipe (worktree setup) | the commands that make a new worktree of a repo ready to run (copy `.env`, install, ports); run by spawn | `"setup"` in `projects.json`, `setup_worktree`, `repo setup` | `bin/hw` |
 | daily copy | the one copy of the task database, made by the first attended `start` of a day once it passes `PRAGMA quick_check`; older copies are deleted | `keep_daily_copy`, `DB_COPIES_PATH`, `latest_copy` | `bin/hw` |
 | database failure | the task database cannot be used (locked, corrupt, cannot be opened): one plain line, never a traceback | `database_failure` | `bin/hw: main`, `cmd_hook` |
+| card | one thing that needs the user, in the desktop app's Needs-you pane: a board Needs input item (question, plan awaiting approval, ready for review, waiting on you) or the coordinator's permission request; keyed by `Q<n>` for a question, else task and kind | `Card`, `cardKey`, `NeedsModel`, `PermissionRequest` | `app/src/renderer/needs.ts` |
+| Later | a card put off to the pile at the foot of Needs you, kept in the window's `localStorage`; leaves the pile when the board no longer lists it; never on a permission card | `putOff`, `reopen`, `LATER_KEY` | `app/src/renderer/needs.ts` |
+| runtime driver | the app's adapter to one runtime behind one interface (start, send, answer a permission, stop; turn and reply events) | `Driver`, `ClaudeCodeDriver`, `OpenCodeDriver`, `driverFor` | `app/src/main/coordinator/` |
+| wake | a coordinator turn the app did not start (a worker event woke it), shown as "woken by workers" | `turn` event `wake: true` | `app/src/main/coordinator/coordinator.ts` |
+| worker (app) | a running or waiting worker session as the app's Workers pane shows it | `Worker`, `running_workers` | `bin/hw`, `app/src/renderer/workers.ts` |

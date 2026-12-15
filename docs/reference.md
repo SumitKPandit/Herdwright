@@ -258,6 +258,34 @@ the database again every 3 s, so it shows each change without a reload. A second
   line and goes on without the board.
   <!-- test: test_hw_board.py::BoardStartTests.test_the_board_port_defaults_to_8378_and_follows_board_port; test_hw_board.py::BoardStartTests.test_start_says_when_the_board_did_not_start; test_hw_board.py::BoardStartTests.test_start_says_so_when_a_program_listens_on_every_address_at_the_port -->
 
+## The desktop app
+
+Herdwright also runs in one macOS window (Apple silicon), built from `app/` with
+`npm --prefix app ci && npm --prefix app run dist`. The dmg in `app/release/` is signed ad hoc and not notarised: open
+the app the first time with right-click > Open. It runs `bin/` from your Herdwright folder, so `git pull` still
+updates Herdwright; rebuild the app only for a new version of the app itself.
+<!-- steps -->
+
+- On first launch its screens find your Herdwright folder (`~/herdwright`, one you pick, or a fresh clone there),
+  run `bin/hw-setup` and, after one yes, `bin/hw-setup --yes`, which installs what is missing and signs in to GitHub and
+  Claude Code in the browser without a terminal. They settle the runtime, on OpenCode its model, then make your profile
+  from your short name and the assistant's name. A sign-in it cannot finish (OpenCode's) is shown with its command and
+  Check again.
+  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_setup.py::SetupCase.test_yes_without_a_terminal_installs_every_missing_tool -->
+- The chat talks to the coordinator on the install's runtime: on Claude Code through the Claude Agent SDK in
+  Herdwright's folder, with the same settings and hooks as `claude` there; on OpenCode through
+  `bin/hw coordinator --serve`, which opens the same proven session as `bin/hw coordinator` without the TUI and keeps
+  it until the app closes. A message typed while the coordinator works waits and goes after the turn; a turn a worker
+  event started is marked "woken by workers".
+  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_coordinator.py::ServeTests.test_serve_prints_the_proven_session_and_ends_its_server_when_stdin_closes -->
+- Needs you shows what the board's Needs input lists, as cards: answer a question, approve a plan, open a PR, or put
+  a card off with Later (the Later pile is kept across restarts). An answer goes to the coordinator, which relays it
+  verbatim. The coordinator's own permission requests are cards too, with only Allow and Deny.
+  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass -->
+- Workers lists each running worker with its task, hat and state; a row shows its live screen, read-only. Quitting
+  with workers running asks first: they go on unwatched until you open the app again.
+  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_board.py::WorkerRouteTests.test_workers_json_lists_running_and_waiting_sessions_only; test_hw_board.py::WorkerRouteTests.test_screen_route_returns_the_workers_screen_and_404s_an_unknown_one -->
+
 ## Model, effort and sessions
 
 Herdwright ships no model, no effort and no variant, and never picks one for you.
@@ -584,6 +612,12 @@ One run at a time on the machine: a run started while another runs prints `waiti
 slot file does not hold it, and a lone run does not wait. The slot is `herdwright-test-run.slot` in the temp folder;
 `HW_TEST_RUN_SLOT` names another file.
 <!-- test: test_run_parallel.py::QueueTests.test_a_second_run_waits_for_the_first_then_runs; test_run_parallel.py::QueueTests.test_a_run_whose_holder_was_killed_does_not_block_the_next; test_run_parallel.py::QueueTests.test_a_left_over_slot_file_does_not_make_a_run_wait; test_run_parallel.py::QueueTests.test_a_lone_run_does_not_wait -->
+
+The desktop app's own tests (`app/test/`, Node's test runner) and its type check run in the suite too, through
+`tests/test_app.py`. They need Node and the app's packages, installed once with `npm --prefix app ci`. The app's
+coordinator is also run on the real runtimes in a scratch folder: on Claude Code when `claude` is logged in, on OpenCode
+when `SMOKE_OPENCODE_MODEL` names a model; each is skipped, with its reason, otherwise.
+<!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_app.py::AppSuite.test_the_apps_types_check -->
 
 ## Branches
 
