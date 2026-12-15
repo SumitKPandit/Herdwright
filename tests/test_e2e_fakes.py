@@ -273,6 +273,21 @@ class Watcher(LoopCase):
         self.w.watch_state_changes(1)  # its first look
         self.w.watch_state_changes(2, timeout=1)
 
+    def test_a_watcher_the_test_stops_leaves_no_herdr_call_of_its_own_running(self):
+        """`watch_ticks` stopped its watcher mid-tick on a busy machine and the watcher's `herdr pane get` ran on,
+        orphaned, writing the fake herdr's state into the world while the test removed it: `Directory not empty` at
+        cleanup (T409). Here every herdr call takes a second, so the stop lands in one."""
+        mine = f"FAKE_HERDR_DIR={self.w.herdr} "
+
+        def herdr_calls():
+            ps = subprocess.run(["ps", "-E", "-ww", "-axo", "command"], capture_output=True, text=True).stdout
+            return [line[:200] for line in ps.splitlines() if "fakes/bin/herdr" in line and mine in line]
+        (self.w.herdr / "herdr-slow").write_text("1")
+        watcher = self.w.watcher()
+        self.w.wait_for("a herdr call of the watcher", herdr_calls)
+        self.w.stop(watcher)
+        self.assertEqual(herdr_calls(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
