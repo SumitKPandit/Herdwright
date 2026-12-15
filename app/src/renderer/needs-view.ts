@@ -14,6 +14,7 @@ export class NeedsView {
   private readonly assistant: string;
   private readonly drafts = new Map<string, string>(); // what the user typed in an answer box, kept across redraws
   private loaded = false;
+  private shown = ""; // what the pane last drew: a poll that changes nothing redraws nothing (a redraw replays the cards' entry)
 
   constructor(assistant: string) {
     this.assistant = assistant;
@@ -55,6 +56,9 @@ export class NeedsView {
 
   private draw(): void {
     const { open, later, permissions } = this.model;
+    const shown = JSON.stringify([open, later, permissions, this.loaded]);
+    if (shown === this.shown) return this.refreshAges(open);
+    this.shown = shown;
     const note = byId("needs-note");
     note.className = "state-note";
     note.textContent = "Nothing needs you.";
@@ -66,6 +70,14 @@ export class NeedsView {
     pile.hidden = later.length === 0;
     byId("later-summary").textContent = `Later (${later.length})`;
     byId("later-list").replaceChildren(...later.map((c) => this.laterRow(c)));
+  }
+
+  private refreshAges(open: Card[]): void {
+    const now = new Date();
+    for (const card of open) {
+      const cell = document.querySelector(`#cards [data-key="${CSS.escape(card.key)}"] .age`);
+      if (cell) cell.textContent = age(card.since, now);
+    }
   }
 
   /** Redraws without losing the answer box the user is typing in. */
@@ -82,6 +94,7 @@ export class NeedsView {
 
   private card(card: Card): HTMLLIElement {
     const item = element("li", "card");
+    item.dataset.key = card.key;
     const head = element("p", "head");
     head.append(element("span", "task", card.task ?? ""), element("span", "kind", KINDS[card.kind] ?? card.kind),
       element("span", "age", age(card.since, new Date())));

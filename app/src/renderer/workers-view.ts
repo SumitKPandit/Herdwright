@@ -11,6 +11,7 @@ export class WorkersView {
   private readonly model = new WorkersModel();
   private watching: Worker | null = null;
   private screenTimer: ReturnType<typeof setInterval> | null = null;
+  private shown = "";
 
   constructor() {
     byId("screen-back").addEventListener("click", () => this.watch(null));
@@ -33,6 +34,8 @@ export class WorkersView {
       note.hidden = false;
       return;
     }
+    if (answer.body === this.shown) return; // nothing changed: keep the rows (and the row under the pointer) as they are
+    this.shown = answer.body;
     this.model.update(JSON.parse(answer.body) as Worker[]);
     const rows = this.model.rows;
     note.className = "state-note";

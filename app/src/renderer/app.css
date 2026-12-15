@@ -101,8 +101,9 @@ textarea[aria-invalid="true"], input[aria-invalid="true"] { border-color: var(--
 .later .text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--color-ink); }
 
 /* the chat: turns read down the centre at a prose measure; the composer stays at the foot */
-.turns { display: grid; gap: var(--space-md); max-width: var(--measure); margin-inline: auto; padding-top: var(--space-xs); }
-.turn { display: grid; gap: var(--space-2xs); }
+.turns { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); max-width: var(--measure); margin-inline: auto; padding-top: var(--space-xs); }
+.turn { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2xs); }
+.turn > button { justify-self: start; }
 .turn .who { font-size: var(--text-xs); color: var(--color-muted); }
 .turn.user .body { justify-self: end; max-width: 85%; padding: var(--space-xs) var(--space-md); background: var(--color-paper-3); border-radius: var(--radius-card); color: var(--color-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .turn.user.queued .body { opacity: 0.6; }
@@ -115,7 +116,7 @@ textarea[aria-invalid="true"], input[aria-invalid="true"] { border-color: var(--
 .turn.coordinator .body table { border-collapse: collapse; font-size: var(--text-sm); }
 .turn.coordinator .body th, .turn.coordinator .body td { padding: var(--space-2xs) var(--space-xs); border-bottom: var(--rule-hair) solid var(--color-rule); text-align: left; }
 .turn.wake .who { color: var(--color-ink-2); font-weight: 600; }
-.turn.notice .body { padding: var(--space-xs) var(--space-md); font-size: var(--text-sm); color: var(--color-ink); background: var(--color-paper-3); border-radius: var(--radius-card); white-space: pre-wrap; }
+.turn.notice .body { padding: var(--space-xs) var(--space-md); font-size: var(--text-sm); color: var(--color-ink); background: var(--color-paper-3); border-radius: var(--radius-card); white-space: pre-wrap; overflow-wrap: anywhere; }
 .working { font-size: var(--text-sm); color: var(--color-muted); }
 .composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-xs); align-items: end; max-width: var(--measure); width: 100%; margin-inline: auto; padding: var(--space-sm) var(--space-lg) var(--space-lg); }
 
