@@ -5,7 +5,7 @@ import type { Driver, DriverEvent } from "./driver.ts";
 
 export type Spawn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 
-type Opened = { url: string; password: string; session: string };
+type Opened = Record<"url" | "password" | "session", string>; // what `--serve` prints
 type ServerEvent = { type?: string; data?: { sessionID?: string; text?: string; id?: string; action?: string; resources?: string[] } };
 
 const TURN_ENDS = new Set(["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
