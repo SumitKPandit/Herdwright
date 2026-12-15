@@ -19,12 +19,12 @@ export class ChatView {
     byId("message-label").textContent = `Message to ${assistant}`;
     byId<HTMLFormElement>("composer").addEventListener("submit", (event) => {
       event.preventDefault();
-      this.submit(box);
+      void this.submit(box);
     });
     box.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
-        this.submit(box);
+        void this.submit(box);
       }
     });
   }
@@ -67,11 +67,13 @@ export class ChatView {
     this.scroller.scrollTop = this.scroller.scrollHeight;
   }
 
-  private submit(box: HTMLTextAreaElement): void {
+  private async submit(box: HTMLTextAreaElement): Promise<void> {
     const text = box.value.trim();
     if (!text) return;
     box.value = "";
-    void api.send(text);
+    if (await api.send(text)) return;
+    if (!box.value) box.value = text; // never lose what the user typed (QA S1561 G1)
+    this.notice("Not sent: the coordinator has stopped. Your message is back in the box; quit and reopen the app to start it again.", false);
   }
 
   private notice(text: string, takeOver: boolean): void {

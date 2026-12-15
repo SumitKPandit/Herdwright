@@ -113,9 +113,9 @@ function openWindow(): void {
 ipcMain.handle("window:ready", async () => {
   folder = findFolder(setupDeps());
   if (!folder || !existsSync(join(folder, "profile", "profile.md"))) return { view: "setup" };
-  return openMainView(hw, startCoordinator, tell);
+  return openMainView(hw, startCoordinator);
 });
-ipcMain.handle("chat:send", (_event, text: string) => coordinator?.send(text));
+ipcMain.handle("chat:send", (_event, text: string) => coordinator?.send(text) ?? false);
 ipcMain.handle("permission:answer", (_event, id: string, allow: boolean) => coordinator?.answerPermission(id, allow));
 ipcMain.handle("board:get", (_event, path: string) => folder ? boardGet(join(folder, "profile"), path) : { ok: false, problem: "no Herdwright folder" });
 ipcMain.handle("open:external", (_event, url: string) => {
