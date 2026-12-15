@@ -5,6 +5,7 @@ would run it: in a (fake) herdr pane, with its own agent session. Nothing here r
 real herdr or the network: the environment of every command is built from scratch (see `World.env`).
 """
 import atexit
+import contextlib
 import fcntl
 import json
 import os
@@ -293,15 +294,35 @@ class World:
 
     def watch_ticks(self, ticks=3, coordinator=None):
         """Let a watcher look at every session `ticks` times, then stop it. Returns what it printed."""
-        p = subprocess.Popen([*RUN_HW, "watch", "0.05"], env=self.env(coordinator), cwd=self.root,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        p = self.watcher(coordinator)
         try:
             self.watch_state_changes(ticks, running=p)
         finally:
-            if p.poll() is None:
-                p.send_signal(signal.SIGTERM)
-            out, _ = p.communicate(timeout=10)
+            out = self.stop(p)
         return out
+
+    def watcher(self, coordinator=None):
+        """A watcher that looks every 0.05 s, until `stop`. It leads a process group of its own (see `stop`)."""
+        return subprocess.Popen([*RUN_HW, "watch", "0.05"], env=self.env(coordinator), cwd=self.root,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+
+    def stop(self, watcher):
+        """Stop a watcher from `watcher` with everything it started, and wait until all of it is gone: stopped alone,
+        it left the `herdr` call it was making running, which wrote into the world's folder while the test removed it
+        (T409). Returns what it printed."""
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(watcher.pid, signal.SIGTERM)
+        out, _ = watcher.communicate(timeout=10)
+        self.wait_for("the watcher's processes to end", lambda: not self.group_alive(watcher.pid), timeout=10)
+        return out
+
+    @staticmethod
+    def group_alive(group):
+        try:
+            os.killpg(group, 0)
+        except OSError:  # none of it left; EPERM on macOS when only exiting (zombie) members remain, as in `stop_watcher`
+            return False
+        return True
 
     def ack_all(self):
         self.hw("ack", "--all")
