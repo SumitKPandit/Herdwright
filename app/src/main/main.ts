@@ -98,6 +98,7 @@ function openWindow(): void {
     minHeight: 520,
     title: "Herdwright",
     titleBarStyle: "hiddenInset",
+    icon: here("../icon.png"),
     webPreferences: { preload: here("../preload/preload.cjs"), contextIsolation: true, sandbox: true },
   });
   void window.loadFile(here("../renderer/index.html"));
@@ -161,6 +162,7 @@ for (const [name, call] of Object.entries(setupCalls)) ipcMain.handle(`setup:${n
 
 app.whenReady().then(() => {
   useLoginShellPath();
+  if (!app.isPackaged) app.dock?.setIcon(here("../icon.png")); // the packaged app's bundle carries it
   openWindow();
 });
 app.on("window-all-closed", () => app.quit());
