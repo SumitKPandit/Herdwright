@@ -14,6 +14,8 @@ the product's own.
 `start` starts no board server: a real one would hold a port on this machine and outlive the world (tests/test_hw_board.py
 starts and stops its own).
 
+FAKE_HW_PROGRAM runs another checkout's `bin/hw` the same way (a test's throwaway copy of this one).
+
 With FAKE_NO_WATCHER set, `start` and `spawn` on OpenCode start no long-lived watcher: a test that is not about that
 watcher looks through one of its own, and a profile has one watcher at a time. Starting it and stopping it again
 would let it look first, and be stopped half-way through reporting what it saw.
@@ -24,7 +26,7 @@ import os
 import sys
 from pathlib import Path
 
-HW = Path(__file__).resolve().parents[2] / "bin" / "hw"
+HW = Path(os.environ.get("FAKE_HW_PROGRAM") or Path(__file__).resolve().parents[2] / "bin" / "hw")
 
 if os.environ.get("FAKE_PYCACHE_DIR"):
     sys.pycache_prefix, sys.dont_write_bytecode = os.environ["FAKE_PYCACHE_DIR"], False

@@ -46,7 +46,8 @@ user's 3 s (`bin/hw: WATCH_SECONDS`); a test needing 3 s sets `World.watch_secon
 busy pane shell after 2 s instead of 30 s (`bin/hw: PANE_SHELL_SECONDS`) and skips the 1.5 s pause before an OpenCode
 start (`bin/hw: SPAWN_SHELL_SECONDS`) and replaces `board_line`, so `start` starts no board server (a real one holds a port
 and outlives the world; `tests/test_hw.py: HwTests` and `tests/test_hw_assign.py: AssignCase` stub it the same way,
-`tests/test_hw_board.py` starts and stops its own); a world file `herdr-busy` makes new panes busy and `herdr-slow`
+`tests/test_hw_board.py` starts and stops its own; a throwaway copy of the checkout runs through it too, named by
+`FAKE_HW_PROGRAM`, as `tests/test_hw_rename.py: OldNamesInACheckout` does); a world file `herdr-busy` makes new panes busy and `herdr-slow`
 makes every call slow (`tests/fakes/bin/herdr`). Git in a world and in `tests/real_shell.py` runs its auto-maintenance in the foreground
 (`maintenance.autoDetach=false`): a detached one outlives its command and writes into the folder while the test removes it.
 For the same reason a watcher a test stops (`World.stop`, `stop_watcher`) is ended with its whole process group.
