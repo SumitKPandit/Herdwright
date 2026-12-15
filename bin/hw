@@ -4520,8 +4520,12 @@ _board_lock = None
 _board_tokens = {"at": 0.0, "lock": threading.Lock()}
 
 
+BOARD_SCREEN_PATH = re.compile(r"/screen/S([0-9]+)")
+
+
 class BoardHandler(BaseHTTPRequestHandler):
-    """The board's two reads: the page and its data, read from the database on every request. Nothing else."""
+    """The board's reads: the page and its data, read from the database on every request, and for the desktop app the
+    running workers and one worker's screen (T417). Nothing else."""
 
     def do_GET(self):
         self.answer(with_body=True)
@@ -4542,6 +4546,10 @@ class BoardHandler(BaseHTTPRequestHandler):
             body, kind = BOARD_PAGE.read_bytes(), "text/html; charset=utf-8"
         elif self.path == "/board.json":
             body, kind = json.dumps(board_data_now()).encode(), "application/json"
+        elif self.path == "/workers.json":
+            body, kind = json.dumps(running_workers()).encode(), "application/json"
+        elif (screen := BOARD_SCREEN_PATH.fullmatch(self.path)) and (agent := running_agent(int(screen.group(1)))):
+            body, kind = read_screen(agent).encode(), "text/plain; charset=utf-8"
         elif (font := BOARD_FONT_PATH.fullmatch(self.path)) and (BOARD_FONTS / font.group(1)).is_file():
             body, kind = (BOARD_FONTS / font.group(1)).read_bytes(), "font/ttf"
         else:
@@ -4565,6 +4573,22 @@ def board_data_now():
             _board_tokens["at"] = time.time()
     with contextlib.closing(db()) as conn:
         return board_data(conn)
+
+
+def running_workers():
+    """The worker sessions that run or wait on the user, oldest first: the desktop app's Workers pane."""
+    with contextlib.closing(db()) as conn:
+        rows = conn.execute("SELECT s.id, s.task_id, t.title, s.hat, s.status FROM sessions s JOIN tasks t ON t.id=s.task_id "
+                            "WHERE s.status IN ('running','waiting_user') ORDER BY s.id").fetchall()
+    return [{"session": f"S{r['id']}", "task": f"T{r['task_id']}", "title": r["title"], "hat": r["hat"], "state": r["status"]}
+            for r in rows]
+
+
+def running_agent(session):
+    """The herdr agent of a worker session that runs or waits on the user, or None."""
+    with contextlib.closing(db()) as conn:
+        row = conn.execute("SELECT agent FROM sessions WHERE id=? AND status IN ('running','waiting_user')", (session,)).fetchone()
+    return row and row["agent"]
 
 
 def board_server(port):
