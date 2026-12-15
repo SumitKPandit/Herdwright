@@ -9,7 +9,10 @@ import { Marked } from "marked";
 import { boardGet, boardUrl } from "./board.ts";
 import { Coordinator, driverFor, type Runtime } from "./coordinator/coordinator.ts";
 import { confirmQuit } from "./quit.ts";
-import { findFolder, type SetupDeps } from "./setup.ts";
+import {
+  checkTools, cloneFolder, findFolder, installTools, makeProfile, modelChoices, pickFolder, runtimeChoice, storeModel, type SetupDeps,
+  type SetupReport,
+} from "./setup.ts";
 import { useLoginShellPath } from "./shell-path.ts";
 import type { CoordinatorEvent } from "../shared/types.ts";
 
@@ -115,6 +118,46 @@ ipcMain.handle("open:external", (_event, url: string) => {
   if (/^https?:\/\//.test(url)) void shell.openExternal(url);
 });
 ipcMain.handle("board:open", () => folder && shell.openExternal(boardUrl(join(folder, "profile"))));
+
+// First launch (Story 4): the window drives the steps; each call runs bin/ through setup.ts.
+const lines = (line: string) => window?.webContents.send("setup:line", line);
+const readJson = (path: string): Record<string, unknown> => {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+};
+const setupCalls: Record<string, (...args: never[]) => unknown> = {
+  find: () => (folder = findFolder(setupDeps())),
+  pick: async () => {
+    const chosen = await dialog.showOpenDialog(window!, { properties: ["openDirectory"], message: "Pick your Herdwright folder" });
+    if (chosen.canceled || !chosen.filePaths[0]) return null;
+    const picked = pickFolder(chosen.filePaths[0], setupDeps());
+    if ("folder" in picked) folder = picked.folder;
+    return picked;
+  },
+  clone: async () => {
+    const cloned = await cloneFolder(setupDeps(), lines);
+    if ("folder" in cloned) folder = cloned.folder;
+    return cloned;
+  },
+  check: (runtime: Runtime | null) => checkTools(folder!, runtime, setupDeps(), lines),
+  install: (runtime: Runtime | null) => installTools(folder!, runtime, setupDeps(), lines),
+  runtime: (report: SetupReport) => {
+    const installed = (name: string) => report.ok.some((line) => line === name || line.startsWith(`${name} (`));
+    const configured = readJson(join(folder!, "profile", "config", "settings.json")).runtime;
+    return runtimeChoice({ claude: installed("claude"), opencode: installed("opencode") },
+      configured === "claude" || configured === "opencode" ? configured : null);
+  },
+  modelNeeded: (runtime: Runtime) => runtime === "opencode" && !readJson(join(folder!, "profile", "config", "opencode.json")).model,
+  models: () => modelChoices(folder!, setupDeps()),
+  storeModel: (model: string, variant: string | null) => storeModel(folder!, model, variant, setupDeps()),
+  profile: () => existsSync(join(folder!, "profile", "profile.md")),
+  makeProfile: (user: string, assistant: string) => makeProfile(folder!, user, assistant, setupDeps()),
+  finish: () => window?.reload(),
+};
+for (const [name, call] of Object.entries(setupCalls)) ipcMain.handle(`setup:${name}`, (_event, ...args) => call(...(args as never[])));
 
 app.whenReady().then(() => {
   useLoginShellPath();
