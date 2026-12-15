@@ -1,3 +1,5 @@
+<img src="docs/favicon.svg" alt="" width="64" height="64"><!-- note: the logo, docs/favicon.svg -->
+
 # Herdwright
 
 **Hand off a task and get back work that is already tested and reviewed.**

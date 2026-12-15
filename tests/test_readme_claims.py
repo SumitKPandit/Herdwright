@@ -148,7 +148,7 @@ class ReadmeClaims(unittest.TestCase):
         self.assertEqual(anchor("What the guards are, and what they are not"), "what-the-guards-are-and-what-they-are-not")
 
     def test_the_front_page_fits_one_screen(self):
-        words = len(re.sub(r"<!--.*?-->", "", (HOME / "README.md").read_text(), flags=re.S).split())
+        words = len(re.sub(r"<!--.*?-->|<[^>]+>", "", (HOME / "README.md").read_text(), flags=re.S).split())  # tags are not words
         self.assertLessEqual(words, FRONT_PAGE_WORDS)
 
     def test_the_front_page_says_what_it_is_what_you_see_and_how_to_start(self):

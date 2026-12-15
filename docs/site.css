@@ -1,5 +1,5 @@
 /* Hallmark · shape: Narrative Workflow · genre: modern-minimal · theme: Furrow (deal 3/3, seed herdwright-developer-tool-one-f041·1f7ce7ef·2026-12-12·r0), the board's softened manila and its Blueprint dark (by request) · job: sign up · draw: fbe130
- * hero: Stage · nav: floating pill · footer: letter close · imagery: the product's own motion and parts, drawn (the herd, a relayed question, a guard's log, the board, a model per step) · signature: the labelled herd in the hero, each lane between sections one moment of it · furrow: manila (light), cyanotype (dark)
+ * hero: Stage · nav: full-width bar · footer: letter close · imagery: the product's own motion and parts, drawn (the herd, a relayed question, a guard's log, the board, a model per step) · signature: the labelled herd in the hero, each lane between sections one moment of it · furrow: manila (light), cyanotype (dark)
  * axes: light/grotesk-sans/warm · posture: committed · contrast: pass · fold: pass · copy: verbatim · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H4 E4 S5 R4 V4 · weakest: R, motion in five places; each lane tells a different moment and all stop off screen */
 @import url("./tokens.css");
@@ -36,10 +36,10 @@ h2 { margin-bottom: var(--space-xl); }
 code { font-family: var(--font-outlier); font-size: 0.88em; overflow-wrap: anywhere; }
 a { text-decoration-color: var(--color-accent); text-decoration-thickness: 2px; }
 
-/* the floating pill, opaque so the lanes never show through it */
-.nav { position: sticky; top: var(--space-md); z-index: var(--z-sticky-nav); padding-top: var(--space-md); }
-.nav__inner { display: flex; align-items: center; justify-content: space-between; max-width: 720px; min-height: 56px; border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-pill); background: var(--color-paper-2); padding-inline: var(--space-lg); }
-.brand { font-family: var(--font-display); font-weight: 600; font-size: var(--text-lg); letter-spacing: var(--tracking-display); text-decoration: none; color: var(--color-ink); }
+/* the full-width bar, opaque so the lanes never show through it */
+.nav { position: sticky; top: 0; z-index: var(--z-sticky-nav); background: var(--color-paper-2); border-bottom: var(--rule-hair) solid var(--color-rule); }
+.nav__inner { display: flex; align-items: center; justify-content: space-between; min-height: 56px; }
+.brand { display: inline-flex; align-items: center; gap: var(--space-sm); justify-self: start; font-family: var(--font-display); font-weight: 600; font-size: var(--text-lg); letter-spacing: var(--tracking-display); text-decoration: none; color: var(--color-ink); }
 .nav__link { font-weight: 500; }
 
 .btn { display: inline-flex; align-items: center; min-height: 48px; padding: 0 var(--space-lg); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-pill); background: var(--color-paper-2); color: var(--color-ink); font-weight: 600; text-decoration: none; -webkit-tap-highlight-color: transparent; transition: background-color var(--dur-micro) var(--ease-out), transform var(--dur-micro) var(--ease-out); }
