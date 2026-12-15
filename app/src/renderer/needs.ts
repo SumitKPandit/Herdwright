@@ -1,5 +1,6 @@
 // The Needs-you pane's state, without the DOM: the open cards, the Later pile (kept in storage, Q13) and the
 // permission cards.
+import { answerMessage, approveMessage } from "../shared/messages.ts";
 import type { NeedsItem, PermissionRequest } from "../shared/types.ts";
 
 export type Store = { getItem(key: string): string | null; setItem(key: string, value: string): void };
@@ -7,71 +8,133 @@ export type Card = NeedsItem & { key: string; sent: boolean; reply: string | nul
 
 export const LATER_KEY = "herdwright-app-later";
 
+const QUESTION = /^(Q\d+)\b/;
+
+/** A question is known by its number; anything else by its task and kind (one of each per task on the board). */
 export function cardKey(item: NeedsItem): string {
-  throw new Error("not built yet");
+  const question = item.kind === "question" ? QUESTION.exec(item.text) : null;
+  return question ? question[1] : `${item.task} ${item.kind}`;
 }
 
+/** How long ago `since` (the board's local "YYYY-MM-DD HH:MM") was. */
 export function age(since: string, now: Date): string {
-  throw new Error("not built yet");
+  const minutes = Math.floor((now.getTime() - new Date(since.replace(" ", "T")).getTime()) / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h ago`;
+  return `${Math.floor(minutes / (24 * 60))} d ago`;
 }
+
+const oldestFirst = (a: Card, b: Card) => a.since.localeCompare(b.since);
 
 export class NeedsModel {
+  private readonly store: Store | null;
+  private cards: Card[] = [];
+  private readonly putOffKeys: Set<string>;
+  private readonly asks: PermissionRequest[] = [];
+
   constructor(store: Store | null) {
-    throw new Error("not built yet");
+    this.store = store;
+    this.putOffKeys = new Set(this.load());
   }
 
-  /** The board's items, polled. */
+  /** The board's items, polled. A card keeps its sent state and reply; a put-off key whose item is gone is dropped. */
   update(items: NeedsItem[]): void {
-    throw new Error("not built yet");
+    const before = new Map(this.cards.map((c) => [c.key, c]));
+    this.cards = items.map((item) => {
+      const key = cardKey(item);
+      return { ...item, key, sent: before.get(key)?.sent ?? false, reply: before.get(key)?.reply ?? null };
+    });
+    const listed = new Set(this.cards.map((c) => c.key));
+    for (const key of this.putOffKeys) if (!listed.has(key)) this.putOffKeys.delete(key);
+    this.save();
   }
 
   get open(): Card[] {
-    throw new Error("not built yet");
+    return this.cards.filter((c) => !this.putOffKeys.has(c.key)).sort(oldestFirst);
   }
 
   get later(): Card[] {
-    throw new Error("not built yet");
+    return this.cards.filter((c) => this.putOffKeys.has(c.key)).sort(oldestFirst);
   }
 
   get permissions(): PermissionRequest[] {
-    throw new Error("not built yet");
+    return [...this.asks];
   }
 
   /** The message to send for an answer, or why it cannot be sent. */
   answer(key: string, text: string): { send: string } | { problem: string } {
-    throw new Error("not built yet");
+    const answer = text.trim();
+    if (!answer) return { problem: "Write an answer first." };
+    const card = this.card(key);
+    if (!card || card.kind !== "question" || !QUESTION.test(key)) return { problem: "This card takes no answer." };
+    card.sent = true;
+    return { send: answerMessage(key, answer) };
   }
 
   approve(key: string): string {
-    throw new Error("not built yet");
+    const card = this.card(key)!;
+    card.sent = true;
+    return approveMessage(card.task ?? "");
   }
 
   link(key: string): string | null {
-    throw new Error("not built yet");
+    return this.card(key)?.url ?? null;
   }
 
   actions(key: string): string[] {
-    throw new Error("not built yet");
+    if (this.asks.some((p) => p.id === key)) return ["Allow", "Deny"];
+    const kind = this.card(key)?.kind;
+    const first = kind === "question" ? ["Send"] : kind === "plan awaiting approval" ? ["Approve"] : kind === "ready for review" ? ["Open PR"] : [];
+    return [...first, "Later"];
   }
 
   putOff(key: string): void {
-    throw new Error("not built yet");
+    this.putOffKeys.add(key);
+    this.save();
   }
 
   reopen(key: string): void {
-    throw new Error("not built yet");
+    this.putOffKeys.delete(key);
+    this.save();
   }
 
   /** The coordinator's turn ended: a sent card still listed opens again, with its last reply. */
   turnEnded(lastReply: string | null): void {
-    throw new Error("not built yet");
+    for (const card of this.cards) {
+      if (!card.sent) continue;
+      card.sent = false;
+      card.reply = lastReply;
+    }
   }
 
   addPermission(request: PermissionRequest): void {
-    throw new Error("not built yet");
+    this.asks.push(request);
   }
 
   closePermission(id: string): void {
-    throw new Error("not built yet");
+    const at = this.asks.findIndex((p) => p.id === id);
+    if (at >= 0) this.asks.splice(at, 1);
+  }
+
+  private card(key: string): Card | undefined {
+    return this.cards.find((c) => c.key === key);
+  }
+
+  private load(): string[] {
+    try {
+      const keys = JSON.parse(this.store?.getItem(LATER_KEY) ?? "[]");
+      return Array.isArray(keys) ? keys.filter((k) => typeof k === "string") : [];
+    } catch {
+      return []; // storage refused or held something else: the pile starts empty
+    }
+  }
+
+  private save(): void {
+    try {
+      this.store?.setItem(LATER_KEY, JSON.stringify([...this.putOffKeys]));
+    } catch {
+      // not remembered across a restart; the pile still works in this window
+    }
   }
 }
