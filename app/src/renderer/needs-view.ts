@@ -1,135 +1,96 @@
-// The Needs-you pane: the board's items as cards, the coordinator's permission requests on top, the Later pile at
-// the foot. The state lives in NeedsModel; this draws it and turns clicks into the fixed coordinator messages.
+// The selected card in the content area: its text at the reading measure, Zed's last reply, the answer box and the
+// card's actions. The state lives in NeedsModel; this draws it and turns clicks into the fixed coordinator messages.
 import { api, byId, element } from "./api.ts";
-import { NeedsModel, age, type Card } from "./needs.ts";
-import type { CoordinatorEvent, NeedsItem, PermissionRequest } from "../shared/types.ts";
+import { age, type Card, type NeedsModel } from "./needs.ts";
+import type { PermissionRequest } from "../shared/types.ts";
 
-const POLL_MS = 5000;
 const KINDS: Record<string, string> = {
   question: "question", "plan awaiting approval": "plan to approve", "ready for review": "ready for review", "waiting on you": "waits on you",
 };
 
-export class NeedsView {
-  private readonly model: NeedsModel;
+export type CardEvents = {
+  acted(key: string): void; // the user sent, approved, put off, allowed or denied: the inbox selects the next card
+  select(key: string): void; // "See the worker's screen"
+};
+
+export class CardView {
   private readonly assistant: string;
+  private readonly needs: NeedsModel;
+  private readonly events: CardEvents;
   private readonly drafts = new Map<string, string>(); // what the user typed in an answer box, kept across redraws
-  private loaded = false;
-  private shown = ""; // what the pane last drew: a poll that changes nothing redraws nothing (a redraw replays the cards' entry)
+  private readonly formatted = new Map<string, string>(); // a card's text as HTML, by text
 
-  constructor(assistant: string) {
+  constructor(assistant: string, needs: NeedsModel, events: CardEvents) {
     this.assistant = assistant;
-    let store: Storage | null = null;
-    try {
-      store = localStorage;
-    } catch {
-      // no storage: the pile lives for this window only
+    this.needs = needs;
+    this.events = events;
+  }
+
+  /** Draws a card ("card:<key>") or a permission ("permission:<id>"); worker is the row of the card's worker, if one runs. */
+  show(key: string, worker: string | null): void {
+    const view = byId("card-view");
+    const tools = byId("content-tools");
+    tools.replaceChildren();
+    view.classList.toggle("permission", key.startsWith("permission:"));
+    const permission = this.needs.permissions.find((p) => `permission:${p.id}` === key);
+    if (permission) return this.permission(permission, view);
+    const card = this.needs.open.concat(this.needs.later).find((c) => `card:${c.key}` === key);
+    if (card) this.card(card, worker, view, tools);
+  }
+
+  /** The age in the header, kept current without redrawing the card (and the box the user types in). */
+  refreshAge(key: string): void {
+    const card = this.needs.open.concat(this.needs.later).find((c) => `card:${c.key}` === key);
+    if (card) byId("content-meta").textContent = age(card.since, new Date());
+  }
+
+  private card(card: Card, worker: string | null, view: HTMLElement, tools: HTMLElement): void {
+    byId("content-title").textContent = [card.task, KINDS[card.kind] ?? card.kind].filter(Boolean).join(" ");
+    byId("content-meta").textContent = age(card.since, new Date());
+    const measure = element("div", "measure");
+    const text = element("div", "text prose");
+    const html = this.formatted.get(card.text);
+    if (html !== undefined) text.innerHTML = html; // rendered in the main process, raw HTML escaped (reply.ts)
+    else {
+      text.append(element("p", undefined, card.text));
+      void api.renderCard(card.text).then((formatted) => {
+        this.formatted.set(card.text, formatted);
+        if (text.isConnected) text.innerHTML = formatted;
+      });
     }
-    this.model = new NeedsModel(store);
-    void this.poll();
-    setInterval(() => void this.poll(), POLL_MS);
-  }
-
-  /** The coordinator's permission requests, and its turn's end, which reopens a sent card the board still lists. */
-  async coordinatorEvent(event: CoordinatorEvent, lastReply: string | null): Promise<void> {
-    if (event.type === "permission") this.model.addPermission(event.request);
-    else if (event.type === "permission-closed") this.model.closePermission(event.id);
-    else if (event.type === "state" && event.state === "idle") {
-      await this.poll(); // a card the turn answered leaves first, so it does not flash open again
-      this.model.turnEnded(lastReply);
-    } else return;
-    this.draw();
-  }
-
-  private async poll(): Promise<void> {
-    const answer = await api.board("/board.json");
-    const note = byId("needs-note");
-    if (!answer.ok) {
-      note.textContent = `The board is not answering: ${answer.problem}. Retrying.`;
-      note.className = "state-note error";
-      note.hidden = false;
-      return;
-    }
-    this.loaded = true;
-    this.model.update((JSON.parse(answer.body) as { needs_input: NeedsItem[] }).needs_input);
-    this.draw();
-  }
-
-  private draw(): void {
-    const { open, later, permissions } = this.model;
-    const shown = JSON.stringify([open, later, permissions, this.loaded]);
-    if (shown === this.shown) return this.refreshAges(open);
-    this.shown = shown;
-    const note = byId("needs-note");
-    note.className = "state-note";
-    note.textContent = "Nothing needs you.";
-    note.hidden = !this.loaded || !this.model.empty;
-    byId("needs-count").textContent = open.length + permissions.length ? String(open.length + permissions.length) : "";
-    byId("permissions").replaceChildren(...permissions.map((p) => this.permissionCard(p)));
-    this.keepFocus(() => byId("cards").replaceChildren(...open.map((c) => this.card(c))));
-    const pile = byId<HTMLDetailsElement>("later");
-    pile.hidden = later.length === 0;
-    byId("later-summary").textContent = `Later (${later.length})`;
-    byId("later-list").replaceChildren(...later.map((c) => this.laterRow(c)));
-  }
-
-  private refreshAges(open: Card[]): void {
-    const now = new Date();
-    for (const card of open) {
-      const cell = document.querySelector(`#cards [data-key="${CSS.escape(card.key)}"] .age`);
-      if (cell) cell.textContent = age(card.since, now);
-    }
-  }
-
-  /** Redraws without losing the answer box the user is typing in. */
-  private keepFocus(redraw: () => void): void {
-    const focused = document.activeElement as HTMLTextAreaElement | null;
-    const key = focused?.dataset.key;
-    const caret = focused?.selectionStart ?? null;
-    redraw();
-    if (!key) return;
-    const box = document.querySelector<HTMLTextAreaElement>(`textarea[data-key="${CSS.escape(key)}"]`);
-    box?.focus();
-    if (box && caret !== null) box.setSelectionRange(caret, caret);
-  }
-
-  private card(card: Card): HTMLLIElement {
-    const item = element("li", "card");
-    item.dataset.key = card.key;
-    const head = element("p", "head");
-    head.append(element("span", "task", card.task ?? ""), element("span", "kind", KINDS[card.kind] ?? card.kind),
-      element("span", "age", age(card.since, new Date())));
-    item.append(head, element("p", "text", card.text));
-    if (card.reply) item.append(element("p", "reply", card.reply));
+    measure.append(text);
+    if (card.reply) measure.append(element("p", "reply", `${this.assistant}: ${card.reply}`));
     const actions = element("div", "actions");
     if (card.sent) actions.append(element("span", "sent", `Sent to ${this.assistant}.`));
-    for (const action of this.model.actions(card.key)) {
-      if (action === "Send") this.answerBox(card, item, actions);
-      else if (action === "Approve") actions.append(this.button("Approve", "primary", () => this.sendFor(this.model.approve(card.key))));
-      else if (action === "Open PR") actions.append(this.button("Open PR", "", () => void api.open(this.model.link(card.key)!)));
-      else if (action === "Later") actions.append(this.button("Later", "quiet", () => { this.model.putOff(card.key); this.draw(); }));
+    for (const action of this.needs.actions(card.key)) {
+      if (action === "Send") this.answerBox(card, measure, actions);
+      else if (action === "Approve") actions.append(this.button("Approve", "primary", () => this.send(card.key, this.needs.approve(card.key))));
+      else if (action === "Open PR") actions.append(this.button("Open PR", "primary", () => void api.open(this.needs.link(card.key)!)));
+      else if (action === "Later") tools.append(this.button("Later", "quiet", () => { this.needs.putOff(card.key); this.events.acted(`card:${card.key}`); }));
     }
-    item.append(actions);
-    return item;
+    if (worker) actions.append(this.button("See the worker’s screen", "quiet", () => this.events.select(worker)));
+    measure.append(actions);
+    view.replaceChildren(measure);
   }
 
-  private answerBox(card: Card, item: HTMLLIElement, actions: HTMLElement): void {
+  private answerBox(card: Card, measure: HTMLElement, actions: HTMLElement): void {
     const box = element("textarea");
-    box.dataset.key = card.key;
-    box.rows = 2;
+    box.rows = 3;
+    box.placeholder = "Your answer";
     box.setAttribute("aria-label", `Answer to ${card.key}`);
     box.value = this.drafts.get(card.key) ?? "";
     box.addEventListener("input", () => this.drafts.set(card.key, box.value));
     const problem = element("span", "problem");
     problem.setAttribute("aria-live", "polite");
     const send = () => {
-      const result = this.model.answer(card.key, box.value);
+      const result = this.needs.answer(card.key, box.value);
       if ("problem" in result) {
         problem.textContent = result.problem;
         box.setAttribute("aria-invalid", "true");
         return;
       }
       this.drafts.delete(card.key);
-      this.sendFor(result.send);
+      this.send(card.key, result.send);
     };
     box.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -137,36 +98,31 @@ export class NeedsView {
         send();
       }
     });
-    item.append(box);
-    actions.append(this.button("Send", "primary", send), problem);
+    measure.append(box);
+    actions.append(this.button(`Send to ${this.assistant}`, "primary", send), problem);
   }
 
-  private permissionCard(request: PermissionRequest): HTMLLIElement {
-    const item = element("li", "card permission");
-    item.append(element("p", "text", `${this.assistant} wants to use ${request.tool}`), element("pre", "input", request.input));
+  private permission(request: PermissionRequest, view: HTMLElement): void {
+    byId("content-title").textContent = "Permission request";
+    byId("content-meta").textContent = "";
+    const measure = element("div", "measure");
+    measure.append(element("p", "lead", `${this.assistant} wants to use ${request.tool}`), element("pre", "input", request.input));
     const actions = element("div", "actions");
     const answer = (allow: boolean) => () => {
       for (const b of actions.querySelectorAll("button")) b.disabled = true;
       void api.answerPermission(request.id, allow);
+      this.events.acted(`permission:${request.id}`);
     };
-    for (const action of this.model.actions(request.id)) {
+    for (const action of this.needs.actions(request.id)) {
       actions.append(action === "Allow" ? this.button("Allow", "primary", answer(true)) : this.button("Deny", "", answer(false)));
     }
-    item.append(actions);
-    return item;
+    measure.append(actions);
+    view.replaceChildren(measure);
   }
 
-  private laterRow(card: Card): HTMLLIElement {
-    const row = element("li");
-    const button = this.button("", "", () => { this.model.reopen(card.key); this.draw(); });
-    button.append(element("span", "task", card.task ?? ""), element("span", "text", card.text));
-    row.append(button);
-    return row;
-  }
-
-  private sendFor(message: string): void {
+  private send(key: string, message: string): void {
     void api.send(message);
-    this.draw();
+    this.events.acted(`card:${key}`);
   }
 
   private button(label: string, className: string, onClick: () => void): HTMLButtonElement {

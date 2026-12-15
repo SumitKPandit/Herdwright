@@ -20,6 +20,7 @@
   "devDependencies": {
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
+    "mermaid": "12.4.1",
     "typescript": "^7.0.2"
   },
   "type": "module",

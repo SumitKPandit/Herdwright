@@ -1,19 +1,35 @@
-// The chat pane: the coordinator's turns down the centre, the user's messages, wakes and notices; the composer.
+// The conversation: the user's messages and the coordinator's turns in a reading column, notices, the quiet activity
+// line (a wake turn's replies, folded) with the board's finished tasks, and the composer.
+import { ActivityModel, clock, type ActivityEntry, type ActivityGroup, type BoardColumn } from "./activity.ts";
 import { api, byId, element, type ShownEvent } from "./api.ts";
+import { notSentNotice, waitingHeading } from "./inbox.ts";
+import { ReplyQuestion } from "./reply-question.ts";
+import { drawFrames, watchFrames } from "./frames.ts";
 import { TAKE_OVER } from "../shared/messages.ts";
 
-const STATES = { starting: "Starting", working: "Working", idle: "Idle", ended: "Stopped" } as const;
+export type ChatEvents = {
+  reply(text: string, wake: boolean): void; // a reply arrived: the inbox marks the conversation row
+  showPermission(): void; // "permission request" in a waiting message's heading selects that card
+};
 
 export class ChatView {
   private readonly turns = byId<HTMLOListElement>("turns");
   private readonly scroller = byId("chat-scroll");
-  private readonly users = new Map<number, HTMLLIElement>();
-  private current: HTMLElement | null = null;
+  private readonly waiting = new Map<number, HTMLLIElement>(); // messages not delivered yet, by id
   private readonly assistant: string;
+  private readonly events: ChatEvents;
+  private current: HTMLElement | null = null;
+  private wake = false;
+  private permissionOpen = false;
+  private readonly questions = new WeakMap<Element, ReplyQuestion>(); // a reply's question blocks, by element
+  private readonly activity = new ActivityModel();
+  private readonly logLines = new Map<ActivityGroup, HTMLLIElement>(); // each folded line, by its group
+  private readonly logEntries = new WeakMap<ActivityEntry, HTMLElement>(); // each entry's body, by entry
   lastReply: string | null = null;
 
-  constructor(assistant: string) {
+  constructor(assistant: string, events: ChatEvents) {
     this.assistant = assistant;
+    this.events = events;
     const box = byId<HTMLTextAreaElement>("message");
     box.placeholder = `Message ${assistant}`;
     byId("message-label").textContent = `Message to ${assistant}`;
@@ -21,6 +37,8 @@ export class ChatView {
       event.preventDefault();
       void this.submit(box);
     });
+    this.turns.addEventListener("click", (event) => this.answer(event.target as Element));
+    watchFrames();
     box.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -31,31 +49,36 @@ export class ChatView {
 
   show(event: ShownEvent): void {
     switch (event.type) {
-      case "state":
-        byId("state").textContent = STATES[event.state];
-        byId("working").textContent = event.state === "working" ? `${this.assistant} is working…` : "";
-        break;
       case "turn":
-        this.current = this.addTurn(event.wake ? "coordinator wake" : "coordinator", event.wake ? `${this.assistant}, woken by workers` : this.assistant);
+        this.wake = event.wake;
+        this.activity.turnStarted(event.wake);
+        this.current = event.wake ? null : this.addTurn("coordinator", this.assistant);
         this.lastReply = null;
         break;
       case "reply": {
-        const body = (this.current ??= this.addTurn("coordinator", this.assistant));
-        const part = element("div");
-        part.innerHTML = event.html ?? "";
-        body.append(part);
+        const group = this.activity.reply(event.text);
+        const body = group ? this.logEntry(group) : (this.current ??= this.addTurn("coordinator", this.assistant));
+        body.insertAdjacentHTML("beforeend", event.html ?? "");
+        drawFrames(body);
         this.lastReply = event.text;
+        this.events.reply(event.text, this.wake);
         break;
       }
       case "user": {
-        const item = this.addItem(event.queued ? "turn user queued" : "turn user", event.queued ? "You, queued" : "You");
-        item.append(element("p", "body", event.text));
-        this.users.set(event.id, item);
+        this.activity.userSent();
+        const item = this.addItem("turn user", "You");
+        item.append(element("p", "bubble", event.text));
+        if (event.queued) {
+          item.classList.add("queued");
+          this.waiting.set(event.id, item);
+          this.heading(item);
+        }
         this.current = null;
         break;
       }
       case "delivered": {
-        const item = this.users.get(event.id);
+        const item = this.waiting.get(event.id);
+        this.waiting.delete(event.id);
         item?.classList.remove("queued");
         if (item) item.querySelector(".who")!.textContent = "You";
         break;
@@ -63,8 +86,87 @@ export class ChatView {
       case "notice":
         this.notice(event.text, event.takeOver);
         break;
+      default:
+        return;
     }
     this.scroller.scrollTop = this.scroller.scrollHeight;
+  }
+
+  /** The board was read: a task newly in its Done column is one line in the chat (Q2a). */
+  boardRead(columns: BoardColumn[]): void {
+    const lines = this.activity.done(columns);
+    for (const line of lines) {
+      const at = line.indexOf(":") + 1; // "T325 is done:" in bold, then the title
+      const text = element("p");
+      text.append(element("b", undefined, line.slice(0, at)), line.slice(at));
+      this.addItem("turn done", "Herdwright").append(text);
+    }
+    if (lines.length) this.scroller.scrollTop = this.scroller.scrollHeight;
+  }
+
+  /** The body of this wake turn's entry in its folded line, made on its first reply; the line's summary redrawn. */
+  private logEntry(group: ActivityGroup): HTMLElement {
+    let line = this.logLines.get(group);
+    if (!line) {
+      line = this.addItem("turn activity", this.assistant);
+      const details = element("details");
+      details.append(element("summary"), element("ol"));
+      line.append(details);
+      this.logLines.set(group, line);
+    }
+    const entry = group.entries.at(-1)!;
+    let body = this.logEntries.get(entry);
+    if (!body) {
+      const item = element("li");
+      item.append(element("time", undefined, clock(entry.time)), (body = element("div", "body prose")));
+      line.querySelector("ol")!.append(item);
+      this.logEntries.set(entry, body);
+    }
+    const fold = this.activity.fold(group);
+    const summary = line.querySelector("summary")!;
+    const icon = byId<HTMLTemplateElement>("fold-icon").content.cloneNode(true);
+    summary.replaceChildren(icon, element("b", undefined, fold.label), ` · ${fold.count}`,
+      element("time", undefined, fold.from === fold.to ? fold.from : `${fold.from}–${fold.to}`));
+    return body;
+  }
+
+  /** A permission request opened or closed: waiting messages say what they wait on (Q8). */
+  permissions(open: boolean): void {
+    this.permissionOpen = open;
+    for (const item of this.waiting.values()) this.heading(item);
+  }
+
+  /** A click in a reply's question block: an option, or Send under the free-text box (plan T422, Q1a). */
+  private answer(target: Element): void {
+    const button = target.closest("button");
+    const block = button?.closest(".question");
+    if (!button || !block) return;
+    let question = this.questions.get(block);
+    if (!question) this.questions.set(block, (question = new ReplyQuestion(block.getAttribute("data-question") ?? "")));
+    const box = block.querySelector("textarea")!;
+    const result = button.hasAttribute("data-own") ? question.write(box.value) : question.pick(button.dataset.answer ?? "");
+    if ("problem" in result) {
+      block.querySelector(".problem")!.textContent = result.problem;
+      return;
+    }
+    void api.send(result.send);
+    for (const control of block.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button, textarea")) control.disabled = true;
+    block.querySelector(".problem")!.textContent = "";
+    block.append(element("p", "answered", `You answered: ${question.answer}`));
+  }
+
+  private heading(item: HTMLLIElement): void {
+    const who = item.querySelector(".who")!;
+    const text = waitingHeading(this.assistant, this.permissionOpen);
+    const link = "permission request";
+    if (!text.endsWith(link)) return void (who.textContent = text);
+    const select = element("a", undefined, link);
+    select.href = "#";
+    select.addEventListener("click", (event) => {
+      event.preventDefault();
+      this.events.showPermission();
+    });
+    who.replaceChildren(text.slice(0, -link.length), select);
   }
 
   private async submit(box: HTMLTextAreaElement): Promise<void> {
@@ -73,12 +175,12 @@ export class ChatView {
     box.value = "";
     if (await api.send(text)) return;
     if (!box.value) box.value = text; // never lose what the user typed (QA S1561 G1)
-    this.notice("Not sent: the coordinator has stopped. Your message is back in the box; quit and reopen the app to start it again.", false);
+    this.notice(notSentNotice(this.assistant), false);
   }
 
   private notice(text: string, takeOver: boolean): void {
     const item = this.addItem("turn notice", "Herdwright");
-    item.append(element("p", "body", text));
+    item.append(element("p", "bubble", text));
     if (takeOver) {
       const button = element("button", "primary", "Take over");
       button.type = "button";
@@ -92,7 +194,7 @@ export class ChatView {
 
   private addTurn(kind: string, who: string): HTMLElement {
     const item = this.addItem(`turn ${kind}`, who);
-    const body = element("div", "body");
+    const body = element("div", "body prose");
     item.append(body);
     return body;
   }

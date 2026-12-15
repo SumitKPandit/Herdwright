@@ -1,13 +1,14 @@
-// The window: the main view's three panes, or the first-launch screens.
-import { api, byId } from "./api.ts";
-import { ChatView } from "./chat.ts";
-import { NeedsView } from "./needs-view.ts";
+// The window: the inbox (layout C), or the first-launch screens.
+import { api, byId, type ShownEvent } from "./api.ts";
+import { EarlyEvents } from "./inbox.ts";
+import { InboxView } from "./inbox-view.ts";
 import { SetupView } from "./setup-view.ts";
-import { WorkersView } from "./workers-view.ts";
 
 const THEME_KEY = "herdwright-app-theme";
 
 async function open(): Promise<void> {
+  const early = new EarlyEvents<ShownEvent>(); // listening before ready(): nothing the coordinator says at start is lost
+  api.onCoordinator((event) => early.push(event));
   const ready = await api.ready();
   if (ready.view === "setup") {
     byId("setup").hidden = false;
@@ -15,17 +16,11 @@ async function open(): Promise<void> {
     return;
   }
   byId("main").hidden = false;
-  byId("assistant").textContent = ready.assistant;
   document.title = ready.assistant;
-  const chat = new ChatView(ready.assistant);
-  const needs = new NeedsView(ready.assistant);
-  new WorkersView();
-  api.onCoordinator((event) => {
-    chat.show(event);
-    void needs.coordinatorEvent(event, chat.lastReply);
-  });
-  if (ready.problem) chat.show({ type: "notice", text: ready.problem, takeOver: false });
-  if (ready.stopped) chat.show({ type: "state", state: "ended" });
+  const inbox = new InboxView(ready.assistant);
+  if (ready.problem) early.push({ type: "notice", text: ready.problem, takeOver: false });
+  if (ready.stopped) early.push({ type: "state", state: "ended" });
+  early.listen((event) => void inbox.coordinatorEvent(event));
   themeSwitch();
 }
 
@@ -33,7 +28,8 @@ function themeSwitch(): void {
   const button = byId<HTMLButtonElement>("theme");
   const label = () => {
     const dark = document.documentElement.dataset.theme === "dark";
-    button.textContent = dark ? "Light" : "Dark";
+    button.setAttribute("aria-label", dark ? "Light theme" : "Dark theme");
+    button.title = dark ? "Light theme" : "Dark theme";
     button.setAttribute("aria-pressed", String(dark));
   };
   label();
