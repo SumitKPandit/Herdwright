@@ -2,6 +2,7 @@
 import { api, byId } from "./api.ts";
 import { ChatView } from "./chat.ts";
 import { NeedsView } from "./needs-view.ts";
+import { SetupView } from "./setup-view.ts";
 import { WorkersView } from "./workers-view.ts";
 
 const THEME_KEY = "herdwright-app-theme";
@@ -10,6 +11,7 @@ async function open(): Promise<void> {
   const ready = await api.ready();
   if (ready.view === "setup") {
     byId("setup").hidden = false;
+    new SetupView();
     return;
   }
   byId("main").hidden = false;

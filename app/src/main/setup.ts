@@ -25,50 +25,98 @@ export type Step = "folder" | "tools" | "runtime" | "model" | "name" | "done";
 
 export const REPOSITORY = "https://github.com/SumitKPandit/Herdwright.git";
 
+const hasHw = (folder: string, deps: SetupDeps) => deps.exists(`${folder}/bin/hw`);
+
+/** The remembered folder while it still holds bin/hw, else ~/herdwright if it does, else none. */
 export function findFolder(deps: SetupDeps): string | null {
-  throw new Error("not built yet");
+  const kept = deps.remembered.get();
+  if (kept && hasHw(kept, deps)) return kept;
+  const usual = `${deps.home}/herdwright`;
+  return hasHw(usual, deps) ? usual : null;
 }
 
 export function pickFolder(folder: string, deps: SetupDeps): { folder: string } | { problem: string } {
-  throw new Error("not built yet");
+  if (!hasHw(folder, deps)) return { problem: `${folder} is not a Herdwright folder: it has no bin/hw.` };
+  deps.remembered.set(folder);
+  return { folder };
 }
 
+/** Clones the README's repository to ~/herdwright. */
 export async function cloneFolder(deps: SetupDeps, onLine: (line: string) => void): Promise<{ folder: string } | { problem: string }> {
-  throw new Error("not built yet");
+  const folder = `${deps.home}/herdwright`;
+  const result = await deps.run("git", ["clone", REPOSITORY, folder], { onLine });
+  if (result.code !== 0) return { problem: `git clone failed: ${result.output.trim()}` };
+  deps.remembered.set(folder);
+  return { folder };
 }
 
+/** Reads hw-setup's lines: `ok`, `MISSING` (with its `install:` and `or:` lines), `FAILED` and `left for you:`. */
 export function readReport(output: string): SetupReport {
-  throw new Error("not built yet");
+  const report: SetupReport = { ok: [], missing: [], failed: [], leftForYou: [] };
+  for (const line of output.split("\n")) {
+    const [, word, rest] = /^(ok|MISSING|FAILED) +(.*)$/.exec(line) ?? [];
+    const detail = /^ +(install|or|left for you): (.*)$/.exec(line);
+    if (word === "ok") report.ok.push(rest);
+    else if (word === "MISSING") report.missing.push({ what: rest, install: [] });
+    else if (word === "FAILED") report.failed.push(rest);
+    else if (detail?.[1] === "left for you") report.leftForYou.push(detail[2]);
+    else if (detail && report.missing.length) {
+      const command = /`([^`]+)`/.exec(detail[2]);
+      if (command) report.missing.at(-1)!.install.push(command[1]);
+    }
+  }
+  return report;
 }
+
+async function setup(folder: string, args: string[], deps: SetupDeps, onLine: (line: string) => void): Promise<SetupReport & { code: number }> {
+  const result = await deps.run(`${folder}/bin/hw-setup`, args, { cwd: folder, onLine });
+  return { ...readReport(result.output), code: result.code };
+}
+
+const runtimeArgs = (runtime: Runtime | null) => (runtime ? ["--runtime", runtime] : []);
 
 /** bin/hw-setup without --yes: checks and names each install line, installs nothing. */
 export async function checkTools(folder: string, runtime: Runtime | null, deps: SetupDeps, onLine: (line: string) => void): Promise<SetupReport & { code: number }> {
-  throw new Error("not built yet");
+  return setup(folder, runtimeArgs(runtime), deps, onLine);
 }
 
 /** The user's one yes: bin/hw-setup --yes. */
 export async function installTools(folder: string, runtime: Runtime | null, deps: SetupDeps, onLine: (line: string) => void): Promise<SetupReport & { code: number }> {
-  throw new Error("not built yet");
+  return setup(folder, ["--yes", ...runtimeArgs(runtime)], deps, onLine);
 }
 
 /** The runtime to use when one is installed; "ask" when both or neither are. */
 export function runtimeChoice(installed: { claude: boolean; opencode: boolean }, configured: Runtime | null): Runtime | "ask" {
-  throw new Error("not built yet");
+  if (configured) return configured;
+  if (installed.claude !== installed.opencode) return installed.claude ? "claude" : "opencode";
+  return "ask";
 }
 
 /** The models `opencode models` lists, the one last used in OpenCode's own TUI first. */
 export async function modelChoices(folder: string, deps: SetupDeps): Promise<string[]> {
-  throw new Error("not built yet");
+  const listed = (await deps.run("opencode", ["models"], { cwd: folder })).output.split("\n").map((l) => l.trim()).filter((l) => l.includes("/"));
+  let last: string | null = null;
+  try {
+    const recent = JSON.parse(deps.readText(`${deps.home}/.local/state/opencode/model.json`) ?? "{}").recent?.[0];
+    if (recent?.providerID && recent?.modelID) last = `${recent.providerID}/${recent.modelID}`;
+  } catch {
+    // no usable state file: the list keeps opencode's order
+  }
+  return last && listed.includes(last) ? [last, ...listed.filter((m) => m !== last)] : listed;
 }
 
 export async function storeModel(folder: string, model: string, variant: string | null, deps: SetupDeps): Promise<RunResult> {
-  throw new Error("not built yet");
+  return deps.run(`${folder}/bin/hw`, ["configure", "--model", model, ...(variant ? ["--variant", variant] : [])], { cwd: folder });
 }
 
 /** The profile, named after the user (`bin/hw first-run`), then what the assistant is called (`bin/hw name --set`;
  * blank keeps the default, as `name --ask` does). User, Q1163: the name screen asks both. */
 export async function makeProfile(folder: string, userName: string, assistantName: string, deps: SetupDeps): Promise<{ problem: string } | null> {
-  throw new Error("not built yet");
+  const made = await deps.run(`${folder}/bin/hw`, ["first-run", userName.trim()], { cwd: folder });
+  if (made.code !== 0) return { problem: made.output.trim() };
+  if (!assistantName.trim()) return null;
+  const named = await deps.run(`${folder}/bin/hw`, ["name", "--set", assistantName.trim()], { cwd: folder });
+  return named.code === 0 ? null : { problem: named.output.trim() };
 }
 
 export function nextStep(state: {
@@ -78,5 +126,10 @@ export function nextStep(state: {
   modelNeeded: boolean;
   profile: boolean;
 }): Step {
-  throw new Error("not built yet");
+  const { report } = state;
+  if (!state.folder) return "folder";
+  if (state.runtime === "ask") return "runtime";
+  if (!report || report.missing.length || report.failed.length || report.leftForYou.length) return "tools";
+  if (state.modelNeeded) return "model";
+  return state.profile ? "done" : "name";
 }
