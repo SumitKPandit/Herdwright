@@ -6,6 +6,7 @@ export type DriverEvent =
   | { type: "reply"; text: string }
   | { type: "turn-end" }
   | { type: "permission"; request: PermissionRequest }
+  | { type: "permission-closed"; id: string }
   | { type: "notice"; text: string; takeOver: boolean }
   | { type: "ended"; text: string };
 

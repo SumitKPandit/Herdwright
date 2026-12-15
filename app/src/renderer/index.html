@@ -3,12 +3,56 @@
 <head>
   <meta charset="utf-8">
   <meta name="description" content="Herdwright: talk to the coordinator, answer what needs you, watch the workers.">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; font-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:">
   <title>Herdwright</title>
   <link rel="stylesheet" href="app.css">
+  <script src="theme.js"></script>
 </head>
 <body>
-  <main id="app"></main>
+  <div class="window" id="main" hidden>
+    <header class="bar">
+      <h1 id="assistant">Herdwright</h1>
+      <p class="state" id="state" aria-live="polite">Starting</p>
+      <div class="tools">
+        <button class="quiet" type="button" id="open-board">Board</button>
+        <button class="quiet" type="button" id="theme" aria-pressed="false">Dark</button>
+      </div>
+    </header>
+    <div class="panes">
+      <section class="pane" aria-labelledby="needs-title">
+        <header><h2 id="needs-title">Needs you</h2><span class="count" id="needs-count"></span></header>
+        <div class="scroll">
+          <p class="state-note" id="needs-note">Reading the board…</p>
+          <ul class="cards" id="permissions"></ul>
+          <ul class="cards" id="cards"></ul>
+        </div>
+        <details class="later" id="later" hidden><summary id="later-summary">Later</summary><ul id="later-list"></ul></details>
+      </section>
+      <section class="pane" aria-labelledby="chat-title">
+        <header><h2 id="chat-title">Chat</h2><p class="working" id="working" aria-live="polite"></p></header>
+        <div class="scroll" id="chat-scroll"><ol class="turns" id="turns"></ol></div>
+        <form class="composer" id="composer">
+          <label class="visually-hidden" for="message" id="message-label">Message</label>
+          <textarea id="message" rows="2" placeholder="Message"></textarea>
+          <button class="primary" type="submit">Send</button>
+        </form>
+      </section>
+      <section class="pane" aria-labelledby="workers-title">
+        <header><h2 id="workers-title">Workers</h2><span class="count" id="workers-count"></span></header>
+        <div class="scroll">
+          <p class="state-note" id="workers-note">Reading workers…</p>
+          <ul class="workers" id="workers"></ul>
+          <div class="screen" id="screen" hidden>
+            <button class="quiet" type="button" id="screen-back">Back</button>
+            <h3 id="screen-title"></h3>
+            <pre id="screen-text" tabindex="0"></pre>
+          </div>
+        </div>
+        <footer><a href="#" id="board-link">Open the board</a></footer>
+      </section>
+    </div>
+  </div>
+  <main class="setup" id="setup" hidden></main>
   <script type="module" src="renderer.js"></script>
 </body>
 </html>
