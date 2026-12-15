@@ -356,6 +356,50 @@ class CommandTests(CoordinatorCase):
         self.assertEqual((self.processes, self.tui), ([], []))
 
 
+
+class ServeTests(CoordinatorCase):
+    """T417: `coordinator --serve` opens the same proven session for the desktop app, without a TUI."""
+
+    def serve(self):
+        """Run `coordinator --serve`; its stdin ends at once, as when the app closes it. Returns (exit code, lines it
+        printed on stdout, whether the record existed while it waited on stdin)."""
+        seen = []
+
+        class AppEnd:
+            def read(inner, *a):
+                seen.append(self.record.exists())
+                return ""
+            readline = read
+
+        self.output.seek(0)
+        self.output.truncate(0)
+        with self.installed("opencode"), patch.object(self.z.sys, "stdin", AppEnd()), self.assertRaises(SystemExit) as e:
+            self.z.cmd_coordinator(["--serve"])
+        return e.exception.code, self.output.getvalue().splitlines(), seen
+
+    def test_serve_prints_the_proven_session_and_ends_its_server_when_stdin_closes(self):
+        code, lines, seen = self.serve()
+        self.assertEqual(code, 0)
+        opened = [json.loads(line) for line in lines if line.startswith("{")]
+        self.assertEqual(len(opened), 1, lines)
+        self.assertEqual(opened[0]["session"], "ses_test1")
+        self.assertEqual(set(opened[0]), {"url", "password", "session"})
+        self.assertTrue(opened[0]["url"].startswith("http://127.0.0.1:"))
+        self.assertEqual(self.tui, [])  # no TUI
+        self.assertEqual(seen, [True])  # the record was there while the app held it open
+        self.assertTrue(self.processes[0].stopped)
+        self.assertFalse(self.record.exists())
+
+    def test_serve_opens_nothing_when_the_guard_is_not_proven(self):
+        self.server.guard = "dead"
+        code, lines, seen = self.serve()
+        self.assertEqual(code, 1)
+        self.assertFalse([line for line in lines if line.startswith("{")])
+        self.assertIn("the coordinator was not opened:", "\n".join(lines))
+        self.assertEqual((self.tui, seen), ([], []))
+        self.assertTrue(self.processes[0].stopped)
+        self.assertFalse(self.record.exists())
+
 class StartTests(CoordinatorCase):
     def start(self, env=None, herdr_session=None, branch="profile/me", watcher=None, comes_up=True, hook=None, said=None):
         """`bin/hw start` as the shell tool of an OpenCode session runs it: `env` is what that shell carries.
@@ -619,6 +663,15 @@ class StartTests(CoordinatorCase):
             self.assertIn("\nNON-INTERACTIVE RUN (`claude -p`): it takes no lock. Read-only: no watcher, no prompting workers, "
                           "no commits.\n", self.output.getvalue())
         self.start(env=self.CLAUDE | {"CLAUDE_CODE_ENTRYPOINT": "cli"}, hook=[]).assert_called_once_with(["acquire"])
+
+    def test_the_desktop_apps_coordinator_takes_the_lock_though_the_sdk_runs_it(self):
+        """T417 (user, Q1162: option 1): the app's coordinator runs under the Agent SDK, which names its entry point
+        `sdk-ts`, yet the user attends it in the app: HW_DESKTOP_APP, which the app sets, makes it an attended run."""
+        self.settings({"runtime": "claude"})
+        app = self.CLAUDE | {"CLAUDE_CODE_ENTRYPOINT": "sdk-ts", "HW_DESKTOP_APP": "1"}
+        for hook in ([], None):
+            self.start(env=app, hook=hook).assert_called_once_with(["acquire"])
+            self.assertNotIn("NON-INTERACTIVE RUN", self.output.getvalue())
 
     def test_a_non_interactive_start_makes_no_copy(self):
         """T400 D6: the day's copy of the database is made only by an attended start; `claude -p` changes nothing."""

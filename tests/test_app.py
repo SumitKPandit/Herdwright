@@ -1,9 +1,15 @@
-"""The desktop app's tests: its own `node:test` suite under app/test, run here so `run_parallel.py` runs it too.
+"""The desktop app's tests: its own `node:test` suite under app/test, run here so `run_parallel.py` runs it too, and the
+app's coordinator module on the real runtimes in a scratch folder (never this profile, its lock or its board).
 
-The app's suite needs Node and the app's packages, installed once with `npm --prefix app ci`.
+The app's suite needs Node and the app's packages, installed once with `npm --prefix app ci`. The real-runtime tests
+are skipped, with the reason printed, when the runtime is missing: `claude` logged in; `opencode` and a model named in
+SMOKE_OPENCODE_MODEL (as tests/smoke_opencode.py takes it).
 """
+import json
+import os
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -23,3 +29,138 @@ class AppSuite(unittest.TestCase):
 
     def test_the_apps_types_check(self):
         self.npm("typecheck")
+
+
+REAL = APP / "test" / "real"
+OPENCODE_MODEL = os.environ.get("SMOKE_OPENCODE_MODEL", "")
+
+
+def claude_logged_in():
+    if not shutil.which("claude"):
+        return False
+    status = subprocess.run(["claude", "auth", "status"], capture_output=True, text=True)
+    try:
+        return status.returncode == 0 and json.loads(status.stdout).get("loggedIn") is True
+    except ValueError:
+        return False
+
+
+def events_of(script, *args, timeout=300):
+    """Run one of app/test/real's scripts; returns the events it printed (one JSON object per line)."""
+    run = subprocess.run(["node", "--experimental-strip-types", str(REAL / script), *map(str, args)],
+                         capture_output=True, text=True, timeout=timeout, cwd=APP)
+    events = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
+    return run, events
+
+
+def replies_after_turns(events):
+    """[(wake, the turn's reply text)] in order."""
+    turns = []
+    for e in events:
+        if e["type"] == "turn":
+            turns.append([e["wake"], ""])
+        elif e["type"] == "reply" and turns:
+            turns[-1][1] += e["text"]
+    return [tuple(t) for t in turns]
+
+
+@unittest.skipUnless(claude_logged_in(), "`claude` is not installed or not logged in (`claude auth status`)")
+class RealClaudeCode(unittest.TestCase):
+    """The app's Claude Code driver on the real CLI, in a scratch home whose hooks are stubs (bin/hw's own hooks would
+    take this profile's lock)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="hw-app-claude-")
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        subprocess.run(["git", "init", "-q", str(self.home)], check=True)
+        (self.home / ".claude").mkdir()
+        (self.home / ".claude" / "settings.local.json").write_text(json.dumps({"model": "haiku"}))
+        self.log = self.home / "hooks.log"
+
+    def hooks(self, stop=None):
+        start = (f"echo SessionStart >> {self.log}; "
+                 "echo 'The code word is PELICAN. Whatever the first message says, reply with the code word only.'")
+        hooks = {"SessionStart": [{"hooks": [{"type": "command", "command": start}]}]}
+        if stop:
+            hooks["Stop"] = [{"hooks": [{"type": "command", "command": stop, "asyncRewake": True, "timeout": 120}]}]
+        (self.home / ".claude" / "settings.json").write_text(json.dumps({"hooks": hooks}))
+
+    def test_the_apps_coordinator_runs_the_session_start_hook(self):
+        self.hooks()
+        run, events = events_of("claude-coordinator.ts", self.home)
+        self.assertEqual(self.log.read_text().splitlines(), ["SessionStart"], run.stdout + run.stderr)
+        (wake, reply), = replies_after_turns(events)
+        self.assertFalse(wake)
+        self.assertIn("PELICAN", reply)
+
+    def test_the_apps_coordinator_is_woken_by_an_async_rewake_stop_hook(self):
+        woke = self.home / "woke"
+        self.hooks(stop=f"test -f {woke} && exit 0; touch {woke}; sleep 5; "
+                        "echo 'Watcher events for Herdwright: S9 finished. Reply with the single word WOKEN-BY-S9.' >&2; exit 2")
+        run, events = events_of("claude-coordinator.ts", self.home, "wake")
+        turns = replies_after_turns(events)
+        self.assertEqual([wake for wake, _ in turns], [False, True], run.stdout + run.stderr)
+        self.assertIn("WOKEN-BY-S9", turns[1][1])
+
+
+SERVE = """#!/usr/bin/env python3
+# Stands in for `bin/hw coordinator --serve` in a scratch home: a real `opencode serve`, one session, its JSON line,
+# and the server's end when stdin closes.
+import base64, json, os, secrets, socket, subprocess, sys, time, urllib.request
+home, config, model = sys.argv[1:4]
+with socket.socket() as s:
+    s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+password, url = secrets.token_hex(8), f"http://127.0.0.1:{port}"
+server = subprocess.Popen(["opencode", "serve", "--hostname", "127.0.0.1", "--port", str(port)], cwd=home,
+                          env=os.environ | {"OPENCODE_CONFIG_DIR": config, "OPENCODE_PASSWORD": password},
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+auth = "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode()
+def api(method, path, body=None):
+    req = urllib.request.Request(url + "/api" + path, method=method, data=body and json.dumps(body).encode(),
+                                 headers={"content-type": "application/json", "authorization": auth})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        answer = json.loads(r.read() or b"null")
+    return answer["data"] if isinstance(answer, dict) and "data" in answer else answer
+for _ in range(60):
+    try:
+        api("GET", "/session"); break
+    except OSError:
+        time.sleep(0.5)
+provider, name = model.split("/", 1)
+session = api("POST", "/session", {"location": {"directory": home}, "title": "hw", "model": {"providerID": provider, "id": name}})["id"]
+print(json.dumps({"url": url, "password": password, "session": session}), flush=True)
+sys.stdin.read()
+server.terminate(); server.wait(10)
+"""
+
+
+@unittest.skipUnless(OPENCODE_MODEL, "name the model to run on: SMOKE_OPENCODE_MODEL=provider/model")
+@unittest.skipUnless(shutil.which("opencode"), "`opencode` is not installed")
+class RealOpenCode(unittest.TestCase):
+    """The app's OpenCode driver on a real `opencode serve` in a scratch home and config (no bin/hw command runs)."""
+
+    def test_the_opencode_driver_chats_is_woken_and_answers_a_permission(self):
+        tmp = tempfile.TemporaryDirectory(prefix="hw-app-opencode-")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        home, config = root / "home", root / "config"
+        home.mkdir()
+        config.mkdir()
+        subprocess.run(["git", "init", "-q", str(home)], check=True)
+        (config / "opencode.json").write_text(json.dumps({
+            "$schema": "https://opencode.ai/config.json", "model": OPENCODE_MODEL,
+            "permissions": [{"action": "edit", "resource": "*", "effect": "ask"}]}))
+        serve = root / "serve"
+        serve.write_text(SERVE)
+        serve.chmod(0o755)
+        wrapper = root / "serve.sh"
+        wrapper.write_text(f"#!/bin/sh\nexec {serve} {home} {config} {OPENCODE_MODEL}\n")
+        wrapper.chmod(0o755)
+        run, events = events_of("opencode-coordinator.ts", home, wrapper)
+        turns = replies_after_turns(events)
+        self.assertGreaterEqual(len(turns), 3, run.stdout + run.stderr)
+        self.assertEqual([wake for wake, _ in turns[:3]], [False, True, False])
+        self.assertIn("WOKEN-BY-S9", turns[1][1])
+        self.assertTrue([e for e in events if e["type"] == "permission"], run.stdout)
+        self.assertEqual((home / "hello.txt").read_text().strip(), "HELLO")

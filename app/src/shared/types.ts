@@ -1,0 +1,27 @@
+// What the app reads from the board server and the coordinator.
+
+/** One item of `/board.json`'s `needs_input`, as `bin/hw: needs_input` writes it. */
+export type NeedsItem = {
+  task: string | null;
+  kind: string;
+  text: string;
+  url: string | null;
+  since: string;
+};
+
+/** One row of `/workers.json`. */
+export type Worker = { session: string; task: string; title: string; hat: string; state: string };
+
+/** A tool the coordinator asks to use: Allow or Deny, never Later (Q11). */
+export type PermissionRequest = { id: string; tool: string; input: string };
+
+/** What the coordinator module tells the window. */
+export type CoordinatorEvent =
+  | { type: "state"; state: "starting" | "working" | "idle" | "ended" }
+  | { type: "turn"; wake: boolean }
+  | { type: "reply"; text: string }
+  | { type: "user"; id: number; text: string; queued: boolean }
+  | { type: "delivered"; id: number }
+  | { type: "permission"; request: PermissionRequest }
+  | { type: "permission-closed"; id: string }
+  | { type: "notice"; text: string; takeOver: boolean };

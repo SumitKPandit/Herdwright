@@ -1,0 +1,19 @@
+// The one small interface both runtimes' drivers implement (plan: "How the app drives each runtime").
+import type { PermissionRequest } from "../../shared/types.ts";
+
+export type DriverEvent =
+  | { type: "turn-start" }
+  | { type: "reply"; text: string }
+  | { type: "turn-end" }
+  | { type: "permission"; request: PermissionRequest }
+  | { type: "notice"; text: string; takeOver: boolean }
+  | { type: "ended"; text: string };
+
+export interface Driver {
+  /** Starts the coordinator; rejects with the runtime's own words when it cannot. */
+  start(listener: (event: DriverEvent) => void): Promise<void>;
+  send(text: string): Promise<void>;
+  answerPermission(id: string, allow: boolean): Promise<void>;
+  /** Ends the coordinator and nothing else: workers keep running. */
+  stop(): Promise<void>;
+}
