@@ -23,6 +23,9 @@ CLONE = f"git clone {REPOSITORY}.git"
 DOMAIN = "hw.sumitkpandit.com"
 SITE_URL = f"https://{DOMAIN}/"
 APACHE = "https://www.apache.org/licenses/LICENSE-2.0"
+LOGO = "favicon.svg"  # the one logo file (T419), shown by <img>, never redrawn
+LOGO_COLOUR = "#e0612f"
+GITHUB_BACKGROUNDS = {"GitHub light": "#ffffff", "GitHub dark": "#0d1117"}  # where README.md is read
 BLOCKS = {"p", "li", "h1"}
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 OUTSIDE = re.compile(r"^([a-z][a-z0-9+.-]*:|//)", re.I)  # a URL with a scheme, or protocol-relative
@@ -146,6 +149,44 @@ def css_files(page):
     return [(PAGE, css) for css in page.css] + [(css, css.read_text()) for css in stylesheets(page) if css.is_file()]
 
 
+def oklch(value):
+    match = re.fullmatch(r"oklch\(\s*([0-9.]+)%\s+([0-9.]+)\s+([0-9.]+)\s*\)", value)
+    lightness, chroma, hue = (float(match[i]) for i in (1, 2, 3))
+    return lightness / 100, chroma, math.radians(hue)
+
+
+def luminance(value):
+    """WCAG relative luminance of an oklch(...) or #rrggbb colour."""
+    if value.startswith("#"):
+        srgb = [int(value[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in srgb]
+    else:
+        lightness, chroma, hue = oklch(value)
+        a, b = chroma * math.cos(hue), chroma * math.sin(hue)
+        cone = ((lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3,
+                (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3,
+                (lightness - 0.0894841775 * a - 1.2914855480 * b) ** 3)
+        rgb = (4.0767416621 * cone[0] - 3.3077115913 * cone[1] + 0.2309699292 * cone[2],
+               -1.2684380046 * cone[0] + 2.6097574011 * cone[1] - 0.3413193965 * cone[2],
+               -0.0041960863 * cone[0] - 0.7034186147 * cone[1] + 1.7076147010 * cone[2])
+        linear = [max(0.0, min(1.0, channel)) for channel in rgb]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def contrast(first, second):
+    return (max(first, second) + 0.05) / (min(first, second) + 0.05)
+
+
+def variable(css, name):
+    return re.search(rf"{re.escape(name)}:\s*([^;]+);", css).group(1).strip()
+
+
+def schemes():
+    """("light", css), ("dark", css): docs/site.css split at its dark-scheme block."""
+    light, _, dark = (SITE / "site.css").read_text().partition("@media (prefers-color-scheme: dark)")
+    return ("light", light), ("dark", dark)
+
+
 class LandingPageTests(unittest.TestCase):
     @property
     def html(self):
@@ -243,7 +284,11 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(tags.count("h1"), 1)
         levels = [int(tag[1]) for tag in tags if re.fullmatch(r"h[1-6]", tag)]
         self.assertEqual([b for a, b in zip(levels, levels[1:]) if b > a + 1], [], "heading levels never skip")
-        self.assertFalse({"img", "picture", "video"} & set(tags), "no photographs or screenshots (plan D5)")
+        self.assertFalse({"picture", "video"} & set(tags), "no photographs or screenshots (plan D5)")
+        self.assertEqual({attrs.get("src") for tag, attrs, _, _ in self.page.elements if tag == "img"}, {LOGO},
+                         "the only image is the logo (plan D5)")
+        self.assertTrue(all(attrs.get("alt") == "" for tag, attrs, _, _ in self.page.elements if tag == "img"),
+                        "the logo beside the name is decoration")
         self.assertIn("viewport", [attrs.get("name") for tag, attrs, _, _ in self.page.elements if tag == "meta"])
 
     def test_the_animation_is_decorative_and_stops_for_reduced_motion(self):
@@ -290,33 +335,9 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(self.meta(page, "og:locale"), "en_US")
 
     def test_the_live_tag_passes_contrast_in_both_colour_schemes(self):
-        def oklch(value):
-            match = re.fullmatch(r"oklch\(\s*([0-9.]+)%\s+([0-9.]+)\s+([0-9.]+)\s*\)", value)
-            lightness, chroma, hue = (float(match[i]) for i in (1, 2, 3))
-            return lightness / 100, chroma, math.radians(hue)
-
-        def luminance(value):
-            lightness, chroma, hue = oklch(value)
-            a, b = chroma * math.cos(hue), chroma * math.sin(hue)
-            cone = ((lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3,
-                    (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3,
-                    (lightness - 0.0894841775 * a - 1.2914855480 * b) ** 3)
-            rgb = (4.0767416621 * cone[0] - 3.3077115913 * cone[1] + 0.2309699292 * cone[2],
-                   -1.2684380046 * cone[0] + 2.6097574011 * cone[1] - 0.3413193965 * cone[2],
-                   -0.0041960863 * cone[0] - 0.7034186147 * cone[1] + 1.7076147010 * cone[2])
-            linear = [max(0.0, min(1.0, channel)) for channel in rgb]
-            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
-
-        def variable(css, name):
-            return re.search(rf"{re.escape(name)}:\s*([^;]+);", css).group(1).strip()
-
-        css = (SITE / "site.css").read_text()
-        light, _, dark = css.partition("@media (prefers-color-scheme: dark)")
-        for scheme, block in (("light", light), ("dark", dark)):
+        for scheme, block in schemes():
             with self.subTest(scheme):
-                foreground = luminance(variable(block, "--color-live"))
-                background = luminance(variable(block, "--color-live-soft"))
-                ratio = (max(foreground, background) + 0.05) / (min(foreground, background) + 0.05)
+                ratio = contrast(luminance(variable(block, "--color-live")), luminance(variable(block, "--color-live-soft")))
                 self.assertGreaterEqual(ratio, 4.5, f"{scheme}: --color-live on --color-live-soft is {ratio:.2f}:1")
 
     def test_the_structured_data_states_only_true_facts(self):
@@ -354,6 +375,42 @@ class LandingPageTests(unittest.TestCase):
         scripts = [attrs for tag, attrs, _, _ in self.page.elements if tag == "script" and attrs.get("src")]
         self.assertEqual([s["src"] for s in scripts if "defer" not in s and "async" not in s], [])
 
+
+    def test_the_logo_is_in_the_header_the_footer_and_the_readme(self):
+        for place in ("header", "footer"):
+            with self.subTest(place):
+                logos = [attrs for tag, attrs, _, ancestors in self.page.elements if tag == "img"
+                         and any(t == place for t, _ in ancestors) and ("a", None) in ancestors]
+                self.assertEqual([attrs.get("src") for attrs in logos], [LOGO], f"one logo in the {place}'s brand link")
+        readme = (HOME / "README.md").read_text()
+        first = re.match(r"\s*<img\b([^>]*)>", readme)
+        self.assertTrue(first, "README.md opens with the logo")
+        src = dict(re.findall(r'(\w+)="([^"]*)"', first[1])).get("src", "")
+        self.assertEqual((HOME / src).resolve(), (SITE / LOGO).resolve(), "a relative path GitHub renders")
+
+    def test_the_header_is_a_full_width_bar(self):
+        css = (SITE / "site.css").read_text()
+        nav, inner = (re.search(rf"^{re.escape(rule)} {{([^}}]*)}}", css, re.M)[1] for rule in (".nav", ".nav__inner"))
+        self.assertRegex(nav, r"position:\s*sticky")
+        self.assertRegex(nav, r"top:\s*0\b", "flush with the top")
+        self.assertRegex(nav, r"background:\s*var\(--color-paper-2\)", "opaque, so the lanes never show through")
+        self.assertNotIn("border-radius", inner, "a bar, not a pill")
+        self.assertNotIn("max-width", inner, "as wide as the page's container")
+
+    def test_the_logo_has_enough_contrast_wherever_it_sits(self):
+        # WCAG 1.4.11: a graphic needs 3:1 against what is next to it; the user, 2026-12-15: "has enough contrast
+        # against background whereever it is placed"
+        nav = re.search(r"^\.nav {([^}]*)}", (SITE / "site.css").read_text(), re.M)[1]
+        bar = re.search(r"background:\s*var\((--[\w-]+)\)", nav)[1]
+        self.assertIn(LOGO_COLOUR, (SITE / LOGO).read_text())
+        logo = luminance(LOGO_COLOUR)
+        backgrounds = [(f"{scheme} header bar", variable(css, bar)) for scheme, css in schemes()]
+        backgrounds += [(f"{scheme} page (footer)", variable(css, "--color-paper")) for scheme, css in schemes()]
+        backgrounds += list(GITHUB_BACKGROUNDS.items())
+        for where, background in backgrounds:
+            with self.subTest(where):
+                ratio = contrast(logo, luminance(background))
+                self.assertGreaterEqual(ratio, 3, f"{where}: the logo is {ratio:.2f}:1")
 
 if __name__ == "__main__":
     unittest.main()
