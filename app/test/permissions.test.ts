@@ -35,7 +35,8 @@ async function openCode(t: { after(fn: () => unknown): void }) {
   const server = new FakeOpenCodeServer();
   const url = await server.listen();
   t.after(() => server.close());
-  const serve = fakeServe({ line: { url, password: server.password, session: server.session } });
+  const { password, session } = server;
+  const serve = fakeServe({ line: { url, password, session } });
   const events: CoordinatorEvent[] = [];
   const coordinator = new Coordinator(new OpenCodeDriver({ home: HOME, spawn: serve.spawn as never }), (e) => events.push(e));
   t.after(() => coordinator.stop());

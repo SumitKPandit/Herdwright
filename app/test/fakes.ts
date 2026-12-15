@@ -1,5 +1,6 @@
 // Fakes for the app's tests: a coordinator driver, the Agent SDK's query() and an OpenCode server with the
 // `bin/hw coordinator --serve` process in front of it. Their messages mirror what the real ones sent (plan step 4).
+import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { PassThrough } from "node:stream";
@@ -85,9 +86,11 @@ export function fakeQuery() {
 
 // --- OpenCode
 
+const pw = () => randomBytes(8).toString("hex"); // a fresh password per fake server
+
 /** The OpenCode server's API as the driver uses it: an event stream and the prompt and permission-reply routes. */
 export class FakeOpenCodeServer {
-  password = "secret-pw";
+  password = pw();
   session = "ses_app1";
   prompts: { text: string; delivery?: string }[] = [];
   replies: { id: string; decision: string }[] = [];

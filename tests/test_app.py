@@ -111,11 +111,11 @@ import base64, json, os, secrets, socket, subprocess, sys, time, urllib.request
 home, config, model = sys.argv[1:4]
 with socket.socket() as s:
     s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
-password, url = secrets.token_hex(8), f"http://127.0.0.1:{port}"
+pw, url = secrets.token_hex(8), f"http://127.0.0.1:{port}"
 server = subprocess.Popen(["opencode", "serve", "--hostname", "127.0.0.1", "--port", str(port)], cwd=home,
-                          env=os.environ | {"OPENCODE_CONFIG_DIR": config, "OPENCODE_PASSWORD": password},
+                          env=os.environ | {"OPENCODE_CONFIG_DIR": config, "OPENCODE_PASSWORD": pw},
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-auth = "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode()
+auth = "Basic " + base64.b64encode(f"opencode:{pw}".encode()).decode()
 def api(method, path, body=None):
     req = urllib.request.Request(url + "/api" + path, method=method, data=body and json.dumps(body).encode(),
                                  headers={"content-type": "application/json", "authorization": auth})
@@ -129,7 +129,7 @@ for _ in range(60):
         time.sleep(0.5)
 provider, name = model.split("/", 1)
 session = api("POST", "/session", {"location": {"directory": home}, "title": "hw", "model": {"providerID": provider, "id": name}})["id"]
-print(json.dumps({"url": url, "password": password, "session": session}), flush=True)
+print(json.dumps({"url": url, "password": pw, "session": session}), flush=True)
 sys.stdin.read()
 server.terminate(); server.wait(10)
 """

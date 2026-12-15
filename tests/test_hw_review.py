@@ -95,6 +95,15 @@ class PrepTests(unittest.TestCase):
         got = {(d["file"], d["name"]) for d in self.facts["new_dependencies"]}
         self.assertEqual(got, {("package.json", "lodash"), ("requirements.txt", "requests")})
 
+    def test_a_package_json_line_counts_as_a_dependency_only_when_its_value_is_a_version(self):
+        """T417: script names and build settings in app/package.json were reported as new dependencies."""
+        lines = ['"start": "npm run build && electron .",', '"productName": "Herdwright",', '"output": "release"',
+                 '"identity": "-"', '"target": "dmg",', '"electron": "^45.7.0",', '"typescript": "~7.0",', '"x": "1.2.3",',
+                 '"y": "*",', '"z": "latest",', '"w": "npm:other@^1",', '"v": "file:../v",', '"u": "github:o/u",',
+                 '"t": "git+https://h/t.git",', '"s": "workspace:*",', '"r": ">=2 <3",', '"version": "0.1.0",']
+        self.assertEqual([review.dep_name(line, "npm") for line in lines],
+                         [None] * 5 + ["electron", "typescript", "x", "y", "z", "w", "v", "u", "t", "s", "r", None])
+
     def test_migrations_large_functions_and_secrets_without_values(self):
         self.assertEqual(self.facts["migrations"], ["app/migrations/0007_add_col.py"])
         self.assertEqual(self.facts["large_changes"], [{"file": "app/big.py", "function": "def giant(x):", "changed": 55}])

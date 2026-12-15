@@ -123,11 +123,16 @@ def debug_leftovers(files):
     return out
 
 
+NPM_FIELDS = re.compile(r"(name|version|description|main|scripts?|license|private|type)$")
+NPM_VERSION = re.compile(r"[\^~<>=*]|\d|v\d|x$|latest$|next$|(npm|file|link|git|git\+[a-z]+|github|workspace|https?):")
+
+
 def dep_name(line, manager):
     line = line.strip()
     if manager == "npm":
-        m = re.match(r'"(@?[\w./-]+)"\s*:\s*"[^"]*"\s*,?$', line)
-        return m.group(1) if m and not re.match(r'(name|version|description|main|scripts?|license|private|type)$', m.group(1)) else None
+        m = re.match(r'"(@?[\w./-]+)"\s*:\s*"([^"]*)"\s*,?$', line)
+        # a dependency's value is a version or a source; a script or a build setting is anything else (T417)
+        return m.group(1) if m and NPM_VERSION.match(m.group(2)) and not NPM_FIELDS.match(m.group(1)) else None
     m = re.match(r"([A-Za-z0-9_.-]+)\s*(?:[=<>~!^\[;].*|=\s*.*)?$", line)
     if manager == "go":
         m = re.match(r"(?:require\s+)?([\w.-]+\.[\w./-]+)\s+v[\w.+-]+", line)
