@@ -72,8 +72,9 @@ assistant, not a team server: one profile, one coordinator.
   the git hooks; your override is possible and is logged.
   <!-- test: test_e2e_loop.py::Merge.test_a_merge_waits_for_a_clean_review_and_qa; test_hooks.py::ReferenceTransaction.test_unreviewed_work_is_not_merged; test_hooks.py::ReferenceTransaction.test_work_that_changed_after_its_verdicts_is_not_merged; test_hooks.py::ReferenceTransaction.test_the_users_override_is_logged -->
 - **A worker that reports done without QA is flagged**, and a session is closed and its worktree removed only when its
-  work has landed.
-  <!-- test: test_e2e_loop.py::Watch.test_a_done_without_qa_is_flagged; test_e2e_loop.py::Close.test_closing_refuses_unlanded_work; test_e2e_loop.py::Close.test_closing_removes_a_landed_worktree -->
+  work has landed. The plan's last line, which `hw-employee finish` ticks after the build's last commit, is no work: a
+  merged worktree whose only uncommitted change is that tick is removed; any other change still keeps it.
+  <!-- test: test_e2e_loop.py::Watch.test_a_done_without_qa_is_flagged; test_e2e_loop.py::Close.test_closing_refuses_unlanded_work; test_e2e_loop.py::Close.test_closing_removes_a_landed_worktree; test_hw.py::HwTests.test_close_removes_a_landed_worktree_whose_only_leftover_is_the_finish_tick -->
 - **The coordinator does not do the work itself**: a guard stops its edits and file-writing shell commands in your
   project repositories, and lets only git commands that read run there (`status`, `log`, `diff`, `show`, the listing
   forms of `branch` or `worktree`, ...): `commit`, `worktree add`, `branch <name>`, `fetch` and every other git command
