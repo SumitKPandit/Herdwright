@@ -8,7 +8,7 @@ import subprocess
 import sys
 import unittest
 
-from _e2e import HOME, LoopCase
+from _e2e import HOME, RUN_HW, LoopCase
 
 
 def refs(checkout):
@@ -190,7 +190,8 @@ class OldNamesInACheckout(LoopCase):
     def start(self, **env):
         """`bin/hw start` of the copy, as the world's coordinator; `HW_PROFILE_DIR=None` leaves the profile to its default."""
         env = {k: v for k, v in (self.w.env() | env).items() if v is not None}
-        r = subprocess.run([sys.executable, str(self.checkout / "bin" / "hw"), "start"], capture_output=True, text=True, cwd=self.w.root, env=env)
+        env["FAKE_HW_PROGRAM"] = str(self.checkout / "bin" / "hw")  # the fake world's runner: its `start` starts no board (T412)
+        r = subprocess.run([*RUN_HW, "start"], capture_output=True, text=True, cwd=self.w.root, env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout
 
@@ -198,6 +199,11 @@ class OldNamesInACheckout(LoopCase):
         """The copy runs on its own `profile/` folder, as an install does by default."""
         shutil.copytree(self.w.profile, self.checkout / "profile")
         return {"HW_PROFILE_DIR": None}
+
+    def test_the_copys_start_starts_no_board_server(self):
+        """T412: it ran the copy's real `start`, whose board took the real board's port 8378 and outlived the test."""
+        self.assertIn("board: (not started in the fake world)", self.start().splitlines())
+        self.assertFalse((self.w.profile / ".cache" / "board.json").exists())
 
     def test_with_the_profile_elsewhere_start_touches_no_ref_of_the_checkout_and_says_how_to_keep_the_sync_point(self):
         """The old ref was skipped without a word and hw-core-sync fell back to the merge-base."""
