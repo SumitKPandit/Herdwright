@@ -7,7 +7,7 @@ import { OpenCodeDriver } from "../src/main/coordinator/opencode.ts";
 import { NeedsModel } from "../src/renderer/needs.ts";
 import { OPENING } from "../src/shared/messages.ts";
 import type { CoordinatorEvent, PermissionRequest } from "../src/shared/types.ts";
-import { FakeOpenCodeServer, fakeQuery, fakeServe, sdk, settle, until } from "./fakes.ts";
+import { FakeOpenCodeServer, fakeQuery, fakeServe, sdk, settle, turnEnds, until } from "./fakes.ts";
 
 const HOME = "/Users/someone/herdwright";
 
@@ -27,7 +27,7 @@ async function claudeCode() {
       await until(() => events.some((e) => e.type === "permission"), "the permission card");
     },
     decision: () => decision!,
-    endTurn: async () => { fake.push(sdk.result()); await until(() => events.some((e) => e.type === "state" && e.state === "idle"), "the turn's end"); },
+    endTurn: async () => { fake.push(sdk.result()); await until(() => turnEnds(events) > 0, "the turn's end"); },
   };
 }
 
@@ -50,7 +50,7 @@ async function openCode(t: { after(fn: () => unknown): void }) {
       server.asked("per_1", "edit", ["hello.txt"]);
       await until(() => events.some((e) => e.type === "permission"), "the permission card");
     },
-    endTurn: async () => { server.succeeded(); await until(() => events.some((e) => e.type === "state" && e.state === "idle"), "the turn's end"); },
+    endTurn: async () => { server.succeeded(); await until(() => turnEnds(events) > 0, "the turn's end"); },
   };
 }
 

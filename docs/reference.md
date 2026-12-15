@@ -270,7 +270,9 @@ updates Herdwright; rebuild the app only for a new version of the app itself.
   run `bin/hw-setup` and, after one yes, `bin/hw-setup --yes`, which installs what is missing and signs in to GitHub and
   Claude Code in the browser without a terminal. They settle the runtime, on OpenCode its model, then make your profile
   from your short name and the assistant's name. A sign-in it cannot finish (OpenCode's) is shown with its command and
-  Check again.
+  Check again. If the folder's profile is held by a live Herdwright session, setup changes nothing and offers to open
+  it read-only; the chat then offers to take over. The app ignores the Herdwright session variables of whatever
+  launched it, so it always uses the profile in the folder you chose.
   <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_setup.py::SetupCase.test_yes_without_a_terminal_installs_every_missing_tool -->
 - The chat talks to the coordinator on the install's runtime: on Claude Code through the Claude Agent SDK in
   Herdwright's folder, with the same settings and hooks as `claude` there; on OpenCode through
@@ -280,7 +282,8 @@ updates Herdwright; rebuild the app only for a new version of the app itself.
   <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_coordinator.py::ServeTests.test_serve_prints_the_proven_session_and_ends_its_server_when_stdin_closes -->
 - Needs you shows what the board's Needs input lists, as cards: answer a question, approve a plan, open a PR, or put
   a card off with Later (the Later pile is kept across restarts). An answer goes to the coordinator, which relays it
-  verbatim. The coordinator's own permission requests are cards too, with only Allow and Deny.
+  verbatim. The coordinator's own permission requests are cards too, with only Allow and Deny. A link in the chat
+  opens in your browser.
   <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass -->
 - Workers lists each running worker with its task, hat and state; a row shows its live screen, read-only. Quitting
   with workers running asks first: they go on unwatched until you open the app again.

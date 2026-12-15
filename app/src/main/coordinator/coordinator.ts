@@ -64,7 +64,14 @@ export class Coordinator {
     this.busy = true;
     this.appTurn = true;
     this.emit({ type: "state", state: "working" });
-    await this.driver.send(text);
+    try {
+      await this.driver.send(text);
+    } catch (error) {
+      this.busy = false;
+      this.appTurn = false;
+      this.emit({ type: "notice", text: `The message did not reach the coordinator: ${(error as Error).message}`, takeOver: false });
+      this.emit({ type: "state", state: "idle" });
+    }
   }
 
   private handle(event: DriverEvent): void {
@@ -80,8 +87,8 @@ export class Coordinator {
         break;
       case "turn-end":
         this.busy = false;
-        this.emit({ type: "state", state: "idle" });
-        this.sendNext();
+        this.sendNext(); // before idle: a card answered mid-turn must not reopen on this turn's end
+        if (!this.busy) this.emit({ type: "state", state: "idle" });
         break;
       case "permission":
         this.permissions.add(event.request.id);

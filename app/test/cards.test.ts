@@ -62,8 +62,8 @@ test("an empty answer is not sent", () => {
 test("approve sends the fixed approval message", () => {
   const model = new NeedsModel(new MemoryStore());
   model.update([plan]);
-  assert.equal(model.approve(model.open[0].key), "Approve T2's plan (bin/hw plan approve), from its card.");
   assert.deepEqual(model.actions(model.open[0].key), ["Approve", "Later"]);
+  assert.equal(model.approve(model.open[0].key), "Approve T2's plan (bin/hw plan approve), from its card.");
 });
 
 test("a PR card opens its link and sends nothing", () => {
@@ -181,4 +181,23 @@ test("a question's card is keyed by its number and others by task and kind", () 
   const model = new NeedsModel(new MemoryStore());
   model.update([question(7, "2026-12-15 09:00", "T9"), plan]);
   assert.deepEqual(model.open.map((c) => c.key), ["T2 plan awaiting approval", "Q7"]);
+});
+
+test("a card's buttons follow its state: none once sent, no Open PR without a link", () => {
+  const model = new NeedsModel(new MemoryStore());
+  const unlinked: NeedsItem = { ...pr, task: "T5", url: null };
+  model.update([question(1), unlinked]);
+  assert.deepEqual(model.actions("Q1"), ["Send", "Later"]);
+  model.answer("Q1", "main");
+  assert.deepEqual(model.actions("Q1"), []);
+  assert.deepEqual(model.actions(keyOf(model, unlinked.text)), ["Later"]);
+});
+
+test("the pane is empty only when nothing is open, put off or asking", () => {
+  const model = new NeedsModel(new MemoryStore());
+  assert.equal(model.empty, true);
+  model.update([question(1)]);
+  assert.equal(model.empty, false);
+  model.putOff("Q1");
+  assert.equal(model.empty, false, "a card in Later is not 'nothing needs you'");
 });
