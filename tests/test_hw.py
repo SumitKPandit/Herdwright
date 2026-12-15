@@ -165,6 +165,30 @@ class HwTests(unittest.TestCase):
             self.assertFalse(self.z.holds_lock())  # pane session unknown: the env helper id is no proof
         self.assertEqual(self.z.read_lock()["agent_session"], "theirs")
 
+    def hold_lock_without_a_pane(self, pid):
+        """The lock as a coordinator outside herdr (the desktop app's headless session) writes it: no pane."""
+        self.z.LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+        self.z.LOCK_PATH.write_text(json.dumps({"pane": None, "agent_session": "theirs", "pid": pid}))
+
+    def test_a_second_session_without_a_pane_is_read_only_while_the_holder_lives(self):
+        self.hold_lock_without_a_pane(os.getpid())
+        with patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "mine", "CLAUDE_PID": str(os.getppid())}, clear=True):
+            self.assertFalse(self.z.holds_lock())
+            with self.assertRaises(SystemExit) as refused:
+                self.z.cmd_lock(["acquire"])
+        self.assertEqual(refused.exception.code, 2)
+        self.assertEqual(self.z.read_lock()["agent_session"], "theirs")
+
+    def test_a_lock_held_by_a_dead_pid_without_a_pane_is_taken(self):
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        self.hold_lock_without_a_pane(gone.pid)
+        with patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "mine", "CLAUDE_PID": str(os.getpid())}, clear=True):
+            self.z.cmd_lock(["acquire"])
+            self.assertTrue(self.z.holds_lock())
+        self.assertIn("cleared stale lock", self.output.getvalue())
+        self.assertEqual(self.z.read_lock()["agent_session"], "mine")
+
     def test_schema_migrates_old_sessions(self):
         self.z.DB_PATH.parent.mkdir()
         conn = sqlite3.connect(self.z.DB_PATH)
