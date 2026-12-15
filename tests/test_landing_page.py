@@ -339,6 +339,17 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual(struct.unpack(">II", png[16:24]), (1200, 630))
 
+    def test_the_tab_icon_is_the_chosen_four_dot_mark(self):
+        # the user's choice of 2026-12-15 (T418 round 2, candidate 6: "Formation, pack")
+        svg = (SITE / "favicon.svg").read_text()
+        circles = [(m["cx"], m["cy"], m["r"]) for m in
+                   (dict(re.findall(r'(\w+)="([^"]*)"', c)) for c in re.findall(r"<circle\b([^>]*)>", svg))]
+        self.assertEqual(circles, [("25.5", "16", "5.25"), ("14.5", "8", "4.25"), ("14.5", "24", "4.25"),
+                                   ("5", "16", "3.75")])
+        self.assertIn('fill="#e0612f"', svg)
+        self.assertNotIn("stroke", svg)
+        self.assertEqual(re.findall(r"<title>([^<]*)</title>", svg), ["Herdwright"])
+
     def test_the_animation_never_holds_back_the_text(self):
         scripts = [attrs for tag, attrs, _, _ in self.page.elements if tag == "script" and attrs.get("src")]
         self.assertEqual([s["src"] for s in scripts if "defer" not in s and "async" not in s], [])
