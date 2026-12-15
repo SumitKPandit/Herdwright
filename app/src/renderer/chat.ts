@@ -31,13 +31,14 @@ export class ChatView {
     this.assistant = assistant;
     this.events = events;
     const box = byId<HTMLTextAreaElement>("message");
+    byId("empty-line").textContent = `Ask ${assistant} anything, or answer what needs you in the list.`; // Q1203
     box.placeholder = `Message ${assistant}`;
     byId("message-label").textContent = `Message to ${assistant}`;
     byId<HTMLFormElement>("composer").addEventListener("submit", (event) => {
       event.preventDefault();
       void this.submit(box);
     });
-    this.turns.addEventListener("click", (event) => this.answer(event.target as Element));
+    this.turns.addEventListener("click", (event) => void this.answer(event.target as Element));
     watchFrames();
     box.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -53,11 +54,13 @@ export class ChatView {
         this.wake = event.wake;
         this.activity.turnStarted(event.wake);
         this.current = event.wake ? null : this.addTurn("coordinator", this.assistant);
+        if (this.current) this.current.parentElement!.hidden = true; // drawn with its first reply: no empty label (design F9)
         this.lastReply = null;
         break;
       case "reply": {
         const group = this.activity.reply(event.text);
         const body = group ? this.logEntry(group) : (this.current ??= this.addTurn("coordinator", this.assistant));
+        body.parentElement!.hidden = false;
         body.insertAdjacentHTML("beforeend", event.html ?? "");
         drawFrames(body);
         this.lastReply = event.text;
@@ -72,8 +75,7 @@ export class ChatView {
           item.classList.add("queued");
           this.waiting.set(event.id, item);
           this.heading(item);
-        }
-        this.current = null;
+        } else this.current = null; // a queued message waits for this turn to end: its reply stays above it (QA S1572)
         break;
       }
       case "delivered": {
@@ -137,7 +139,7 @@ export class ChatView {
   }
 
   /** A click in a reply's question block: an option, or Send under the free-text box (plan T422, Q1a). */
-  private answer(target: Element): void {
+  private async answer(target: Element): Promise<void> {
     const button = target.closest("button");
     const block = button?.closest(".question");
     if (!button || !block) return;
@@ -149,8 +151,15 @@ export class ChatView {
       block.querySelector(".problem")!.textContent = result.problem;
       return;
     }
-    void api.send(result.send);
-    for (const control of block.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button, textarea")) control.disabled = true;
+    const controls = block.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button, textarea");
+    const enable = (on: boolean) => controls.forEach((control) => (control.disabled = !on));
+    enable(false); // one answer: no second click while it is sent
+    if (!(await api.send(result.send))) {
+      question.notSent(); // the typed words stay in the box, as the composer keeps them (review S1571)
+      enable(true);
+      block.querySelector(".problem")!.textContent = notSentNotice(this.assistant);
+      return;
+    }
     block.querySelector(".problem")!.textContent = "";
     block.append(element("p", "answered", `You answered: ${question.answer}`));
   }

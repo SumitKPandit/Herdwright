@@ -1,7 +1,7 @@
 // The selected card in the content area: its text at the reading measure, Zed's last reply, the answer box and the
 // card's actions. The state lives in NeedsModel; this draws it and turns clicks into the fixed coordinator messages.
 import { api, byId, element } from "./api.ts";
-import { age, type Card, type NeedsModel } from "./needs.ts";
+import { age, questionParts, type Card, type NeedsModel } from "./needs.ts";
 import type { PermissionRequest } from "../shared/types.ts";
 
 const KINDS: Record<string, string> = {
@@ -45,20 +45,12 @@ export class CardView {
   }
 
   private card(card: Card, worker: string | null, view: HTMLElement, tools: HTMLElement): void {
-    byId("content-title").textContent = [card.task, KINDS[card.kind] ?? card.kind].filter(Boolean).join(" ");
+    const { number, text: words } = questionParts(card);
+    byId("content-title").textContent = [card.task, KINDS[card.kind] ?? card.kind, number].filter(Boolean).join(" ");
     byId("content-meta").textContent = age(card.since, new Date());
     const measure = element("div", "measure");
-    const text = element("div", "text prose");
-    const html = this.formatted.get(card.text);
-    if (html !== undefined) text.innerHTML = html; // rendered in the main process, raw HTML escaped (reply.ts)
-    else {
-      text.append(element("p", undefined, card.text));
-      void api.renderCard(card.text).then((formatted) => {
-        this.formatted.set(card.text, formatted);
-        if (text.isConnected) text.innerHTML = formatted;
-      });
-    }
-    measure.append(text);
+    measure.append(this.formattedText(words, "text prose"));
+    if (card.kind === "plan awaiting approval" && card.task) measure.append(this.plan(card.task));
     if (card.reply) measure.append(element("p", "reply", `${this.assistant}: ${card.reply}`));
     const actions = element("div", "actions");
     if (card.sent) actions.append(element("span", "sent", `Sent to ${this.assistant}.`));
@@ -71,6 +63,34 @@ export class CardView {
     if (worker) actions.append(this.button("See the worker’s screen", "quiet", () => this.events.select(worker)));
     measure.append(actions);
     view.replaceChildren(measure);
+  }
+
+  /** Text formatted in the main process (raw HTML escaped, reply.ts); plain until it arrives. */
+  private formattedText(source: string, className: string): HTMLElement {
+    const text = element("div", className);
+    const html = this.formatted.get(source);
+    if (html !== undefined) text.innerHTML = html;
+    else {
+      text.append(element("p", undefined, source));
+      void api.renderCard(source).then((formatted) => {
+        this.formatted.set(source, formatted);
+        if (text.isConnected) text.innerHTML = formatted;
+      });
+    }
+    return text;
+  }
+
+  /** The plan a card asks the user to approve, read from the board (design F4), so it is read before Approve. */
+  private plan(task: string): HTMLElement {
+    const section = element("section", "plan");
+    section.setAttribute("aria-label", "The plan");
+    section.append(element("p", "state-note", "Reading the plan…"));
+    void api.board(`/plan/${task}`).then((answer) => {
+      if (!section.isConnected) return;
+      if (answer.ok) section.replaceChildren(this.formattedText(answer.body, "prose"));
+      else section.replaceChildren(element("p", "state-note error", `The plan could not be read: ${answer.problem}.`));
+    });
+    return section;
   }
 
   private answerBox(card: Card, measure: HTMLElement, actions: HTMLElement): void {

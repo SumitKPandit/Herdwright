@@ -49,8 +49,7 @@ test("the logo and the assistant's name clear the macOS window buttons", () => {
   assert.match(top, /<svg class="logo"[\s\S]*<\/svg>\s*<h1 id="assistant">/, "the logo right before the name");
   const padding = /padding: [^;]* var\(--window-buttons\);/.test(rule(".who-bar")) ? /--window-buttons: (\d+)px/.exec(css)?.[1] : undefined;
   assert.ok(padding && Number(padding) > WINDOW_BUTTONS_END, `.who-bar {${rule(".who-bar")}} must pad its left by --window-buttons, over ${WINDOW_BUTTONS_END}px`);
-  const strip = rule(".strip");
-  assert.match(strip, /padding: [^;]* var\(--window-buttons\);/, "the strip shown with the list hidden clears them too");
+  assert.match(rule(".window.list-hidden .content-head"), /padding-left: var\(--window-buttons\);/, "with the list hidden, the one bar clears them too (design F13)");
   assert.doesNotMatch(css, /\n\.bar \{/, "no other bar is drawn under the buttons");
 });
 
@@ -61,15 +60,23 @@ test("the content area takes the rest of the window, also on a 13-inch screen", 
   assert.doesNotMatch(css, /--pane-side/);
 });
 
-// Story 1 (Q4a): prose at 45 to 75 characters a line (68ch); wide content is not held to it.
+// Story 1 (Q4a): prose at about 68 characters a line (counted as rendered in window.test.ts); wide content is not held to it.
 test("prose keeps a readable line length; wide content does not", () => {
-  const measure = /--measure: (\d+)ch;/.exec(css)?.[1];
-  assert.ok(measure && Number(measure) >= 45 && Number(measure) <= 75, `--measure in ch between 45 and 75, got ${measure}`);
+  assert.match(css, /--measure: \d+(\.\d+)?rem;/, "a measure sized to Red Hat Text, not to the width of its zero (QA S1572)");
   assert.match(rule(".turns"), /var\(--measure\)/, "the chat's turns");
   assert.match(rule(".composer"), /max-width: [^;]*var\(--measure\)/, "the composer");
   assert.match(rule(".card-view .measure"), /max-width: var\(--measure\);/, "a card's text");
   assert.match(css, /\.turn \.body > :is\(table, pre, \.frame[^)]*\) \{[^}]*grid-column: 2 \/ -1;/, "tables, code and frames run past the measure");
   assert.doesNotMatch(rule(".worker-view pre"), /--measure/, "a worker's screen is not held to it");
+});
+
+// Design F7, F8, F10: table cells break only between words; a diagram is capped in height; an activity entry is one row.
+test("tables, diagrams and the activity log keep their shape", () => {
+  assert.match(rule(".prose :is(th, td)"), /overflow-wrap: normal;/);
+  const frame = readFileSync(join(RENDERER, "frame.html"), "utf8");
+  assert.match(frame, /svg \{[^}]*max-height: 22rem;/, "a diagram at most 22rem high");
+  assert.match(rule(".activity ol > li"), /grid-template-columns: 5ch minmax\(0, 1fr\);/);
+  assert.doesNotMatch(rule(".activity ol > li"), /border-top/);
 });
 
 // Story 2 (Q1a, Q1200): the frame page posts back only its height; its CSP comes only from the scheme's header
@@ -79,7 +86,7 @@ test("the frame page posts back only its height, under one CSP", () => {
   assert.doesNotMatch(frame, /Content-Security-Policy/, "no second policy in the page");
   const script = readFileSync(join(RENDERER, "frame.js"), "utf8");
   const posts = [...script.matchAll(/postMessage\(([^;]*)\)/g)].map((m) => m[1]);
-  assert.ok(posts.length > 0 && posts.every((p) => /^\{ height: [^,}]+ \}, "\*"$/.test(p)), posts.join(" | "));
+  assert.ok(posts.length > 0 && posts.every((p) => /^\{ (height|link): [^,}]+ \}, "\*"$/.test(p)), posts.join(" | "));
   const csp = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)?.[1] ?? "";
   assert.match(csp, /frame-src herdwright-frame:(;|$)/, csp);
 });
@@ -104,8 +111,11 @@ test("a reply's frames are sealed in a real window", { timeout: 90_000 }, () => 
   assert.equal(sample.ran, "yes", "the block's own script runs");
   assert.deepEqual(result.seal, { parentDocument: "blocked", bridge: "blocked", storage: "blocked", fetch: "failed", img: "failed" });
   assert.deepEqual(result.hits, [], "no request reached the network: fetch, image or form");
-  assert.deepEqual(result.opened, ["https://example.com/from-frame"], "a link opens in the system browser; the form opens nothing");
+  assert.deepEqual(result.opened, ["https://example.com/from-frame"], "a clicked web link opens in the system browser; window.open, another scheme and the form open nothing");
+  assert.equal(result.runs, 1, "a theme change recolours an html block without running its scripts again");
   assert.equal(diagram.svg, true, "the mermaid block draws");
   assert.ok(result.heights.every((h: number) => h > 20 && h !== 160), `frames take their posted height: ${result.heights}`);
   assert.deepEqual(result.notFound, { "frame.html": 200, "index.html": 404, "../package.json": 404, "%2e%2e/main/main.js": 404 });
 });
+
+await import("./window-checks.ts"); // the window as a reader sees it, on this build

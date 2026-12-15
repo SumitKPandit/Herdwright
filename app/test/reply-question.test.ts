@@ -15,3 +15,11 @@ test("answering a reply's question sends the fixed message once", () => {
   assert.equal(written.answer, null);
   assert.deepEqual(written.write("  Only the last 7 days  "), { send: 'Answer to "Include deleted mentions?", from your reply: Only the last 7 days' });
 });
+
+test("an answer that was not sent may be given again", () => {
+  const question = new ReplyQuestion("Include deleted mentions?");
+  question.pick("Exclude them");
+  question.notSent();
+  assert.equal(question.answer, null);
+  assert.deepEqual(question.write("my words"), { send: 'Answer to "Include deleted mentions?", from your reply: my words' });
+});

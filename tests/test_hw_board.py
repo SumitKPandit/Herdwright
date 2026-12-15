@@ -393,6 +393,41 @@ class WorkerRouteTests(BoardServerCase):
                 for method in ("POST", "PUT", "DELETE", "PATCH"):
                     self.assertEqual(self.request(method, path)[0], 405, (method, path))
 
+class PlanRouteTests(BoardServerCase):
+    """T422 (design F4): a plan card shows the plan it asks the user to approve, read from the board while it awaits approval."""
+
+    def plan_awaiting(self, text="# Plan\n\n1. Add the test.\n"):
+        self.settings({"plan_approval": True})
+        plan = self.root / "plan.md"
+        plan.write_text(text)
+        t = self.task()
+        s = self.session(t, "plan", status="finished", plan=str(plan))
+        self.event(t, "finish", hwlib.finish_event_text(s["id"], "plan"))
+        self.event(t, "plan-check", hwlib.plan_event_text(str(plan), "checked"))
+        return t, plan
+
+    def test_the_plan_awaiting_approval_is_served_as_text(self):
+        t, plan = self.plan_awaiting()
+        status, body = self.request(path=f"/plan/T{t}")
+        self.assertEqual((status, body.decode()), (200, "# Plan\n\n1. Add the test.\n"))
+
+    def test_no_plan_is_served_once_approved_or_for_another_task(self):
+        t, plan = self.plan_awaiting()
+        other = self.task()
+        for path in (f"/plan/T{other}", "/plan/T999", "/plan/x", "/plan/", f"/plan/T{t}/../hw"):
+            self.assertEqual(self.request(path=path)[0], 404, path)
+        self.event(t, "plan-approve", hwlib.plan_event_text(str(plan), 'approved: "ok"'))
+        self.assertEqual(self.request(path=f"/plan/T{t}")[0], 404)
+
+    def test_the_plan_route_refuses_another_host_and_writes(self):
+        t, _ = self.plan_awaiting("secret plan")
+        status, body = self.request(path=f"/plan/T{t}", host="evil.example")
+        self.assertEqual(status, 403)
+        self.assertNotIn(b"secret", body)
+        for method in ("POST", "PUT", "DELETE", "PATCH"):
+            self.assertEqual(self.request(method, f"/plan/T{t}")[0], 405, method)
+
+
 class BoardPageTests(BoardCase):
     def page(self):
         return (HOME / "board" / "index.html").read_text()

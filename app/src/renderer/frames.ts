@@ -1,5 +1,8 @@
 // The window's side of a reply's sandboxed frames (plan T422, Q1a): it posts each frame its block and the theme's
-// colours, and takes back only a height. A frame's origin is opaque, so its messages are matched by their source.
+// colours, and takes back only a height or a clicked web link (Q1201). A frame's origin is opaque, so its messages are
+// matched by their source.
+import { api } from "./api.ts";
+import { isWebLink } from "../shared/links.ts";
 const TOKENS = { paper: "--color-paper", paper2: "--color-paper-2", paper3: "--color-paper-3", ink: "--color-ink",
   muted: "--color-muted", rule: "--color-rule", accent: "--color-accent", accentSoft: "--color-accent-soft" };
 
@@ -11,17 +14,23 @@ export function drawFrames(root: Element): void {
   }
 }
 
-/** Sizes frames from their posted heights and redraws them when the theme changes. */
+/** Sizes frames from their posted heights, opens their clicked web links, and recolours them when the theme changes. */
 export function watchFrames(): void {
   addEventListener("message", (event) => {
     const frame = [...document.querySelectorAll<HTMLIFrameElement>("iframe.frame")]
       .find((f) => f.contentWindow === event.source);
+    if (!frame) return;
     const height = Number(event.data?.height);
-    if (frame && Number.isFinite(height) && height >= 0) frame.style.height = `${Math.min(height, 20000)}px`;
+    if (Number.isFinite(height) && height >= 0) frame.style.height = `${Math.min(height, 20000)}px`;
+    const link = event.data?.link;
+    if (typeof link === "string" && isWebLink(link)) void api.open(link); // checked again: the frame's word is not trusted
   });
   new MutationObserver(() => {
     const theme = colors();
-    for (const frame of document.querySelectorAll<HTMLIFrameElement>("iframe.frame")) post(frame, theme);
+    for (const frame of document.querySelectorAll<HTMLIFrameElement>("iframe.frame")) {
+      if (frame.dataset.kind === "html") frame.contentWindow?.postMessage({ colors: theme }, "*"); // not drawn again: its scripts would rerun
+      else post(frame, theme);
+    }
   }).observe(document.documentElement, { attributeFilter: ["data-theme"] });
 }
 

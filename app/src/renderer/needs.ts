@@ -18,6 +18,12 @@ export function cardKey(item: NeedsItem): string {
   return question ? question[1] : `${item.task} ${item.kind}`;
 }
 
+/** A card's text as it is shown: a question's "Q<n> (<owner>):" lead taken off its words (design F5). */
+export function questionParts(card: NeedsItem): { number: string | null; owner: string | null; text: string } {
+  const lead = card.kind === "question" ? /^(Q\d+)\s+(?:\(([^)]+)\):?\s*)?/.exec(card.text) : null;
+  return lead ? { number: lead[1], owner: lead[2] ?? null, text: card.text.slice(lead[0].length) } : { number: null, owner: null, text: card.text };
+}
+
 /** How long ago `since` (the board's local "YYYY-MM-DD HH:MM") was. */
 export function age(since: string, now: Date): string {
   const minutes = Math.floor((now.getTime() - new Date(since.replace(" ", "T")).getTime()) / 60000);
