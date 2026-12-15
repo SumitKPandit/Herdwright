@@ -2186,6 +2186,28 @@ class HwTests(unittest.TestCase):
         self.assertFalse(wt.exists())
         self.assertIn("removed worktree", self.output.getvalue())
 
+    def test_close_removes_a_landed_worktree_whose_only_leftover_is_the_finish_tick(self):
+        """T416: `hw-employee finish` ticks the plan's last line after the build's last commit, so every merged build
+        left its worktree behind for that one tick. Any other edit, or another file, still keeps it."""
+        repo, wt = self.repo_with_worktree()
+        plan_text = "# P\n- [x] 1. Build. Done when: built ~5 min Evidence: x\n- [ ] Run hw-employee finish and report (HW:DONE)\n"
+        plan = wt / "plan.md"
+        plan.write_text(plan_text)
+        self.git(wt, "add", "."), self.git(wt, "commit", "-m", "build"), self.git(wt, "push", "-q", "origin", "feature/x")
+        self.z.hwlib.tick_step(plan, self.z.hwlib.finish_step(self.z.hwlib.read_steps(plan)))
+        conn = self.worktree_session(repo, wt)
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        plan.write_text(plan.read_text() + "more\n")
+        self.assertEqual(self.z.landed_blockers(conn, s), ["1 uncommitted file(s): plan.md"])
+        plan.write_text(plan_text.replace("- [ ] Run", "- [x] Run"))
+        (wt / "left.txt").write_text("work")
+        self.assertEqual(self.z.landed_blockers(conn, s), ["1 uncommitted file(s): left.txt"])
+        (wt / "left.txt").unlink()
+        self.assertEqual(self.z.landed_blockers(conn, s), [])
+        self.closing(conn, repo)
+        self.assertFalse(wt.exists())
+        self.assertIn("removed worktree", self.output.getvalue())
+
     def test_close_keeps_a_worktree_with_unpushed_commits(self):
         repo, wt = self.repo_with_worktree()
         (wt / "b.txt").write_text("b")

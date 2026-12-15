@@ -818,3 +818,15 @@ def tick_step(path, step):
     text = Path(path).read_text()
     Path(path).write_text(text.replace(step["line"], step["line"].replace("[ ]", "[x]", 1), 1))
 
+
+def finish_tick_only(worktree, path):
+    """Whether the uncommitted change to `path` is only `hw-employee finish` ticking the plan's last line, as
+    `tick_step` does: finish ticks it after the build's last commit, so it is no work to keep a worktree for."""
+    head = git(worktree, "show", f"HEAD:{path}")
+    step = finish_step(parse_plan_steps(head.stdout)) if head.ok else None
+    try:
+        return bool(step) and (Path(worktree) / path).read_text() == \
+            head.stdout.replace(step["line"], step["line"].replace("[ ]", "[x]", 1), 1)
+    except (OSError, UnicodeDecodeError):
+        return False
+

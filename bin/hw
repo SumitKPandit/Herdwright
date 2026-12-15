@@ -2985,7 +2985,8 @@ def landed_blockers(conn, s, git_checks=True):
     unpushed work (hwlib.cache_leftovers are not work), a PR that is still open, a plan with steps left, open questions."""
     out, wt = [], Path(s["worktree"])
     if git_checks and wt.exists():
-        dirty = hwlib.changes(wt)  # not the cache folders test runs leave behind: they are no work
+        # not the cache folders test runs leave behind, nor the plan's last line `finish` ticks: they are no work
+        dirty = [path for path in hwlib.changes(wt) if not hwlib.finish_tick_only(wt, path)]
         if dirty:
             out.append(f"{len(dirty)} uncommitted file(s): " + ", ".join(dirty[:5]) + (" …" if len(dirty) > 5 else ""))
         # Commits no remote has: `@{u}..HEAD` is wrong when the upstream is the base branch (or none is set).
@@ -3078,8 +3079,9 @@ def cmd_close(args):
     report = []
     if remove_wt:
         repo_path = expand(project(s["repo"])["path"])
-        # git refuses a worktree with untracked files: one that is landed holds only cache leftovers, which go with it
-        forced = "force" in args or (not blockers and hwlib.cache_leftovers(wt))
+        # git refuses a worktree with untracked or changed files: one that is landed holds only cache leftovers and the
+        # plan's finish tick, which go with it
+        forced = "force" in args or (not blockers and (hwlib.cache_leftovers(wt) or hwlib.changes(wt)))
         run(["git", "-C", str(repo_path), "worktree", "remove", *(["--force"] if forced else []), str(wt)])
         report.append(f"removed worktree {wt}")
     elif not in_place and wt.exists():
