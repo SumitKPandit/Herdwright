@@ -11,6 +11,7 @@ export type Api = {
   ready(): Promise<{ view: "main"; assistant: string } | { view: "setup" }>;
   board(path: string): Promise<BoardAnswer>;
   open(url: string): Promise<void>;
+  openBoard(): Promise<void>;
   setup(call: string, ...args: unknown[]): Promise<unknown>;
   onSetupLine(listener: (line: string) => void): void;
 };

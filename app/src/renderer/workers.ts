@@ -2,11 +2,14 @@
 import type { Worker } from "../shared/types.ts";
 
 export class WorkersModel {
+  private current: Worker[] = [];
+
   get rows(): Worker[] {
-    throw new Error("not built yet");
+    return this.current;
   }
 
+  /** `/workers.json` as polled: the board already lists them oldest first. */
   update(rows: Worker[]): void {
-    throw new Error("not built yet");
+    this.current = rows;
   }
 }
