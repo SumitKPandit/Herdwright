@@ -1,5 +1,6 @@
 // The chat pane: the coordinator's turns down the centre, the user's messages, wakes and notices; the composer.
 import { api, byId, element, type ShownEvent } from "./api.ts";
+import { TAKE_OVER } from "../shared/messages.ts";
 
 const STATES = { starting: "Starting", working: "Working", idle: "Idle", ended: "Stopped" } as const;
 
@@ -81,7 +82,7 @@ export class ChatView {
       button.type = "button";
       button.addEventListener("click", () => {
         button.disabled = true;
-        void api.send("Take over as the active Herdwright (bin/hw start --take-over), from the app.");
+        void api.send(TAKE_OVER);
       });
       item.append(button);
     }

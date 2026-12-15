@@ -1,6 +1,7 @@
 // The window: the main view's three panes, or the first-launch screens.
 import { api, byId } from "./api.ts";
 import { ChatView } from "./chat.ts";
+import { NeedsView } from "./needs-view.ts";
 
 const THEME_KEY = "herdwright-app-theme";
 
@@ -14,7 +15,11 @@ async function open(): Promise<void> {
   byId("assistant").textContent = ready.assistant;
   document.title = ready.assistant;
   const chat = new ChatView(ready.assistant);
-  api.onCoordinator((event) => chat.show(event));
+  const needs = new NeedsView(ready.assistant);
+  api.onCoordinator((event) => {
+    chat.show(event);
+    void needs.coordinatorEvent(event, chat.lastReply);
+  });
   themeSwitch();
 }
 
