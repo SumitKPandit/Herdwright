@@ -16,6 +16,8 @@ A file `herdr-refuses` in the world's folder makes every command that starts wit
 A file `herdr-busy` holding a number N makes each new pane's shell busy for its first N `agent start` calls (`forever`:
 every call), as real herdr refuses an agent while the shell still runs its startup files: it answers `agent_pane_busy`
 and types nothing.
+A file `herdr-slow` holding a number of seconds makes every command wait that long before it starts, as a busy machine
+slows each one.
 """
 import json
 import os
@@ -140,6 +142,9 @@ def ready(name, *states):
 
 
 def main(argv):
+    slow = store.home() / "herdr-slow"
+    if slow.exists():
+        time.sleep(float(slow.read_text()))
     with store.locked() as state:
         state["calls"].append(argv)
     refuses = store.home() / "herdr-refuses"

@@ -257,7 +257,9 @@ UNLISTED_WORDS = [  # a word or a program nobody listed before the command, and 
     "sed -n 'w {repo}/x.txt' {repo}/a.py",
     "sed 's/x/y/w {repo}/x.txt' {repo}/a.py",
     "sed -n -e p -e 'w {repo}/x.txt' {repo}/a.py",
-    ("taskpolicy", "taskpolicy -b touch {repo}/x.txt"),
+    # `-a`, not `-b`: `-b` drops the run to background priority, which gets no CPU while every core is busy (T409);
+    # the guard reads both flags alike, and `-b` stays in the guard-only tests
+    ("taskpolicy", "taskpolicy -a touch {repo}/x.txt"),
     ("taskpolicy", "taskpolicy -c utility touch {repo}/x.txt"),
     ("lockf", "lockf {home}/l touch {repo}/x.txt"),
     ("lockf", "lockf -k {repo}/x.lock true"),
