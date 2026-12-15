@@ -1,17 +1,18 @@
 // The app's main process: one window, one coordinator on the install's runtime, the board read for cards and workers.
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem, protocol, shell } from "electron";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Marked } from "marked";
 import { boardGet, boardUrl } from "./board.ts";
 import { Coordinator, driverFor, type Runtime } from "./coordinator/coordinator.ts";
 import { openMainView } from "./main-view.ts";
 import { dropLauncherSession } from "./environment.ts";
+import { FRAME_PRIVILEGES, serveFrames } from "./frame-scheme.ts";
 import { guardNavigation, isWebLink } from "./navigation.ts";
 import { confirmQuit } from "./quit.ts";
+import { renderCardText, renderReply } from "./reply.ts";
 import {
   checkTools, cloneFolder, findFolder, installTools, makeProfile, modelChoices, pickFolder, runtimeChoice, storeModel, type SetupDeps,
   type SetupReport,
@@ -20,10 +21,9 @@ import { useLoginShellPath } from "./shell-path.ts";
 import type { CoordinatorEvent } from "../shared/types.ts";
 
 dropLauncherSession(process.env); // before anything runs bin/hw or the coordinator
+protocol.registerSchemesAsPrivileged([FRAME_PRIVILEGES]); // before ready: a reply's frames load from it
 const run = promisify(execFile);
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
-// the coordinator's raw HTML is shown as text, never as markup
-const markdown = new Marked({ renderer: { html: ({ text }) => escapeHtml(text) } });
 
 let window: BrowserWindow | null = null;
 let coordinator: Coordinator | null = null;
@@ -84,7 +84,7 @@ async function hw(...args: string[]): Promise<string> {
 }
 
 function tell(event: CoordinatorEvent): void {
-  const shown = event.type === "reply" ? { ...event, html: markdown.parse(event.text) as string } : event;
+  const shown = event.type === "reply" ? { ...event, html: renderReply(event.text) } : event;
   window?.webContents.send("coordinator", shown);
 }
 
@@ -115,6 +115,7 @@ ipcMain.handle("window:ready", async () => {
   if (!folder || !existsSync(join(folder, "profile", "profile.md"))) return { view: "setup" };
   return openMainView(hw, startCoordinator);
 });
+ipcMain.handle("card:render", (_event, text: string) => renderCardText(text)); // a card's text, formatted as replies are (Q12)
 ipcMain.handle("chat:send", (_event, text: string) => coordinator?.send(text) ?? false);
 ipcMain.handle("permission:answer", (_event, id: string, allow: boolean) => coordinator?.answerPermission(id, allow));
 ipcMain.handle("board:get", (_event, path: string) => folder ? boardGet(join(folder, "profile"), path) : { ok: false, problem: "no Herdwright folder" });
@@ -162,9 +163,26 @@ ipcMain.handle("setup:finish", () => window?.reload());
 
 app.whenReady().then(() => {
   useLoginShellPath();
+  serveFrames(protocol, here("../renderer"));
   if (!app.isPackaged) app.dock?.setIcon(here("../icon.png")); // the packaged app's bundle carries it
   openWindow();
+  addSidebarItem();
 });
+
+// View > Hide Sidebar / Show Sidebar with ⌃⌘S, as Finder has it (T422 O3); the window owns the list's state.
+function addSidebarItem(): void {
+  const menu = Menu.getApplicationMenu();
+  const view = menu?.items.find((item) => item.role?.toLowerCase() === "viewmenu")?.submenu;
+  if (!menu || !view) return;
+  const item = new MenuItem({ label: "Hide Sidebar", accelerator: "Control+Command+S", click: () => window?.webContents.send("list:toggle") });
+  view.insert(0, new MenuItem({ type: "separator" }));
+  view.insert(0, item);
+  Menu.setApplicationMenu(menu);
+  ipcMain.on("list:shown", (_event, shown: boolean) => {
+    item.label = shown ? "Hide Sidebar" : "Show Sidebar";
+    Menu.setApplicationMenu(menu); // macOS redraws a menu item's words only when the menu is set again
+  });
+}
 app.on("window-all-closed", () => app.quit());
 
 let quitting = false;
@@ -187,7 +205,3 @@ app.on("before-quit", (event) => {
     app.quit();
   });
 });
-
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-}

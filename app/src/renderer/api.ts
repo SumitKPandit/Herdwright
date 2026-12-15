@@ -10,11 +10,14 @@ export type Api = {
   answerPermission(id: string, allow: boolean): Promise<void>;
   onCoordinator(listener: (event: ShownEvent) => void): void;
   ready(): Promise<MainView | { view: "setup" }>;
+  renderCard(text: string): Promise<string>; // a card's text as formatted HTML, raw HTML escaped
   board(path: string): Promise<BoardAnswer>;
   open(url: string): Promise<void>;
   openBoard(): Promise<void>;
   setup(call: string, ...args: unknown[]): Promise<unknown>;
   onSetupLine(listener: (line: string) => void): void;
+  onToggleList(listener: () => void): void; // the View menu's Hide Sidebar / Show Sidebar
+  listShown(shown: boolean): void; // keeps the menu item's words in step with the list
 };
 
 export const api = (window as unknown as { herdwright: Api }).herdwright;
