@@ -31,6 +31,7 @@ async function open(): Promise<void> {
   byId("start-again").addEventListener("click", async () => {
     early = new EarlyEvents(); // nothing of the failed try reaches the conversation
     start = new StartScreen(() => draw());
+    view = { ...view!, problem: null, stopped: false }; // the new try may be ready before startAgain answers
     draw();
     show(await api.startAgain());
   });
