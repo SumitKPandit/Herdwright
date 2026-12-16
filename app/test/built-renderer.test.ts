@@ -66,7 +66,8 @@ test("prose keeps a readable line length; wide content does not", () => {
   assert.match(rule(".turns"), /var\(--measure\)/, "the chat's turns");
   assert.match(rule(".composer"), /max-width: [^;]*var\(--measure\)/, "the composer");
   assert.match(rule(".card-view .measure"), /max-width: var\(--measure\);/, "a card's text");
-  assert.match(css, /\.turns > li > \.body > :is\(table, pre, \.frame[^)]*\) \{[^}]*grid-column: 2 \/ -1;/, "tables, code and frames run past the measure");
+  assert.match(css, /\.turns > li > \.body > :is\(table, pre[^)]*\) \{[^}]*grid-column: 2 \/ -1;/, "tables and code run past the measure");
+  assert.match(rule(".turns > li > .body > .frame, .turns > li > .body > .frame-link"), /grid-column: 2 \/ -1;[^}]*max-width: calc\(var\(--measure\) \* 4 \/ 3\)/, "frames run past it, up to a third more (design F8, round 3 R2)");
   assert.doesNotMatch(rule(".worker-view pre"), /--measure/, "a worker's screen is not held to it");
 });
 
@@ -107,11 +108,26 @@ test("a reply's frames are sealed in a real window", { timeout: 90_000 }, () => 
   const result = JSON.parse(/^RESULT (.*)$/m.exec(output)?.[1] ?? "null");
   assert.ok(result, output);
   const [sample, diagram, quadrant] = result.frames;
-  assert.deepEqual(result.frames.map((f: { origin: string }) => f.origin), ["null", "null", "null"], "opaque origins");
+  assert.deepEqual(result.frames.map((f: { origin: string }) => f.origin), ["null", "null", "null", "null"], "opaque origins");
   assert.equal(sample.ran, "yes", "the block's own script runs");
   assert.deepEqual(result.seal, { parentDocument: "blocked", bridge: "blocked", storage: "blocked", fetch: "failed", img: "failed" });
   assert.deepEqual(result.hits, [], "no request reached the network: fetch, image or form");
-  assert.deepEqual(result.opened, ["https://example.com/from-frame"], "only a web link the user clicked opens; a script's click or post, window.open, another scheme and the form open nothing (review S1575)");
+  // the window never opens a link a frame posts (review S1585, QA S1586 1): it shows the address outside the frame,
+  // and only the user's click on Open opens it; a script's click or post, window.open, another scheme and the form open nothing
+  assert.deepEqual(result.afterPlainClick, [], "a real click on plain text in a block that posts links opens nothing");
+  assert.deepEqual(result.afterLinkClicks, [], "a real click on a block's link opens nothing by itself");
+  assert.match(result.strip ?? "", /https:\/\/example\.com\/from-frame/, "the clicked link's full address shows outside the frame");
+  assert.deepEqual(result.opened, ["https://example.com/from-frame"], "only the user's click on Open opens the link; typing and clicking elsewhere while a block steals focus open nothing");
+  // a block cannot keep focus the user did not give it (review S1585, Q1220): focus comes back, and of the keys typed
+  // while it steals, at most one a steal is lost; the main process holds real keys (by-hand QA, addendum-3.md)
+  const { text, steals } = result.typed;
+  assert.ok(steals > 0, "the block stole focus while the user typed");
+  let at = 0;
+  for (const key of result.composer) at = text.indexOf(key, at) + 1 || Infinity;
+  assert.ok(at <= text.length, `the composer holds the typed keys in order: ${result.composer}`);
+  assert.ok(text.length - result.composer.length <= steals, `at most a key lost per steal: ${result.composer} (${steals} steals)`);
+  assert.equal(result.focusBack, "composer", "focus is back where the user put it");
+  assert.equal(result.pressedFrameKeepsFocus, "x", "a block the user pressed on keeps the focus they gave it");
   assert.equal(sample.linkColor, "rgb(18, 52, 86)", "a link in an html block takes the theme's accent, not the browser's blue (design N5)");
   assert.ok(quadrant.label >= 12, `diagram labels drawn at 12 px or more, not scaled down (design N4): ${quadrant.label}`);
   assert.equal(result.runs, 1, "a theme change recolours an html block without running its scripts again");
