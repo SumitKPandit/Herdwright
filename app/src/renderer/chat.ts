@@ -4,7 +4,6 @@ import { ActivityModel, clock, type ActivityGroup, type BoardColumn } from "./ac
 import { api, byId, element, type ShownEvent } from "./api.ts";
 import { notSentNotice, waitingHeading } from "./inbox.ts";
 import { ReplyQuestion } from "./reply-question.ts";
-import { drawFrames, watchFrames } from "./frames.ts";
 import { stepWords, type LineStep } from "./step-words.ts";
 import { modelLine } from "./model-line.ts";
 import { TAKE_OVER } from "../shared/messages.ts";
@@ -43,7 +42,6 @@ export class ChatView {
       void this.submit(box);
     });
     this.turns.addEventListener("click", (event) => void this.answer(event.target as Element));
-    watchFrames();
     box.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -87,7 +85,6 @@ export class ChatView {
         // each reply is a new message, below anything the user sent: a shown message never changes (T432)
         const body = group ? this.logEntry(group) : this.addTurn("coordinator", this.assistant);
         body.insertAdjacentHTML("beforeend", event.html ?? "");
-        drawFrames(body);
         this.lastReply = event.text;
         this.events.reply(event.text, this.wake);
         break;

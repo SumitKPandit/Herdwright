@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 
@@ -67,73 +67,29 @@ test("prose keeps a readable line length; wide content does not", () => {
   assert.match(rule(".composer"), /max-width: [^;]*var\(--measure\)/, "the composer");
   assert.match(rule(".card-view .measure"), /max-width: 30\.5rem;/, "a card's text keeps Q1198's width (T431: out of scope, going with T434)");
   assert.match(css, /\.turns > li > \.body > :is\(table, pre[^)]*\) \{[^}]*grid-column: 2 \/ -1;/, "tables and code run past the measure");
-  assert.match(rule(".turns > li > .body > .frame, .turns > li > .body > .frame-link"), /grid-column: 2 \/ -1;[^}]*max-width: calc\(var\(--measure\) \* 4 \/ 3\)/, "frames run past it, up to a third more (design F8, round 3 R2)");
   assert.doesNotMatch(rule(".worker-view pre"), /--measure/, "a worker's screen is not held to it");
 });
 
-// Design F7, F8, F10: table cells break only between words; a diagram is capped in height; an activity entry is one row.
-test("tables, diagrams and the activity log keep their shape", () => {
+// Design F7, F10: table cells break only between words; an activity entry is one row.
+test("tables and the activity log keep their shape", () => {
   assert.match(rule(".prose :is(th, td)"), /overflow-wrap: normal;/);
-  const frame = readFileSync(join(RENDERER, "frame.html"), "utf8");
-  assert.match(frame, /svg \{[^}]*max-height: 22rem;/, "a diagram at most 22rem high");
   assert.match(rule(".activity ol > li"), /grid-template-columns: 5ch minmax\(0, 1fr\);/);
   assert.doesNotMatch(rule(".activity ol > li"), /border-top/);
 });
 
-// Story 2 (Q1a, Q1200): the frame page posts back only its height; its CSP comes only from the scheme's header
-// (frame-scheme.test.ts), and the window may frame that scheme and nothing else.
-test("the frame page posts back only its height, under one CSP", () => {
-  const frame = readFileSync(join(RENDERER, "frame.html"), "utf8");
-  assert.doesNotMatch(frame, /Content-Security-Policy/, "no second policy in the page");
-  const script = readFileSync(join(RENDERER, "frame.js"), "utf8");
-  const posts = [...script.matchAll(/postMessage\(([^;]*)\)/g)].map((m) => m[1]);
-  assert.ok(posts.length > 0 && posts.every((p) => /^\{ (height|link): [^,}]+ \}, "\*"$/.test(p)), posts.join(" | "));
-  const csp = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)?.[1] ?? "";
-  assert.match(csp, /frame-src herdwright-frame:(;|$)/, csp);
-});
-
-// Story 2 (Q1a): Mermaid's one browser bundle is copied; the package itself is not shipped.
-test("the Mermaid bundle is copied and the package is not shipped whole", () => {
-  assert.ok(existsSync(join(RENDERER, "mermaid.min.js")));
-  const pkg = JSON.parse(readFileSync(join(import.meta.dirname, "..", "package.json"), "utf8"));
-  assert.ok(pkg.devDependencies.mermaid, "mermaid is a dev dependency");
-  assert.equal(pkg.dependencies.mermaid, undefined);
-});
-
-// Story 2 (Q1a, Q1200): in a real window, an html block's script runs but is sealed in: no window, bridge or
-// storage, no request out, a link opens the system browser; a diagram draws; the scheme serves nothing else.
-test("a reply's frames are sealed in a real window", { timeout: 90_000 }, () => {
-  const electron = join(import.meta.dirname, "..", "node_modules", ".bin", "electron");
-  const output = execFileSync(electron, [join(import.meta.dirname, "electron", "frame-sandbox.mjs")], { encoding: "utf8", timeout: 80_000 });
-  const result = JSON.parse(/^RESULT (.*)$/m.exec(output)?.[1] ?? "null");
-  assert.ok(result, output);
-  const [sample, diagram, quadrant] = result.frames;
-  assert.deepEqual(result.frames.map((f: { origin: string }) => f.origin), ["null", "null", "null", "null"], "opaque origins");
-  assert.equal(sample.ran, "yes", "the block's own script runs");
-  assert.deepEqual(result.seal, { parentDocument: "blocked", bridge: "blocked", storage: "blocked", fetch: "failed", img: "failed" });
-  assert.deepEqual(result.hits, [], "no request reached the network: fetch, image or form");
-  // the window never opens a link a frame posts (review S1585, QA S1586 1): it shows the address outside the frame,
-  // and only the user's click on Open opens it; a script's click or post, window.open, another scheme and the form open nothing
-  assert.deepEqual(result.afterPlainClick, [], "a real click on plain text in a block that posts links opens nothing");
-  assert.deepEqual(result.afterLinkClicks, [], "a real click on a block's link opens nothing by itself");
-  assert.match(result.strip ?? "", /https:\/\/example\.com\/from-frame/, "the clicked link's full address shows outside the frame");
-  assert.deepEqual(result.opened, ["https://example.com/from-frame"], "only the user's click on Open opens the link; typing and clicking elsewhere while a block steals focus open nothing");
-  // a block cannot keep focus the user did not give it (review S1585, Q1220): focus comes back, and of the keys typed
-  // while it steals, at most one a steal is lost; the main process holds real keys (by-hand QA, addendum-3.md)
-  const { text, steals } = result.typed;
-  assert.ok(steals > 0, "the block stole focus while the user typed");
-  let at = 0;
-  for (const key of result.composer) at = text.indexOf(key, at) + 1 || Infinity;
-  assert.ok(at <= text.length, `the composer holds the typed keys in order: ${result.composer}`);
-  assert.ok(text.length - result.composer.length <= steals, `at most a key lost per steal: ${result.composer} (${steals} steals)`);
-  assert.equal(result.focusBack, "composer", "focus is back where the user put it");
-  assert.equal(result.pressedFrameKeepsFocus, "x", "a block the user pressed on keeps the focus they gave it");
-  assert.equal(sample.linkColor, "rgb(18, 52, 86)", "a link in an html block takes the theme's accent, not the browser's blue (design N5)");
-  assert.ok(quadrant.label >= 12, `diagram labels drawn at 12 px or more, not scaled down (design N4): ${quadrant.label}`);
-  assert.equal(result.runs, 1, "a theme change recolours an html block without running its scripts again");
-  assert.equal(diagram.svg, true, "the mermaid block draws");
-  assert.ok(result.heights.every((h: number) => h > 20 && h !== 160), `frames take their posted height: ${result.heights}`);
-  assert.deepEqual(result.notFound, { "frame.html": 200, "index.html": 404, "../package.json": 404, "%2e%2e/main/main.js": 404 });
+// T452: the app ships no embedded frames and no diagram bundle.
+test("the built window has no frames and no Mermaid", () => {
+  const dist = join(RENDERER, "..");
+  for (const file of ["renderer/frame.html", "renderer/frame.js", "renderer/mermaid.min.js", "main/frame-scheme.js", "main/frame-focus.js"]) {
+    assert.ok(!existsSync(join(dist, file)), file);
+  }
+  for (const file of ["package.json", "package-lock.json"]) {
+    assert.doesNotMatch(readFileSync(join(dist, "..", file), "utf8"), /mermaid/i, file);
+  }
+  assert.doesNotMatch(html, /frame-src/);
+  const scripts = (readdirSync(dist, { recursive: true }) as string[]).filter((file) => file.endsWith(".js"));
+  const framed = scripts.filter((file) => /iframe|herdwright-frame/.test(readFileSync(join(dist, file), "utf8")));
+  assert.deepEqual(framed, []);
 });
 
 await import("./window-checks.ts"); // the window as a reader sees it, on this build

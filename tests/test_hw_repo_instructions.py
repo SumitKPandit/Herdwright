@@ -184,6 +184,11 @@ class ToolInsideItselfTests(AssignCase):
         self.assertTrue(MANUAL.read_text().startswith("# Herdwright — operating manual\n"))
         self.assertNotIn("You are a personal assistant", (HOME / "AGENTS.md").read_text())
 
+    def test_the_manual_names_the_apps_question_block(self):
+        """T452: the coordinator writes a choice in the app as the block `app/src/main/reply.ts: question` reads."""
+        self.assertIn("formatted for reading. In the app, a choice is a ```question block: the ask, then "
+                      "`* Label: why` (recommended) and `- Label: why` lines.", " ".join(MANUAL.read_text().split()))
+
     def test_agents_md_is_under_two_thousand_tokens(self):
         """The repo file maintain-context owns, held to that skill's budget (tokens estimated as characters / 4)."""
         self.assertLess(len((HOME / "AGENTS.md").read_text()) / 4, 2000)
