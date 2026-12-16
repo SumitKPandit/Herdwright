@@ -110,7 +110,8 @@ export class CardView {
     const list = element("ul", "options");
     for (const option of card.options!) {
       const item = element("li", option.recommended ? "option recommended" : "option");
-      item.append(this.button(option.label, option.recommended ? "primary" : "", () => {
+      item.append(this.button(option.label, option.recommended ? "primary" : "", (event) => {
+        if (event.detail > 1) return; // a double-click's second press lands on the next card's option (QA S1611 6)
         const result = this.needs.answer(card.key, option.label);
         if ("send" in result) void this.send(card.key, result.send, block.closest<HTMLElement>(".measure") ?? block, problem);
       }));
@@ -186,7 +187,7 @@ export class CardView {
     return true;
   }
 
-  private button(label: string, className: string, onClick: () => void): HTMLButtonElement {
+  private button(label: string, className: string, onClick: (event: MouseEvent) => void): HTMLButtonElement {
     const button = element("button", className || undefined, label);
     button.type = "button";
     button.addEventListener("click", onClick);

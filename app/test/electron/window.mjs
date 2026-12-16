@@ -31,6 +31,9 @@ const wakeReplies = [idle, { type: "turn", wake: true }, reply("Started S1590 on
 const permission = { type: "permission", request: { id: "p1", tool: "Bash", input: "git push" } };
 const said = (id, text, queued = false) => ({ type: "user", id, text, queued });
 const card = (task, kind, text, since = "2026-12-16 00:20") => ({ task, kind, text, url: null, since });
+const OPTION_CARD = { ...card("T423", "question", "Q1210 Engineering: Which cache?"), options: [
+  { label: "Redis", why: "already deployed", recommended: true }, { label: "Memcached", why: "lighter", recommended: false }] };
+const OPTION_CARD_NEXT = { ...OPTION_CARD, text: "Q1211 Engineering: Which queue?", since: "2026-12-16 00:30" };
 const task = (n, title, extra = {}) => ({ task: `T${n}`, title, ticket: null, marks: [], running: false, tokens: null, not_counted: null, ...extra });
 const LONG_TITLE = "A title long enough to need its full words on hover, as it does not fit on two lines of a narrow card in the pane";
 const COLUMNS = [
@@ -75,6 +78,10 @@ const SCENARIOS = {
   contrastLight: { board: [card("T422", "question", QUESTION_CARD)], events: [...opener, { type: "permission", request: { id: "p1", tool: "Bash", input: "ls" } }], probe: "probe.contrast()" },
   contrastDark: { theme: "dark", board: [card("T422", "question", QUESTION_CARD)], events: [...opener, { type: "permission", request: { id: "p1", tool: "Bash", input: "ls" } }], probe: "probe.contrast()" },
   questionCard: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.selected()" },
+  optionCardLight: { board: [OPTION_CARD], events: [idle], probe: "probe.optionCard()" },
+  optionCardDark: { theme: "dark", board: [OPTION_CARD], events: [idle], probe: "probe.optionCard()" },
+  // QA S1611 6: a real double-click (the OS counts the second press) on the first card's recommended option
+  optionDoubleClick: { board: [OPTION_CARD, OPTION_CARD_NEXT], events: [idle], doubleClick: "#card-view .option.recommended button", probe: "window.sent" },
   cardNotSent: { board: [card("T422", "question", QUESTION_CARD)], sends: false, events: [idle], probe: "probe.cardAnswer('my words')" },
   cardSent: { board: [card("T422", "question", QUESTION_CARD), card("T424", "question", "Q1171 (Engineering): Which branch?", "2026-12-16 00:30")], events: [idle], probe: "probe.cardAnswer('my words')" },
   stateWaiting720: { assistant: "Juniper", width: 720, events: [idle, permission], probe: "probe.state()" },
@@ -337,11 +344,36 @@ const PROBE = `window.probe = (() => {
         inputBorder: ratio(getComputedStyle(box).borderTopColor, bg(box.parentElement)),
       };
     },
+    optionCard: async () => {
+      const block = $("#card-view .question");
+      if (!block) return { card: $("#card-view").textContent };
+      const seen = { ask: block.querySelector(".ask").textContent,
+        options: $$("#card-view .option").map((li) => ({ label: li.querySelector("button").textContent, primary: li.querySelector("button").classList.contains("primary"),
+          tag: li.querySelector(".tag")?.textContent ?? null, why: li.querySelector(".why")?.textContent ?? null })),
+        own: { box: shown(block.querySelector(".own textarea")), send: block.querySelector(".own button")?.textContent ?? null },
+        contrast: { ask: text(block.querySelector(".ask")), tag: text(block.querySelector(".tag")), why: text(block.querySelector(".why")) },
+        withinMeasure: block.getBoundingClientRect().right <= $("#card-view .measure").getBoundingClientRect().right };
+      block.querySelector(".option button").click();
+      await new Promise((r) => setTimeout(r, 100));
+      return { ...seen, sent: window.sent };
+    },
     selected: () => ({ title: $(".row[aria-current='true'] .title")?.textContent, meta: $(".row[aria-current='true'] .meta")?.textContent,
       head: $("#content-title").textContent, card: $("#card-view").textContent, headings: $$("#card-view h1, #card-view h2").filter(shown).map((h) => h.textContent),
       later: $$("button").filter((b) => shown(b) && b.textContent === "Later").map((b) => b.parentElement.className) }),
   };
 })();`;
+
+/** Two presses ~120 ms apart at the element's centre, counted as a double-click as the OS counts it. */
+async function doubleClick(page, selector) {
+  const { x, y } = await page.executeJavaScript(`(() => { const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+    return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+  for (const clickCount of [1, 2]) {
+    page.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount });
+    page.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount });
+    await wait(120);
+  }
+  await wait(300);
+}
 
 app.whenReady().then(async () => {
   serveFrames(protocol, RENDERER);
@@ -363,6 +395,7 @@ app.whenReady().then(async () => {
     win.setContentSize(scenario.width ?? 1360, 860);
     await win.loadFile(join(site, `${name}.html`));
     await wait(700);
+    if (scenario.doubleClick) await doubleClick(win.webContents, scenario.doubleClick);
     try {
       results[name] = await win.webContents.executeJavaScript(scenario.probe);
     } catch (error) {
