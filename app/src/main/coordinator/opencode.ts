@@ -1,12 +1,16 @@
 // OpenCode: `bin/hw coordinator --serve` opens the proven session; the app talks to it through its server's API
 // (plan: "How the app drives each runtime"; event shapes in the plan's Decisions, "OpenCode check").
 import { spawn as spawnProcess, type ChildProcess, type SpawnOptions } from "node:child_process";
-import type { Driver, DriverEvent } from "./driver.ts";
+import type { AssistantModel } from "../../shared/types.ts";
+import { modelEvent, type Driver, type DriverEvent } from "./driver.ts";
 
 export type Spawn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 
 type Opened = Record<"url" | "password" | "session", string>; // what `--serve` prints
-type ServerEvent = { type?: string; data?: { sessionID?: string; text?: string; id?: string; action?: string; resources?: string[] } };
+type Tokens = { input: number; cache: { read: number; write: number } };
+type ServerEvent = { type?: string; data?: { sessionID?: string; text?: string; id?: string; action?: string; resources?: string[]; tokens?: Tokens } };
+type ModelRef = { id: string; providerID: string; variant?: string };
+type ModelInfo = { id: string; providerID: string; name: string; limit?: { context?: number } };
 
 const TURN_ENDS = new Set(["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
 const STOP_WAIT_MS = 15000;
@@ -20,6 +24,10 @@ export class OpenCodeDriver implements Driver {
   private stopping = false;
   private stderr = "";
   private emit: (event: DriverEvent) => void = () => {};
+  private shown: AssistantModel = {}; // the session's model and variant, as last read
+  private window: number | undefined; // the model's context window, in tokens
+  private used: number | undefined; // the last step's context, in tokens
+  private models: Promise<ModelInfo[]> | null = null; // the server's list, asked once
 
   constructor(options: { home: string; spawn?: Spawn }) {
     this.home = options.home;
@@ -51,6 +59,7 @@ export class OpenCodeDriver implements Driver {
     });
     const response = await this.api("GET", "/api/event", undefined, this.stream.signal);
     void this.read(response.body!);
+    void this.readModel();
   }
 
   async send(text: string): Promise<void> {
@@ -85,6 +94,22 @@ export class OpenCodeDriver implements Driver {
     return response;
   }
 
+  /** The session's model by the server's name, and its variant; a failing request or an unlisted model leaves parts out. */
+  private async readModel(): Promise<void> {
+    const get = <T>(path: string) => this.api("GET", path).then(async (r) => ((await r.json()) as { data: T }).data);
+    this.models ??= get<ModelInfo[]>("/api/model").catch(() => []);
+    const ref = await get<{ model?: ModelRef }>(`/api/session/${this.opened!.session}`).then((s) => s.model, () => undefined);
+    const info = (await this.models).find((m) => m.id === ref?.id && m.providerID === ref?.providerID);
+    this.shown = { model: info?.name ?? ref?.id, effort: ref?.variant };
+    this.window = info?.limit?.context;
+    this.tellModel();
+  }
+
+  private tellModel(): void {
+    const context = this.used !== undefined && this.window ? (this.used / this.window) * 100 : undefined;
+    this.emit(modelEvent({ ...this.shown, context }));
+  }
+
   /** Server-sent events: one `data: <json>` line each; only this session's are passed on. */
   private async read(body: ReadableStream<Uint8Array>): Promise<void> {
     const decoder = new TextDecoder();
@@ -106,7 +131,14 @@ export class OpenCodeDriver implements Driver {
     if (!data || data.sessionID !== this.opened!.session) return;
     if (event.type === "session.execution.started") this.emit({ type: "turn-start" });
     else if (event.type === "session.text.ended" && data.text?.trim()) this.emit({ type: "reply", text: data.text });
-    else if (TURN_ENDS.has(event.type ?? "")) this.emit({ type: "turn-end" });
+    else if (TURN_ENDS.has(event.type ?? "")) {
+      this.emit({ type: "turn-end" });
+      void this.readModel();
+    } else if (event.type === "session.step.ended" && data.tokens) {
+      // one call's context, as bin/hw-history: last_context sums it
+      this.used = data.tokens.input + data.tokens.cache.read + data.tokens.cache.write;
+      this.tellModel();
+    }
     else if (event.type === "permission.asked") {
       this.emit({ type: "permission", request: { id: data.id!, tool: data.action ?? "", input: (data.resources ?? []).join("\n") } });
     }

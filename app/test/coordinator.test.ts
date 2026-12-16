@@ -32,8 +32,9 @@ async function onClaudeCode() {
   return { coordinator, events, fake, runtime };
 }
 
-async function onOpenCode(t: { after(fn: () => unknown): void }) {
+async function onOpenCode(t: { after(fn: () => unknown): void }, before: (server: FakeOpenCodeServer) => void = () => {}) {
   const server = new FakeOpenCodeServer();
+  before(server);
   const url = await server.listen();
   t.after(() => server.close());
   const { password, session } = server;
@@ -228,4 +229,102 @@ test("Claude Code ending with an error says so plainly, without its raw stderr",
   await until(() => events.some((e) => e.type === "state" && e.state === "ended"), "the end");
   const notice = events.findLast((e) => e.type === "notice") as { text: string };
   assert.equal(notice.text, "The coordinator stopped. Quit and reopen the app to start it again.");
+});
+
+test("the app's Stop hook lets every turn end as it would", async () => {
+  const { events, fake, runtime } = await onClaudeCode();
+  for (const answer of await fake.stop({ effort: { level: "high" } })) assert.deepEqual(answer, { continue: true });
+  await runtime.turn("Done.");
+  await runtime.end();
+  assert.deepEqual(events.filter((e) => e.type === "state").at(-1), { type: "state", state: "idle" }); // a "model" event may follow
+  fake.end();
+});
+
+test("an OpenCode server that answers 404 to other routes still chats", async (t) => {
+  const { events, runtime } = await onOpenCode(t, (server) => (server.otherRoutes = false));
+  await runtime.turn("Two things need you.");
+  await runtime.end();
+  assert.ok(events.some((e) => e.type === "state" && e.state === "idle"));
+  assert.equal(events.some((e) => e.type === "state" && e.state === "ended"), false);
+});
+
+// --- the model, effort and context use (T428)
+
+const told = (events: CoordinatorEvent[]) => events.filter((e) => e.type === "model");
+
+/** A turn on Claude Code that ends with these Stop hook input and context use. */
+async function turnOnClaudeCode(at: Awaited<ReturnType<typeof onClaudeCode>>, stop: Record<string, unknown>) {
+  const before = told(at.events).length;
+  await at.runtime.turn("Done.");
+  await at.fake.stop(stop);
+  await at.runtime.end();
+  await until(() => told(at.events).length > before, "the model line");
+  return told(at.events).at(-1);
+}
+
+test("the model, effort and context use are told after a turn, on Claude Code", async () => {
+  const at = await onClaudeCode();
+  assert.deepEqual(await turnOnClaudeCode(at, { effort: { level: "high" } }), { type: "model", model: "Fable 5.2", effort: "high", context: 38 });
+  assert.deepEqual(at.fake.usageAsked, [{ detail: "summary" }]);
+  at.fake.end();
+});
+
+test("a wake turn updates the context use, on Claude Code", async () => {
+  const at = await onClaudeCode();
+  await turnOnClaudeCode(at, { effort: { level: "high" } });
+  at.fake.usage = { percentage: 44 };
+  assert.equal((await turnOnClaudeCode(at, { effort: { level: "high" } }) as { context: number }).context, 44);
+  assert.deepEqual(turns(at.events), [false, true]);
+  at.fake.end();
+});
+
+test("what Claude Code does not give is left out", async () => {
+  const at = await onClaudeCode();
+  at.fake.usage = new Error("not available");
+  assert.deepEqual(await turnOnClaudeCode(at, {}), { type: "model", model: "Fable 5.2" });
+  assert.ok(at.events.some((e) => e.type === "state" && e.state === "idle"));
+  at.fake.end();
+});
+
+test("a model with no display name is shown by its id, on Claude Code", async () => {
+  const at = await onClaudeCode();
+  const before = told(at.events).length;
+  at.fake.push(sdk.init("claude-x-9"), sdk.text("Done."), sdk.result());
+  await until(() => told(at.events).length > before, "the model line");
+  assert.equal((told(at.events).at(-1) as { model: string }).model, "claude-x-9");
+  at.fake.end();
+});
+
+test("the model and variant are told at start, on OpenCode", async (t) => {
+  const { events } = await onOpenCode(t);
+  await until(() => told(events).length > 0, "the model line");
+  assert.deepEqual(told(events)[0], { type: "model", model: "Claude Haiku 4.5", effort: "high" });
+});
+
+test("a step's tokens give the context use, on OpenCode, and other sessions are ignored", async (t) => {
+  const { events, server } = await onOpenCode(t);
+  await until(() => told(events).length > 0, "the model line");
+  server.stepEnded({ input: 1, cache: { read: 190000, write: 0 } }, "ses_other");
+  server.stepEnded({ input: 1000, cache: { read: 70000, write: 5000 } });
+  await until(() => told(events).some((e) => "context" in e), "the context use");
+  assert.deepEqual(told(events).filter((e) => "context" in e), [{ type: "model", model: "Claude Haiku 4.5", effort: "high", context: 38 }]);
+});
+
+test("what OpenCode does not give is left out", async (t) => {
+  const { events, server, runtime } = await onOpenCode(t, (s) => { s.sessionModel = { id: "claude-haiku-4.5", providerID: "github-copilot" }; s.models = []; });
+  await until(() => told(events).length > 0, "the model line");
+  server.stepEnded({ input: 1000, cache: { read: 70000, write: 5000 } });
+  await runtime.turn("Done.");
+  await runtime.end();
+  await until(() => told(events).length > 1, "the model line after the turn");
+  for (const e of told(events)) assert.deepEqual(e, { type: "model", model: "claude-haiku-4.5" });
+});
+
+test("the model is read again at each turn's end, on OpenCode", async (t) => {
+  const { events, server, runtime } = await onOpenCode(t, (s) => s.models.push({ id: "gpt-5", providerID: "openai", name: "GPT-5", limit: { context: 400000 } }));
+  await until(() => told(events).length > 0, "the model line");
+  server.sessionModel = { id: "gpt-5", providerID: "openai" };
+  await runtime.turn("Done.");
+  await runtime.end();
+  await until(() => told(events).some((e) => (e as { model?: string }).model === "GPT-5"), "the new model");
 });

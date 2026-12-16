@@ -1,8 +1,8 @@
 // Claude Code: the Claude Agent SDK runs the coordinator in Herdwright's home with the same settings and hooks as
 // `claude` in a terminal (decision Q4). Each turn opens with a `system init` message and closes with a `result`;
 // a turn the Stop hook's asyncRewake starts arrives the same way with no input (plan, Decisions: turn markers).
-import { query as sdkQuery, type Query as SdkQuery, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { Driver, DriverEvent } from "./driver.ts";
+import { query as sdkQuery, type ModelInfo, type Query as SdkQuery, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { modelEvent, type Driver, type DriverEvent } from "./driver.ts";
 
 export type Query = typeof sdkQuery;
 
@@ -16,6 +16,7 @@ type Message = {
   subtype?: string;
   hook_event?: string;
   stdout?: string;
+  model?: string;
   parent_tool_use_id?: string | null;
   message?: { content?: { type: string; text?: string }[] };
 };
@@ -29,6 +30,9 @@ export class ClaudeCodeDriver implements Driver {
   private messages: SdkQuery | null = null;
   private reading: Promise<void> = Promise.resolve();
   private emit: (event: DriverEvent) => void = () => {};
+  private model: string | undefined; // the session's model id, from each turn's init
+  private effort: string | undefined; // from the last Stop hook input; absent on a model without effort
+  private models: Promise<ModelInfo[]> | null = null; // Claude Code's list, asked once
 
   constructor(options: { home: string; query?: Query; env?: Record<string, string | undefined> }) {
     this.options = options;
@@ -45,6 +49,8 @@ export class ClaudeCodeDriver implements Driver {
         // HW_DESKTOP_APP: `bin/hw start` treats this SDK session as attended (user, Q15)
         env: { ...(this.options.env ?? process.env), HW_DESKTOP_APP: "1" },
         canUseTool: (tool, input, { signal, toolUseID }) => this.ask(tool, input, signal, toolUseID),
+        // T428 plan, Decisions: the Stop hook input carries the turn's effort; the settings' own Stop hooks still run beside it
+        hooks: { Stop: [{ hooks: [async (input) => { this.effort = (input as { effort?: { level: string } }).effort?.level; return { continue: true }; }] }] },
       },
     });
     this.reading = this.read();
@@ -94,6 +100,7 @@ export class ClaudeCodeDriver implements Driver {
 
   private translate(message: Message): void {
     if (message.type === "system" && message.subtype === "init") {
+      this.model = message.model;
       this.emit({ type: "turn-start" });
     } else if (message.type === "system" && message.subtype === "hook_response" && message.hook_event === "SessionStart") {
       const line = (message.stdout ?? "").split("\n").find((l) => l.startsWith(READ_ONLY));
@@ -104,7 +111,17 @@ export class ClaudeCodeDriver implements Driver {
       }
     } else if (message.type === "result") {
       this.emit({ type: "turn-end" });
+      void this.tellModel();
     }
+  }
+
+  /** The model by Claude Code's display name, the effort and the context use; a request that fails leaves its part out. */
+  private async tellModel(): Promise<void> {
+    const messages = this.messages!;
+    this.models ??= messages.supportedModels().catch(() => []);
+    const [usage, models] = await Promise.all([messages.getContextUsage({ detail: "summary" }).catch(() => null), this.models]);
+    const listed = models.find((m) => m.value === this.model || m.resolvedModel === this.model);
+    this.emit(modelEvent({ model: listed?.displayName ?? this.model, effort: this.effort, context: usage?.percentage }));
   }
 
   private ask(tool: string, input: Record<string, unknown>, signal: AbortSignal, toolUseID?: string) {

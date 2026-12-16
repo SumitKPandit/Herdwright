@@ -145,7 +145,12 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .turn.done b { color: var(--color-ink); }
 .empty-line { margin: 20vh auto 0; max-width: var(--measure); text-align: center; color: var(--color-muted); } /* one plain line (design F12, Q1203) */
 .turns:has(> li:not([hidden])) + .empty-line { display: none; } /* a turn not drawn yet is not a word (QA S1576 5) */
-.composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-xs); align-items: end; max-width: calc(var(--measure) + 2 * var(--space-lg)); width: 100%; margin-inline: auto; padding: var(--space-sm) var(--space-lg) var(--space-lg); }
+.composer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); align-items: end; max-width: calc(var(--measure) + 2 * var(--space-lg)); width: 100%; margin-inline: auto; padding: var(--space-sm) var(--space-lg) var(--space-lg); }
+.message-box { position: relative; } /* Send inside the box, at its right edge (the user, 2026-12-16, T428) */
+.message-box textarea { display: block; padding-right: 5rem; }
+.message-box .send { position: absolute; right: var(--space-2xs); bottom: var(--space-2xs); border: 0; color: var(--color-ink); font-weight: 700; }
+.model-line { grid-column: 1 / -1; font-size: var(--text-xs); color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* T428: quiet, one line */
+.model-line .marked { color: var(--color-accent); font-weight: 600; } /* context past 40% (the user, 2026-12-16) */
 
 /* a reply's formatted content */
 .prose { color: var(--color-ink); overflow-wrap: anywhere; }
