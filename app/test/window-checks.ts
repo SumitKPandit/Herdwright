@@ -204,6 +204,11 @@ test("a task with no running session says so, with no screen", () => {
   assert.equal(d.noWorker, "No worker is running on this task.");
 });
 
+// T427 review: keyboard focus is not lost: the detail's heading takes it on open, the task's card on Back.
+test("focus goes to the detail's heading on open and back to the task's card on Back", () => {
+  assert.deepEqual(seen.taskFocus, { opened: "content-title", back: "task:T12" });
+});
+
 // T427 Story 3: nothing opens the board in the browser.
 test("the list's foot has no link to the browser board; the theme switch stays", () => {
   assert.deepEqual(seen.noBoardLink, { link: false, words: 0, boardAddress: 0, theme: true, bridge: [] });
