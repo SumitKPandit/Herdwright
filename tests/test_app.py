@@ -64,6 +64,14 @@ def replies_after_turns(events):
     return [tuple(t) for t in turns]
 
 
+def assert_model_line(case, events, run):
+    """T428: after a turn the window is told the session's model and its context use, 0 to 100."""
+    told = [e for e in events if e["type"] == "model"]
+    case.assertTrue(told, run.stdout + run.stderr)
+    case.assertTrue(told[-1].get("model"), told)
+    case.assertTrue(0 < told[-1].get("context", -1) <= 100, told)
+
+
 @unittest.skipUnless(claude_logged_in(), "`claude` is not installed or not logged in (`claude auth status`)")
 class RealClaudeCode(unittest.TestCase):
     """The app's Claude Code driver on the real CLI, in a scratch home whose hooks are stubs (bin/hw's own hooks would
@@ -93,6 +101,7 @@ class RealClaudeCode(unittest.TestCase):
         (wake, reply), = replies_after_turns(events)
         self.assertFalse(wake)
         self.assertIn("PELICAN", reply)
+        assert_model_line(self, events, run)
 
     def test_the_apps_coordinator_is_woken_by_an_async_rewake_stop_hook(self):
         woke = self.home / "woke"
@@ -164,3 +173,4 @@ class RealOpenCode(unittest.TestCase):
         self.assertIn("WOKEN-BY-S9", turns[1][1])
         self.assertTrue([e for e in events if e["type"] == "permission"], run.stdout)
         self.assertEqual((home / "hello.txt").read_text().strip(), "HELLO")
+        assert_model_line(self, events, run)

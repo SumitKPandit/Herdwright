@@ -15,6 +15,9 @@ export type Worker = { session: string; task: string; title: string; hat: string
 /** A tool the coordinator asks to use: Allow or Deny, never Later (Q11). */
 export type PermissionRequest = { id: string; tool: string; input: string };
 
+/** What the assistant runs on, as its runtime gives it: a part it does not give is absent (T428). Context is 0-100. */
+export type AssistantModel = { model?: string; effort?: string; context?: number };
+
 /** What the coordinator module tells the window. */
 export type CoordinatorEvent =
   | { type: "state"; state: "starting" | "working" | "idle" | "ended" }
@@ -24,4 +27,5 @@ export type CoordinatorEvent =
   | { type: "delivered"; id: number }
   | { type: "permission"; request: PermissionRequest }
   | { type: "permission-closed"; id: string }
-  | { type: "notice"; text: string; takeOver: boolean };
+  | { type: "notice"; text: string; takeOver: boolean }
+  | ({ type: "model" } & AssistantModel);
