@@ -726,6 +726,16 @@ class WatcherAndStartTests(AssignCase):
         self.assertEqual(labels, ["sessions out of step with the DB (hw-crew)", "core commits not on main yet (hw-core-sync)",
                                   "git guard (hw-guard)"])
 
+    def test_start_checks_live_sessions_only(self):
+        calls = []
+        with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "cmd_lock"), \
+                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
+                patch.object(self.z, "queue_pending", return_value=[]), \
+                patch.object(self.z, "start_closed_work_check", create=True), \
+                patch.object(self.z, "script_findings", side_effect=lambda label, *a, **k: calls.append(a) or []):
+            self.z.cmd_start([])
+        self.assertEqual(calls[0], ("hw-crew", "reconcile", "--only", "live"))
+
 
 class FakeOpenCodeServer:
     """Stands in for `opencode_api`: a worker's server as OpenCode v2.2.7 answered in real runs (session creation echoes

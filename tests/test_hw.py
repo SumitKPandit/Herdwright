@@ -1074,6 +1074,85 @@ class HwTests(unittest.TestCase):
         self.z.queue_add(["S1 asks", "S2 asks"])
         self.assertEqual([e["id"] for e in self.z.queue_pending()], [1, 2])
 
+    def closed_session_with_an_unpushed_commit(self):
+        """A closed session (S1 of T1) whose worktree holds a commit on no remote; returns the worktree."""
+        def git(*args, cwd=self.root):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True, capture_output=True)
+        worktree = self.root / "wt"
+        git("init", "-q", "--bare", "-b", "main", str(self.root / "origin.git"))
+        git("clone", "-q", str(self.root / "origin.git"), str(worktree))
+        git("commit", "-q", "--allow-empty", "-m", "init", cwd=worktree)
+        git("push", "-q", "origin", "HEAD:main", cwd=worktree)
+        git("checkout", "-q", "-b", "feature/qa", cwd=worktree)
+        git("commit", "-q", "--allow-empty", "-m", "work", cwd=worktree)
+        conn = self.session()
+        conn.execute("UPDATE sessions SET status='closed', worktree=?", (str(worktree),))
+        conn.commit()
+        return worktree, git
+
+    def closed_work_check(self):
+        """Run `bin/hw closed-work-check` on the test profile; returns the un-acked wake events."""
+        with patch.dict(os.environ, {"HW_PROFILE_DIR": str(self.root)}):
+            self.z.cmd_closed_work_check([])
+        return self.z.queue_pending()
+
+    def test_closed_work_check_queues_one_event_with_the_findings(self):
+        self.closed_session_with_an_unpushed_commit()
+        events = self.closed_work_check()
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["shown"], 0)  # nobody has seen it yet
+        self.assertRegex(events[0]["text"], r"S1 T1 qa: closed-with-unlanded-work")
+        self.assertIn("bin/hw-crew reconcile --only closed", events[0]["text"])
+
+    def test_closed_work_check_is_silent_without_findings(self):
+        worktree, git = self.closed_session_with_an_unpushed_commit()
+        git("push", "-q", "origin", "feature/qa", cwd=worktree)  # landed: a clean worktree
+        self.assertEqual(self.closed_work_check(), [])
+        shutil.rmtree(worktree)  # gone
+        self.assertEqual(self.closed_work_check(), [])
+
+    def test_closed_work_check_keeps_an_accepted_finding_quiet(self):
+        worktree, git = self.closed_session_with_an_unpushed_commit()
+        accepted = subprocess.run([str(HOME / "bin" / "hw-crew"), "accept", "S1", "kept on purpose"], capture_output=True,
+                                  text=True, env={**os.environ, "HW_PROFILE_DIR": str(self.root)})
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertEqual(self.closed_work_check(), [])
+        git("commit", "-q", "--allow-empty", "-m", "more work", cwd=worktree)
+        self.assertEqual(len(self.closed_work_check()), 1)
+
+    def test_closed_work_check_starts_once_a_day(self):
+        day = datetime(2026, 12, 16, 9, 0)
+        with patch.object(self.z, "datetime") as clock, patch.object(self.z.subprocess, "Popen") as started:
+            clock.now.return_value = day
+            self.z.start_closed_work_check()
+            self.z.start_closed_work_check()
+            self.assertEqual(started.call_count, 1)  # every later start or look that day starts none
+            command, how = started.call_args
+            self.assertEqual(command[0][1:], [str(HOME / "bin" / "hw"), "closed-work-check"])
+            self.assertTrue(how["start_new_session"])  # detached: nothing waits for it
+            self.assertEqual(how["env"]["HW_PROFILE_DIR"], str(self.z.PROFILE_DIR))
+            clock.now.return_value = day + timedelta(days=1)
+            self.z.start_closed_work_check()
+            self.assertEqual(started.call_count, 2)
+        self.session()
+        with patch.object(self.z, "start_closed_work_check") as asked, patch.object(self.z, "non_interactive", return_value=False):
+            self.start_digest({})
+            self.assertEqual(asked.call_count, 1)  # by start, for the lock holder
+            with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
+                    patch.object(self.z, "claim_watcher", return_value=True), \
+                    patch.object(self.z, "live_agents", return_value={"qa:p1": {"agent_status": "idle", "state_change_seq": 10}}), \
+                    patch.object(self.z, "read_screen", return_value=self.DONE_SCREEN):
+                self.z.cmd_watch(["--once", "0.01"])
+            self.assertEqual(asked.call_count, 2)  # and by a look of the watcher
+
+    def test_start_without_the_lock_starts_no_closed_work_check(self):
+        self.session()
+        with patch.object(self.z, "start_closed_work_check") as asked, patch.object(self.z, "non_interactive", return_value=False), \
+                patch.object(self.z, "cmd_lock"), patch.object(self.z, "holds_lock", return_value=False), \
+                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None):
+            self.z.cmd_start([])
+        asked.assert_not_called()
+
     def test_stop_guard_blocks_with_the_reason_when_the_database_fails(self):
         """A corrupt database made the guard exit 1, which Claude Code does not block on: the turn ended blind."""
         self.z.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
