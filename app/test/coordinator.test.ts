@@ -11,10 +11,10 @@ import { FakeDriver, FakeOpenCodeServer, fakeQuery, fakeServe, sdk, settle, turn
 const HOME = "/Users/someone/herdwright";
 
 /** The coordinator on a fake runtime, with what it told the window. */
-async function onClaudeCode() {
+async function onClaudeCode(options: { compactAt?: number } = {}) {
   const fake = fakeQuery();
   const events: CoordinatorEvent[] = [];
-  const coordinator = new Coordinator(new ClaudeCodeDriver({ home: HOME, query: fake.query }), (e) => events.push(e));
+  const coordinator = new Coordinator(new ClaudeCodeDriver({ home: HOME, query: fake.query }), (e) => events.push(e), options.compactAt);
   await coordinator.start();
   await until(() => fake.inputs.length === 1, "the opening message");
   const runtime = {
@@ -32,7 +32,7 @@ async function onClaudeCode() {
   return { coordinator, events, fake, runtime };
 }
 
-async function onOpenCode(t: { after(fn: () => unknown): void }, before: (server: FakeOpenCodeServer) => void = () => {}) {
+async function onOpenCode(t: { after(fn: () => unknown): void }, before: (server: FakeOpenCodeServer) => void = () => {}, compactAt = 0) {
   const server = new FakeOpenCodeServer();
   before(server);
   const url = await server.listen();
@@ -40,7 +40,7 @@ async function onOpenCode(t: { after(fn: () => unknown): void }, before: (server
   const { password, session } = server;
   const serve = fakeServe({ line: { url, password, session } });
   const events: CoordinatorEvent[] = [];
-  const coordinator = new Coordinator(new OpenCodeDriver({ home: HOME, spawn: serve.spawn as never }), (e) => events.push(e));
+  const coordinator = new Coordinator(new OpenCodeDriver({ home: HOME, spawn: serve.spawn as never }), (e) => events.push(e), compactAt);
   t.after(() => coordinator.stop());
   await coordinator.start();
   await until(() => server.subscribed && server.prompts.length === 1, "the opening message");
@@ -245,6 +245,12 @@ test("Claude Code ending with an error says so plainly, without its raw stderr",
 // T430: what the coordinator does at each step of a turn reaches the window.
 const steps = (events: CoordinatorEvent[]) => events.filter((e) => e.type === "step").map((e) => (e as { step: unknown }).step);
 
+test("the app's Claude Code coordinator starts without the runtime tools it never called", async () => {
+  const { fake } = await onClaudeCode();
+  assert.deepEqual(fake.options!.disallowedTools, ["Workflow", "ScheduleWakeup", "AskUserQuestion", "ReportFindings", "ShareOnboardingGuide", "ListAgents"]);
+  assert.deepEqual(Object.keys(fake.options!).sort(), ["canUseTool", "cwd", "disallowedTools", "env", "hooks", "settingSources"]);
+});
+
 test("a tool use, the model being asked and compacting are passed on as steps, on Claude Code", async () => {
   const { events, fake } = await onClaudeCode();
   fake.push(sdk.init(), sdk.status("requesting"), sdk.tool("Bash", { command: "ls" }), sdk.status("compacting"), sdk.status(null), sdk.text("Done."));
@@ -390,4 +396,131 @@ test("the model is read again at each turn's end, on OpenCode", async (t) => {
   await runtime.turn("Done.");
   await runtime.end();
   await until(() => told(events).some((e) => (e as { model?: string }).model === "GPT-5"), "the new model");
+});
+
+// T448, Story C: the app compacts the coordinator's conversation at a turn's end past the size.
+const SIZE = 100_000;
+const working = (events: CoordinatorEvent[]) => events.filter((e) => e.type === "state").at(-1)?.state === "working";
+
+test("past the size the conversation is compacted at the turn's end, once, and a message sent meanwhile waits, on Claude Code", async () => {
+  const { coordinator, events, fake, runtime } = await onClaudeCode({ compactAt: SIZE });
+  fake.usage = { percentage: 55, totalTokens: SIZE };
+  await runtime.turn("Two things need you.");
+  assert.deepEqual(fake.inputs, [OPENING]); // not while the turn runs
+  await runtime.end();
+  await until(() => fake.inputs.length === 2, "the compaction");
+  assert.deepEqual(fake.inputs, [OPENING, "/compact"]);
+  assert.ok(working(events));
+  assert.deepEqual(steps(events).at(-1), { kind: "compacting" });
+  assert.equal(events.some((e) => e.type === "user"), false); // nothing the user typed
+  await coordinator.send("and T5?");
+  await settle();
+  assert.deepEqual(fake.inputs, [OPENING, "/compact"]);
+  fake.usage = { percentage: 12, totalTokens: 24_000 };
+  fake.push(sdk.status("compacting"), sdk.status(null), sdk.init(), { type: "system", subtype: "compact_boundary" }, sdk.result());
+  await until(() => fake.inputs.length === 3, "the message that waited");
+  assert.deepEqual(fake.inputs, [OPENING, "/compact", "and T5?"]);
+  await runtime.turn("T5 is in review.");
+  await runtime.end();
+  await settle();
+  assert.deepEqual(fake.inputs, [OPENING, "/compact", "and T5?"]);
+  assert.deepEqual(turns(events), [false, false, false]); // the compaction is no wake
+  fake.end();
+});
+
+test("below the size, or with the size 0, nothing is compacted, on Claude Code", async () => {
+  for (const [compactAt, totalTokens] of [[SIZE, SIZE - 1], [0, 3 * SIZE]]) {
+    const { fake, runtime } = await onClaudeCode({ compactAt });
+    fake.usage = { percentage: 50, totalTokens };
+    await runtime.turn("Two things need you.");
+    await runtime.end();
+    await settle();
+    assert.deepEqual(fake.inputs, [OPENING]);
+    fake.end();
+  }
+});
+
+test("a conversation still past the size after its compaction is compacted again only once it fell below and rose again, on Claude Code", async () => {
+  const { fake, runtime } = await onClaudeCode({ compactAt: SIZE });
+  const turn = async (totalTokens: number, text: string) => {
+    fake.usage = { percentage: 50, totalTokens };
+    await runtime.turn(text);
+    const asked = fake.usageAsked.length;
+    await runtime.end();
+    await until(() => fake.usageAsked.length > asked, "the context after the turn");
+    await settle();
+  };
+  const compactions = () => fake.inputs.filter((text) => text === "/compact").length;
+  await turn(SIZE + 5000, "Two things need you.");
+  assert.equal(compactions(), 1);
+  await turn(SIZE + 1000, ""); // the compaction's own turn: it left the conversation past the size
+  await turn(SIZE + 2000, "Still large.");
+  assert.equal(compactions(), 1);
+  await turn(SIZE - 1, "Smaller now.");
+  await turn(SIZE, "Large again.");
+  assert.equal(compactions(), 2);
+  fake.end();
+});
+
+test("a message that waits goes before the compaction, on Claude Code", async () => {
+  const { coordinator, fake, runtime } = await onClaudeCode({ compactAt: SIZE });
+  fake.usage = { percentage: 55, totalTokens: SIZE };
+  await runtime.turn("Two things need you.");
+  await coordinator.send("and T5?");
+  await runtime.end();
+  await until(() => fake.inputs.length === 2, "the queued message");
+  await runtime.turn("T5 is in review.");
+  await runtime.end();
+  await until(() => fake.inputs.length === 3, "the compaction");
+  assert.deepEqual(fake.inputs, [OPENING, "and T5?", "/compact"]);
+  fake.end();
+});
+
+test("past the size the conversation is compacted at the turn's end, once, and a message sent meanwhile waits, on OpenCode", async (t) => {
+  const { coordinator, events, server, runtime } = await onOpenCode(t, undefined, SIZE);
+  server.started();
+  server.text("Two things need you.");
+  server.stepEnded({ input: 1000, cache: { read: SIZE, write: 0 } });
+  await settle();
+  assert.equal(server.compactions, 0); // not while the turn runs
+  await runtime.end();
+  await until(() => server.compactions === 1, "the compaction");
+  assert.ok(working(events));
+  assert.deepEqual(steps(events).at(-1), { kind: "compacting" });
+  await coordinator.send("and T5?");
+  await settle();
+  assert.deepEqual(runtime.sent(), [OPENING]);
+  server.started();
+  server.compacting();
+  server.succeeded();
+  await until(() => runtime.sent().length === 2, "the message that waited");
+  assert.deepEqual(runtime.sent(), [OPENING, "and T5?"]);
+  server.started();
+  server.stepEnded({ input: 1000, cache: { read: 20_000, write: 0 } });
+  await runtime.end();
+  await settle();
+  assert.equal(server.compactions, 1);
+  assert.deepEqual(turns(events), [false, false, false]);
+});
+
+test("below the size nothing is compacted, on OpenCode", async (t) => {
+  const { server, runtime } = await onOpenCode(t, undefined, SIZE);
+  server.started();
+  server.stepEnded({ input: 999, cache: { read: SIZE - 1000, write: 0 } });
+  await runtime.end();
+  await settle();
+  assert.equal(server.compactions, 0);
+});
+
+test("a compaction the runtime refuses is said in the window and the next message still goes out, on OpenCode", async (t) => {
+  const { coordinator, events, server, runtime } = await onOpenCode(t, (s) => { s.compactAnswer = 500; }, SIZE);
+  server.started();
+  server.stepEnded({ input: 1000, cache: { read: SIZE, write: 0 } });
+  await runtime.end();
+  await until(() => events.some((e) => e.type === "notice"), "the notice");
+  assert.deepEqual(events.filter((e) => e.type === "notice").map((e) => e.text),
+    ["The conversation was not compacted: OpenCode server: POST /api/session/ses_app1/compact answered 500"]);
+  assert.equal(working(events), false);
+  await coordinator.send("and T5?");
+  await until(() => runtime.sent().length === 2, "the next message");
 });

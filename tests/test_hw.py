@@ -480,6 +480,18 @@ class HwTests(unittest.TestCase):
         self.assertIn("⚠", self.z.record_block(conn, s, noqa))
         self.assertEqual(conn.execute("SELECT status FROM tasks").fetchone()[0], "active")
 
+    def test_record_block_done_keeps_learnings_as_an_event(self):
+        conn = self.session()
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        done = self.z.parse_block("HW:DONE\nSummary: built\nPR: not raised\nQA: ran it\nLearnings: run make before the tests")
+        for _ in range(2):  # the status file's copy and the screen's
+            self.assertIn("Learnings: run make before the tests", self.z.record_block(conn, s, done))
+        learned = [r["text"] for r in conn.execute("SELECT text FROM events WHERE kind='learnings'")]
+        self.assertEqual(learned, [f"S{s['id']}: run make before the tests"])
+        for nothing in ("none", "-", "None."):
+            self.z.record_block(conn, s, self.z.parse_block(f"HW:DONE\nSummary: again\nQA: ran it\nLearnings: {nothing}"))
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM events WHERE kind='learnings'").fetchone()[0], 1)
+
     def test_a_build_tasks_done_without_a_pr_keeps_the_task_open(self):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
@@ -1068,6 +1080,46 @@ class HwTests(unittest.TestCase):
         self.hook("turn-start")
         with self.z.wake_queue() as q:
             self.assertTrue(q["running"])
+
+    def test_turn_start_is_silent_below_the_compaction_size_and_without_the_lock(self):
+        before = self.output.getvalue()
+        for lock in (True, False):
+            self.assertEqual(self.hook("turn-start", lock=lock)[0], 0)
+        self.assertEqual(self.output.getvalue(), before)
+
+    def told_at_turn_start(self, context, **kw):
+        """What `hook turn-start` prints for a session whose transcript's last model call held `context` tokens."""
+        path = self.root / "coordinator.jsonl"
+        with path.open("a") as fh:
+            fh.write(json.dumps({"type": "assistant", "timestamp": "2026-12-16T10:00:00Z", "message": {
+                "id": f"msg_{fh.tell()}", "usage": {"input_tokens": 10, "cache_read_input_tokens": context - 10}}}) + "\n")
+        before = len(self.output.getvalue())
+        with patch.dict(os.environ):
+            os.environ.pop("HW_DESKTOP_APP", None)
+            os.environ.update(kw.pop("env", {}))
+            self.hook("turn-start", data={"transcript_path": str(path)}, **kw)
+        said = self.output.getvalue()[before:]  # warnings of other code land here too
+        return "".join(line for line in said.splitlines(keepends=True) if "context" in line)
+
+    def test_in_a_terminal_the_coordinator_is_told_once_when_its_context_reaches_the_compaction_level(self):
+        """T448: no program can compact a terminal session, so the coordinator tells the user."""
+        self.assertEqual(self.told_at_turn_start(99_999), "")
+        told = self.told_at_turn_start(100_000)
+        for part in ("100,000 tokens", "tell the user to type /compact"):
+            self.assertIn(part, told)
+        self.assertEqual(told.count("\n"), 1)
+        self.assertEqual(self.told_at_turn_start(120_000), "")  # once
+        self.assertEqual(self.told_at_turn_start(30_000), "")  # compacted since
+        self.assertIn("101,000 tokens", self.told_at_turn_start(101_000))  # and grown past it again
+
+    def test_the_app_a_session_without_the_lock_and_a_level_of_0_are_told_nothing(self):
+        self.assertEqual(self.told_at_turn_start(150_000, env={"HW_DESKTOP_APP": "1"}), "")  # the app compacts by itself
+        self.assertEqual(self.told_at_turn_start(150_000, lock=False), "")
+        self.enterContext(patch.object(self.z.hwlib, "PROFILE_DIR", self.root))  # as start_digest does
+        (self.root / "config").mkdir(exist_ok=True)
+        (self.root / "config" / "settings.json").write_text(json.dumps({"coordinator_compact_tokens": 0}))
+        self.assertEqual(self.told_at_turn_start(150_000), "")
+        self.hook("turn-start", data={"transcript_path": str(self.root / "gone.jsonl")})  # no transcript: nothing, no failure
 
     def test_start_lists_every_unacked_event_at_once(self):
         self.z.queue_turn_started()

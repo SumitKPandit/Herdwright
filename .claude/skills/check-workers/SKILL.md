@@ -19,6 +19,10 @@ repeat), and flags a usage limit and wakes me once. Each event it prints is
 2. **Act on each kind:**
    - `HW:QUESTION` / `HW:BLOCKED` (Q-ids already recorded) → ask the user: numbered, with the Q-ids,
      the worker's trade-offs and recommendation, verbatim.
+   - a finished build's `HW:DONE` never arrives: the watcher closes the session and starts its review and QA itself
+     (queued when no slot is free). `S<s> T<t> build finished and was closed; review not started: …` means it could
+     not: do what the line says, then spawn it. A build's DONE that does arrive needs judgment (`finish` not run, a PR
+     with no QA).
    - `HW:DONE` → tell the user; consider `wrap-up`. A `⚠ PR with no real QA` line means send it back to
      QA first (the manual, directive 6); the task is not set to `pr_open` until QA is real. Whenever you send
      a worker's work back, log it: `bin/hw log T<id> "S<id> <why>" kind=sendback`

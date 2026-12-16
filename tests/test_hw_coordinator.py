@@ -138,6 +138,23 @@ class RuntimeTests(CoordinatorCase):
         self.assertEqual(json.loads(path.read_text()), template | {"runtime": "opencode"})  # onboarding keeps the files already there
 
 
+class CompactionLevelTests(CoordinatorCase):
+    """T448: the context size at which the coordinator's session is compacted is the profile's to set."""
+
+    def printed(self):
+        self.output.seek(0)
+        self.output.truncate(0)
+        self.z.cmd_compaction_level([])
+        return self.output.getvalue()
+
+    def test_the_level_is_100k_tokens_unless_the_profile_sets_it_and_0_switches_it_off(self):
+        self.assertEqual((self.z.compaction_level(), self.printed()), (100_000, "100000\n"))
+        settings = self.profile / "config" / "settings.json"
+        for stored, level in ((150_000, 150_000), ("120000", 120_000), (0, 0)):
+            settings.write_text(json.dumps({"coordinator_compact_tokens": stored}))
+            self.assertEqual((self.z.compaction_level(), self.printed()), (level, f"{level}\n"))
+
+
 class ModelQuestionTests(CoordinatorCase):
     """On OpenCode `coordinator` asks once for the model: a session its server creates without one runs the server's
     own pick, not the user's."""
@@ -615,6 +632,33 @@ class StartTests(CoordinatorCase):
         self.assertTrue(out.startswith("Herdwright session start: the SessionStart hook has run `bin/hw start`"), out)
         self.assertIn("\nruntime: claude\n", out)
         self.assertIn("\nlock: held by this session\n", out)
+
+    def test_the_start_after_a_compaction_names_every_open_thread(self):
+        """T448: a compacted session gets `start` again, which is its record of what is open."""
+        self.settings({"runtime": "claude", "plan_approval": True})
+        ts = "2026-10-27 09:00"
+        for tid, title in ((21, "Waits for a slot"), (22, "Plan to approve")):
+            self.conn.execute("INSERT INTO tasks(id,title,worktype,status,size,created_at,updated_at) VALUES (?,?,'story','active','normal',?,?)", (tid, title, ts, ts))
+        for sid, tid, agent, status, hat in ((1, 20, "build-t20", "running", "build"), (2, 20, "qa-t20", "waiting_user", "qa"),
+                                             (3, 22, "plan-t22", "closed", "plan")):
+            self.conn.execute("INSERT INTO sessions(id,task_id,repo,base,branch,worktree,agent,status,hat,plan,created_at,updated_at) "
+                              "VALUES (?,?,'api','main','b','w',?,?,?,?,?,?)", (sid, tid, agent, status, hat, str(self.root / "T22-plan.md"), ts, ts))
+        self.z.add_question(self.conn, 20, 2, "Red or blue?")
+        for tid, kind, text in ((21, "queued", self.z.hwconductor.queue_text("review", ["21", "repo=api", "base=main", "branch=b", f"brief={self.brief}", "hat=review"])),
+                                (22, "finish", self.z.hwlib.finish_event_text(3, "plan")),
+                                (22, "plan-check", self.z.hwlib.plan_event_text(self.root / "T22-plan.md", "checked"))):
+            self.conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (?,?,?,?)", (tid, ts, kind, text))
+        self.conn.commit()
+        self.z.queue_add(["S9 T20 review-t20 · status file: HW:DONE"])
+        self.start(env=self.CLAUDE, hook=[], said={"session_id": "c1", "source": "compact"})
+        out = self.output.getvalue()
+        for thread in ("Q1 T20", "Red or blue?",                       # an open question
+                       "S1 T20 build-t20 running",                    # a running session
+                       "S2 T20 qa-t20 waiting_user",                  # a session waiting on the user
+                       "[E1] ", "S9 T20 review-t20",                  # an un-acked wake event
+                       "Waiting for a slot:", "T21 review",           # a queued spawn
+                       "Plans awaiting the user's approval:", "T22 Plan to approve"):
+            self.assertIn(thread, out)
 
     def test_the_session_start_hook_starts_a_first_run_without_onboarding(self):
         self.settings({"runtime": "claude"})

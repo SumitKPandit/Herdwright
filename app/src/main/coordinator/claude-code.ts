@@ -10,6 +10,8 @@ const DENIED = "The user denied this in the Herdwright app.";
 const READ_ONLY = "NOT THE ACTIVE HERDWRIGHT";
 const STOP_WAIT_MS = 5000;
 const STOPPED = "The coordinator stopped. Quit and reopen the app to start it again.";
+// T448: runtime tools the coordinator never called in its transcripts; each definition costs tokens in every call
+const UNUSED_TOOLS = ["Workflow", "ScheduleWakeup", "AskUserQuestion", "ReportFindings", "ShareOnboardingGuide", "ListAgents"];
 
 type Message = {
   type: string;
@@ -48,6 +50,7 @@ export class ClaudeCodeDriver implements Driver {
       options: {
         cwd: this.options.home,
         settingSources: ["user", "project", "local"],
+        disallowedTools: UNUSED_TOOLS,
         // HW_DESKTOP_APP: `bin/hw start` treats this SDK session as attended (user, Q15)
         env: { ...(this.options.env ?? process.env), HW_DESKTOP_APP: "1" },
         canUseTool: (tool, input, { signal, toolUseID }) => this.ask(tool, input, signal, toolUseID),
@@ -61,6 +64,11 @@ export class ClaudeCodeDriver implements Driver {
   async send(text: string): Promise<void> {
     this.inbox.push(text);
     this.nudge?.();
+  }
+
+  /** `/compact` as a prompt: Claude Code compacts, runs its SessionStart hooks again and ends the turn with a `result`. */
+  async compact(): Promise<void> {
+    await this.send("/compact");
   }
 
   async answerPermission(id: string, allow: boolean): Promise<void> {
@@ -131,6 +139,7 @@ export class ClaudeCodeDriver implements Driver {
     const [usage, models] = await Promise.all([messages.getContextUsage({ detail: "summary" }).catch(() => null), this.models]);
     const listed = models.find((m) => m.value === this.model || m.resolvedModel === this.model);
     this.emit(modelEvent({ model: listed?.displayName ?? this.model, effort: this.effort, context: usage?.percentage }));
+    if (usage?.totalTokens !== undefined) this.emit({ type: "context", tokens: usage.totalTokens });
   }
 
   private ask(tool: string, input: Record<string, unknown>, signal: AbortSignal, toolUseID?: string) {

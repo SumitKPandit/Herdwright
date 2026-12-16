@@ -17,6 +17,32 @@ test("the main view names the assistant and starts the coordinator on the runtim
   assert.deepEqual(started, ["claude"]);
 });
 
+test("the coordinator starts with the size bin/hw says its conversation is compacted at (T448)", async () => {
+  const asked: string[] = [];
+  const started: [string, number][] = [];
+  const begin = async (runtime: string, compactAt: number) => void started.push([runtime, compactAt]);
+  const hw = async (command: string) => {
+    asked.push(command);
+    return { name: "Juniper", runtime: "opencode", "compaction-level": "100000" }[command]!;
+  };
+  const view = await openMainView(hw, { begin, ready: false, ended: false, problem: null });
+  assert.deepEqual(started, [["opencode", 100000]]);
+  assert.ok(asked.includes("compaction-level"));
+  assert.equal(view.problem, null);
+});
+
+test("a failing bin/hw compaction-level is shown and the coordinator starts without compaction", async () => {
+  const started: [string, number][] = [];
+  const begin = async (runtime: string, compactAt: number) => void started.push([runtime, compactAt]);
+  const hw = async (command: string) => {
+    if (command === "compaction-level") throw failing("hw: settings.json is not JSON");
+    return command === "name" ? "Juniper" : "claude";
+  };
+  const view = await openMainView(hw, { begin, ready: false, ended: false, problem: null });
+  assert.deepEqual(started, [["claude", 0]]);
+  assert.deepEqual([view.problem, view.stopped], ["bin/hw compaction-level failed: hw: settings.json is not JSON", false]);
+});
+
 test("a failing bin/hw name still opens the main view, with the command's words", async () => {
   const hw = async (command: string) => {
     if (command === "name") throw failing("hw: no profile at /x/profile");

@@ -75,6 +75,7 @@ TRUST_DIALOG = "Do you trust the files in this folder?\n❯ 1. Yes, I trust this
 PERMISSION_PROMPT = "Bash(rm -rf build)\nDo you want to proceed?\n❯ 1. Yes\n  2. No"
 # a small task's build writes its own plan, test first, with every step ticked but the one `finish` ticks
 PLANNED = [{"plan": ["Do the work"], "test_first": True}, {"tick": "all"}]
+WAIT = {"pause": True}  # a review or QA the conductor started on a finished build waits here until the test goes on
 
 
 class Record(LoopCase):
@@ -375,11 +376,16 @@ class Watch(LoopCase):
         self.assertEqual(self.w.session(s["session"])["status"], "waiting_user")
 
     def test_a_done_is_reported_once_and_the_session_closed(self):
-        s = self.w.started(BRANCH, turns=[[*PLANNED, FINISH, *done("Added the greeting", qa="ran the page, saw hello")]])
+        """A plan session's: a finished build's DONE wakes nobody (T448, test_e2e_wake.WhoIsWoken)."""
+        tid = self.w.task(size="normal")
+        self.w.brief(tid, BRANCH)
+        self.w.script(default={"turns": [[{"plan": ["Add the greeting"], "test_first": True}, FINISH,
+                                          *done("Added the greeting", qa="ran the page, saw hello")]]})
+        s = self.w.spawn(tid, BRANCH, hat="plan")
         self.assertEqual(self.w.agent(s["agent"])["results"][0]["rc"], 0, self.w.agent(s["agent"])["results"])
         self.reported_once(self.w.watch_once().stdout, "HW:DONE · Added the greeting", "QA: ran the page, saw hello")
         self.assertEqual(self.w.events("done"), ["Added the greeting"])
-        self.assertEqual(self.w.events("finish"), ["S1 build"])
+        self.assertEqual(self.w.events("finish"), ["S1 plan"])
         self.assertEqual(self.w.session(s["session"])["status"], "closed")  # finished and `finish` ran: closed without a turn
         self.assertIsNone(self.w.agent(s["agent"]))
         self.assertEqual(len(self.w.herdr_calls("workspace", "close")), 1)
@@ -673,24 +679,33 @@ class Merge(LoopCase):
     FINDINGS = "../findings.md"  # beside the worktree: a review leaves the code as it found it
 
     def setUp(self):
-        """A task whose build is done and whose build session is closed."""
+        """A task whose build is done and whose build session is closed: its DONE woke nobody, and the review and the
+        QA the conductor started on it wait (T448)."""
         super().setUp()
-        self.w.script(default={"turns": self.BUILD})
         self.tid = self.w.task()
+        self.w.script(**{f"build_t{self.tid}": {"turns": self.BUILD}}, default={"turns": [[WAIT]]})
         self.w.brief(self.tid, BRANCH)
         self.w.spawn(self.tid, BRANCH)
-        self.assertIn("HW:DONE", self.w.watch_once().stdout)
-        self.w.ack_all()
+        self.w.watch_ticks(2)
+        self.assertEqual(self.w.wakes(), [])
+        self.assertEqual(self.w.rows("SELECT hat FROM sessions WHERE status='running' ORDER BY id"), [{"hat": "review"}, {"hat": "qa"}])
         self.worktree = self.w.worktrees / REPO / "demo"
 
     def gate(self, hat, verdict, before=()):
-        """Run a review or QA session on the build's worktree that does `before` and then finishes with `verdict`.
-        Returns the result of its `hw-employee finish`."""
+        """Run a review or QA session on the build's worktree that does `before` and then finishes with `verdict`: the
+        one the conductor started when the build finished, which waits, else a new one. Returns the result of its
+        `hw-employee finish`."""
         finish = ["{bin}/hw-employee", "finish", "--verdict", verdict, *(["--draft", self.FINDINGS] if verdict == "blockers" else [])]
-        self.w.script(default={"turns": [[*PLANNED, *before, {"run": finish},
-                                          *done(f"{hat} of the greeting: {verdict}", qa="read and ran the change")]]})
-        s = self.w.spawn(self.tid, BRANCH, hat=hat, brief=self.w.brief(self.tid, BRANCH, name=f"{hat}-{verdict}"))
-        result = self.w.agent(s["agent"])["results"][-1]
+        turn = [*PLANNED, *before, {"run": finish}, *done(f"{hat} of the greeting: {verdict}", qa="read and ran the change")]
+        waiting = self.w.rows("SELECT agent FROM sessions WHERE hat=? AND status='running'", hat)
+        if waiting:
+            agent = waiting[0]["agent"]
+            self.w.script(default={"turns": [[WAIT, *turn]]})
+            self.w.advance(agent)
+        else:
+            self.w.script(default={"turns": [turn]})
+            agent = self.w.spawn(self.tid, BRANCH, hat=hat, brief=self.w.brief(self.tid, BRANCH, name=f"{hat}-{verdict}"))["agent"]
+        result = self.w.agent(agent)["results"][-1]
         self.assertIn("HW:DONE", self.w.watch_once().stdout)
         self.w.ack_all()
         return result
@@ -770,19 +785,24 @@ class FourSteps(LoopCase):
         self.refused(tid, "has not been checked against the brief")
 
     def build(self, tid, turns):
-        s = self.session(tid, "build", turns)
+        """The build session, finished: its DONE wakes nobody, and the review and the QA the conductor starts on it
+        wait until `verified_together` (T448)."""
+        self.w.script(**{f"build_t{tid}": {"turns": turns}}, default={"turns": [[WAIT]]})
+        raised = len(self.w.wakes())
+        s = self.w.agent(self.w.spawn(tid, BRANCH, hat="build")["agent"])
         self.assertEqual(s["results"][-1]["rc"], 0, s["results"][-1]["out"])
+        self.w.watch_ticks(2)
+        self.assertEqual(len(self.w.wakes()), raised)
         return s
 
     def verified_together(self, tid, first=()):
-        """qa and review open at the same time on the finished build, and each gives a clean verdict (`first`: what
-        each does before)."""
-        verdict = [*PLANNED, *first, {"pause": True}, {"run": ["{bin}/hw-employee", "finish", "--verdict", "clean"]},
+        """qa and review are open at the same time on the finished build (the conductor started them), and each gives
+        a clean verdict (`first`: what each does before)."""
+        verdict = [WAIT, *PLANNED, *first, {"run": ["{bin}/hw-employee", "finish", "--verdict", "clean"]},
                    *done("Checked the greeting: clean", qa="read and ran the change")]
         self.w.script(default={"turns": [verdict]})
-        opened = [self.w.spawn(tid, BRANCH, hat=hat, brief=self.w.brief(tid, BRANCH, name=hat)) for hat in ("qa", "review")]
-        self.assertEqual(self.w.rows("SELECT hat, status FROM sessions WHERE hat IN ('qa','review') ORDER BY id"),
-                         [{"hat": "qa", "status": "running"}, {"hat": "review", "status": "running"}])
+        opened = self.w.rows("SELECT hat, status, agent FROM sessions WHERE hat IN ('qa','review') ORDER BY hat")
+        self.assertEqual([(s["hat"], s["status"]) for s in opened], [("qa", "running"), ("review", "running")])
         for s in opened:
             self.w.advance(s["agent"])
             self.assertEqual(self.w.agent(s["agent"])["results"][-1]["rc"], 0)

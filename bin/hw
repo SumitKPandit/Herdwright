@@ -76,6 +76,7 @@ WATCHER_PID_PATH = PROFILE_DIR / ".cache" / "watch.pid"
 WATCHER_LOCK_PATH = PROFILE_DIR / ".cache" / "watch.lock"
 CLOSED_WORK_STAMP_PATH = PROFILE_DIR / ".cache" / "closed-work-check.stamp"  # the day the closed-work check last started
 ARM_STAMP_PATH = PROFILE_DIR / ".cache" / "hook-arm.stamp"  # touched by the Stop hook's arm step on every firing
+COMPACTION_TOLD_PATH = PROFILE_DIR / ".cache" / "compaction-told"  # a terminal coordinator was told its context reached the level
 
 RUNTIMES = ("claude", "opencode")  # an install runs on one of them, Herdwright and its workers alike: install_runtime()
 RUNTIME_NAMES = {"claude": "Claude Code", "opencode": "OpenCode"}
@@ -1517,6 +1518,21 @@ def handover_level():
     or "off": None), HANDOVER_TOKENS when absent."""
     value = hwlib.settings().get("handover_tokens", HANDOVER_TOKENS)
     return None if value == "off" else int(value)
+
+
+COMPACT_TOKENS = 100_000  # default size at which the coordinator's own session is compacted (T448: the user, Q1294)
+
+
+def compaction_level():
+    """The context size, in tokens, at which the coordinator's session is compacted (the app does it; in a terminal
+    the coordinator is told: `hook turn-start`): `coordinator_compact_tokens` in the profile's settings, COMPACT_TOKENS
+    when absent; 0 switches it off."""
+    return int(hwlib.settings().get("coordinator_compact_tokens", COMPACT_TOKENS))
+
+
+def cmd_compaction_level(args):
+    """compaction-level — print compaction_level(): the desktop app asks it when it starts the coordinator."""
+    print(compaction_level())
 
 
 def tokens_wanted(conn, sessions):
@@ -3342,7 +3358,7 @@ def status_events(conn, s, alerts, events, turn_open=True):
         for block in status_blocks(new_status_lines(s, alerts)):
             alerts[s["id"]]["nudges"] = 0
             alerts[s["id"]].pop("lapse", None)
-            report = record_block(conn, s, block, asked_again(conn, s, block, alerts[s["id"]], from_status=True))
+            report = report_block(conn, s, block, asked_again(conn, s, block, alerts[s["id"]], from_status=True), alerts)
             conn.commit()  # stored and announced together: a later failure of this look keeps both
             if turn_open and block["kind"] in ("QUESTION", "BLOCKED"):  # this turn's asking, for status_copy
                 asked = alerts[s["id"]].setdefault("status_asked", {})
@@ -3429,17 +3445,13 @@ def record_block(conn, s, block, again=()):
     summary = f.get("Summary", "").strip()
     if not conn.execute("SELECT 1 FROM events WHERE task_id=? AND kind='done' AND text=?", (tid, summary)).fetchone():
         log_event(conn, tid, "done", summary or "(no summary)")
-    follow_ups = f.get("Follow-ups", "").strip()
-    if follow_ups.rstrip(".").lower() not in ("", "none", "-", "n/a") and not conn.execute(
-            "SELECT 1 FROM events WHERE task_id=? AND kind='follow-ups' AND text=?", (tid, f"S{sid}: {follow_ups}")).fetchone():
-        log_event(conn, tid, "follow-ups", f"S{sid}: {follow_ups}")  # kept for `ready` (T375)
+    keep_notes(conn, s, block)
     conn.execute("UPDATE sessions SET status='finished', summary=COALESCE(?, summary), updated_at=? WHERE id=?",
                  (summary or None, now(), sid))  # whose summary it is, for `ready` (T375)
     out = [f"HW:DONE · {summary}"]
-    url = re.search(r"https?://\S+", f.get("PR", "")) or SUMMARY_PR_URL.search(summary)
+    url = done_pr_url(f)
     qa = f.get("QA", "").strip()
     if url:
-        url = url.group(0).rstrip(".,;)")
         conn.execute("UPDATE sessions SET pr_url=?, updated_at=? WHERE id=?", (url, now(), sid))
         out.append(f"PR: {url}")
         if NO_QA.match(qa):
@@ -3464,6 +3476,36 @@ def record_block(conn, s, block, again=()):
         out.append(f"T{tid} closed: an analyst or review task is done once it reports")
     touch_task(conn, tid)
     return "\n".join(out)
+
+
+def keep_notes(conn, s, block):
+    """Log a DONE's Follow-ups and Learnings as events, once each: kept for `ready` (T375) and wrap-up (T448). Also
+    called for a screen block already recorded from the status file, whose `done:` line holds neither."""
+    if block["kind"] != "DONE":
+        return
+    for kind, field in (("follow-ups", "Follow-ups"), ("learnings", "Learnings")):
+        said = block["fields"].get(field, "").strip()
+        if said.rstrip(".").lower() not in ("", "none", "-", "n/a") and not conn.execute(
+                "SELECT 1 FROM events WHERE task_id=? AND kind=? AND text=?", (s["task_id"], kind, f"S{s['id']}: {said}")).fetchone():
+            log_event(conn, s["task_id"], kind, f"S{s['id']}: {said}")
+
+
+def done_pr_url(fields):
+    """The pull request a DONE names: in its `PR:` field, else in its summary. None when it names none."""
+    url = re.search(r"https?://\S+", fields.get("PR", "")) or SUMMARY_PR_URL.search(fields.get("Summary", "").strip())
+    return url.group(0).rstrip(".,;)") if url else None
+
+
+def report_block(conn, s, block, again, alerts):
+    """record_block, but nothing for Herdwright in a DONE the conductor takes care of (hwconductor.takes_done: a build's,
+    whose review and QA it starts). One that names a PR with no real QA needs judgment and is reported."""
+    report = record_block(conn, s, block, again)
+    if block["kind"] == "DONE":
+        fields = block["fields"]
+        unverified = bool(done_pr_url(fields) and NO_QA.match(fields.get("QA", "").strip()))
+        if hwconductor.takes_done(conn, alerts, s, needs_judgment=unverified):
+            return None
+    return report
 
 
 def done_tokens_line(conn, s):
@@ -3537,8 +3579,10 @@ def settle_turn(conn, s, screen, alerts, line, seq, recent, said):
         seen.pop("lapse", None)
         again = asked_again(conn, s, block, seen, from_status=False)
         if status_copy(asked, block) or block_known(conn, s, block):  # reported from the status file, or answered from the record
+            keep_notes(conn, s, block)
             return None
-        return f"{line}\n{record_block(conn, s, block, again)}"
+        report = report_block(conn, s, block, again, alerts)
+        return f"{line}\n{report}" if report else None
     hit = limit_line(screen)
     if hit:
         if seen.get("limit") == hit:
@@ -3571,8 +3615,10 @@ def scan_working(conn, s, alerts):
     seen.pop("waiting", None)
     again = asked_again(conn, s, block, seen, from_status=False)
     if status_copy(seen.pop("status_asked", {}), block) or block_known(conn, s, block):
+        keep_notes(conn, s, block)
         return None
-    return f"S{s['id']} T{s['task_id']} {s['agent']} · new HW:{block['kind']} while still working\n{record_block(conn, s, block, again)}"
+    report = report_block(conn, s, block, again, alerts)
+    return f"S{s['id']} T{s['task_id']} {s['agent']} · new HW:{block['kind']} while still working\n{report}" if report else None
 
 
 PR_POLL_SECONDS = 300  # how often the watcher looks at a session's open PR (gh: no model tokens)
@@ -4189,6 +4235,29 @@ def hook_input():
         return {}
 
 
+def compaction_notice(data):
+    """The line that tells a terminal coordinator its context reached compaction_level(), or None. Once each time the
+    context grows past the level (a mark file remembers it was told), and never in the desktop app, which compacts by
+    itself. `data` is the hook's input: its `transcript_path` is this session's transcript, whose last model call's
+    context is the figure (hw-history)."""
+    level = compaction_level()
+    if not level or os.environ.get("HW_DESKTOP_APP"):
+        return None
+    try:
+        context = history.last_context(history.read_claude_file(Path(data.get("transcript_path") or ""))) or 0
+    except history.Unreadable:
+        return None
+    if context < level:
+        COMPACTION_TOLD_PATH.unlink(missing_ok=True)
+        return None
+    if COMPACTION_TOLD_PATH.exists():
+        return None
+    COMPACTION_TOLD_PATH.parent.mkdir(parents=True, exist_ok=True)
+    COMPACTION_TOLD_PATH.touch()
+    return (f"hw: this session's context is {context:,} tokens, past the {level:,} at which it is compacted: "
+            "tell the user to type /compact (in a terminal only they can)")
+
+
 def arm_ran_since(ts):
     try:
         return ARM_STAMP_PATH.stat().st_mtime >= ts
@@ -4215,7 +4284,8 @@ def cmd_hook(args):
                   2, which wakes Herdwright with the events on stderr, only when there are events (or the lock is lost).
                   One watcher at a time; it gives up quietly when no work is tracked any more.
       stop-guard  (Stop) blocks ending a turn with tracked work and no live watcher, once per stop (stop_hook_active).
-      turn-start  (UserPromptSubmit) records that a turn of Herdwright is running."""
+      turn-start  (UserPromptSubmit) records that a turn of Herdwright is running, and tells a terminal coordinator
+                  whose context reached the compaction level to have the user type /compact (compaction_notice)."""
     mode = args[0] if args else ""
     if mode not in ("arm", "stop-guard", "turn-start", "session-start"):
         die("hook arm | hook stop-guard | hook turn-start | hook session-start [manual] [n]")
@@ -4227,6 +4297,8 @@ def cmd_hook(args):
         if mode == "turn-start":
             if holds_lock():
                 queue_turn_started()
+                if notice := compaction_notice(data):
+                    print(notice)
             return
         if not holds_lock():
             return
@@ -4387,11 +4459,11 @@ def context_line():
 def deny_tools_line():
     """The `start` note when no worker tool is denied by name, or None when `worker.deny_tools` names some.
     A profile from before the rename has no such key (the old code kept the list in code), so its workers
-    would silently get `deny: []` and could call a connector's write tools."""
+    would be denied only the built-in tools of `CLAUDE_TOOLS_OFF` and could call a connector's write tools."""
     if worker_deny_tools():
         return None
     return ("NO WORKER TOOL IS DENIED BY NAME: `config/settings.json` sets no `worker.deny_tools` (or it is empty), so workers "
-            "get `\"deny\": []` and may call a connector's write tools. Copy the `worker.deny_tools` list from "
+            "are denied only the built-in tools Herdwright turns off and may call a connector's write tools. Copy the `worker.deny_tools` list from "
             "`profile.template/config/settings.json` if your profile uses such a connector.")
 
 
@@ -4497,7 +4569,8 @@ def capped(lines, limit=BRIEF_LINES):
 
 def render_brief(conn, live=None):
     """Only what needs the user or Herdwright, in a bounded digest: open questions, sessions that need a look,
-    PRs waiting on review, tasks not started."""
+    PRs waiting on review, tasks not started; and, when there are any, plans awaiting the user's approval and spawns
+    waiting for a slot. After a compaction it is the coordinator's record of every open thread the DB holds (T448)."""
     live = live if live is not None else live_agents()
     out = []
     qs = [f"  Q{q['id']} T{q['task_id']} ({q['asked_at']}): {question_line(q)}"
@@ -4515,6 +4588,13 @@ def render_brief(conn, live=None):
     other = [f"  T{t['id']} {t['status']} {t['ticket'] or '-'} {t['title']}" for t in conn.execute(
         "SELECT * FROM tasks WHERE status IN ('pr_open','intake','parked') ORDER BY id")]
     out += ["PR open / not started / parked:", *(capped(other) or ["  none"])]
+    plans = [f"  T{t['id']} {t['title']}" for t in conn.execute("SELECT * FROM tasks WHERE status NOT IN ('done','cancelled') ORDER BY id")
+             if plan_awaits_approval(conn, t["id"])]
+    if plans:
+        out += ["Plans awaiting the user's approval:", *capped(plans)]
+    slots = [f"  T{tid} {hat}" for tid, hat, _ in hwconductor.waiting_for_slot(conn)]
+    if slots:
+        out += ["Waiting for a slot:", *capped(slots)]
     return out
 
 
@@ -5388,6 +5468,8 @@ def cmd_help(args):
   runtime [--choose [claude|opencode]]
                                      the runtime this install uses (`runtime` in config/settings.json); --choose
                                      (hw-setup) stores it, asking in a terminal when both or neither are installed
+  compaction-level                   the context size, in tokens, at which the coordinator's session is compacted
+                                     (`coordinator_compact_tokens` in config/settings.json; 100000 when absent, 0: never)
   configure [--step S] [--model M] [--effort E | --variant V] [--max-sessions N] [--plan-approval on|off]
             [--token-cap on|off] [--clear <key>]…
                                      show, set or clear the model, its effort (Claude Code) or variant (OpenCode) and
@@ -5411,7 +5493,7 @@ Session states: """ + ", ".join(SESSION_STATES))
 
 COMMANDS = {"task": cmd_task, "ready": cmd_ready, "log": cmd_log, "q": cmd_q, "spawn": cmd_spawn, "session": cmd_session, "queue": cmd_queue,
             "prompt": cmd_prompt, "relay": cmd_relay, "relay-post": cmd_relay_post, "plan": cmd_plan, "gate": cmd_gate, "merge": cmd_merge, "close": cmd_close, "adopt": cmd_adopt, "watch": cmd_watch, "status": cmd_status,
-            "brief": cmd_brief, "landed": cmd_landed, "doctor": cmd_doctor, "tidy": cmd_tidy, "ack": cmd_ack, "closed-work-check": cmd_closed_work_check, "hook": cmd_hook, "paths": cmd_paths, "start": cmd_start, "board": cmd_board, "first-run": cmd_first_run, "repo": cmd_repo, "setup-done": cmd_setup_done, "coordinator": cmd_coordinator, "runtime": cmd_runtime, "configure": cmd_configure, "name": cmd_name, "runner": cmd_runner, "lock": cmd_lock, "help": cmd_help}
+            "brief": cmd_brief, "landed": cmd_landed, "doctor": cmd_doctor, "tidy": cmd_tidy, "ack": cmd_ack, "closed-work-check": cmd_closed_work_check, "hook": cmd_hook, "paths": cmd_paths, "start": cmd_start, "board": cmd_board, "first-run": cmd_first_run, "repo": cmd_repo, "setup-done": cmd_setup_done, "coordinator": cmd_coordinator, "runtime": cmd_runtime, "compaction-level": cmd_compaction_level, "configure": cmd_configure, "name": cmd_name, "runner": cmd_runner, "lock": cmd_lock, "help": cmd_help}
 
 def main(argv):
     if not argv or argv[0] not in COMMANDS:

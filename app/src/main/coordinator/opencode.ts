@@ -66,6 +66,11 @@ export class OpenCodeDriver implements Driver {
     await this.api("POST", `/api/session/${this.opened!.session}/prompt`, { text, delivery: "queue" });
   }
 
+  /** The server compacts at the session's next step boundary, as a turn of its own (execution started, then succeeded). */
+  async compact(): Promise<void> {
+    await this.api("POST", `/api/session/${this.opened!.session}/compact`, {});
+  }
+
   async answerPermission(id: string, allow: boolean): Promise<void> {
     await this.api("POST", `/api/session/${this.opened!.session}/permission/${id}/reply`, { decision: allow ? "once" : "reject" });
   }
@@ -138,7 +143,8 @@ export class OpenCodeDriver implements Driver {
       // one call's context, as bin/hw-history: last_context sums it
       this.used = data.tokens.input + data.tokens.cache.read + data.tokens.cache.write;
       this.tellModel();
-    }
+      this.emit({ type: "context", tokens: this.used });
+    } else if (event.type === "session.compaction.started") this.emit({ type: "step", step: { kind: "compacting" } });
     else if (event.type === "permission.asked") {
       this.emit({ type: "permission", request: { id: data.id!, tool: data.action ?? "", input: (data.resources ?? []).join("\n") } });
     }

@@ -90,7 +90,7 @@ function tell(event: CoordinatorEvent): void {
   window?.webContents.send("coordinator", shown);
 }
 
-const started = new CoordinatorStart((runtime, heard) => new Coordinator(driverFor(runtime, folder!), heard), tell);
+const started = new CoordinatorStart((runtime, heard, compactAt) => new Coordinator(driverFor(runtime, folder!), heard, compactAt), tell);
 
 function openWindow(): void {
   window = new BrowserWindow({

@@ -20,12 +20,18 @@ coordinator through Stop hooks instead (tests/test_hooks.py).
 |                                                                        | running                                                           |
 | A watcher that died is started again by `start` and by `spawn`         | Hold.test_a_watcher_that_died_is_started_again_by_start_and_spawn |
 """
+import re
 import signal
+import sys
 import unittest
 
-from _e2e import LoopCase, ask
+from _e2e import LoopCase, ask, done, store
 
 BRANCH = "task/demo"
+FINISH = {"run": ["{bin}/hw-employee", "finish"]}
+CLEAN = {"run": ["{bin}/hw-employee", "finish", "--verdict", "clean"]}
+PLANNED = [{"plan": ["Do the work"], "test_first": True}, {"tick": "all"}]  # a plan of its own, every step ticked
+WORK = [{"write": "greeting.txt", "text": "hello\n"}, {"git": ["add", "-A"]}, {"git": ["commit", "-q", "-m", "Add the greeting"]}]
 HEADING = "Watcher events for Herdwright. Handle each one, then retire it with `bin/hw ack E<id>`:"
 
 
@@ -179,6 +185,111 @@ class Wake(DaemonCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("`watch --daemon` wakes an OpenCode coordinator through its server", r.stderr)
         self.assertIsNone(self.w.watcher_pid())
+
+
+class WhoIsWoken(DaemonCase):
+    """Which worker reports start a turn of the coordinator."""
+
+    def prompted(self, pattern):
+        """Wait until the coordinator was prompted with a line matching `pattern`; returns that prompt."""
+        found = lambda: next((p for p in self.prompts() if re.search(pattern, p, re.M)), None)  # noqa: E731
+        self.w.wait_for(f"a wake matching {pattern}", found)
+        return found()
+
+    def test_a_builds_question_still_wakes_and_is_on_the_board(self):
+        s = self.w.started(BRANCH, turns=[ask("Red or blue?")])
+        self.assertIn("Q1: Red or blue?", self.prompted(r"S1 T1 build-t1 · status file: HW:QUESTION"))
+        self.assertEqual(self.w.rows("SELECT session_id, status FROM questions"), [{"session_id": int(s["session"].lstrip("S")), "status": "open"}])
+        self.assertEqual(self.w.session(s["session"])["status"], "waiting_user")
+        self.w.hw("status")
+        self.assertIn("Red or blue?", (self.w.profile / "STATUS.md").read_text().split("## In progress")[0])  # waiting on the user
+
+    def test_a_plan_review_qa_or_analyst_done_wakes_as_before(self):
+        tid = self.w.task(size="normal")
+        self.w.brief(tid, BRANCH)
+        verdict = [[*PLANNED, CLEAN, *done("Checked the greeting: clean", qa="read and ran the change")]]
+        self.w.script(**{f"plan_t{tid}": {"turns": [[{"plan": ["Add the greeting"], "test_first": True}, FINISH,
+                                                    *done("Planned the greeting", qa="hw-plan check passes")]]},
+                         f"build_t{tid}": {"turns": [[{"tick": "all"}, *WORK, FINISH, *done("Added the greeting", qa="ran it")]]},
+                         f"review_t{tid}": {"turns": verdict}, f"qa_t{tid}": {"turns": verdict},
+                         f"analyst_t{tid}": {"turns": [done("Read the logs", qa="none: a report")]}})
+        self.w.spawn(tid, BRANCH, hat="plan")
+        self.prompted(rf"T{tid} plan-t{tid} · .*HW:DONE")
+        self.w.hw("plan", "check", f"T{tid}", "ok")
+        build = self.w.spawn(tid, BRANCH)
+        self.w.wait_for("the build to be closed", lambda: self.w.session(build["session"])["status"] == "closed")
+        for hat in ("review", "qa"):
+            if not self.w.rows("SELECT id FROM sessions WHERE hat=?", hat):  # however it was started, its DONE wakes
+                self.w.spawn(tid, BRANCH, hat=hat, brief=self.w.brief(tid, BRANCH, name=hat))
+        for hat in ("review", "qa"):
+            self.prompted(rf"T{tid} {hat}-t{tid} · .*HW:DONE")
+        report, evidence = self.w.profile / "briefs" / f"T{tid}-demo-report.md", self.w.profile / ".cache" / "evidence" / f"T{tid}"
+        brief = self.w.brief(tid, BRANCH)  # written again: a review's brief was scaffolded over it
+        brief.write_text(brief.read_text() + f"\n## Report\n- Report: `{report}`\n- Evidence folder: `{evidence}`\n")
+        self.w.spawn(tid, BRANCH, hat="analyst")
+        self.prompted(rf"T{tid} analyst-t{tid} · .*HW:DONE")
+
+    def test_a_finished_builds_done_wakes_nobody_once_review_and_qa_started(self):
+        tid = self.w.task()
+        self.w.brief(tid, BRANCH)
+        report = [{"block": "DONE", "text": "Summary: Added the greeting\nPR: not raised\nQA: ran the page\n"
+                                            "Follow-ups: greet by name\nLearnings: run make before the tests"}]
+        waits = {"turns": [[{"pause": True}]]}
+        self.w.script(**{f"build_t{tid}": {"turns": [[*PLANNED, *WORK, FINISH, *report]]}, f"review_t{tid}": waits, f"qa_t{tid}": waits})
+        build = self.w.spawn(tid, BRANCH)
+        running = lambda: self.w.rows("SELECT hat FROM sessions WHERE status='running' ORDER BY hat")  # noqa: E731
+        self.w.wait_for("review and QA to be running", lambda: running() == [{"hat": "qa"}, {"hat": "review"}])
+        self.w.watch_state_changes(2)
+        self.assertEqual((self.w.wakes(), self.prompts()), ([], []))  # no turn of the coordinator
+        s = self.w.session(build["session"])
+        self.assertEqual((s["status"], s["summary"]), ("closed", "Added the greeting"))
+        self.assertEqual(self.w.events("done"), ["Added the greeting"])
+        self.assertEqual(self.w.events("follow-ups"), ["S1: greet by name"])
+        self.assertEqual(self.w.events("learnings"), ["S1: run make before the tests"])
+
+    def test_an_event_queued_while_the_coordinator_is_busy_is_shown_after_it(self):
+        """A compaction is a busy turn like any other: what the watcher raises meanwhile waits for its end."""
+        with store.locked(self.w.herdr) as state:
+            store.set_status(store.find_agent(state, "hw")[1]["agent"], "working")
+        self.w.started(BRANCH, turns=[ask("Red or blue?")])
+        self.w.wait_for("the event to be queued", lambda: len(self.w.wakes()) == 1)
+        self.w.watch_state_changes(2)
+        self.assertEqual(self.prompts(), [])
+        self.w.rest()
+        self.assertIn("Q1: Red or blue?", self.prompted(r"\[E1\] S1 T1 build-t1"))
+        self.assertIn("[E1] ", self.w.hw("start").stdout)  # un-acked: still listed
+
+
+class Judgment(LoopCase):
+    """A build's DONE that a script cannot take care of goes to the coordinator as it did, and starts no review or QA."""
+
+    def reported(self, turns, expected):
+        s = self.w.started(BRANCH, turns=[turns])
+        out = self.w.watch_once().stdout
+        self.assertIn("HW:DONE · Added the greeting", out)
+        self.assertIn(expected, out)
+        self.w.watch_ticks(2)
+        self.assertEqual(self.w.rows("SELECT hat FROM sessions WHERE hat IN ('review','qa')"), [])
+        return s
+
+    def test_a_builds_done_that_needs_judgment_still_wakes(self):
+        for case in ("a PR with no real QA", "an incomplete plan", "finish not run"):
+            with self.subTest(case):
+                self.setUp()
+                if case == "a PR with no real QA":
+                    self.reported([*PLANNED, FINISH, *done("Added the greeting", qa="none", pr="https://github.com/o/r/pull/7")],
+                                  "PR with no real QA in its QA: line")
+                elif case == "an incomplete plan":
+                    self.reported([{"plan": ["Do the work"], "test_first": True}, *done("Added the greeting", qa="ran it")],
+                                  "DONE with an incomplete plan")
+                else:  # a plan with no finish line, every step ticked: it is complete and `finish` has not run
+                    drop = ("import pathlib, sys; p = pathlib.Path(sys.argv[1]); "
+                            "p.write_text(''.join(l for l in p.read_text().splitlines(True) if 'hw-employee finish' not in l))")
+                    unlisted = {"run": [sys.executable, "-c", drop, "{profile}/briefs/T1-demo-plan.md"]}
+                    s = self.reported([*PLANNED, unlisted, *done("Added the greeting", qa="ran it")], "QA: ran it")
+                    self.assertNotIn("incomplete plan", self.w.wakes()[0]["text"])
+                    self.assertEqual(self.w.agent(s["agent"])["results"][-1]["rc"], 0, self.w.agent(s["agent"])["results"])
+                    self.assertEqual(self.w.events("finish"), [])
 
 
 class Hold(DaemonCase):

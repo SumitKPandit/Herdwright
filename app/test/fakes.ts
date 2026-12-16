@@ -42,6 +42,7 @@ export class FakeDriver implements Driver {
     this.sent.push(text);
   }
   async answerPermission(id: string, allow: boolean) { this.answers.push([id, allow]); }
+  async compact() { this.sent.push("(compact)"); }
   async stop() { this.stopped = true; }
 
   emit(event: DriverEvent) { this.listener!(event); }
@@ -78,7 +79,7 @@ export function fakeQuery() {
     options: null as null | Record<string, unknown> & { canUseTool?: CanUseTool; hooks?: { Stop?: { hooks: StopHook[] }[] } },
     inputs: [] as string[],
     /** What getContextUsage() and supportedModels() answer; an Error makes the request fail. */
-    usage: { percentage: 38 } as { percentage: number } | Error,
+    usage: { percentage: 38 } as { percentage: number; totalTokens?: number } | Error,
     models: [{ value: "claude-fable-5-2", displayName: "Fable 5.2", description: "" }] as { value: string; resolvedModel?: string; displayName: string }[] | Error,
     usageAsked: [] as unknown[],
     /** Runs the session's Stop hooks with this input, as Claude Code does at a turn's end. */
@@ -130,6 +131,8 @@ export class FakeOpenCodeServer {
   otherRoutes = true; // false: 404 for every route but event, prompt and reply
   prompts: { text: string; delivery?: string }[] = [];
   replies: { id: string; decision: string }[] = [];
+  compactions = 0; // POSTs to the session's compact route
+  compactAnswer = 200;
   unauthorised = 0;
   private streams: ServerResponse[] = [];
   private server = createServer((req, res) => this.handle(req, res));
@@ -160,6 +163,7 @@ export class FakeOpenCodeServer {
   stepEnded(tokens: { input: number; cache: { read: number; write: number } }, session = this.session) {
     this.event("session.step.ended", { sessionID: session, assistantMessageID: "msg_1", finish: "stop", cost: 0, tokens: { output: 10, reasoning: 0, ...tokens } });
   }
+  compacting(session = this.session) { this.event("session.compaction.started", { sessionID: session, reason: "manual" }); }
   asked(id: string, action: string, resources: string[], session = this.session) {
     this.event("permission.asked", { id, sessionID: session, action, resources });
   }
@@ -188,6 +192,9 @@ export class FakeOpenCodeServer {
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { id: this.session, model: this.sessionModel } }));
       } else if (req.method === "GET" && this.otherRoutes && req.url === "/api/model") {
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ location: {}, data: this.models }));
+      } else if (req.method === "POST" && req.url === `/api/session/${this.session}/compact`) {
+        this.compactions++;
+        res.writeHead(this.compactAnswer, { "content-type": "application/json" }).end(JSON.stringify({ data: { type: "compaction", delivery: "steer" } }));
       } else if (req.method === "POST" && reply) {
         this.replies.push({ id: reply[1], decision: JSON.parse(body).decision });
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: true }));

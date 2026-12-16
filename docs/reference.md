@@ -29,6 +29,14 @@ assistant, not a team server: one profile, one coordinator.
   plan file and changes no code, committed or not. The build follows that plan. QA verifies the result like a user from outside the
   system, and review reads the code; the two run side by side after the build, and both must be clean before a merge.
   <!-- test: test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges; test_hw_finish.py::FinishTests.test_a_plan_session_that_changed_the_code_is_refused; test_hw_finish.py::FinishTests.test_a_plan_session_that_left_an_uncommitted_or_untracked_change_is_refused; test_hw_assign.py::FourStepTests.test_a_plan_session_may_write_its_plan_and_nothing_in_the_worktree; test_hw_assign.py::FourStepTests.test_review_and_qa_open_together_after_the_build -->
+- **A finished build starts its own review and QA.** When a build ran `hw-employee finish` and reports done, the
+  watcher closes its session and starts a review and a QA on its branch, with the same brief, through every check a
+  spawn passes; one that finds no free slot waits in the queue, behind the spawns already waiting. The coordinator is
+  not woken for it. It is woken, once, when a review or QA could not be started, with the reason and the command, and
+  as before for a build whose done report needs judgment (`finish` not run, a PR with no real QA) and for the done
+  report of every other step. A done report's Follow-ups and Learnings are kept on the task's record either way, and
+  the coordinator reads the Learnings from there when it wraps the task up.
+  <!-- test: test_hw_conductor.py::ReviewAndQaAfterBuildTests.test_a_finished_build_starts_its_review_and_its_qa; test_hw_conductor.py::ReviewAndQaAfterBuildTests.test_a_review_or_qa_that_waits_for_a_slot_wakes_nobody; test_hw_conductor.py::ReviewAndQaAfterBuildTests.test_a_review_or_qa_that_cannot_start_wakes_the_coordinator_once; test_hw_conductor.py::FreedSlotTests.test_a_finished_builds_own_review_and_qa_start_after_the_waiting_spawns; test_e2e_wake.py::WhoIsWoken.test_a_finished_builds_done_wakes_nobody_once_review_and_qa_started; test_e2e_wake.py::WhoIsWoken.test_a_plan_review_qa_or_analyst_done_wakes_as_before; test_e2e_wake.py::Judgment.test_a_builds_done_that_needs_judgment_still_wakes; test_hw.py::HwTests.test_record_block_done_keeps_learnings_as_an_event -->
 - **A question to answer, not code to change, is one analyst session.** `bin/hw brief <T> … hat=analyst` writes a
   brief with a report file and an evidence folder in the profile and no PR or QA lines; `spawn hat=analyst` refuses
   one without them, starts without a plan session, and its guard lets it write only its plan, that report, that
@@ -287,6 +295,14 @@ updates Herdwright; rebuild the app only for a new version of the app itself.
   it until the app closes. A message typed while the coordinator works waits and goes after the turn; a turn a worker
   event started is marked "woken by workers".
   <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_coordinator.py::ServeTests.test_serve_prints_the_proven_session_and_ends_its_server_when_stdin_closes -->
+- The coordinator's conversation is kept small. Once it holds 100,000 tokens the app has the runtime compact it at
+  the end of a turn, when no message of yours waits (one that arrives meanwhile goes after); the line above the box
+  says so. The size is `"coordinator_compact_tokens"` in `config/settings.json`; 0 switches it off. A session's start
+  after a compaction names every open thread again: questions, plans awaiting your approval, spawns waiting for a
+  slot. In a Claude Code terminal no program can compact the session: there the coordinator is told once, at the same size, to
+  ask you to type `/compact`. On Claude Code the app's coordinator also starts without six tools Herdwright never
+  calls (`Workflow`, `ScheduleWakeup`, `AskUserQuestion`, `ReportFindings`, `ShareOnboardingGuide`, `ListAgents`).
+  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_app.py::RealClaudeCode.test_the_apps_coordinator_compacts_its_conversation_past_the_size; test_app.py::RealOpenCode.test_the_opencode_driver_compacts_the_conversation_past_the_size; test_app.py::RealClaudeCode.test_the_apps_coordinator_starts_without_the_tools_it_never_called; test_hw_coordinator.py::CompactionLevelTests.test_the_level_is_100k_tokens_unless_the_profile_sets_it_and_0_switches_it_off; test_hw_coordinator.py::StartTests.test_the_start_after_a_compaction_names_every_open_thread; test_hw.py::HwTests.test_in_a_terminal_the_coordinator_is_told_once_when_its_context_reaches_the_compaction_level; test_hw.py::HwTests.test_the_app_a_session_without_the_lock_and_a_level_of_0_are_told_nothing -->
 - Needs you shows what the board's Needs input lists, as cards: answer a question, approve a plan, open a PR, or put
   a card off with Later (the Later pile is kept across restarts). An answer goes to the coordinator, which relays it
   verbatim. The coordinator's own permission requests are cards too, with only Allow and Deny. A link in the chat

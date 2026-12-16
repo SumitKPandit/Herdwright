@@ -11,7 +11,8 @@ the task's plan complete, no open questions. If it fails it prints exactly what 
 user, or fix it (e.g. a worker finishes the plan), rather than forcing. Also check that nobody is waiting
 for the worker to act (e.g. PR review fixes requested → keep it, or respawn later).
 
-First harvest the worker's `Learnings:` (from its HW:DONE) into `profile/knowledge/repos/<repo>.md`
+First harvest the workers' Learnings from the task's record (its `learnings` events in `bin/hw task show T<id>`:
+a build's DONE that started its own review and QA never reached you) into `profile/knowledge/repos/<repo>.md`
 following the `learn` skill. Then `bin/hw close <S>`: it runs the same landed-work test and refuses to remove a worktree that
 isn't landed (`keep-worktree` closes just the session; never pass `force` or `force-unfinished` without the user's OK). Cleanup is automatic:
 close removes the landed worktree and, for in-place (non-git) projects, the session's scratch folder `<project>/T<id>-<agent>`,
