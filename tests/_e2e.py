@@ -446,6 +446,14 @@ class World:
             conn.execute("UPDATE sessions SET created_at = strftime('%Y-%m-%d %H:%M', created_at, ?)", (f"-{minutes} minutes",))
         conn.close()
 
+    def age_files(self, folder, minutes):
+        """Stand in for waiting: every file under `folder` last changed `minutes` ago (the stall alarm counts a file
+        changed within STALL_MINUTES as progress)."""
+        then = time.time() - minutes * 60
+        for root, _, files in os.walk(folder):
+            for f in files:
+                os.utime(os.path.join(root, f), (then, then), follow_symlinks=False)
+
     def age_lapses(self, seconds=60):
         """Stand in for waiting: the watcher nudges a worker that stays idle with no report for half a minute. Call it
         while no watcher runs (the watcher keeps this file between its runs)."""

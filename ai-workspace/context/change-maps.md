@@ -154,16 +154,19 @@ test_a_held_lock_guard_ends_lock_with_the_holders_pid, test_a_session_is_closed_
 test_start_with_the_lock_guard_held_says_so_not_that_another_session_holds_the_lock`, `tests/test_e2e_loop.py: test_a_vanished_pane_is_reported_once`
 
 ## The stall alarm
-Rule: a working session raises STALL after `STALL_MINUTES` awake minutes with no progress mark (its start or its own
+Rule: a working session, or one idle or done on its recorded HW:WAITING (`seen["waiting"]`, T425: a hung background
+run never starts its next turn), raises STALL after `STALL_MINUTES` awake minutes with no progress mark (its start or its own
 plan file's last change; an older plan never lengthens it). Time asleep is left out (T393): `time_asleep` reads the
 OS clocks since boot that count and skip sleep (macOS `CLOCK_MONOTONIC` - `CLOCK_UPTIME_RAW`, Linux `CLOCK_BOOTTIME` -
 `CLOCK_MONOTONIC`), kept per session in watch-alerts as `asleep_at` when a mark is first seen. No such clocks, a
 reboot since, or sleep before the watcher saw the mark: counted as wall time. A stall that lasts is told again every
-2 × `STALL_MINUTES` of wall time (`stall_at`, T401).
+2 × `STALL_MINUTES` of wall time (`stall_at`, T401). A waiting one's line names the wait ("STALL: waiting on ...").
 Lives in: `bin/hw: health_events, time_asleep, seconds_asleep_since, output_files_since`.
 Checked by: `tests/test_hw.py: HwTests.test_the_stall_alarm_does_not_count_time_the_machine_slept,
-test_a_worker_waiting_on_its_own_run_raises_no_stall_and_a_working_one_still_does, test_a_long_wait_raises_no_stall,
-test_a_stall_that_lasts_is_reported_again_every_hour`
+test_a_worker_waiting_on_its_own_run_is_not_nudged_and_a_working_one_still_stalls, test_a_long_wait_raises_one_stall,
+test_a_long_wait_is_reported_again_every_hour, test_a_long_wait_that_still_writes_files_raises_no_stall,
+test_an_idle_worker_without_a_wait_raises_no_stall, test_a_stall_that_lasts_is_reported_again_every_hour`;
+`tests/test_e2e_loop.py: Watch.test_a_worker_waiting_past_the_stall_limit_wakes_the_coordinator`
 
 ## What the README says
 Rule: every block of the README and `docs/reference.md` names what backs it, and some tests hold its exact sentences and commands.

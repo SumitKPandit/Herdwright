@@ -3451,7 +3451,7 @@ def settle_turn(conn, s, screen, alerts, line, seq, recent, said):
     dealt with it: a new HW block is recorded and surfaced; a usage limit wakes Herdwright once; no block at all is a
     protocol lapse, nudged by `lapse_tick` after a grace period (so a just-spawned worker that is idle only until it
     reads its brief raises nothing). This turn's HW:WAITING (`turn_wait`: on its own background run, which starts its
-    next turn when it ends, or on the coordinator) is logged and wakes nobody, however long it lasts. `recent` is the
+    next turn when it ends, or on the coordinator) is logged and wakes nobody until the stall limit (`health_events`). `recent` is the
     screen's recent lines and `said` the transcript's last text (`turn_text`), both read after `seq` was taken and
     before it was confirmed unchanged, so a later turn's output is never judged as this one's."""
     seen = alerts.setdefault(s["id"], {})
@@ -4072,9 +4072,9 @@ def gone_events(conn, s, live, alerts):
 
 
 def health_events(conn, s, a, state, alerts):
-    """Deterministic checks the watcher runs on every live session: no plan progress while working (a worker idle on
-    HW:WAITING raises nothing: its wait was logged once, when it appeared), the task's token cap (token_cap_check), a
-    build's hand-over (handover_check), long blocks."""
+    """Deterministic checks the watcher runs on every live session: no plan progress (while working, or idle on its
+    HW:WAITING past STALL_MINUTES: a hung background run never starts the worker's next turn, T425), the task's token
+    cap (token_cap_check), a build's hand-over (handover_check), long blocks."""
     out, seen = [], alerts.setdefault(s["id"], {})
     tag = f"S{s['id']} T{s['task_id']} {s['agent']}"
     now = datetime.now()
@@ -4082,7 +4082,8 @@ def health_events(conn, s, a, state, alerts):
     plans = session_plan_files(s)
     last = max([started] + [datetime.fromtimestamp(p.stat().st_mtime) for p in plans])
     asleep = seconds_asleep_since(seen, last)  # read in every state, so a mark set while idle is timed from when it was seen
-    if state == "working":
+    waiting = state in ("idle", "done") and seen.get("waiting")
+    if state == "working" or waiting:
         idle = int(((now - last).total_seconds() - asleep) // 60)
         what = "no plan file yet" if not plans else "no plan progress"
         producing = idle >= STALL_MINUTES and output_files_since(s["worktree"], time.time() - STALL_MINUTES * 60) > 0
@@ -4090,7 +4091,8 @@ def health_events(conn, s, a, state, alerts):
                  and time.time() - seen.setdefault("stall_at", time.time()) >= 2 * STALL_MINUTES * 60)
         if idle >= STALL_MINUTES and not producing and (seen.get("stall") != last.isoformat() or again):
             seen["stall"], seen["stall_at"] = last.isoformat(), time.time()  # one that lasts is told again every hour
-            out.append(f"{tag} · STALL: {what} for {idle} min while working (check for re-tooling or repeated work)")
+            out.append(f"{tag} · STALL: waiting on {waiting}, {what} for {idle} min (read its screen: is that still running?)"
+                       if waiting else f"{tag} · STALL: {what} for {idle} min while working (check for re-tooling or repeated work)")
     if state == "blocked":
         since = datetime.fromisoformat(seen.setdefault("blocked_since", now.isoformat()))
         if (now - since).total_seconds() >= 300 and not seen.get("block_reminded"):
