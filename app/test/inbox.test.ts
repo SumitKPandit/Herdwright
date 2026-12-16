@@ -1,6 +1,8 @@
 // Story 1: an inbox of what needs me. The list's sections and what is selected, without the DOM.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { BoardColumn } from "../src/renderer/activity.ts";
+import { BoardModel } from "../src/renderer/board.ts";
 import { InboxModel, LIST_HIDDEN_KEY, EarlyEvents, notSentNotice, waitingHeading } from "../src/renderer/inbox.ts";
 import { NeedsModel, type Store } from "../src/renderer/needs.ts";
 import type { NeedsItem, Worker } from "../src/shared/types.ts";
@@ -19,8 +21,17 @@ class MemoryStore implements Store {
 
 function inbox(store: Store | null = new MemoryStore()) {
   const needs = new NeedsModel(store);
-  return { needs, model: new InboxModel(needs, store, "Zed") };
+  const board = new BoardModel();
+  return { needs, board, model: new InboxModel(needs, store, "Zed", board) };
 }
+
+const task = (n: number) => ({ task: `T${n}`, title: `Task ${n}`, ticket: null, marks: [], running: false, tokens: null, not_counted: null });
+const stages = (counts: Record<string, number>): BoardColumn[] => {
+  let n = 0;
+  return ["Backlog", "Planning", "Building", "Verifying", "Reviewing", "Done"].map((name) => ({
+    name, finished: name === "Done", more: 0, cards: Array.from({ length: counts[name] ?? 0 }, () => task(++n)),
+  }));
+};
 
 const NOW = new Date(2026, 11, 15, 10, 0);
 
@@ -34,6 +45,7 @@ test("the list's sections, in order", () => {
   assert.deepEqual(s.needs.map((r) => r.title), ["which base branch?", "which base branch?"], "the number and owner leave the title (design F5)");
   assert.deepEqual(s.later.map((r) => r.title), ["Board shows token caps"]);
   assert.equal(s.conversation.title, "Conversation", "the name shows only at the list's top (design F11, Q1205)");
+  assert.equal(s.board.title, "Board", "the Board row sits under Conversation (T427 Q2); the view draws it there");
   assert.deepEqual(s.workers.map((r) => r.key), ["worker:S1", "worker:S2", "worker:S3"]);
   assert.deepEqual(s.needs[0].meta, ["T1", "question", "Engineering"]);
   assert.equal(s.needs[0].age, "1 h ago");
@@ -117,6 +129,17 @@ test("a selected item that disappears hands the selection on", () => {
   assert.equal(model.selected, "conversation");
 });
 
+test("the Board row is never handed on, whatever the board holds (T427)", () => {
+  const { needs, model } = inbox();
+  needs.update([]);
+  model.boardRead();
+  model.select("board");
+  model.workersRead([]);
+  model.boardRead();
+  model.changed();
+  assert.equal(model.selected, "board");
+});
+
 test("a new reply marks the conversation row while it is not selected", () => {
   const { needs, model } = inbox();
   needs.update([question(1, "2026-12-15 07:00")]);
@@ -128,6 +151,15 @@ test("a new reply marks the conversation row while it is not selected", () => {
   assert.equal(model.sections(NOW).conversation.new, false);
   model.reply("Done.", false);
   assert.equal(model.sections(NOW).conversation.new, false, "a reply seen as it arrives is not new");
+});
+
+test("a new reply marks the conversation row while the Board row is selected (T427)", () => {
+  const { needs, model } = inbox();
+  needs.update([]);
+  model.boardRead();
+  model.select("board");
+  model.reply("T12 moved to review.", false);
+  assert.equal(model.sections(NOW).conversation.new, true);
 });
 
 test("a quiet turn does not mark the conversation new", () => {
@@ -193,4 +225,76 @@ test("the not-sent notice promises nothing a restart may not do", () => {
   assert.match(text, /^Not sent: Zed has stopped\./);
   assert.match(text, /back in the box/);
   assert.doesNotMatch(text, /reopen|restart/i);
+});
+
+// T427 Story 1: the board in the window.
+test("the board is a row under Conversation, counting the tasks in progress (T427 Q2)", () => {
+  const { board, model } = inbox();
+  board.update(stages({ Planning: 2, Building: 3, Reviewing: 1, Backlog: 4, Done: 9 }));
+  model.boardRead();
+  const row = model.sections(NOW).board;
+  assert.deepEqual([row.key, row.title, row.meta], ["board", "Board", ["6 in progress"]]);
+  model.select("board");
+  assert.equal(model.selected, "board");
+});
+
+test("with nothing in progress the Board row says so (T427 Q2a)", () => {
+  const { board, model } = inbox();
+  board.update(stages({ Backlog: 4, Done: 9 }));
+  model.boardRead();
+  assert.deepEqual(model.sections(NOW).board.meta, ["Nothing in progress"]);
+});
+
+test("the Board row's count follows the board (T427)", () => {
+  const { board, model } = inbox();
+  board.update(stages({ Planning: 2, Building: 3, Reviewing: 1 }));
+  model.boardRead();
+  board.update(stages({ Planning: 2, Building: 3, Verifying: 1, Reviewing: 1 }));
+  model.boardRead();
+  assert.deepEqual(model.sections(NOW).board.meta, ["7 in progress"]);
+});
+
+// T427 Story 2: a task's detail from its card.
+test("an open question in a task's detail selects its card, from Needs you or Later (T427 Q4b)", () => {
+  const { needs, board, model } = inbox();
+  needs.update([question(7, "2026-12-15 07:00", "T12"), question(8, "2026-12-15 07:10", "T12")]);
+  needs.putOff("Q8");
+  board.update(stages({ Building: 1 }).map((c) => c.name === "Building" ? { ...c, cards: [{ ...task(12), title: "Widget" }] } : c));
+  model.boardRead();
+  model.select("board");
+  board.open("T12");
+  model.selectCard("Q7");
+  assert.equal(model.selected, "card:Q7");
+  model.select("board");
+  board.open("T12");
+  model.selectCard("Q8");
+  assert.equal(model.selected, "card:Q8");
+  assert.deepEqual(needs.later, [], "Q8 left Later, as clicking its Later row does");
+});
+
+test("back to the columns from a task's detail, by Back or the Board row (T427 Q4b)", () => {
+  const { board, model } = inbox();
+  board.update(stages({ Building: 6 }));
+  model.boardRead();
+  model.select("board");
+  board.toggle("Building");
+  board.open("T1");
+  board.back();
+  assert.equal(board.task, null);
+  board.open("T1");
+  model.select("board");
+  assert.equal(board.task, null, "the Board row shows the columns");
+  assert.equal(board.stage(board.stages[2]).button, "Show fewer", "as they were");
+});
+
+test("a task that leaves the board closes its detail (T427)", () => {
+  const { board, model } = inbox();
+  board.update(stages({ Building: 1 }));
+  model.boardRead();
+  model.select("board");
+  board.open("T1");
+  board.update(stages({}));
+  model.boardRead();
+  assert.equal(board.task, null);
+  assert.equal(model.selected, "board");
 });

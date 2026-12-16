@@ -1,5 +1,5 @@
 /* Hallmark · shape: app screen · genre: modern-minimal · theme: Furrow (by request: the board's own system, board/index.html), dark from Blueprint (by request)
- * nav: an inbox list (layout C, T422): who and state at its top, Needs you, Later, Conversation, Workers, the board and theme at its foot · signature: the inbox, what needs you first, the selected item at full width · states: loading, empty, error, full · furrow: manila, softened (light); blueprint: cyanotype made dark (dark)
+ * nav: an inbox list (layout C, T422): who and state at its top, Needs you, Later, Conversation, Board (T427), Workers, the theme at its foot · signature: the inbox, what needs you first, the selected item at full width · states: loading, empty, error, full · furrow: manila, softened (light); blueprint: cyanotype made dark (dark)
  * axes: light/grotesk-sans/warm · posture: calm · contrast: pass · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V3 · weakest: V, a working window has no picture; the list's order and the reading measure carry it */
 /* The list does not collapse to a menu under 60rem (Hallmark flow.md, the shell): the user chose the clamped list and its hide button (T422 Q4a) */
@@ -74,7 +74,7 @@ textarea[aria-invalid="true"], input[aria-invalid="true"] { border-color: var(--
 .icon { width: 18px; height: 18px; flex: none; }
 button.icon-only { display: inline-grid; place-items: center; min-width: 36px; padding: 0; }
 
-/* the list: who, then Needs you, Later, Conversation, Workers; the board and the theme at its foot */
+/* the list: who, then Needs you, Later, Conversation and Board, Workers; the theme at its foot */
 .list { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; min-width: 0; background: var(--color-paper-3); border-right: var(--rule-hair) solid var(--color-rule); }
 .who-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: minmax(52px, auto); column-gap: var(--space-xs); align-items: center; padding: 0 var(--space-xs) 0 var(--window-buttons); -webkit-app-region: drag; }
 .who-bar button { -webkit-app-region: no-drag; }
@@ -86,7 +86,7 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .state.waiting { color: var(--color-focus); font-weight: 600; }
 .sections { overflow-y: auto; min-height: 0; padding: var(--space-xs) var(--space-xs) var(--space-md); display: grid; gap: var(--space-md); align-content: start; }
 .sections h2 { padding: 0 var(--space-xs) var(--space-2xs); font-family: var(--font-body); font-size: var(--text-sm); font-weight: 600; letter-spacing: 0; color: var(--color-muted); }
-.sections .conversation-section { margin-top: calc(-1 * var(--space-xs)); } /* no heading above it: the row's own padding is its top space, so it sits as far from the rows above as from Workers below (design N8) */
+.sections .conversation-section { display: grid; gap: 2px; margin-top: calc(-1 * var(--space-xs)); } /* no heading above it: the row's own padding is its top space, so it sits as far from the rows above as from Workers below (design N8) */
 .sections .state-note { padding: var(--space-2xs) var(--space-xs); }
 .rows { display: grid; gap: 2px; }
 .row { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--space-xs); padding: var(--space-xs); text-align: left; font-weight: 400; border: 0; border-radius: var(--radius-control); }
@@ -106,8 +106,7 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .row[aria-current="true"] :is(.meta, .age, .waiting) { color: var(--color-rule); }
 @starting-style { .rows.cards-rows .row { opacity: 0; transform: translateY(6px); } }
 .rows.cards-rows .row { transition: opacity var(--dur-short) var(--ease-out), transform var(--dur-short) var(--ease-out), background-color var(--dur-micro) ease-out; }
-.list-foot { display: flex; align-items: center; gap: var(--space-xs); padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); font-size: var(--text-sm); }
-.list-foot a { margin-right: auto; }
+.list-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-xs); padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); font-size: var(--text-sm); }
 [data-theme="dark"] .to-dark, :root:not([data-theme="dark"]) .to-light { display: none; }
 
 /* the content: a header, then the selected item */
@@ -210,6 +209,45 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 /* a worker's screen, the whole content area */
 .worker-view { display: grid; padding: var(--space-md) var(--space-lg) var(--space-lg); min-height: 0; }
 .worker-view pre { margin: 0; padding: var(--space-sm) var(--space-md); font-family: var(--font-mono); font-size: 0.8125rem; line-height: 1.4; color: var(--color-ink); background: var(--color-paper-3); border-radius: var(--radius-control); white-space: pre; overflow: auto; min-height: 0; }
+
+/* the board (T427): the stages as a grid of columns of at least 12rem, as many a row as the pane holds, the rest
+ * wrapping below (Q5, Q5a); nothing scrolls sideways. Cards as board/index.html draws them, parted by hairlines. */
+.board-view { overflow-y: auto; padding: var(--space-lg); display: grid; gap: var(--space-md); align-content: start; }
+.board-view:has(> .task-detail:not([hidden])) { display: flex; flex-direction: column; } /* the screen fills what the detail leaves (a hidden note is no row) */
+.board-view > pre { flex: 1 0 16rem; }
+.stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--space-lg) var(--space-md); }
+.stage { min-width: 0; display: grid; align-content: start; gap: var(--space-2xs); }
+.stage .top { display: flex; align-items: baseline; gap: var(--space-xs); padding-bottom: var(--space-xs); border-bottom: var(--rule-hair) solid var(--color-ink-2); }
+.stage h3 { font-size: var(--text-md); }
+.stage.empty h3, .stage .count { color: var(--color-muted); }
+.stage .count { font-family: var(--font-display); font-weight: 500; }
+.task-card { width: 100%; display: grid; gap: var(--space-2xs); padding: var(--space-sm) var(--space-xs); text-align: left; font-weight: 400; border: 0; border-bottom: var(--rule-hair) solid var(--color-rule); border-radius: 0; }
+.task-card .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-xs); min-width: 0; font-size: var(--text-xs); color: var(--color-muted); }
+.task-card .head > * { white-space: nowrap; } /* "PROJ-12" stays whole; the head wraps between its parts */
+.task-card .head .task { font-weight: 600; }
+.task-card .tokens { margin-left: auto; }
+.task-card .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 500; line-height: 1.35; color: var(--color-ink); overflow-wrap: anywhere; }
+.live { width: 8px; height: 8px; flex: none; align-self: center; border-radius: var(--radius-pill); background: var(--color-live); }
+.marks { display: flex; flex-wrap: wrap; gap: var(--space-2xs); }
+.mark { padding: 0 var(--space-xs); font-size: var(--text-xs); color: var(--color-ink-2); background: var(--color-paper-3); border-radius: var(--radius-pill); }
+.stage.finished .task-card { padding-block: var(--space-xs); }
+.stage.finished .title { -webkit-line-clamp: 1; font-size: var(--text-sm); font-weight: 400; color: var(--color-muted); }
+.stage .none, .stage .more { padding: var(--space-xs); font-size: var(--text-sm); color: var(--color-muted); }
+.stage .expand { justify-self: start; margin-top: var(--space-2xs); }
+
+/* a task's detail (T427 Q4, Q4b): Back, its stage, its sessions and open questions, then the shown session's screen */
+.task-detail { display: grid; gap: var(--space-md); justify-items: start; }
+.task-detail .detail-stage { font-family: var(--font-display); font-size: var(--text-lg); font-weight: 600; color: var(--color-ink); }
+.task-detail section { display: grid; gap: var(--space-xs); justify-items: start; }
+.task-detail h3 { font-family: var(--font-body); font-size: var(--text-sm); letter-spacing: 0; color: var(--color-muted); }
+.task-detail ul { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+.task-detail .sessions button[aria-pressed="true"] { color: var(--color-ink); background: var(--color-paper-3); border-color: var(--color-ink-2); }
+.task-detail .sessions button { display: flex; align-items: baseline; gap: var(--space-xs); }
+.task-detail .sessions .meta { font-size: var(--text-xs); font-weight: 400; color: var(--color-muted); }
+.task-detail ul.questions { display: grid; max-width: 100%; }
+.task-detail .questions button { max-width: 100%; text-align: left; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* the whole question on hover */
+.task-detail .no-worker { color: var(--color-muted); }
+.board-view pre { margin: 0; padding: var(--space-sm) var(--space-md); font-family: var(--font-mono); font-size: 0.8125rem; line-height: 1.4; color: var(--color-ink); background: var(--color-paper-3); border-radius: var(--radius-control); white-space: pre; overflow: auto; min-height: 0; }
 
 /* first launch: one step at a time, one column */
 .setup { max-width: 40rem; margin-inline: auto; padding: var(--space-xl) var(--space-lg); display: grid; gap: var(--space-lg); align-content: start; height: 100%; overflow-y: auto; }
