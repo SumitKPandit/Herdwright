@@ -14,7 +14,7 @@
   --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px;
   --text-xs: 0.8125rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.75rem;
   --dur-micro: 120ms; --dur-short: 200ms; --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --list: clamp(16rem, 24vw, 22rem); --measure: 61rem; /* twice Q1198's 30.5rem, about 136 characters of Red Hat Text a line (T431, Q1224: "Twice of now"); ch is its zero, which is wider */ --container: 1920px;
+  --list: clamp(16rem, 24vw, 22rem); --measure: 30.5rem; /* about 68 characters of Red Hat Text a line (Q1198); ch is its zero, which is wider */ --container: 1920px;
   --color-paper: oklch(96.5% 0.012 85); --color-paper-2: oklch(99.5% 0.004 85); --color-paper-3: oklch(93.5% 0.014 85);
   --color-ink: oklch(32% 0.012 60); --color-ink-2: oklch(40% 0.012 60); --color-muted: oklch(50% 0.014 60);
   --color-rule: oklch(89% 0.014 85); --color-hover: oklch(94% 0.016 85);
@@ -82,8 +82,6 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .who-bar h1, .who-strip h1 { font-size: var(--text-lg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .who { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-xs); min-width: 0; }
 .who h1 { min-width: 0; }
-.who-bar .state, .who-strip .state { flex: 0 1 auto; min-width: 0; font-size: var(--text-sm); color: var(--color-muted); } /* beside the name (design F14); never cut: it goes under the name when the row is too narrow, and wraps rather than run under the Hide sidebar button (QA S1576 2, S1586 3, design N1) */
-.state.waiting { color: var(--color-focus); font-weight: 600; }
 .sections { overflow-y: auto; min-height: 0; padding: var(--space-xs) var(--space-xs) var(--space-md); display: grid; gap: var(--space-md); align-content: start; }
 .sections h2 { padding: 0 var(--space-xs) var(--space-2xs); font-family: var(--font-body); font-size: var(--text-sm); font-weight: 600; letter-spacing: 0; color: var(--color-muted); }
 .sections .conversation-section { display: grid; gap: 2px; margin-top: calc(-1 * var(--space-xs)); } /* no heading above it: the row's own padding is its top space, so it sits as far from the rows above as from Workers below (design N8) */
@@ -138,12 +136,17 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .turn.user .who, .turn.user .bubble { justify-self: end; }
 .turn.user .bubble { max-width: 85%; padding: var(--space-xs) var(--space-md); background: var(--color-paper-3); border-radius: var(--radius-card); color: var(--color-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .turn.user.queued .bubble { opacity: 0.6; }
+/* T430: what the assistant does now, one line under the sent message or the turn's latest reply; the full words on hover */
+.turns > .status-line { grid-column: 2; display: flex; align-items: center; gap: var(--space-xs); font-size: var(--text-sm); color: var(--color-muted); }
+.status-line::before { content: ""; flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--color-mark); animation: status-pulse 1.2s ease-in-out infinite alternate; }
+.status-line .words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes status-pulse { from { opacity: 0.35; } to { opacity: 1; } }
 .turn > button { justify-self: start; }
 .turn.notice .bubble { padding: var(--space-xs) var(--space-md); font-size: var(--text-sm); color: var(--color-ink); background: var(--color-paper-3); border-radius: var(--radius-card); white-space: pre-wrap; overflow-wrap: anywhere; }
 .turn.done p { font-size: var(--text-sm); color: var(--color-ink-2); }
 .turn.done b { color: var(--color-ink); }
 .empty-line { margin: 20vh auto 0; max-width: var(--measure); text-align: center; color: var(--color-muted); } /* one plain line (design F12, Q1203) */
-.turns:has(> li:not([hidden])) + .empty-line { display: none; } /* a turn not drawn yet is not a word (QA S1576 5) */
+.turns:has(> li:not([hidden], .status-line)) + .empty-line { display: none; } /* a turn not drawn yet, or the status line, is not a word (QA S1576 5, T430) */
 .composer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); align-items: end; max-width: calc(var(--measure) + 2 * var(--space-lg)); width: 100%; margin-inline: auto; padding: var(--space-sm) var(--space-lg) var(--space-lg); }
 .message-box { position: relative; } /* Send inside the box, at its right edge (the user, 2026-12-16, T428) */
 .message-box textarea { display: block; padding-right: 5rem; }
@@ -193,7 +196,7 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 
 /* a card, at the content's full height: its text at the reading measure, the answer below */
 .card-view { overflow-y: auto; padding: var(--space-lg); }
-.card-view .measure { max-width: 30.5rem; display: grid; gap: var(--space-sm); } /* Q1198's width, not the chat's: these screens go with T434 (user, 2026-12-16) */
+.card-view .measure { max-width: var(--measure); display: grid; gap: var(--space-sm); }
 .card-view .lead, .card-view .text > :first-child { font-family: var(--font-display); font-size: var(--text-lg); font-weight: 600; color: var(--color-ink); }
 .card-view .reply { display: grid; gap: var(--space-2xs); font-size: var(--text-sm); } /* plain text under a quiet label, as a turn is: no fill, no side rule (design round 3 R4) */
 .card-view .reply .who { color: var(--color-muted); font-weight: 600; }
@@ -264,5 +267,6 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; }
+  .status-line::before { animation: none; }
   button:active { transform: none; }
 }

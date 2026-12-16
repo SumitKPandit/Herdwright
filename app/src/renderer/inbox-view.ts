@@ -13,9 +13,6 @@ import { WorkersModel } from "./workers.ts";
 import type { NeedsItem, Worker } from "../shared/types.ts";
 
 const POLL_MS = 5000;
-const STATES = { starting: "Starting", working: "Working", idle: "Idle", ended: "Stopped" } as const;
-const WAITING_ON_PERMISSION = "Waiting on your permission";
-const WAITING_SHORT = "Waiting on you"; // the list's narrow top; the full words on hover and in the header (design N1)
 
 export class InboxView {
   private readonly assistant: string;
@@ -28,7 +25,6 @@ export class InboxView {
   private readonly screen = new WorkerScreen();
   private readonly workers = new WorkersModel();
   private workersRead = false;
-  private state: keyof typeof STATES = "starting";
   private drawnList = ""; // what the list last drew: a poll that changes nothing redraws nothing (keeps hover and focus)
   private drawnContent = "";
   private problems: Record<"board" | "workers", string | null> = { board: null, workers: null };
@@ -74,7 +70,6 @@ export class InboxView {
     if (event.type === "permission") this.needs.addPermission(event.request);
     else if (event.type === "permission-closed") this.needs.closePermission(event.id);
     else if (event.type === "state") {
-      this.state = event.state;
       if (event.state === "idle") {
         await this.pollBoard(); // a card the turn answered leaves first, so it does not flash open again
         this.needs.turnEnded(this.chat.lastReply);
@@ -83,10 +78,6 @@ export class InboxView {
     this.chat.permissions(this.needs.permissions.length > 0);
     this.model.changed();
     this.draw();
-  }
-
-  private stateWords(): string {
-    return this.needs.permissions.length ? WAITING_ON_PERMISSION : STATES[this.state];
   }
 
   private async pollBoard(): Promise<void> {
@@ -125,15 +116,9 @@ export class InboxView {
 
   private draw(): void {
     const sections = this.model.sections(new Date());
-    const state = this.stateWords();
-    for (const id of ["state", "strip-state"]) {
-      byId(id).textContent = id === "state" && state === WAITING_ON_PERMISSION ? WAITING_SHORT : state;
-      byId(id).title = state;
-      byId(id).classList.toggle("waiting", state === WAITING_ON_PERMISSION);
-    }
     const hidden = this.model.listHidden;
     byId("main").classList.toggle("list-hidden", hidden);
-    byId("strip").hidden = !hidden; // with the list hidden, the content header holds the logo, the name and the state
+    byId("strip").hidden = !hidden; // with the list hidden, the content header holds the logo and the name
     byId("show-list").hidden = !hidden;
     const strip = byId<HTMLButtonElement>("strip-needs");
     strip.hidden = !hidden || sections.waiting === 0;
@@ -199,7 +184,7 @@ export class InboxView {
     this.screen.show(worker);
     if (kind === "conversation") {
       byId("content-title").textContent = "Conversation"; // the name is at the list's top only (Q1205)
-      byId("content-meta").textContent = this.model.listHidden ? "" : this.stateWords(); // one state in the window (design F9); hidden, the bar's own says it (QA S1576 6)
+      byId("content-meta").textContent = ""; // no state words at the top: the status line under the message says what the assistant does (T430 D2)
       this.drawnContent = key;
       return;
     }

@@ -45,9 +45,9 @@ test("a question's answer that was not sent stays in its box", () => {
   assert.equal(seen.questionSent.answered, "You answered: my words");
 });
 
-// Design F9: while Zed waits on its permission request the header says so, and no empty turn label shows.
-test("the header says the assistant waits on a permission; no empty turn", () => {
-  assert.deepEqual(seen.permission, { meta: "Waiting on your permission", emptyTurns: 0 });
+// Design F9: while Zed waits on its permission request no empty turn label shows.
+test("no empty turn while the assistant waits on a permission", () => {
+  assert.equal(seen.permission.emptyTurns, 0);
 });
 
 // Design F15 within Q1181: the new-reply mark is weight and colour: title and preview bold, the preview in ink.
@@ -63,15 +63,22 @@ test("an empty conversation shows one plain line", () => {
   assert.deepEqual(seen.empty, ["Ask Zed anything, or answer what needs you in the list."]);
 });
 
-// Design F11, F14 (Q1177, Q1204): the name shows once, at the list's top, with the state beside it.
-test("the assistant's name shows once, its state beside it", () => {
-  assert.deepEqual(seen.names, { outside: ["assistant"], stateBesideName: true });
+// Design F11 (Q1177): the name shows once, at the list's top.
+test("the assistant's name shows once", () => {
+  assert.deepEqual(seen.names, { outside: ["assistant"] });
 });
 
 // Design F13: with the list hidden there is one bar, with the logo and the name, and its Needs you button is quiet.
-test("with the list hidden one bar holds the name and a quiet Needs you, and says the state once", () => {
-  assert.deepEqual(seen.hidden, { bars: 1, needsPrimary: false, name: true, stateSaid: 1 });
-  assert.equal(seen.hiddenConversation.stateSaid, 1, "with the conversation selected too (QA S1576 6)");
+test("with the list hidden one bar holds the name and a quiet Needs you", () => {
+  assert.deepEqual(seen.hidden, { bars: 1, needsPrimary: false, name: true });
+});
+
+// T430 D2, D2a (Q1234): no state words at the top, only the logo and the name, whatever the state or what is open.
+test("the top shows the name and no state words", () => {
+  for (const name of ["stateWaiting720", "stateWaiting1360", "stateIdle720", "stateStarting720", "hiddenConversation", "permission"]) {
+    const { assistant, top } = seen[name];
+    assert.deepEqual(top, { name: assistant, state: [], meta: "" }, name);
+  }
 });
 
 // Design F2, F3 (brief round 2): text 4.5:1, marks, the selected row and input borders 3:1, light and dark.
@@ -111,14 +118,6 @@ test("a card's answer that was not sent stays on the card", () => {
   assert.deepEqual({ ...seen.cardNotSent, sent: undefined },
     { selected: "Should the CSV export include deleted mentions?", value: "my words", problem: NOT_SENT, disabled: false, sent: undefined });
   assert.equal(seen.cardSent.selected, "Which branch?", "a sent answer moves on to the next card (Q1180)");
-});
-
-// QA S1576 2, design N1 (Q1177, Q1179): the state beside the name is never cut, the waiting state least of all.
-test("the state beside the name is never cut short", () => {
-  for (const name of ["stateWaiting720", "stateWaiting1360", "stateIdle720", "stateStarting720"]) {
-    assert.equal(seen[name].whole, true, `${name}: ${JSON.stringify(seen[name])}`);
-  }
-  assert.equal(seen.stateWaiting720.title, "Waiting on your permission", "the full words on hover");
 });
 
 // QA S1576 4, design N2 (F10): an activity entry is one row, its time on the left; unfolding shows the entries.
@@ -245,11 +244,56 @@ for (const name of ["selectedCardLight", "selectedCardDark", "selectedPermission
   });
 }
 
-// Design round 3 R3: no dot before the state, so nothing dangles when it wraps under the name.
-// QA S1586 3: at 720 px the waiting state stays clear of the Hide sidebar button.
-test("the state has no leading dot and stays clear of the Hide sidebar button", () => {
-  for (const name of ["stateWaiting720", "stateWaiting1360", "stateIdle720"]) {
-    assert.equal(seen[name].dot, "none", name);
-    assert.equal(seen[name].clearOfHide, true, `${name}: ${JSON.stringify(seen[name])}`);
+
+// T430 (plan, D1 A, D3 1, D4): one status line says what the assistant does, under the sent message, then the turn's latest reply.
+const line = (name: string) => seen[name] as { text: string; title: string; before: string[] | null; last: boolean; oneLine: boolean; cut: boolean } | null;
+
+test("a status line shows under the sent message as the turn starts", () => {
+  assert.equal(line("lineAfterSend")?.text, "Working");
+  assert.deepEqual(line("lineAfterSend")?.before?.slice(0, 2), ["turn user", "You"]);
+});
+
+test("the line follows the steps, one line replaced", () => {
+  assert.equal(line("lineSteps")?.text, "Running a command: ls");
+  assert.deepEqual(line("lineSteps")?.before?.slice(0, 2), ["turn user", "You"]);
+});
+
+test("a long step stays on one line, cut, with its full words on hover", () => {
+  const long = line("lineLong")!;
+  assert.ok(long.oneLine && long.cut, JSON.stringify(long));
+  assert.match(long.title, /^Running a command: bin\/hw status T428 .*claude-code\.ts$/);
+});
+
+test("a permission request shows on the line, and the next step replaces it", () => {
+  assert.equal(line("linePermission")?.text, "Waiting on your permission: Bash");
+  assert.equal(line("linePermissionAnswered")?.text, "Reading a.md");
+});
+
+test("after a reply the line sits under that reply", () => {
+  assert.deepEqual(line("lineAfterReply")?.before, ["turn coordinator", "Zed", "ZedLooking."]);
+  assert.equal(line("lineAfterReply")?.text, "Running a command: ls");
+});
+
+// QA S1618: the line's dot sits at the reading column's left edge, before the words, at any width.
+test("the line's dot and words sit in the reading column", () => {
+  for (const name of ["lineSteps", "lineLong"]) {
+    const { column, indent } = seen[name] as { column: number; indent: number };
+    assert.ok(column === 0 && indent >= 8 && indent <= 24, `${name}: ${JSON.stringify({ column, indent })}`);
   }
 });
+
+test("the line goes at the turn's end", () => assert.equal(line("lineEnded"), null));
+
+test("a queued message gets the line when its turn starts; the running turn keeps it until then", () => {
+  assert.deepEqual(line("lineQueuedRunning")?.before?.slice(0, 2), ["turn coordinator", "Zed"]);
+  assert.deepEqual(line("lineQueued")?.before, ["turn user", "You", "YouStop."]);
+  assert.equal(line("lineQueued")?.last, true);
+});
+
+test("a wake turn and the opening turn show the line at the chat's end", () => {
+  assert.deepEqual({ text: line("lineWake")?.text, last: line("lineWake")?.last }, { text: "Running a command: bin/hw status", last: true });
+  assert.deepEqual({ text: line("lineOpening")?.text, last: line("lineOpening")?.last }, { text: "Working", last: true });
+});
+
+// Protects (T430 plan): the chat stays scrolled to its newest item.
+test("the chat is scrolled to its newest item", () => assert.equal(seen.scrolled, true));

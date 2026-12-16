@@ -31,9 +31,10 @@ const wakeReplies = [idle, { type: "turn", wake: true }, reply("Started S1590 on
 const permission = { type: "permission", request: { id: "p1", tool: "Bash", input: "git push" } };
 const said = (id, text, queued = false) => ({ type: "user", id, text, queued });
 const card = (task, kind, text, since = "2026-12-16 00:20") => ({ task, kind, text, url: null, since });
-const OPTION_CARD = { ...card("T423", "question", "Q1210 Engineering: Which cache?"), options: [
-  { label: "Redis", why: "already deployed", recommended: true }, { label: "Memcached", why: "lighter", recommended: false }] };
-const OPTION_CARD_NEXT = { ...OPTION_CARD, text: "Q1211 Engineering: Which queue?", since: "2026-12-16 00:30" };
+const working = { type: "state", state: "working" };
+const step = (s) => ({ type: "step", step: s });
+const bash = (command) => ({ kind: "tool", tool: "Bash", detail: command });
+const LONG = "bin/hw status T428 && git -C ../mention log --oneline -20 -- app/src/renderer/chat.ts app/src/renderer/inbox-view.ts app/src/main/coordinator/claude-code.ts";
 const task = (n, title, extra = {}) => ({ task: `T${n}`, title, ticket: null, marks: [], running: false, tokens: null, not_counted: null, ...extra });
 const LONG_TITLE = "A title long enough to need its full words on hover, as it does not fit on two lines of a narrow card in the pane";
 const COLUMNS = [
@@ -59,11 +60,6 @@ const SCENARIOS = {
       said(2, "And then stop.", true), reply("1 2 3 4 5"), { type: "delivered", id: 2 }, idle],
     probe: "probe.turns()",
   },
-  wakeAfterUser: {
-    events: [idle, { type: "turn", wake: true }, reply("one"), reply("two"), said(1, "Hi.", true), reply("three"), idle],
-    probe: "probe.turns()",
-  },
-  twoReplies: { events: [idle, said(1, "Count."), { type: "turn", wake: false }, reply("First."), reply("Second."), idle], probe: "probe.turns()" },
   questionNotSent: { events: [idle, said(1, "Ask me."), { type: "turn", wake: false }, reply(QUESTION), idle], sends: false, probe: "probe.ownAnswer('my words')" },
   questionSent: { events: [idle, said(1, "Ask me."), { type: "turn", wake: false }, reply(QUESTION), idle], probe: "probe.ownAnswer('my words')" },
   permission: {
@@ -79,20 +75,16 @@ const SCENARIOS = {
   empty: { events: [], probe: "probe.empty()" },
   names: { events: opener, probe: "probe.names()" },
   hidden: { board: [card("T422", "question", QUESTION_CARD)], hidden: true, width: 720, events: opener, probe: "probe.bars()" },
-  hiddenConversation: { hidden: true, width: 720, events: opener, probe: "probe.bars()" },
+  hiddenConversation: { hidden: true, width: 720, events: opener, probe: "probe.top()" },
   contrastLight: { board: [card("T422", "question", QUESTION_CARD)], events: [...opener, { type: "permission", request: { id: "p1", tool: "Bash", input: "ls" } }], probe: "probe.contrast()" },
   contrastDark: { theme: "dark", board: [card("T422", "question", QUESTION_CARD)], events: [...opener, { type: "permission", request: { id: "p1", tool: "Bash", input: "ls" } }], probe: "probe.contrast()" },
   questionCard: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.selected()" },
-  optionCardLight: { board: [OPTION_CARD], events: [idle], probe: "probe.optionCard()" },
-  optionCardDark: { theme: "dark", board: [OPTION_CARD], events: [idle], probe: "probe.optionCard()" },
-  // QA S1611 6: a real double-click (the OS counts the second press) on the first card's recommended option
-  optionDoubleClick: { board: [OPTION_CARD, OPTION_CARD_NEXT], events: [idle], doubleClick: "#card-view .option.recommended button", probe: "window.sent" },
   cardNotSent: { board: [card("T422", "question", QUESTION_CARD)], sends: false, events: [idle], probe: "probe.cardAnswer('my words')" },
   cardSent: { board: [card("T422", "question", QUESTION_CARD), card("T424", "question", "Q1171 (Engineering): Which branch?", "2026-12-16 00:30")], events: [idle], probe: "probe.cardAnswer('my words')" },
-  stateWaiting720: { assistant: "Juniper", width: 720, events: [idle, permission], probe: "probe.state()" },
-  stateWaiting1360: { assistant: "Juniper", events: [idle, permission], probe: "probe.state()" },
-  stateIdle720: { assistant: "Juniper", width: 720, events: [idle], probe: "probe.state()" },
-  stateStarting720: { assistant: "Juniper", width: 720, events: [], probe: "probe.state()" },
+  stateWaiting720: { assistant: "Juniper", width: 720, events: [idle, permission], probe: "probe.top()" },
+  stateWaiting1360: { assistant: "Juniper", events: [idle, permission], probe: "probe.top()" },
+  stateIdle720: { assistant: "Juniper", width: 720, events: [idle], probe: "probe.top()" },
+  stateStarting720: { assistant: "Juniper", width: 720, events: [], probe: "probe.top()" },
   activityLog: { events: [...opener, ...opener.slice(1), ...opener.slice(1), ...wakeReplies], probe: "probe.activity()" }, // long enough to scroll
   table: { width: 720, events: [idle, said(1, "Plan?"), { type: "turn", wake: false }, reply(TABLE), idle], probe: "probe.table()" },
   spacing: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.spacing()" },
@@ -117,6 +109,21 @@ const SCENARIOS = {
   selectedCardDark: { theme: "dark", board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.selectedRow('.row:not(.permission)')" },
   selectedPermissionLight: { board: [card("T422", "question", QUESTION_CARD)], events: [idle, permission], probe: "probe.selectedRow('.row.permission')" },
   selectedPermissionDark: { theme: "dark", board: [card("T422", "question", QUESTION_CARD)], events: [idle, permission], probe: "probe.selectedRow('.row.permission')" },
+  // T430: the status line under the sent message (plan, D1 A, D3 1, D4)
+  lineAfterSend: { events: [idle, said(1, "hello"), working, { type: "turn", wake: false }, working], probe: "probe.line()" },
+  lineSteps: { events: [idle, said(1, "hello"), working, { type: "turn", wake: false }, working, step({ kind: "thinking" }), step(bash("ls"))], probe: "probe.line()" },
+  lineLong: { width: 720, events: [idle, said(1, "hello"), working, { type: "turn", wake: false }, working, step(bash(LONG))], probe: "probe.line()" },
+  linePermission: { events: [idle, said(1, "Push it."), working, { type: "turn", wake: false }, working, step(bash("git push")), permission], probe: "probe.line()" },
+  linePermissionAnswered: { events: [idle, said(1, "Push it."), working, { type: "turn", wake: false }, working, step(bash("git push")), permission,
+    { type: "permission-closed", id: "p1" }, step({ kind: "tool", tool: "Read", detail: "a.md" })], probe: "probe.line()" },
+  lineAfterReply: { events: [idle, said(1, "hello"), working, { type: "turn", wake: false }, working, reply("Looking."), step(bash("ls"))], probe: "probe.line()" },
+  lineEnded: { events: [idle, said(1, "hello"), working, { type: "turn", wake: false }, working, reply("Done."), idle], probe: "probe.line()" },
+  lineQueuedRunning: { events: [idle, said(1, "Count."), working, { type: "turn", wake: false }, working, said(2, "Stop.", true), reply("1 2 3")], probe: "probe.line()" },
+  lineQueued: { events: [idle, said(1, "Count."), working, { type: "turn", wake: false }, working, said(2, "Stop.", true), reply("1 2 3"),
+    { type: "delivered", id: 2 }, working, { type: "turn", wake: false }, working], probe: "probe.line()" },
+  lineWake: { events: [idle, { type: "turn", wake: true }, working, step(bash("bin/hw status"))], probe: "probe.line()" },
+  lineOpening: { events: [{ type: "state", state: "starting" }, working, { type: "turn", wake: false }, working], probe: "probe.line()" },
+  scrolled: { events: [...opener, ...opener.slice(1), ...opener.slice(1), ...opener.slice(1)], probe: "probe.scrolled()" },
   planCard: { board: [card("T423", "plan awaiting approval", "Add retries to the Slack sync")], plans: { "/plan/T423": PLAN }, events: [idle], probe: "probe.selected()" },
 };
 
@@ -258,19 +265,17 @@ const PROBE = `window.probe = (() => {
       return { disabled: $$(".question button, .question textarea").some((c) => c.disabled), value: block.querySelector("textarea").value,
         problem: block.querySelector(".problem").textContent, answered: block.querySelector(".answered")?.textContent ?? null, sent: window.sent };
     },
-    header: () => ({ meta: $("#content-meta").textContent, emptyTurns: $$(".turn.coordinator").filter((t) => shown(t) && !t.querySelector(".body")?.textContent.trim()).length }),
+    header: () => ({ ...probe.top(), emptyTurns: $$(".turn.coordinator").filter((t) => shown(t) && !t.querySelector(".body")?.textContent.trim()).length }),
     newMark: () => { const row = $(".row.new"); return row && { title: getComputedStyle(row.querySelector(".title")).fontWeight,
       meta: getComputedStyle(row.querySelector(".meta")).fontWeight, metaColor: getComputedStyle(row.querySelector(".meta")).color,
       ink: getComputedStyle(row.querySelector(".title")).color }; },
     empty: () => $$(".empty-line").filter(shown).map((el) => el.textContent),
     names: () => {
       const outside = $$(".list *, .content-head *").filter((el) => shown(el) && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.includes("Zed")));
-      const name = $("#assistant").getBoundingClientRect(), state = $("#state").getBoundingClientRect();
-      return { outside: outside.map((el) => el.id || el.className), stateBesideName: state.top < name.bottom && state.bottom > name.top };
+      return { outside: outside.map((el) => el.id || el.className) };
     },
     bars: () => ({ bars: $$(".strip, .content-head").filter(shown).length, needsPrimary: $("#strip-needs").classList.contains("primary"),
-      name: shown($("#strip-assistant")) || $$(".content-head .logo").some(shown),
-      stateSaid: $$(".content-head *").filter((el) => shown(el) && el.children.length === 0 && el.textContent.trim() === $("#strip-state").textContent).length }),
+      name: shown($("#strip-assistant")) || $$(".content-head .logo").some(shown) }),
     cardAnswer: async (words) => {
       const box = $("#card-view textarea");
       box.value = words;
@@ -280,11 +285,9 @@ const PROBE = `window.probe = (() => {
       return { selected: $(".row[aria-current='true'] .title")?.textContent ?? null, value: $("#card-view textarea")?.value ?? null,
         problem: $("#card-view .problem")?.textContent ?? null, disabled: $$("#card-view button, #card-view textarea").some((c) => c.disabled), sent: window.sent };
     },
-    state: () => {
-      const s = $("#state"), box = s.getBoundingClientRect(), hide = $("#hide-list").getBoundingClientRect();
-      const clear = box.right <= hide.left || box.left >= hide.right || box.bottom <= hide.top || box.top >= hide.bottom;
-      return { text: s.textContent, title: s.title, whole: s.scrollWidth <= s.clientWidth && shown(s), clearOfHide: clear, dot: getComputedStyle(s, "::before").content };
-    },
+    /** What the top says: the shown name, any shown state words beside it, and the conversation header's meta. */
+    top: () => ({ assistant: window.SCENARIO.assistant || "Zed", top: { name: $$("#assistant, #strip-assistant").filter(shown).map((el) => el.textContent)[0],
+      state: $$(".state").filter((el) => shown(el) && el.textContent.trim()).map((el) => el.textContent), meta: $("#content-meta").textContent } }),
     cardReply: async (words) => {
       const box = $("#card-view textarea");
       box.value = words;
@@ -325,6 +328,16 @@ const PROBE = `window.probe = (() => {
       return { entries: entries.length, oneRow: entries.every((li) => Math.abs(li.querySelector("time").getBoundingClientRect().top - li.querySelector("time + *").getBoundingClientRect().top) < 4),
         inView: entries.every((li) => li.getBoundingClientRect().bottom <= scroller.bottom + 1) };
     },
+    line: () => {
+      const line = $("#turns > .status-line");
+      if (!line) return null;
+      const before = [...$$("#turns > li")].slice(0, [...$$("#turns > li")].indexOf(line)).filter(shown).at(-1);
+      const words = line.querySelector(".words");
+      return { text: line.textContent.trim(), title: words.title, before: before ? [before.className, before.querySelector(".who").textContent, before.textContent.trim()] : null,
+        last: line === $("#turns > li:last-child"), column: Math.round(line.getBoundingClientRect().left - $("#turns").getBoundingClientRect().left - parseFloat(getComputedStyle($("#turns")).gridTemplateColumns)), // the reading column's left edge
+        indent: Math.round(words.getBoundingClientRect().left - line.getBoundingClientRect().left), oneLine: lines(words).length === 1, cut: words.scrollWidth > words.clientWidth };
+    },
+    scrolled: () => { const s = $("#chat-scroll"); return s.scrollHeight > s.clientHeight && s.scrollTop + s.clientHeight >= s.scrollHeight - 1; },
     table: () => $$(".prose td").filter((td) => td.textContent.trim().length <= 12).map((td) => [td.textContent.trim(), lines(td).length]),
     spacing: () => {
       // as the eye reads it: from the text of one row to the text of the next (a row's padding is space too)
@@ -343,42 +356,17 @@ const PROBE = `window.probe = (() => {
       return {
         primaryLabel: ratio(getComputedStyle(primary).color, getComputedStyle(primary).backgroundColor),
         rowMeta: text($$(".row:not(.permission) .meta").find(shown)), sectionHead: text($(".sections h2")),
-        waiting: text($("#state")), permissionMeta: text(permission),
+        permissionMeta: text(permission),
         logo: ratio(getComputedStyle($(".list .logo")).fill, list),
         selection: shadow === "none" ? ratio(bg(selected), list) : ratio(/rgba?\\([^)]*\\)|oklch\\([^)]*\\)|#\\w+/.exec(shadow)[0], list),
         inputBorder: ratio(getComputedStyle(box).borderTopColor, bg(box.parentElement)),
       };
-    },
-    optionCard: async () => {
-      const block = $("#card-view .question");
-      if (!block) return { card: $("#card-view").textContent };
-      const seen = { ask: block.querySelector(".ask").textContent,
-        options: $$("#card-view .option").map((li) => ({ label: li.querySelector("button").textContent, primary: li.querySelector("button").classList.contains("primary"),
-          tag: li.querySelector(".tag")?.textContent ?? null, why: li.querySelector(".why")?.textContent ?? null })),
-        own: { box: shown(block.querySelector(".own textarea")), send: block.querySelector(".own button")?.textContent ?? null },
-        contrast: { ask: text(block.querySelector(".ask")), tag: text(block.querySelector(".tag")), why: text(block.querySelector(".why")) },
-        withinMeasure: block.getBoundingClientRect().right <= $("#card-view .measure").getBoundingClientRect().right };
-      block.querySelector(".option button").click();
-      await new Promise((r) => setTimeout(r, 100));
-      return { ...seen, sent: window.sent };
     },
     selected: () => ({ title: $(".row[aria-current='true'] .title")?.textContent, meta: $(".row[aria-current='true'] .meta")?.textContent,
       head: $("#content-title").textContent, card: $("#card-view").textContent, headings: $$("#card-view h1, #card-view h2").filter(shown).map((h) => h.textContent),
       later: $$("button").filter((b) => shown(b) && b.textContent === "Later").map((b) => b.parentElement.className) }),
   };
 })();`;
-
-/** Two presses ~120 ms apart at the element's centre, counted as a double-click as the OS counts it. */
-async function doubleClick(page, selector) {
-  const { x, y } = await page.executeJavaScript(`(() => { const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
-    return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
-  for (const clickCount of [1, 2]) {
-    page.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount });
-    page.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount });
-    await wait(120);
-  }
-  await wait(300);
-}
 
 app.whenReady().then(async () => {
   serveFrames(protocol, RENDERER);
@@ -400,7 +388,6 @@ app.whenReady().then(async () => {
     win.setContentSize(scenario.width ?? 1360, 860);
     await win.loadFile(join(site, `${name}.html`));
     await wait(700);
-    if (scenario.doubleClick) await doubleClick(win.webContents, scenario.doubleClick);
     try {
       results[name] = await win.webContents.executeJavaScript(scenario.probe);
     } catch (error) {

@@ -1,5 +1,5 @@
 // The one small interface both runtimes' drivers implement (plan: "How the app drives each runtime").
-import type { AssistantModel, PermissionRequest } from "../../shared/types.ts";
+import type { AssistantModel, PermissionRequest, Step } from "../../shared/types.ts";
 
 export type DriverEvent =
   | { type: "turn-start" }
@@ -9,6 +9,7 @@ export type DriverEvent =
   | { type: "permission-closed"; id: string }
   | { type: "notice"; text: string; takeOver: boolean }
   | { type: "ended"; text: string }
+  | { type: "step"; step: Step }
   | ({ type: "model" } & AssistantModel);
 
 /** The `"model"` event with only the parts the runtime gave. */

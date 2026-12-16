@@ -231,6 +231,58 @@ test("Claude Code ending with an error says so plainly, without its raw stderr",
   assert.equal(notice.text, "The coordinator stopped. Quit and reopen the app to start it again.");
 });
 
+// T430: what the coordinator does at each step of a turn reaches the window.
+const steps = (events: CoordinatorEvent[]) => events.filter((e) => e.type === "step").map((e) => (e as { step: unknown }).step);
+
+test("a tool use, the model being asked and compacting are passed on as steps, on Claude Code", async () => {
+  const { events, fake } = await onClaudeCode();
+  fake.push(sdk.init(), sdk.status("requesting"), sdk.tool("Bash", { command: "ls" }), sdk.status("compacting"), sdk.status(null), sdk.text("Done."));
+  await until(() => events.some((e) => e.type === "reply"), "the reply");
+  assert.deepEqual(steps(events), [{ kind: "thinking" }, { kind: "tool", tool: "Bash", detail: "ls" }, { kind: "compacting" }]);
+  fake.end();
+});
+
+test("a tool use's detail is its file, pattern or description, else its input", async () => {
+  const { events, fake } = await onClaudeCode();
+  fake.push(sdk.init(), sdk.tool("Read", { file_path: "/a/b.md" }), sdk.tool("Grep", { pattern: "T42[0-9]" }),
+    sdk.tool("Agent", { description: "Find the blocker", prompt: "…" }), sdk.tool("WebFetch", { url: "https://x.test" }), sdk.text("Done."));
+  await until(() => events.some((e) => e.type === "reply"), "the reply");
+  assert.deepEqual(steps(events), [
+    { kind: "tool", tool: "Read", detail: "/a/b.md" },
+    { kind: "tool", tool: "Grep", detail: "T42[0-9]" },
+    { kind: "tool", tool: "Agent", detail: "Find the blocker" },
+    { kind: "tool", tool: "WebFetch", detail: '{"url":"https://x.test"}' },
+  ]);
+  fake.end();
+});
+
+test("a helper's inner steps are not passed on, on Claude Code", async () => {
+  const { events, fake } = await onClaudeCode();
+  fake.push(sdk.init(), sdk.tool("Bash", { command: "ls" }, "toolu_parent"), sdk.text("Done."));
+  await until(() => events.some((e) => e.type === "reply"), "the reply");
+  assert.deepEqual(steps(events), []);
+  fake.end();
+});
+
+test("a wake's steps are passed on too, on Claude Code", async () => {
+  const { events, fake, runtime } = await onClaudeCode();
+  await runtime.turn("Opening.");
+  await runtime.end();
+  fake.push(sdk.init(), sdk.tool("Bash", { command: "bin/hw status" }), sdk.text("S9 finished."));
+  await until(() => events.filter((e) => e.type === "reply").length === 2, "the wake's reply");
+  assert.deepEqual(turns(events), [false, true]);
+  assert.deepEqual(steps(events), [{ kind: "tool", tool: "Bash", detail: "bin/hw status" }]);
+  fake.end();
+});
+
+// D5 = 1: on OpenCode no tool event is read, so the line says only "Working" and the permission words.
+test("no step is passed on, on OpenCode", async (t) => {
+  const { events, runtime } = await onOpenCode(t);
+  await runtime.turn("Done.");
+  await runtime.end();
+  assert.deepEqual(steps(events), []);
+});
+
 test("the app's Stop hook lets every turn end as it would", async () => {
   const { events, fake, runtime } = await onClaudeCode();
   for (const answer of await fake.stop({ effort: { level: "high" } })) assert.deepEqual(answer, { continue: true });

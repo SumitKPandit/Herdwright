@@ -16,9 +16,10 @@ type Message = {
   subtype?: string;
   hook_event?: string;
   stdout?: string;
+  status?: string | null;
   model?: string;
   parent_tool_use_id?: string | null;
-  message?: { content?: { type: string; text?: string }[] };
+  message?: { content?: { type: string; text?: string; name?: string; input?: Record<string, unknown> }[] };
 };
 
 export class ClaudeCodeDriver implements Driver {
@@ -105,9 +106,12 @@ export class ClaudeCodeDriver implements Driver {
     } else if (message.type === "system" && message.subtype === "hook_response" && message.hook_event === "SessionStart") {
       const line = (message.stdout ?? "").split("\n").find((l) => l.startsWith(READ_ONLY));
       if (line) this.emit({ type: "notice", text: line, takeOver: true });
+    } else if (message.type === "system" && message.subtype === "status" && message.status) {
+      this.emit({ type: "step", step: { kind: message.status === "compacting" ? "compacting" : "thinking" } });
     } else if (message.type === "assistant" && !message.parent_tool_use_id) {
       for (const block of message.message?.content ?? []) {
         if (block.type === "text" && block.text?.trim()) this.emit({ type: "reply", text: block.text });
+        else if (block.type === "tool_use") this.emit({ type: "step", step: { kind: "tool", tool: block.name ?? "", detail: detail(block.input ?? {}) } });
       }
     } else if (message.type === "result") {
       this.emit({ type: "turn-end" });
@@ -140,6 +144,12 @@ export class ClaudeCodeDriver implements Driver {
       this.emit({ type: "permission", request: { id, tool, input: describe(input) } });
     });
   }
+}
+
+/** What the status line shows of a tool's input (T430): the command, the file, the pattern or the helper's task, else all of it. */
+function detail(input: Record<string, unknown>): string {
+  const named = [input.command, input.file_path, input.pattern, input.description].find((v) => typeof v === "string");
+  return (named as string | undefined) ?? JSON.stringify(input);
 }
 
 /** What a permission card shows of a tool's input: the command or the file, else all of it. */
