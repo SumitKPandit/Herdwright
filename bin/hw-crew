@@ -149,7 +149,7 @@ def accepted_match(s, g, accepted):
     return None
 
 
-def facts(s, live, now=None, accepted=None):
+def facts(s, live, now=None, accepted=None, git_cache=None):
     """Everything about one session row (a dict), plus its mismatch flags."""
     now = now or time.time()
     agent = live.get(s["pane_id"]) if s["pane_id"] else None
@@ -163,7 +163,16 @@ def facts(s, live, now=None, accepted=None):
         flags.append("pane-gone")
     in_place = (hwlib.projects().get(s["repo"]) or {}).get("worktrees") is False
     if not s["external"]:
-        g = out["git"] = git_facts(s["worktree"], s["base"]) if s["base"] != "-" else None  # base "-": not a git project
+        key = (str(s["worktree"]), s["base"])
+        if s["base"] == "-":  # not a git project
+            g = None
+        elif git_cache is not None and key in git_cache:  # one run reads a worktree once, however many sessions share it
+            g = git_cache[key]
+        else:
+            g = git_facts(*key)
+            if git_cache is not None:
+                git_cache[key] = g
+        out["git"] = g
         if g is None and s["status"] != "closed" and s["base"] != "-":
             flags.append("worktree-missing")
         if g and not in_place and s["status"] != "closed":
@@ -298,11 +307,11 @@ def cmd_reconcile(a, verdict_of=None):
         return accept_session(a.accept[0], a.accept[1:])
     live = hwlib.live_agents()
     records = load_accepted()
-    found, accepted_out = [], []
+    found, accepted_out, git_cache = [], [], {}
     for s in load_sessions(statuses=LIVE_STATUSES + ("closed",)):
         if s["status"] == "closed" and s["external"]:
             continue
-        f = facts(s, live, accepted=records)
+        f = facts(s, live, accepted=records, git_cache=git_cache)
         if f.get("accepted"):
             accepted_out.append({"session": f["session"], "task": f["task"], "agent": f["agent"],
                                  "reason": f["accepted"]["reason"], "accepted_at": f["accepted"]["accepted_at"]})
