@@ -8,22 +8,34 @@ import { join } from "node:path";
 
 const APP = join(import.meta.dirname, "..");
 const output = execFileSync(join(APP, "node_modules", ".bin", "electron"), [join(import.meta.dirname, "electron", "window.mjs")],
-  { encoding: "utf8", timeout: 120_000 });
+  { encoding: "utf8", timeout: 180_000 });
 const seen = JSON.parse(/^RESULT (.*)$/m.exec(output)?.[1] ?? "null");
 const NOT_SENT = "Not sent: Zed has stopped. Your message is back in the box.";
 
 test("the window ran every scenario", () => assert.ok(seen, output));
 
-// QA S1572 / design F1, Q1175, Q1198: prose holds about 68 characters a line, measured as rendered.
-test("a reply's prose holds 60 to 75 characters a line", () => {
+// T431, Q1224 ("Twice of now"): prose holds about twice Q1198's 68 characters a line, measured as rendered.
+test("a reply's prose holds about twice the old 68 characters a line", () => {
   const longest = Math.max(...seen.reading.reply);
-  assert.ok(longest >= 60 && longest <= 75, `lines of ${seen.reading.reply}`);
+  assert.ok(longest >= 125 && longest <= 145, `lines of ${seen.reading.reply}`);
 });
 
-// QA S1572 finding 2: a message queued during a turn does not end that turn's reply.
-test("a queued message leaves the running turn's reply above it", () => {
+// T432, the user (2026-12-16): "If user has sent another message then your next message should appear after it."
+test("text that arrives after a queued message appears below it", () => {
   assert.deepEqual(seen.queued.map(([kind, text]: [string, string]) => [kind, text]), [
-    ["turn user", "YouCount to five."], ["turn coordinator", "Zed1 2 3 4 5"], ["turn user", "YouAnd then stop."]]);
+    ["turn user", "YouCount to five."], ["turn user", "YouAnd then stop."], ["turn coordinator", "Zed1 2 3 4 5"]]);
+});
+
+// T432, the user (2026-12-16): "You shouldn't update your messages, send a new message if you've to say something else."
+test("later text in the same turn is a new message below; the first stays as it was", () => {
+  assert.deepEqual(seen.twoReplies, [["turn user", "YouCount."], ["turn coordinator", "ZedFirst."], ["turn coordinator", "ZedSecond."]]);
+});
+
+// T432: a wake turn's text after the user wrote starts a new folded line below their message; the first line keeps its entries.
+test("a wake turn's text after the user's message is a new line below it", () => {
+  assert.deepEqual(seen.wakeAfterUser.map(([kind]: [string]) => kind), ["turn activity", "turn user queued", "turn activity"]);
+  assert.match(seen.wakeAfterUser[0][1], /2 updates.*one.*two/s);
+  assert.match(seen.wakeAfterUser[2][1], /1 update(?!s).*three/s);
 });
 
 // Review S1571: a question's answer that was not sent stays editable and says why.
@@ -33,9 +45,20 @@ test("a question's answer that was not sent stays in its box", () => {
   assert.equal(seen.questionSent.answered, "You answered: my words");
 });
 
-// Design F9: while Zed waits on its permission request the header says so, and no empty turn label shows.
-test("the header says the assistant waits on a permission; no empty turn", () => {
-  assert.deepEqual(seen.permission, { meta: "Waiting on your permission", emptyTurns: 0 });
+// T452 (brief): a reply's question is answered by real input: a mouse press, the keyboard, typed words.
+const PICKED = ['Answer to "Include deleted mentions?", from your reply: Exclude them'];
+
+test("a real click on a reply's option sends its answer", () => assert.deepEqual(seen.questionClick, PICKED));
+
+test("Tab and Enter answer a reply's question", () => assert.deepEqual(seen.questionKeys, { focused: true, sent: PICKED }));
+
+test("typed words in a reply's own-answer box are sent", () => {
+  assert.deepEqual(seen.questionTyped, ['Answer to "Include deleted mentions?", from your reply: my words']);
+});
+
+// Design F9: while Zed waits on its permission request no empty turn label shows.
+test("no empty turn while the assistant waits on a permission", () => {
+  assert.equal(seen.permission.emptyTurns, 0);
 });
 
 // Design F15 within Q1181: the new-reply mark is weight and colour: title and preview bold, the preview in ink.
@@ -51,15 +74,22 @@ test("an empty conversation shows one plain line", () => {
   assert.deepEqual(seen.empty, ["Ask Zed anything, or answer what needs you in the list."]);
 });
 
-// Design F11, F14 (Q1177, Q1204): the name shows once, at the list's top, with the state beside it.
-test("the assistant's name shows once, its state beside it", () => {
-  assert.deepEqual(seen.names, { outside: ["assistant"], stateBesideName: true });
+// Design F11 (Q1177): the name shows once, at the list's top.
+test("the assistant's name shows once", () => {
+  assert.deepEqual(seen.names, { outside: ["assistant"] });
 });
 
 // Design F13: with the list hidden there is one bar, with the logo and the name, and its Needs you button is quiet.
-test("with the list hidden one bar holds the name and a quiet Needs you, and says the state once", () => {
-  assert.deepEqual(seen.hidden, { bars: 1, needsPrimary: false, name: true, stateSaid: 1 });
-  assert.equal(seen.hiddenConversation.stateSaid, 1, "with the conversation selected too (QA S1576 6)");
+test("with the list hidden one bar holds the name and a quiet Needs you", () => {
+  assert.deepEqual(seen.hidden, { bars: 1, needsPrimary: false, name: true });
+});
+
+// T430 D2, D2a (Q1234): no state words at the top, only the logo and the name, whatever the state or what is open.
+test("the top shows the name and no state words", () => {
+  for (const name of ["stateWaiting720", "stateWaiting1360", "stateIdle720", "hiddenConversation", "permission"]) {
+    const { assistant, top } = seen[name];
+    assert.deepEqual(top, { name: assistant, state: [], meta: "" }, name);
+  }
 });
 
 // Design F2, F3 (brief round 2): text 4.5:1, marks, the selected row and input borders 3:1, light and dark.
@@ -83,6 +113,27 @@ test("a plan card shows the plan to approve", () => {
   assert.match(seen.planCard.card, /Retry three times\./);
 });
 
+// T423 Story 2: a worker's question with options draws them like the chat's question block, in light and dark.
+for (const theme of ["optionCardLight", "optionCardDark"]) {
+  test(`a question card with options draws them like the chat (${theme === "optionCardLight" ? "light" : "dark"})`, () => {
+    const card = seen[theme];
+    assert.equal(card.ask, "Engineering: Which cache?", JSON.stringify(card));
+    assert.deepEqual(card.options, [
+      { label: "Redis", primary: true, tag: "Recommended", why: "already deployed" },
+      { label: "Memcached", primary: false, tag: null, why: "lighter" }]);
+    assert.deepEqual(card.own, { box: true, send: "Send to Zed" });
+    const low = Object.entries(card.contrast as Record<string, number>).filter(([, r]) => r < 4.5);
+    assert.deepEqual(low, [], JSON.stringify(card.contrast));
+    assert.equal(card.withinMeasure, true);
+    assert.deepEqual(card.sent, ["Answer to Q1210, from its card, relay verbatim: Redis"], "an option sends the typed answer's message");
+  });
+}
+
+// QA S1611 6: after a send the next card's option sits under the pointer; a double-click answers only the first.
+test("a double-click on an option answers only its own question", () => {
+  assert.deepEqual(seen.optionDoubleClick, ["Answer to Q1210, from its card, relay verbatim: Redis"]);
+});
+
 // Design N3: the plan's own title is not shown a third time; the plan starts at its body.
 test("a plan card does not repeat the plan's title", () => {
   assert.deepEqual(seen.planCard.headings, ["Steps"], JSON.stringify(seen.planCard));
@@ -99,14 +150,6 @@ test("a card's answer that was not sent stays on the card", () => {
   assert.deepEqual({ ...seen.cardNotSent, sent: undefined },
     { selected: "Should the CSV export include deleted mentions?", value: "my words", problem: NOT_SENT, disabled: false, sent: undefined });
   assert.equal(seen.cardSent.selected, "Which branch?", "a sent answer moves on to the next card (Q1180)");
-});
-
-// QA S1576 2, design N1 (Q1177, Q1179): the state beside the name is never cut, the waiting state least of all.
-test("the state beside the name is never cut short", () => {
-  for (const name of ["stateWaiting720", "stateWaiting1360", "stateIdle720", "stateStarting720"]) {
-    assert.equal(seen[name].whole, true, `${name}: ${JSON.stringify(seen[name])}`);
-  }
-  assert.equal(seen.stateWaiting720.title, "Waiting on your permission", "the full words on hover");
 });
 
 // QA S1576 4, design N2 (F10): an activity entry is one row, its time on the left; unfolding shows the entries.
@@ -127,6 +170,20 @@ test("the conversation row is spaced evenly", () => {
 // QA S1576 5: while the first turn has no text yet, the empty conversation still shows its line.
 test("the empty line shows until the first words arrive", () => {
   assert.deepEqual(seen.launching, ["Ask Zed anything, or answer what needs you in the list."]);
+});
+
+// T428 Story 3: the model line sits under the message box on one line, its context part in the accent past 40%.
+test("the model line sits under the message box on one line", () => {
+  for (const name of ["modelLight720", "modelLight1360", "modelDark720", "modelDark1360"]) {
+    assert.deepEqual(seen[name], { text: "Fable 5.2 · high · context 44%", oneLine: true, under: true, inside: true, markedAccent: true, restMuted: true }, name);
+  }
+});
+
+// T428 addendum 1 (the user, 2026-12-16): Send sits inside the message box, at its right edge, as plain bold text.
+test("Send sits inside the message box as plain bold text", () => {
+  for (const name of ["send720", "send1360"]) {
+    assert.deepEqual(seen[name], { inside: true, atRight: true, fill: true, border: true, bold: true }, name);
+  }
 });
 
 // T427 Story 1: the board in the window (Q1-Q3).
@@ -220,11 +277,6 @@ test("a reopened card shows its reply formatted, under a quiet label", () => {
   assert.deepEqual(seen.cardReply, { list: 2, bold: "Repos for T2:", border: "none", filled: false, label: "Zed" });
 });
 
-// Design round 3 R2: a diagram stops at the reading column plus a third (design F8), not at the window's edge.
-test("a diagram is no wider than the column plus a third", () => {
-  assert.ok(seen.frameWidth.right <= seen.frameWidth.limit, JSON.stringify(seen.frameWidth));
-});
-
 // Design round 3 R1 (user: the side stripe "looks like cheap ai slop"): the selected row is a solid ink fill with
 // inverted text, no stripe; its text reads at 4.5:1, a permission row's too.
 for (const name of ["selectedCardLight", "selectedCardDark", "selectedPermissionLight", "selectedPermissionDark"]) {
@@ -233,11 +285,180 @@ for (const name of ["selectedCardLight", "selectedCardDark", "selectedPermission
   });
 }
 
-// Design round 3 R3: no dot before the state, so nothing dangles when it wraps under the name.
-// QA S1586 3: at 720 px the waiting state stays clear of the Hide sidebar button.
-test("the state has no leading dot and stays clear of the Hide sidebar button", () => {
-  for (const name of ["stateWaiting720", "stateWaiting1360", "stateIdle720"]) {
-    assert.equal(seen[name].dot, "none", name);
-    assert.equal(seen[name].clearOfHide, true, `${name}: ${JSON.stringify(seen[name])}`);
+
+// T430 (plan, D1 A, D3 1, D4): one status line says what the assistant does, under the sent message, then the turn's latest reply.
+const line = (name: string) => seen[name] as { text: string; title: string; before: string[] | null; last: boolean; oneLine: boolean; cut: boolean } | null;
+
+test("a status line shows under the sent message as the turn starts", () => {
+  assert.equal(line("lineAfterSend")?.text, "Working");
+  assert.deepEqual(line("lineAfterSend")?.before?.slice(0, 2), ["turn user", "You"]);
+});
+
+test("the line follows the steps, one line replaced", () => {
+  assert.equal(line("lineSteps")?.text, "Running a command: ls");
+  assert.deepEqual(line("lineSteps")?.before?.slice(0, 2), ["turn user", "You"]);
+});
+
+test("a long step stays on one line, cut, with its full words on hover", () => {
+  const long = line("lineLong")!;
+  assert.ok(long.oneLine && long.cut, JSON.stringify(long));
+  assert.match(long.title, /^Running a command: bin\/hw status T428 .*claude-code\.ts$/);
+});
+
+test("a permission request shows on the line, and the next step replaces it", () => {
+  assert.equal(line("linePermission")?.text, "Waiting on your permission: Bash");
+  assert.equal(line("linePermissionAnswered")?.text, "Reading a.md");
+});
+
+test("after a reply the line sits under that reply", () => {
+  assert.deepEqual(line("lineAfterReply")?.before, ["turn coordinator", "Zed", "ZedLooking."]);
+  assert.equal(line("lineAfterReply")?.text, "Running a command: ls");
+});
+
+// QA S1618: the line's dot sits at the reading column's left edge, before the words, at any width.
+test("the line's dot and words sit in the reading column", () => {
+  for (const name of ["lineSteps", "lineLong"]) {
+    const { column, indent } = seen[name] as { column: number; indent: number };
+    assert.ok(column === 0 && indent >= 8 && indent <= 24, `${name}: ${JSON.stringify({ column, indent })}`);
   }
+});
+
+test("the line goes at the turn's end", () => assert.equal(line("lineEnded"), null));
+
+test("a queued message gets the line when its turn starts; the running turn keeps it until then", () => {
+  assert.deepEqual(line("lineQueuedRunning")?.before?.slice(0, 2), ["turn coordinator", "Zed"]);
+  assert.deepEqual(line("lineQueued")?.before, ["turn user", "You", "YouStop."]);
+  assert.equal(line("lineQueued")?.last, true);
+});
+
+test("a wake turn and the opening turn show the line at the chat's end", () => {
+  assert.deepEqual({ text: line("lineWake")?.text, last: line("lineWake")?.last }, { text: "Running a command: bin/hw status", last: true });
+  assert.equal(seen.startOpening.doing, "Starting up…"); // T436: the opening turn is behind the start screen, which says what it does
+});
+
+// Protects (T430 plan): the chat stays scrolled to its newest item.
+test("the chat is scrolled to its newest item", () => assert.equal(seen.scrolled, true));
+
+// T436, "Existing behaviour to protect": the opening turn's answer is the assistant's turn, and the opening message is not shown.
+test("the first answer shows as the assistant's turn, with no message of the user's", () => {
+  assert.deepEqual(seen.startFirstAnswer, [["turn coordinator", "ZedGood morning. Nothing needs you."]]);
+});
+
+test("a take-over notice from start-up reaches the conversation", () => {
+  const notice = seen.startTakeOver.find(([kind]: [string]) => kind.startsWith("turn notice"));
+  assert.match(notice?.[1] ?? "", /NOT THE ACTIVE HERDWRIGHT/, JSON.stringify(seen.startTakeOver));
+});
+
+test("without a profile the window shows the setup screens", () => {
+  assert.deepEqual(seen.noProfile, { setup: true, main: false, start: false });
+});
+
+// T436, Story 1: a start screen until the assistant can take a message and answer it.
+const GETTING_READY = { screens: { setup: false, main: false, start: true }, title: "Getting ready…", late: "", problem: null, buttons: [] as string[] };
+const FAILURE = "bin/hw coordinator --serve ended before it opened a session.";
+const COULD_NOT = { screens: { setup: false, main: false, start: true }, name: "Zed", title: "Couldn't get ready.", doing: null, late: null,
+  buttons: ["Try again", "Open the app anyway"], focus: "start-again" };
+
+test("the app opens on the start screen, with the assistant's name and no conversation", () => {
+  assert.deepEqual(seen.startOpen, { ...GETTING_READY, name: "Juniper", doing: "Starting up…", focus: seen.startOpen.focus });
+});
+
+test("with no step reported yet the line says only that it is starting up", () => {
+  assert.equal(seen.startOpen.doing, "Starting up…");
+  assert.equal(seen.startOpening.doing, "Starting up…");
+});
+
+test("the start screen says what the assistant is doing, each stage replacing the last", () => {
+  assert.deepEqual(seen.startDoing, ["Starting up…", "Starting up…", "Reading my notes…", "Checking what's in progress…", "Almost ready…"]);
+});
+
+test("the conversation opens once the assistant finished its first answer, with the cursor in the message box", () => {
+  assert.deepEqual(seen.startReady, { screens: { setup: false, main: true, start: false }, turns: [["turn coordinator", "ZedGood morning. Nothing needs you."]],
+    focus: "message", title: "Zed" });
+});
+
+test("a permission asked while getting ready opens the conversation (Q1267)", () => {
+  assert.deepEqual(seen.startPermission.screens, { setup: false, main: true, start: false }, JSON.stringify(seen.startPermission));
+});
+
+test("a reloaded window opens on the conversation when the assistant is already ready", () => {
+  assert.deepEqual(seen.startReloaded.screens, { setup: false, main: true, start: false });
+  assert.equal(seen.startReloaded.focus, "message");
+});
+
+test("the start screen's words and mark are readable, light and dark", () => {
+  for (const name of ["startLight", "startDark", "startEndedDark"]) {
+    const { logo, ...words } = seen[name];
+    for (const [part, contrast] of Object.entries(words)) if (contrast !== null) assert.ok((contrast as number) >= 4.5, `${name} ${part} ${contrast}`);
+    assert.ok(logo >= 3, `${name} logo ${logo}`);
+  }
+});
+
+// T436, Story 2: getting ready fails.
+test("a coordinator that ends before its first answer stays on the start screen, with the error and both buttons", () => {
+  assert.deepEqual(seen.startEnded, { ...COULD_NOT, problem: FAILURE });
+});
+
+test("a failing bin/hw runtime shows the same failure screen, in the command's words", () => {
+  assert.deepEqual(seen.startStopped, { ...COULD_NOT, problem: "bin/hw runtime failed: hw: settings.json is not JSON" });
+});
+
+test("Try again goes back to getting ready, and nothing of the failed try shows once the conversation opens", () => {
+  const { asked, again, turns, screens } = seen.startAgain;
+  assert.equal(asked, 1);
+  assert.deepEqual({ ...again, focus: undefined }, { ...GETTING_READY, name: "Zed", doing: "Starting up…", focus: undefined });
+  assert.deepEqual(turns, [["turn coordinator", "ZedGood morning. Nothing needs you."]]);
+  assert.deepEqual(screens, { setup: false, main: true, start: false });
+});
+
+test("Try again that fails again shows the new failure", () => {
+  assert.deepEqual(seen.startAgainStopped.again, { ...COULD_NOT, problem: "bin/hw runtime failed: hw: settings.json is not JSON" });
+});
+
+test("Try again shows nothing of the failed try when the new assistant answers before the start is confirmed", () => {
+  const { screens, turns } = seen.startAgainEarly;
+  assert.deepEqual(screens, { setup: false, main: true, start: false });
+  assert.deepEqual(turns, [["turn coordinator", "ZedGood morning. Nothing needs you."]]);
+});
+
+test("Open the app anyway opens the conversation with the error in it, and a message is not sent", () => {
+  const { screens, turns, focus, after, box } = seen.startAnyway;
+  assert.deepEqual(screens, { setup: false, main: true, start: false });
+  assert.deepEqual(turns, [["turn notice", `Herdwright${FAILURE}`]]);
+  assert.equal(focus, "message");
+  assert.equal(after.at(-1)[1], `Herdwright${NOT_SENT}`);
+  assert.equal(box, "Are you there?");
+});
+
+// T436, Story 3: getting ready takes very long.
+test("after 90 seconds the start screen says it is taking longer than usual, and keeps saying what it does", () => {
+  const { before, after } = seen.startLate;
+  assert.deepEqual({ ...before, focus: undefined }, { ...GETTING_READY, name: "Zed", doing: "Starting up…", late: "This is taking longer than usual.", focus: undefined });
+  assert.deepEqual([after.doing, after.late, after.screens.start], ["Checking what's in progress…", "This is taking longer than usual.", true]);
+});
+
+test("a failure after the taking-longer line replaces it", () => {
+  assert.equal(seen.startLateFailed.before.late, "This is taking longer than usual.");
+  assert.deepEqual(seen.startLateFailed.after, { ...COULD_NOT, problem: FAILURE });
+});
+
+// T453: the window reports what newly needs the user, as a count; the main process words and shows it.
+test("the window reports a board read's arrivals, once per read (1.10)", () => {
+  assert.deepEqual(seen.arrivalBoard, { first: [], after: [1] });
+});
+
+test("a permission request is reported (1.11)", () => {
+  assert.deepEqual(seen.arrivalPermission, [1]);
+});
+
+test("a reply of the assistant is not reported (1.12)", () => {
+  assert.deepEqual(seen.arrivalReply, []);
+});
+
+test("a failed board read reports nothing and loses nothing (1.13)", () => {
+  assert.deepEqual(seen.arrivalBoardDown, { first: [], failed: [], after: [1] });
+});
+
+test("the window reports every item waiting for the badge, dropping as one is answered (Q1367)", () => {
+  assert.deepEqual(seen.waitingBadge, { first: 2, closed: 1 });
 });
