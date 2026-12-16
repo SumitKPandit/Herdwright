@@ -241,7 +241,7 @@ class ToolInsideItselfTests(AssignCase):
         intake = " ".join((HOME / ".claude" / "skills" / "new-task" / "SKILL.md").read_text().split())
         self.assertIn("gets `size=small`: say so to the user, who can overrule it.", intake)
         self.assertIn("brief=profile/briefs/T<id>-<repo>.md hat=plan`", intake)
-        self.assertIn("then spawn `hat=build`; after the build, `hat=qa` and `hat=review` together.", intake)
+        self.assertIn("then spawn `hat=build`. The watcher starts `hat=qa` and `hat=review` after a finished build;", intake)
         check = " ".join((HOME / ".claude" / "skills" / "check-workers" / "SKILL.md").read_text().split())
         self.assertIn("`Plan written` (a plan session's `HW:DONE`) → `bin/hw plan check T<id>`", check)
         rules = " ".join((HOME / "templates" / "worker-rules.md").read_text().split())

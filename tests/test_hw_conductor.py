@@ -196,6 +196,25 @@ class ReviewAndQaAfterBuildTests(ConductorCase):
             self.assertEqual(self.tick(cli), [])
             self.assertEqual(cli.words(), ["close"])
 
+    def test_a_sent_back_builds_second_done_goes_to_the_coordinator_too(self):
+        """Its first DONE was read before `finish` ran; sent back, it runs `finish` and reports again (review S1698)."""
+        sid = self.spawn("build")
+        self.finish(sid)
+        self.assertFalse(self.takes(sid))
+        cli = self.cli()
+        self.assertEqual(self.tick(cli), [])
+        self.ran_finish(sid)
+        self.assertFalse(self.takes(sid))  # the coordinator has this build: its second DONE wakes it as the first did
+        self.assertEqual(self.tick(cli), [])
+        self.assertEqual(cli.words(), ["close"])
+
+    def test_a_build_whose_close_failed_says_who_starts_its_review_and_qa(self):
+        sid = self.finished_build()
+        wake = self.tick(self.cli(close=(1, "hw: herdr is not running")))
+        self.assertEqual(len(wake), 1)
+        self.assertIn(f"S{sid} T20 finished but close failed: hw: herdr is not running", wake[0])
+        self.assertIn("its review and QA start once the close succeeds; after a close by hand, spawn them", wake[0])
+
     def test_the_done_of_any_other_session_is_never_the_conductors(self):
         for hat, external in (("review", 0), ("qa", 0), ("plan", 0), ("analyst", 0), (None, 0), ("build", 1)):
             cur = self.conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,external,created_at,updated_at) "
