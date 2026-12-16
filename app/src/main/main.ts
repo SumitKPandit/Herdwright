@@ -10,6 +10,7 @@ import { Coordinator, driverFor, type Runtime } from "./coordinator/coordinator.
 import { openMainView } from "./main-view.ts";
 import { dropLauncherSession } from "./environment.ts";
 import { FRAME_PRIVILEGES, serveFrames } from "./frame-scheme.ts";
+import { guardFrameFocus } from "./frame-focus.ts";
 import { guardNavigation, isWebLink } from "./navigation.ts";
 import { confirmQuit } from "./quit.ts";
 import { renderCardText, renderReply } from "./reply.ts";
@@ -106,6 +107,7 @@ function openWindow(): void {
     webPreferences: { preload: here("../preload/preload.cjs"), contextIsolation: true, sandbox: true },
   });
   guardNavigation(window.webContents, (url) => void shell.openExternal(url));
+  guardFrameFocus(window.webContents);
   void window.loadFile(here("../renderer/index.html"));
   window.on("closed", () => (window = null));
 }
