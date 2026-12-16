@@ -528,7 +528,10 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
   its hat with `hw-employee skill show <name>`, and its first prompt names the skills in the repository's own skill folders
   (`.claude/skills`, `.opencode/skills`, `.agents/skills`) with the folder each is in. A worker fans out with
   sub-agents. To give workers one of the seven back, take its name out of `CLAUDE_TOOLS_OFF` in `bin/hw` (`Skill`
-  only together with `Workflow`: alone it makes the start larger).
+  only together with `Workflow`: alone it makes the start larger). Measured on 2026-12-16 in a Herdwright worktree
+  with Claude Code 2.1.348, a worker's first call was about 30,700 tokens for a plan session, 32,900 build, 28,100
+  review, 31,400 qa and 25,300 analyst, each about 25,800 to 28,600 less than before; your figures depend on your
+  repository's instructions and your connectors.
   <!-- test: test_hw_assign.py::SpawnTests.test_the_first_prompt_of_a_claude_worker_does_not_name_the_rules_file; test_hw_assign.py::RenderedPolicyTests.test_a_tool_the_rules_forbid_is_not_offered; test_hw_assign.py::RenderedPolicyTests.test_the_five_unused_built_in_tools_are_not_offered; test_hw_assign.py::RenderedPolicyTests.test_the_skill_list_is_off_for_every_hat; test_hw_assign.py::SpawnTests.test_a_worker_is_told_the_repos_own_skills_by_name; test_hw_worker_skills.py::ListedAndShownTests.test_skill_list_and_show_print_each_one; test_hw_worker_rules.py::ReachTests.test_fanning_out_names_sub_agents_only -->
 - **A connector is on only for the hats you name.** `worker.connectors` in your profile's `config/settings.json` maps
   a connector, by the name `/mcp` lists it under, to the hats that keep it: `"claude.ai Figma": ["plan", "build",
@@ -729,10 +732,10 @@ migrated or refused, never silently used. `profile/employees/`, the `employees`,
 <!-- test: test_hw.py::HwTests.test_schema_migrates_old_sessions; test_hw_assign.py::SpawnTests.test_the_arguments_of_removed_features_are_refused_not_ignored; test_hw_employee.py::DbTests.test_a_database_from_before_hats_lost_their_identities_keeps_working -->
 
 - **Connector tools denied by name.** A profile from before the rename has no `worker.deny_tools` in
-  `config/settings.json` (the old code kept that list in code), so its workers are spawned with `"deny": []`
-  and may call a connector's write tools. `bin/hw start` warns when the setting is missing or empty; copy the
+  `config/settings.json` (the old code kept that list in code), so its workers are denied only the
+  built-in tools Herdwright turns off and may call a connector's write tools. `bin/hw start` warns when the setting is missing or empty; copy the
   `worker.deny_tools` list from `profile.template/config/settings.json` if your profile uses such a connector.
-  <!-- test: test_hw.py::HwTests.test_start_warns_when_worker_deny_tools_is_missing_from_an_upgraded_profile; test_hw.py::HwTests.test_start_warns_when_worker_deny_tools_is_empty -->
+  <!-- test: test_hw.py::HwTests.test_start_warns_when_worker_deny_tools_is_missing_from_an_upgraded_profile; test_hw.py::HwTests.test_start_warns_when_worker_deny_tools_is_empty; test_hw.py::HwTests.test_the_deny_tools_warning_says_what_workers_are_still_denied -->
 - **Four steps (November 2026).** A task you add from now on starts with a plan session unless it is marked small.
   Tasks that were already open keep running as before: their build writes its own plan. Your model, effort and
   variant settings keep working for every step until you set one for a step.

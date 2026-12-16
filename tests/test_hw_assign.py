@@ -23,7 +23,7 @@ import hwlib
 
 HOME = Path(__file__).resolve().parents[1]
 BRIEF = "# Brief\n\n## Plan\n- one\n\n## Definition of done\n- done\n"
-# the built-in Claude Code tools no worker starts with (bin/hw: CLAUDE_TOOLS_OFF), spelled out: the test is the record
+# the built-in Claude Code tools no worker starts with (bin/hw: CLAUDE_TOOLS_OFF), spelled out: the test is the record (T446 plan, D4)
 CORE_TOOLS_OFF = ["AskUserQuestion", "Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents", "ShareOnboardingGuide", "Skill"]
 
 
