@@ -141,11 +141,9 @@ class Spawn(LoopCase):
         self.assertEqual(agent["facts"]["status_file"], str(self.w.profile / ".cache" / "status" / f"{s['session']}.log"))
         rules = self.w.worker_rules(s["agent"])
         self.assertIn("Hat: build", rules.read_text())
-        if self.RUNTIME == "claude":
-            self.assertEqual(agent["facts"]["rules"], str(rules))  # the rules it is told to read are the ones it runs under
-        else:  # OpenCode loaded them as an instruction file: the brief names no second copy
-            self.assertIn("Your worker rules are already in your instructions", agent["prompts"][0])
-            self.assertIsNone(agent["facts"]["rules"])
+        # either runtime loaded them at its start (`rules` is that file): the brief names no second copy
+        self.assertIn("Your worker rules are already in your instructions", agent["prompts"][0])
+        self.assertIsNone(agent["facts"]["rules"])
 
         # the worktree is guarded: its own branch takes a commit, a protected one does not
         (worktree / "a.txt").write_text("a\n")

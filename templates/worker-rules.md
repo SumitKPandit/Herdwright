@@ -85,7 +85,7 @@ waste stops everyone.
   scope rather than pasting large context; start sub-agents only for independent, parallel work.
 - **Keep work resumable.** Record progress in files as you go, so a pause never repeats
   work.
-- **Fan out sparingly.** Use a workflow or sub-agents only for many independent units of work, at most
+- **Fan out sparingly.** Use sub-agents only for many independent units of work, at most
   4 at once, and never for mechanical steps (a script does those). Each one resends context.
 - **Start fresh for an unrelated task.** If you are asked to switch to unrelated work, finish or record
   where you are and tell Herdwright (`HW:QUESTION`); Herdwright restarts you fresh instead of carrying a long

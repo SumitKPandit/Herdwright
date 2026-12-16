@@ -213,6 +213,12 @@ class ReachTests(KitCase):
                     if hat in hats:
                         self.assertIn(flat(anchor), reachable, f"{hat} ({where}) misses: {anchor[:60]}")
 
+    def test_fanning_out_names_sub_agents_only(self):
+        """No worker has the `Workflow` tool (bin/hw: CLAUDE_TOOLS_OFF), so the rule names no workflow."""
+        for hat in HATS:
+            self.assertIn("- **Fan out sparingly.** Use sub-agents only for many independent units of work, at most",
+                          self.kit_text(hat), hat)
+
     def test_the_pr_checklist_moved_word_for_word(self):
         homes = {"templates/hats/build/skills/raise-pr/SKILL.md": (PR_CHECKLIST, HW_CHECKS, HW_REVIEW_PREP, CHECK_DRAFT, HW_QA),
                  "templates/skills/helpers/SKILL.md": (PR_CHECKLIST.splitlines()[-1], HW_CHECKS, HW_REVIEW_PREP, CHECK_DRAFT, HW_QA)}
