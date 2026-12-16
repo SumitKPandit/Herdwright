@@ -20,6 +20,9 @@ export type PermissionRequest = { id: string; tool: string; input: string };
 export type AssistantModel = { model?: string; effort?: string; context?: number };
 
 /** What the coordinator module tells the window. */
+/** One step of the coordinator's turn, as the runtime reports it (T430): the model asked, compacting, or a tool used. */
+export type Step = { kind: "thinking" } | { kind: "compacting" } | { kind: "tool"; tool: string; detail: string };
+
 export type CoordinatorEvent =
   | { type: "state"; state: "starting" | "working" | "idle" | "ended" }
   | { type: "turn"; wake: boolean }
@@ -29,4 +32,5 @@ export type CoordinatorEvent =
   | { type: "permission"; request: PermissionRequest }
   | { type: "permission-closed"; id: string }
   | { type: "notice"; text: string; takeOver: boolean }
+  | { type: "step"; step: Step }
   | ({ type: "model" } & AssistantModel);

@@ -58,6 +58,9 @@ export const sdk = {
   text: (text: string) => ({ type: "assistant", message: { content: [{ type: "text", text }] }, parent_tool_use_id: null }),
   thinking: () => ({ type: "assistant", message: { content: [{ type: "thinking", thinking: "…" }] }, parent_tool_use_id: null }),
   result: () => ({ type: "result", subtype: "success" }),
+  status: (status: "requesting" | "compacting" | null) => ({ type: "system", subtype: "status", status }),
+  tool: (name: string, input: Record<string, unknown>, parent: string | null = null) =>
+    ({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_1", name, input }] }, parent_tool_use_id: parent }),
 };
 
 type StopHook = (input: Record<string, unknown>) => Promise<unknown>;
