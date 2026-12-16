@@ -64,6 +64,7 @@ description: Intake a new piece of work from the user, record it, write a brief 
    `hat=analyst` in step 3; it writes its own plan and a report, and needs no plan check, review, QA or merge. After the plan session: `bin/hw plan check <T>`, read the plan
    against the brief, record `bin/hw plan check <T> ok` (and the user's approval, when they switched it on; with a brief
    per repo, each plan on its own: `repo=<repo>`), then
-   spawn `hat=build`; after the build, `hat=qa` and `hat=review` together.
+   spawn `hat=build`. The watcher starts `hat=qa` and `hat=review` after a finished build; spawn them yourself only
+   when a wake says so (the build's DONE came to you, one did not start, or you closed the build by hand).
 5. Make sure the watcher is running (`bin/hw start` says how on this runtime; `docs/reference.md` "On Claude Code", "On OpenCode"). Tell the user: T-id, session(s),
    worktree, branch and model. Commit the profile.
