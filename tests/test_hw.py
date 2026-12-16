@@ -1154,9 +1154,10 @@ class HwTests(unittest.TestCase):
             self.assertIsNone(self.z.scan_working(conn, s, alerts))  # throttled by WORKING_SCAN
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0], 1)
 
-    def test_a_worker_waiting_on_its_own_run_raises_no_stall_and_a_working_one_still_does(self):
-        """A worker that ends its turn with HW:WAITING is idle and is neither nudged nor reported as stalled: its wait
-        is logged once, when it appears. A working worker with no plan progress still raises STALL."""
+    def test_a_worker_waiting_on_its_own_run_is_not_nudged_and_a_working_one_still_stalls(self):
+        """A worker that ends its turn with HW:WAITING is idle and is not nudged or reported as a lapse: its wait is
+        logged once, when it appears. Past STALL_MINUTES with no progress it raises one STALL naming the wait (T425).
+        A working worker with no plan progress still raises STALL."""
         conn = self.session()
         s = conn.execute("SELECT * FROM sessions").fetchone()
         alerts = {}
@@ -1169,7 +1170,9 @@ class HwTests(unittest.TestCase):
             again = "HW:WAITING\nthe full test suite\n\n⏺ Run 1 passed.\n\nHW:WAITING\nthe full test suite"
             self.assertIsNone(self.z.settle_turn(conn, s, "", alerts, "S1 T1 qa → idle", 5, again, None))  # run 2, same words
             self.assertNotIn("lapse", alerts[s["id"]])
-            self.assertEqual(self.z.health_events(conn, s, None, "idle", alerts), [])
+            waited = self.z.health_events(conn, s, None, "idle", alerts)
+            self.assertEqual(len(waited), 1)
+            self.assertIn("STALL: waiting on the full test suite, no plan file yet for ", waited[0])
             self.assertEqual(self.z.health_events(conn, s, None, "idle", alerts), [])
             self.z.settle_turn(conn, s, "", alerts, "S1 T1 qa → idle", 6, "HW:QUESTION\n1. Which greeting?", None)
             self.assertNotIn("waiting", alerts[s["id"]])  # a later block ends the wait
@@ -1419,16 +1422,56 @@ class HwTests(unittest.TestCase):
         self.assertEqual((line, tick[0], len(prompts)), (None, "nudge", 1))
         self.assertNotIn("waiting", alerts[1])
 
-    def test_a_long_wait_raises_no_stall(self):
-        """A worker idle on this turn's HW:WAITING past STALL_MINUTES, with no plan change and no new files: no line,
-        however often the watcher looks; the wait's one record is the `waiting` event logged when it appeared."""
+    def test_a_long_wait_raises_one_stall(self):
+        """A worker idle on this turn's HW:WAITING past STALL_MINUTES, with no plan change and no new files, wakes the
+        coordinator once with a STALL naming the wait (T425: S1577 sat 3 h on two hung shells unseen); the next looks
+        say nothing, and the wait itself is still logged once."""
         alerts = {}
         self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
         s = self._conn.execute("SELECT * FROM sessions").fetchone()
         with patch.object(self.z, "output_files_since", return_value=0), patch.object(self.z, "note_session_id"):
-            for _ in range(3):
+            first = self.z.health_events(self._conn, s, None, "idle", alerts)
+            self.assertEqual(len(first), 1)
+            self.assertRegex(first[0], r"^S1 T1 \S+ · STALL: waiting on the full test suite, no plan file yet for \d+ min "
+                                       r"\(read its screen: is that still running\?\)$")
+            for _ in range(2):
                 self.assertEqual(self.z.health_events(self._conn, s, None, "idle", alerts), [])
         self.assertEqual(self.waits_logged(), ["S1 waiting: the full test suite"])
+
+    def test_a_long_wait_is_reported_again_every_hour(self):
+        """A wait that lasts is told again after 2 x STALL_MINUTES of wall time, not on every look (the T401 rule)."""
+        alerts, real, later = {}, time.time(), [0]
+        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
+        s = self._conn.execute("SELECT * FROM sessions").fetchone()
+        with patch.object(self.z, "output_files_since", return_value=0), patch.object(self.z, "note_session_id"), \
+                patch.object(self.z.time, "time", side_effect=lambda: real + later[0]):
+            self.assertEqual(len(self.z.health_events(self._conn, s, None, "idle", alerts)), 1)
+            later[0] = 59 * 60
+            self.assertEqual(self.z.health_events(self._conn, s, None, "idle", alerts), [])
+            later[0] = 60 * 60
+            again = self.z.health_events(self._conn, s, None, "idle", alerts)
+            self.assertEqual(len(again), 1)
+            self.assertIn("STALL: waiting on the full test suite", again[0])
+
+    def test_an_idle_worker_without_a_wait_raises_no_stall(self):
+        """Idle or done past STALL_MINUTES after a turn that ended with no block, or with HW:DONE: no STALL line (the
+        lapse and the block are reported elsewhere)."""
+        for screen in ("⏺ Edited the file." + self.INPUT_BOX, "⏺ HW:DONE\n  Summary: built it\n" + self.INPUT_BOX):
+            alerts = {}
+            self.turn(screen, alerts, 4)
+            s = self._conn.execute("SELECT * FROM sessions").fetchone()
+            with patch.object(self.z, "output_files_since", return_value=0), patch.object(self.z, "note_session_id"):
+                for state in ("idle", "done"):
+                    self.assertEqual(self.z.health_events(self._conn, s, None, state, alerts), [], (screen, state))
+
+    def test_a_long_wait_that_still_writes_files_raises_no_stall(self):
+        """Idle on this turn's HW:WAITING past STALL_MINUTES, but files in its worktree changed within the limit: the
+        run is alive, so no line (the same "producing" rule as a working worker)."""
+        alerts = {}
+        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
+        s = self._conn.execute("SELECT * FROM sessions").fetchone()
+        with patch.object(self.z, "output_files_since", return_value=3), patch.object(self.z, "note_session_id"):
+            self.assertEqual(self.z.health_events(self._conn, s, None, "idle", alerts), [])
 
     def test_parse_block_tells_a_blocks_own_turn_from_output_after_it(self):
         """A block is this turn's when nothing but chrome follows it: the input box and the footer under it, whatever

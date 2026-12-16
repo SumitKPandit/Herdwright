@@ -23,6 +23,8 @@ tests, with the coordinator and the workers on Claude Code, then on OpenCode.
 |                                                                   | longer_new                                                           |
 | A worker waiting on its own background run is neither nudged nor | Watch.test_a_worker_waiting_on_its_own_run_is_neither_nudged_nor_    |
 | reported, and is not asked for a question                         | reported                                                             |
+| ... and wakes the coordinator once it waits past the stall limit  | Watch.test_a_worker_waiting_past_the_stall_limit_wakes_the_          |
+|                                                                   | coordinator                                                          |
 | The watcher reports a block once                                  | Watch.test_a_block_is_reported_once                                  |
 | The watcher reports a DONE once and closes the finished session   | Watch.test_a_done_is_reported_once_and_the_session_closed            |
 | The watcher reports a permission prompt once                      | Watch.test_a_permission_prompt_is_reported_once                      |
@@ -353,6 +355,18 @@ class Watch(LoopCase):
         self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 1)  # the brief only
         self.assertEqual((self.w.wakes(), self.w.rows("SELECT id FROM questions")), ([], []))
         self.assertEqual(self.w.events("waiting"), ["S1 waiting: the full test suite, in the background"])
+
+    def test_a_worker_waiting_past_the_stall_limit_wakes_the_coordinator(self):
+        """T425: S1577 ended its turn with HW:WAITING on two background shells that hung, and sat idle for 3 h while
+        nothing woke the coordinator. Past STALL_MINUTES with no progress, the watcher raises one STALL naming the wait;
+        the worker itself is not nudged."""
+        s = self.w.started(BRANCH, turns=[[{"block": "WAITING", "text": "the full test suite, in the background"}]])
+        self.w.age_sessions(40)
+        self.w.age_files(self.w.session(s["session"])["worktree"], 40)  # checked out at spawn: not the run's output
+        out = self.w.watch_once().stdout
+        self.assertRegex(out, r"\[E\d+\] S1 T\d+ .* · STALL: waiting on the full test suite, in the background, ")
+        self.assertEqual(len(self.w.wakes()), 1)
+        self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 1)  # the brief only
 
     def test_a_block_is_reported_once(self):
         reason = "No access to the staging database; I need a login."
