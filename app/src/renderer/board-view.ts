@@ -67,7 +67,8 @@ export class BoardView {
     head.append(element("span", "task", card.task));
     if (card.ticket) head.append(element("span", "ticket", card.ticket));
     if (card.tokens) head.append(element("span", "tokens", `${card.tokens} tokens`));
-    const button = this.button(["task-card"], null, `task:${card.task}`, () => this.model.open(card.task));
+    const button = this.button(["task-card"], null, `task:${card.task}`, () => this.model.open(card.task), {},
+      () => byId("content-title").focus()); // the card is gone once the detail draws: focus its heading
     button.append(head, element("span", "title", card.title));
     if (card.marks.length) {
       const marks = element("span", "marks");
@@ -83,7 +84,8 @@ export class BoardView {
 
   private detail(detail: TaskDetail): void {
     const parts: HTMLElement[] = [
-      this.button(["quiet", "back"], "Back to the board", "back", () => this.model.back()),
+      this.button(["quiet", "back"], "Back to the board", "back", () => this.model.back(), {},
+        () => byId("board-view").querySelector<HTMLElement>(`[data-key="${CSS.escape(`task:${detail.task}`)}"]`)?.focus()),
       element("p", "detail-stage", detail.stage),
     ];
     if (detail.sessions.length) {
@@ -120,8 +122,10 @@ export class BoardView {
     return section;
   }
 
-  /** A button the board draws: its key keeps focus across redraws; a click changes the model, then the window redraws. */
-  private button(classes: string[], text: string | null, key: string, act: () => void, attributes: Record<string, string> = {}): HTMLButtonElement {
+  /** A button the board draws: its key keeps focus across redraws; a click changes the model, the window redraws, then
+   * `focusAfter` places focus when the button itself is gone (open, Back). */
+  private button(classes: string[], text: string | null, key: string, act: () => void, attributes: Record<string, string> = {},
+    focusAfter?: () => void): HTMLButtonElement {
     const button = element("button", classes.join(" ") || undefined, text ?? undefined);
     button.type = "button";
     button.dataset.key = key;
@@ -129,6 +133,7 @@ export class BoardView {
     button.addEventListener("click", () => {
       act();
       this.events.changed();
+      focusAfter?.();
     });
     return button;
   }

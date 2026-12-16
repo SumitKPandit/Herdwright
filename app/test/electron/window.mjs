@@ -97,6 +97,7 @@ const SCENARIOS = {
   taskDetail: { columns: COLUMNS, board: [T12_QUESTION], workers: [session("S40", "build")], events: [idle], probe: "probe.taskDetail('T12')" },
   taskTwoSessions: { columns: COLUMNS, workers: [session("S40", "review"), session("S41", "qa", "waiting_user")], events: [idle], probe: "probe.taskDetail('T12', 'S41')" },
   taskNoSession: { columns: COLUMNS, workers: [session("S40", "build")], events: [idle], probe: "probe.taskDetail('T9')" },
+  taskFocus: { columns: COLUMNS, workers: [session("S40", "build")], events: [idle], probe: "probe.taskFocus('T12')" },
   noBoardLink: { events: [idle], probe: "probe.noBoardLink()" },
   cardReply: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], then: [{ type: "turn", wake: false }, reply(CARD_REPLY), idle], probe: "probe.cardReply('my words')" },
   frameWidth: { events: [idle, said(1, "Draw it."), { type: "turn", wake: false }, reply(PROSE + "\n\n" + DIAGRAM), idle], probe: "probe.frameWidth()" },
@@ -223,6 +224,15 @@ const PROBE = `window.probe = (() => {
       $$("#board-view .sessions button").find((b) => b.textContent.includes(then)).click();
       await sleep(200);
       return { ...seen, then: $("#board-screen").textContent };
+    },
+    taskFocus: async (task) => {
+      await showBoard();
+      $$("#board-view .task-card").find((c) => c.querySelector(".task").textContent === task).click();
+      await sleep(200);
+      const opened = document.activeElement.id;
+      $("#board-view button.back").click();
+      await sleep(200);
+      return { opened, back: document.activeElement.dataset.key ?? document.activeElement.tagName };
     },
     noBoardLink: () => ({ link: Boolean($("#board-link")), words: $$("a, button").filter((e) => /open the board/i.test(e.textContent)).length,
       boardAddress: $$("a[href]").filter((a) => /127\.0\.0\.1|localhost/.test(a.href)).length, theme: Boolean($("#theme")), bridge: Object.keys(window.herdwright).filter((k) => /board/i.test(k) && k !== "board") }),
