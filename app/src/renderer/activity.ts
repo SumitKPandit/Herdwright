@@ -13,21 +13,19 @@ export class ActivityModel {
   private open: ActivityGroup | null = null; // the group new entries join, until the user writes
   private wake = false;
   private started = new Date();
-  private entry: ActivityEntry | null = null; // this turn's entry: one per turn
   private finished: Set<string> | null = null; // tasks seen in Done; null until the first poll
 
   turnStarted(wake: boolean, time = new Date()): void {
     this.wake = wake;
     this.started = time;
-    this.entry = null;
   }
 
-  /** A reply of the current turn: null when it belongs in the chat, else the log group it joined. */
+  /** A reply of the current turn: null when it belongs in the chat, else the log group it joined as a new entry (T432:
+   * a shown entry never changes). */
   reply(text: string): ActivityGroup | null {
     if (!this.wake) return null;
     if (!this.open) this.groups.push((this.open = { entries: [] }));
-    if (this.entry) this.entry.text += `\n\n${text}`;
-    else this.open.entries.push((this.entry = { text, time: this.started }));
+    this.open.entries.push({ text, time: this.started });
     return this.open;
   }
 
