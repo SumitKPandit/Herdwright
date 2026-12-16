@@ -1,6 +1,7 @@
 // The selected card in the content area: its text at the reading measure, Zed's last reply, the answer box and the
 // card's actions. The state lives in NeedsModel; this draws it and turns clicks into the fixed coordinator messages.
 import { api, byId, element } from "./api.ts";
+import { notSentNotice } from "./inbox.ts";
 import { age, questionParts, type Card, type NeedsModel } from "./needs.ts";
 import type { PermissionRequest } from "../shared/types.ts";
 
@@ -29,13 +30,11 @@ export class CardView {
   /** Draws a card ("card:<key>") or a permission ("permission:<id>"); worker is the row of the card's worker, if one runs. */
   show(key: string, worker: string | null): void {
     const view = byId("card-view");
-    const tools = byId("content-tools");
-    tools.replaceChildren();
     view.classList.toggle("permission", key.startsWith("permission:"));
     const permission = this.needs.permissions.find((p) => `permission:${p.id}` === key);
     if (permission) return this.permission(permission, view);
     const card = this.needs.open.concat(this.needs.later).find((c) => `card:${c.key}` === key);
-    if (card) this.card(card, worker, view, tools);
+    if (card) this.card(card, worker, view);
   }
 
   /** The age in the header, kept current without redrawing the card (and the box the user types in). */
@@ -44,7 +43,7 @@ export class CardView {
     if (card) byId("content-meta").textContent = age(card.since, new Date());
   }
 
-  private card(card: Card, worker: string | null, view: HTMLElement, tools: HTMLElement): void {
+  private card(card: Card, worker: string | null, view: HTMLElement): void {
     const { number, text: words } = questionParts(card);
     byId("content-title").textContent = [card.task, KINDS[card.kind] ?? card.kind, number].filter(Boolean).join(" ");
     byId("content-meta").textContent = age(card.since, new Date());
@@ -53,14 +52,17 @@ export class CardView {
     if (card.kind === "plan awaiting approval" && card.task) measure.append(this.plan(card.task));
     if (card.reply) measure.append(element("p", "reply", `${this.assistant}: ${card.reply}`));
     const actions = element("div", "actions");
+    const problem = element("span", "problem");
+    problem.setAttribute("aria-live", "polite");
     if (card.sent) actions.append(element("span", "sent", `Sent to ${this.assistant}.`));
     for (const action of this.needs.actions(card.key)) {
-      if (action === "Send") this.answerBox(card, measure, actions);
-      else if (action === "Approve") actions.append(this.button("Approve", "primary", () => this.send(card.key, this.needs.approve(card.key))));
+      if (action === "Send") this.answerBox(card, measure, actions, problem);
+      else if (action === "Approve") actions.append(this.button("Approve", "primary", () => void this.send(card.key, this.needs.approve(card.key), measure, problem)));
       else if (action === "Open PR") actions.append(this.button("Open PR", "primary", () => void api.open(this.needs.link(card.key)!)));
-      else if (action === "Later") tools.append(this.button("Later", "quiet", () => { this.needs.putOff(card.key); this.events.acted(`card:${card.key}`); }));
+      else if (action === "Later") actions.append(this.button("Later", "quiet", () => { this.needs.putOff(card.key); this.events.acted(`card:${card.key}`); })); // beside the main action (design N7)
     }
     if (worker) actions.append(this.button("See the worker’s screen", "quiet", () => this.events.select(worker)));
+    actions.append(problem);
     measure.append(actions);
     view.replaceChildren(measure);
   }
@@ -93,33 +95,30 @@ export class CardView {
     return section;
   }
 
-  private answerBox(card: Card, measure: HTMLElement, actions: HTMLElement): void {
+  private answerBox(card: Card, measure: HTMLElement, actions: HTMLElement, problem: HTMLElement): void {
     const box = element("textarea");
     box.rows = 3;
     box.placeholder = "Your answer";
     box.setAttribute("aria-label", `Answer to ${card.key}`);
     box.value = this.drafts.get(card.key) ?? "";
     box.addEventListener("input", () => this.drafts.set(card.key, box.value));
-    const problem = element("span", "problem");
-    problem.setAttribute("aria-live", "polite");
-    const send = () => {
+    const send = async () => {
       const result = this.needs.answer(card.key, box.value);
       if ("problem" in result) {
         problem.textContent = result.problem;
         box.setAttribute("aria-invalid", "true");
         return;
       }
-      this.drafts.delete(card.key);
-      this.send(card.key, result.send);
+      if (await this.send(card.key, result.send, measure, problem)) this.drafts.delete(card.key);
     };
     box.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
-        send();
+        void send();
       }
     });
     measure.append(box);
-    actions.append(this.button(`Send to ${this.assistant}`, "primary", send), problem);
+    actions.append(this.button(`Send to ${this.assistant}`, "primary", () => void send()));
   }
 
   private permission(request: PermissionRequest, view: HTMLElement): void {
@@ -140,9 +139,20 @@ export class CardView {
     view.replaceChildren(measure);
   }
 
-  private send(key: string, message: string): void {
-    void api.send(message);
+  /** Sends a card's message; one that is not sent leaves the card as it was, with what the user typed, and says why
+   *  (review S1575, as a reply's question block does). */
+  private async send(key: string, message: string, card: HTMLElement, problem: HTMLElement): Promise<boolean> {
+    const controls = card.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>("button, textarea");
+    controls.forEach((control) => (control.disabled = true)); // one send: no second click while it goes
+    const sent = await api.send(message);
+    controls.forEach((control) => (control.disabled = false));
+    if (!sent) {
+      this.needs.notSent(key);
+      problem.textContent = notSentNotice(this.assistant);
+      return false;
+    }
     this.events.acted(`card:${key}`);
+    return true;
   }
 
   private button(label: string, className: string, onClick: () => void): HTMLButtonElement {

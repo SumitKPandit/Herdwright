@@ -201,3 +201,17 @@ test("the pane is empty only when nothing is open, put off or asking", () => {
   model.putOff("Q1");
   assert.equal(model.empty, false, "a card in Later is not 'nothing needs you'");
 });
+
+// Review S1575 nit: a send that fails leaves the card as it was, its actions back.
+test("a card whose message was not sent takes its actions back", () => {
+  const model = new NeedsModel(new MemoryStore());
+  model.update([question(1), plan]);
+  const key = keyOf(model, "Q1");
+  model.answer(key, "main");
+  model.notSent(key);
+  assert.deepEqual(model.actions(key), ["Send", "Later"]);
+  const planKey = keyOf(model, "Board shows");
+  model.approve(planKey);
+  model.notSent(planKey);
+  assert.deepEqual(model.actions(planKey), ["Approve", "Later"]);
+});

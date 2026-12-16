@@ -57,8 +57,9 @@ test("the assistant's name shows once, its state beside it", () => {
 });
 
 // Design F13: with the list hidden there is one bar, with the logo and the name, and its Needs you button is quiet.
-test("with the list hidden one bar holds the name and a quiet Needs you", () => {
-  assert.deepEqual(seen.hidden, { bars: 1, needsPrimary: false, name: true });
+test("with the list hidden one bar holds the name and a quiet Needs you, and says the state once", () => {
+  assert.deepEqual(seen.hidden, { bars: 1, needsPrimary: false, name: true, stateSaid: 1 });
+  assert.equal(seen.hiddenConversation.stateSaid, 1, "with the conversation selected too (QA S1576 6)");
 });
 
 // Design F2, F3 (brief round 2): text 4.5:1, marks, the selected row and input borders 3:1, light and dark.
@@ -79,6 +80,51 @@ test("a question card's row leads with the question", () => {
 
 // Design F4 (brief round 2): a plan card shows the plan, formatted, before Approve.
 test("a plan card shows the plan to approve", () => {
-  assert.ok(seen.planCard.headings.includes("Plan: add retries to the Slack sync"), JSON.stringify(seen.planCard));
   assert.match(seen.planCard.card, /Retry three times\./);
+});
+
+// Design N3: the plan's own title is not shown a third time; the plan starts at its body.
+test("a plan card does not repeat the plan's title", () => {
+  assert.deepEqual(seen.planCard.headings, ["Steps"], JSON.stringify(seen.planCard));
+});
+
+// Design N7 (Zed): Later is a quiet button beside the card's main action, not in the header.
+test("Later sits beside the card's main action", () => {
+  assert.deepEqual(seen.questionCard.later, ["actions"]);
+  assert.deepEqual(seen.planCard.later, ["actions"]);
+});
+
+// Review S1575 nit: a card's answer that was not sent stays on the card, in its box, and says why.
+test("a card's answer that was not sent stays on the card", () => {
+  assert.deepEqual({ ...seen.cardNotSent, sent: undefined },
+    { selected: "Should the CSV export include deleted mentions?", value: "my words", problem: NOT_SENT, disabled: false, sent: undefined });
+  assert.equal(seen.cardSent.selected, "Which branch?", "a sent answer moves on to the next card (Q1180)");
+});
+
+// QA S1576 2, design N1 (Q1177, Q1179): the state beside the name is never cut, the waiting state least of all.
+test("the state beside the name is never cut short", () => {
+  for (const name of ["stateWaiting720", "stateWaiting1360", "stateIdle720", "stateStarting720"]) {
+    assert.equal(seen[name].whole, true, `${name}: ${JSON.stringify(seen[name])}`);
+  }
+  assert.equal(seen.stateWaiting720.title, "Waiting on your permission", "the full words on hover");
+});
+
+// QA S1576 4, design N2 (F10): an activity entry is one row, its time on the left; unfolding shows the entries.
+test("an activity entry is one row, and unfolding shows it", () => {
+  assert.deepEqual(seen.activityLog, { entries: 2, oneRow: true, inView: true });
+});
+
+// Design N6: short table cells keep their words on one line.
+test("short table cells do not wrap", () => {
+  assert.deepEqual(seen.table.filter(([, n]: [string, number]) => n !== 1), [], JSON.stringify(seen.table));
+});
+
+// Design N8: the conversation row has as much space above it as below.
+test("the conversation row is spaced evenly", () => {
+  assert.ok(Math.abs(seen.spacing.above - seen.spacing.below) <= 4, JSON.stringify(seen.spacing));
+});
+
+// QA S1576 5: while the first turn has no text yet, the empty conversation still shows its line.
+test("the empty line shows until the first words arrive", () => {
+  assert.deepEqual(seen.launching, ["Ask Zed anything, or answer what needs you in the list."]);
 });

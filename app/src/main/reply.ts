@@ -2,16 +2,24 @@
 // (plan T422, "Rich replies"): a `question` block becomes a question with its options and a free-text box; a `mermaid`
 // or `html` block becomes a sandboxed frame (no `allow-same-origin`) that the window posts the source to. A block that
 // does not parse, and any other fenced block, shows as code, so nothing is dropped.
-import { Marked, type Tokens } from "marked";
+import { Marked, type Renderer, type Tokens } from "marked";
 import { FRAME_PAGE } from "./frame-scheme.ts";
 
 // the coordinator's raw HTML is shown as text, never as markup
 function rawHtmlAsText({ text }: { text: string }): string {
   return escapeHtml(text);
 }
-const escaping = { html: rawHtmlAsText };
-const markdown = new Marked({ renderer: { ...escaping, code: block } });
-const cardMarkdown = new Marked({ renderer: escaping }); // a card's text: formatted, its blocks shown as code (Q12)
+const SHORT_CELL = 12; // characters: "30 min", "2026-12-16", "T423" stay on one line; a sentence may wrap (design N6)
+
+/** A short body cell, marked so it does not wrap; marked draws every other cell itself. */
+function tablecell(this: Renderer, cell: Tokens.TableCell): string | false {
+  if (cell.header || cell.text.trim().length > SHORT_CELL) return false;
+  return `<td class="short"${cell.align ? ` align="${cell.align}"` : ""}>${this.parser.parseInline(cell.tokens)}</td>\n`;
+}
+
+const shared = { html: rawHtmlAsText, tablecell };
+const markdown = new Marked({ renderer: { ...shared, code: block } });
+const cardMarkdown = new Marked({ renderer: shared }); // a card's text: formatted, its blocks shown as code (Q12)
 
 export function renderReply(text: string): string {
   return markdown.parse(text) as string;

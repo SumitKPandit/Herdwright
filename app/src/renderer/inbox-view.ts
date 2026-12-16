@@ -13,6 +13,7 @@ import type { NeedsItem, Worker } from "../shared/types.ts";
 const POLL_MS = 5000;
 const STATES = { starting: "Starting", working: "Working", idle: "Idle", ended: "Stopped" } as const;
 const WAITING_ON_PERMISSION = "Waiting on your permission";
+const WAITING_SHORT = "Waiting on you"; // the list's narrow top; the full words on hover and in the header (design N1)
 
 export class InboxView {
   private readonly assistant: string;
@@ -121,8 +122,8 @@ export class InboxView {
     const sections = this.model.sections(new Date());
     const state = this.stateWords();
     for (const id of ["state", "strip-state"]) {
-      byId(id).textContent = state;
-      byId(id).title = state; // may be cut short beside the name
+      byId(id).textContent = id === "state" && state === WAITING_ON_PERMISSION ? WAITING_SHORT : state;
+      byId(id).title = state;
       byId(id).classList.toggle("waiting", state === WAITING_ON_PERMISSION);
     }
     const hidden = this.model.listHidden;
@@ -189,15 +190,13 @@ export class InboxView {
     this.screen.show(worker);
     if (kind === "conversation") {
       byId("content-title").textContent = "Conversation"; // the name is at the list's top only (Q1205)
-      byId("content-meta").textContent = this.stateWords(); // one state in the window (design F9)
-      byId("content-tools").replaceChildren();
+      byId("content-meta").textContent = this.model.listHidden ? "" : this.stateWords(); // one state in the window (design F9); hidden, the bar's own says it (QA S1576 6)
       this.drawnContent = key;
       return;
     }
     if (worker) {
       byId("content-title").textContent = `${worker.session} ${worker.task} ${worker.title}`;
       byId("content-meta").textContent = `${worker.hat}, read-only`;
-      byId("content-tools").replaceChildren();
       this.drawnContent = key;
       return;
     }

@@ -16,6 +16,7 @@ process.on("unhandledRejection", (error) => { console.log("ERROR " + (error?.sta
 setTimeout(() => { console.log("ERROR timed out"); app.exit(1); }, 60_000).unref();
 const DIST = join(import.meta.dirname, "..", "..", "dist");
 const fence = (lang, body) => "```" + lang + "\n" + body + "\n```";
+const QUADRANT = "quadrantChart\n  x-axis Low effort --> High effort\n  y-axis Low impact --> High impact\n  Retries: [0.3, 0.8]\n  Cache: [0.7, 0.4]";
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // the work runs after ready: Electron fires ready only once this module has finished evaluating
@@ -25,10 +26,11 @@ app.whenReady().then(async () => {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const out = `http://127.0.0.1:${server.address().port}`;
 
-  const probe = `<p id="ran">no</p><a id="link" href="https://example.com/from-frame">link</a><a id="other" href="file:///etc/hosts">other</a>
+  const probe = `<p id="ran">no</p><a id="link" href="https://example.com/from-frame">link</a><a id="other" href="file:///etc/hosts">other</a><a id="scripted" href="https://example.com/scripted-click">scripted</a>
   <form id="form" method="post" action="${out}/form"><input name="a" value="1"></form>
   <script>
     parent.postMessage({ ran: true }, "*");
+    parent.postMessage({ link: "https://example.com/forged-at-load" }, "*");
     window.open("${out}/popup");
     const seal = {};
     const tryIt = (name, f) => { try { seal[name] = f(); } catch (e) { seal[name] = "blocked"; } };
@@ -39,7 +41,7 @@ app.whenReady().then(async () => {
     fetch("${out}/fetch").then(() => (seal.fetch = "reached"), () => (seal.fetch = "failed"));
     const img = new Image(); img.onload = () => (seal.img = "reached"); img.onerror = () => (seal.img = "failed"); img.src = "${out}/img";
     try { document.getElementById("form").submit(); } catch { }
-    setTimeout(() => { document.getElementById("link").click(); document.getElementById("other").click(); parent.postMessage({ seal }, "*"); }, 500);
+    setTimeout(() => { document.getElementById("scripted").click(); parent.postMessage({ seal }, "*"); }, 500); // a scripted click opens nothing
     setTimeout(() => { location.href = "${out}/nav"; }, 6000); // after the frames are read: the frame tries to leave
   </script>`;
 
@@ -50,11 +52,12 @@ app.whenReady().then(async () => {
   window.runs = 0; addEventListener("message", (e) => e.data?.ran && window.runs++);`);
   writeFileSync(join(page, "page.js"), `import { drawFrames, watchFrames } from "${pathToFileURL(join(DIST, "renderer", "frames.js"))}";
   localStorage.setItem("secret", "the window's");
+  document.documentElement.style.setProperty("--color-accent", "#123456"); // the window's accent, as app.css would give it
   addEventListener("message", (e) => e.data?.seal && console.log("SEAL " + JSON.stringify(e.data.seal)));
   watchFrames(); drawFrames(document.body);`);
   writeFileSync(join(page, "index.html"), `<!doctype html><html data-theme="light"><head><meta http-equiv="Content-Security-Policy" content="${csp}">
   <script src="bridge.js"></script><script type="module" src="page.js"></script></head><body style="width:800px">
-  ${renderReply(fence("html", probe) + "\n\n" + fence("mermaid", "flowchart LR\n  a[Plan] --> b[Build]"))}</body></html>`);
+  ${renderReply(fence("html", probe) + "\n\n" + fence("mermaid", "flowchart LR\n  a[Plan] --> b[Build]") + "\n\n" + fence("mermaid", QUADRANT))}</body></html>`);
 
   const result = { opened: [], seal: null, frames: [], heights: [], notFound: {} };
   const win = new BrowserWindow({ show: false, width: 900, height: 900, webPreferences: { contextIsolation: true, sandbox: true } });
@@ -69,9 +72,21 @@ app.whenReady().then(async () => {
   await win.webContents.executeJavaScript("document.documentElement.dataset.theme = 'dark'");
   await wait(1000);
   result.runs = await win.webContents.executeJavaScript("window.runs");
+  // real clicks, as the user's (design review S1575): the web link opens, the file: link does not
+  const [sampleFrame] = win.webContents.mainFrame.frames;
+  win.webContents.debugger.attach("1.3"); // input through the browser's router reaches the frame's own process; sendInputEvent does not
+  const at = await win.webContents.executeJavaScript("(() => { const r = document.querySelector('iframe.frame').getBoundingClientRect(); return [r.left, r.top]; })()");
+  for (const id of ["link", "other"]) {
+    const [x, y] = await sampleFrame.executeJavaScript(`(() => { const r = document.getElementById("${id}").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    const point = { x: Math.round(at[0] + x), y: Math.round(at[1] + y) };
+    for (const type of ["mousePressed", "mouseReleased"]) await win.webContents.debugger.sendCommand("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+    await wait(400);
+  }
   for (const frame of win.webContents.mainFrame.frames) {
     result.frames.push({ origin: frame.origin, ran: await frame.executeJavaScript("document.getElementById('ran')?.textContent ?? null"),
-      svg: await frame.executeJavaScript("Boolean(document.querySelector('svg .node'))"), text: await frame.executeJavaScript("document.body.innerText.slice(0, 300)") });
+      svg: await frame.executeJavaScript("Boolean(document.querySelector('svg .node'))"), text: await frame.executeJavaScript("document.body.innerText.slice(0, 300)"),
+      label: await frame.executeJavaScript("Math.min(...[...document.querySelectorAll('svg text')].map((t) => parseFloat(getComputedStyle(t).fontSize) * Math.hypot(t.getScreenCTM().a, t.getScreenCTM().b)))"),
+      linkColor: await frame.executeJavaScript("document.getElementById('link') && getComputedStyle(document.getElementById('link')).color") });
   }
   result.heights = await win.webContents.executeJavaScript("[...document.querySelectorAll('iframe.frame')].map((f) => f.offsetHeight)");
   for (const path of ["frame.html", "index.html", "../package.json", "%2e%2e/main/main.js"]) {

@@ -23,7 +23,7 @@ export function watchFrames(): void {
     const height = Number(event.data?.height);
     if (Number.isFinite(height) && height >= 0) frame.style.height = `${Math.min(height, 20000)}px`;
     const link = event.data?.link;
-    if (typeof link === "string" && isWebLink(link)) void api.open(link); // checked again: the frame's word is not trusted
+    if (typeof link === "string" && isWebLink(link) && clicked(frame)) void api.open(link); // checked again: the frame's word is not trusted
   });
   new MutationObserver(() => {
     const theme = colors();
@@ -32,6 +32,12 @@ export function watchFrames(): void {
       else post(frame, theme);
     }
   }).observe(document.documentElement, { attributeFilter: ["data-theme"] });
+}
+
+/** The user has just clicked in this frame: a real click activates the window and focuses the frame; a block's
+ *  script can do neither, as it shares frame.js's window and could post a link itself (review S1575). */
+function clicked(frame: HTMLIFrameElement): boolean {
+  return navigator.userActivation.isActive && document.activeElement === frame;
 }
 
 function post(frame: HTMLIFrameElement, theme: Record<string, string | boolean>): void {

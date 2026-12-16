@@ -113,6 +113,7 @@ export class ChatView {
       line = this.addItem("turn activity", this.assistant);
       const details = element("details");
       details.append(element("summary"), element("ol"));
+      details.addEventListener("toggle", () => details.open && details.scrollIntoView({ block: "nearest" })); // the opened entries in view (QA S1576 6)
       line.append(details);
       this.logLines.set(group, line);
     }

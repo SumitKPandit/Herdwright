@@ -21,7 +21,12 @@ const PROSE = "Both workers are started. The export is building and the retries 
 const QUESTION = "```question\nInclude deleted mentions?\n* Exclude them: the ticket says active mentions\n- Include them: complete export\n```";
 const QUESTION_CARD = "Q1170 (Engineering): Should the CSV export include deleted mentions?\n\nThe ticket does not say.";
 const PLAN = "# Plan: add retries to the Slack sync\n\n## Steps\n\n1. Add the retry test.\n2. Retry three times.";
+const TABLE = "| Step | What it does, in a sentence long enough to need the room this column has | Time |\n|---|---|---|\n"
+  + "| 1 | Add the retry test that fails until the sync retries a dropped request three times | 30 min |\n"
+  + "| 2 | Retry three times with a growing wait, then report the failure on the card | 20 min |";
 const idle = { type: "state", state: "idle" };
+const wakeReplies = [idle, { type: "turn", wake: true }, reply("Started S1590 on T423."), idle, { type: "turn", wake: true }, reply("T422 review is clean; QA is next."), idle];
+const permission = { type: "permission", request: { id: "p1", tool: "Bash", input: "git push" } };
 const said = (id, text, queued = false) => ({ type: "user", id, text, queued });
 const card = (task, kind, text, since = "2026-12-16 00:20") => ({ task, kind, text, url: null, since });
 const opener = [idle, said(1, "Where are we?"), { type: "turn", wake: false }, reply(PROSE), idle];
@@ -49,9 +54,20 @@ const SCENARIOS = {
   empty: { events: [], probe: "probe.empty()" },
   names: { events: opener, probe: "probe.names()" },
   hidden: { board: [card("T422", "question", QUESTION_CARD)], hidden: true, width: 720, events: opener, probe: "probe.bars()" },
+  hiddenConversation: { hidden: true, width: 720, events: opener, probe: "probe.bars()" },
   contrastLight: { board: [card("T422", "question", QUESTION_CARD)], events: [...opener, { type: "permission", request: { id: "p1", tool: "Bash", input: "ls" } }], probe: "probe.contrast()" },
   contrastDark: { theme: "dark", board: [card("T422", "question", QUESTION_CARD)], events: [...opener, { type: "permission", request: { id: "p1", tool: "Bash", input: "ls" } }], probe: "probe.contrast()" },
   questionCard: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.selected()" },
+  cardNotSent: { board: [card("T422", "question", QUESTION_CARD)], sends: false, events: [idle], probe: "probe.cardAnswer('my words')" },
+  cardSent: { board: [card("T422", "question", QUESTION_CARD), card("T424", "question", "Q1171 (Engineering): Which branch?", "2026-12-16 00:30")], events: [idle], probe: "probe.cardAnswer('my words')" },
+  stateWaiting720: { assistant: "Juniper", width: 720, events: [idle, permission], probe: "probe.state()" },
+  stateWaiting1360: { assistant: "Juniper", events: [idle, permission], probe: "probe.state()" },
+  stateIdle720: { assistant: "Juniper", width: 720, events: [idle], probe: "probe.state()" },
+  stateStarting720: { assistant: "Juniper", width: 720, events: [], probe: "probe.state()" },
+  activityLog: { events: [...opener, ...opener.slice(1), ...opener.slice(1), ...wakeReplies], probe: "probe.activity()" }, // long enough to scroll
+  table: { width: 720, events: [idle, said(1, "Plan?"), { type: "turn", wake: false }, reply(TABLE), idle], probe: "probe.table()" },
+  spacing: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.spacing()" },
+  launching: { events: [{ type: "turn", wake: false }, { type: "state", state: "working" }], probe: "probe.empty()" },
   planCard: { board: [card("T423", "plan awaiting approval", "Add retries to the Slack sync")], plans: { "/plan/T423": PLAN }, events: [idle], probe: "probe.selected()" },
 };
 
@@ -63,7 +79,7 @@ const STUB = `(() => {
   let listener = null;
   window.sent = [];
   window.herdwright = {
-    ready: async () => ({ view: "main", assistant: "Zed", problem: null, stopped: false }),
+    ready: async () => ({ view: "main", assistant: S.assistant || "Zed", problem: null, stopped: false }),
     board: async (path) => path === "/board.json" ? { ok: true, body: JSON.stringify({ needs_input: S.board || [], columns: [] }) }
       : path === "/workers.json" ? { ok: true, body: "[]" }
       : path in (S.plans || {}) ? { ok: true, body: S.plans[path] } : { ok: false, problem: "the board answered 404" },
@@ -121,7 +137,34 @@ const PROBE = `window.probe = (() => {
       return { outside: outside.map((el) => el.id || el.className), stateBesideName: state.top < name.bottom && state.bottom > name.top };
     },
     bars: () => ({ bars: $$(".strip, .content-head").filter(shown).length, needsPrimary: $("#strip-needs").classList.contains("primary"),
-      name: shown($("#strip-assistant")) || $$(".content-head .logo").some(shown) }),
+      name: shown($("#strip-assistant")) || $$(".content-head .logo").some(shown),
+      stateSaid: $$(".content-head *").filter((el) => shown(el) && el.children.length === 0 && el.textContent.trim() === $("#strip-state").textContent).length }),
+    cardAnswer: async (words) => {
+      const box = $("#card-view textarea");
+      box.value = words;
+      box.dispatchEvent(new Event("input"));
+      $("#card-view .actions button.primary").click();
+      await new Promise((r) => setTimeout(r, 150));
+      return { selected: $(".row[aria-current='true'] .title")?.textContent ?? null, value: $("#card-view textarea")?.value ?? null,
+        problem: $("#card-view .problem")?.textContent ?? null, disabled: $$("#card-view button, #card-view textarea").some((c) => c.disabled), sent: window.sent };
+    },
+    state: () => { const s = $("#state"); return { text: s.textContent, title: s.title, whole: s.scrollWidth <= s.clientWidth && shown(s) }; },
+    activity: async () => {
+      $(".activity summary").click();
+      await new Promise((r) => setTimeout(r, 300));
+      const scroller = $("#chat-scroll").getBoundingClientRect();
+      const entries = $$(".activity ol > li");
+      return { entries: entries.length, oneRow: entries.every((li) => Math.abs(li.querySelector("time").getBoundingClientRect().top - li.querySelector("time + *").getBoundingClientRect().top) < 4),
+        inView: entries.every((li) => li.getBoundingClientRect().bottom <= scroller.bottom + 1) };
+    },
+    table: () => $$(".prose td").filter((td) => td.textContent.trim().length <= 12).map((td) => [td.textContent.trim(), lines(td).length]),
+    spacing: () => {
+      // as the eye reads it: from the text of one row to the text of the next (a row's padding is space too)
+      const box = (s) => $(s).getBoundingClientRect();
+      const conversation = [box("#conversation-rows .title"), box("#conversation-rows .meta")];
+      return { above: Math.round(conversation[0].top - box("#needs-rows li:last-child .meta").bottom),
+        below: Math.round(box("#workers-title").top - conversation[1].bottom) };
+    },
     contrast: () => {
       const primary = $$("button.primary").find(shown);
       const selected = $(".row[aria-current='true']");
@@ -139,7 +182,8 @@ const PROBE = `window.probe = (() => {
       };
     },
     selected: () => ({ title: $(".row[aria-current='true'] .title")?.textContent, meta: $(".row[aria-current='true'] .meta")?.textContent,
-      head: $("#content-title").textContent, card: $("#card-view").textContent, headings: $$("#card-view h1, #card-view h2").map((h) => h.textContent) }),
+      head: $("#content-title").textContent, card: $("#card-view").textContent, headings: $$("#card-view h1, #card-view h2").filter(shown).map((h) => h.textContent),
+      later: $$("button").filter((b) => shown(b) && b.textContent === "Later").map((b) => b.parentElement.className) }),
   };
 })();`;
 
