@@ -411,11 +411,13 @@ def stop_command(hw_home):
     return f"{Path(hw_home) / 'bin' / 'hw-employee'} stop-guard"
 
 
-def claude_settings(hw_home, deny_tools=()):
+def claude_settings(hw_home, deny_tools=(), connectors_off=()):
     """Contents of the per-session `claude --settings` file (additive to the project's own settings). `deny_tools` are the
     tool names a hat session may not call (`worker.deny_tools` in the profile's config/settings.json), e.g. a connector's
-    write tools: only Herdwright, with the user present, posts."""
+    write tools: only Herdwright, with the user present, posts. `connectors_off` are the connectors the session starts
+    without, by the name Claude Code lists them under: denying a connector's tools would leave its manual in the start."""
     return {"permissions": {"deny": list(deny_tools)},
+            **({"deniedMcpServers": [{"serverName": name} for name in connectors_off]} if connectors_off else {}),
             "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook_command(hw_home), "timeout": 10}]}],
                       "Stop": [{"hooks": [{"type": "command", "command": stop_command(hw_home), "timeout": 10}]}]}}
 

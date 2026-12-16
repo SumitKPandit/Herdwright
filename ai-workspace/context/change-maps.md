@@ -61,6 +61,23 @@ sections to hats: `profile/bin/check-worker-rules` (profile).
 Find all: `grep -rln "profile_rules_for\|worker_rules_text\|hats: " bin templates profile.template`
 Checked by: `tests/test_hw_worker_rules.py`, `tests/test_hw_worker_skills.py`, `profile/bin/check-worker-rules`
 
+## What a Claude worker starts with
+Rule: every call re-reads the start, so a worker starts with only what its hat uses (T446; measured per hat in
+`ai-workspace/changes/t446-smaller-session-start/verification.md`). Its rules reach it once, as
+`--append-system-prompt-file`; the first prompt names no rules file. Seven built-in tools are denied in its settings
+file, `Skill` among them, which takes the skill list along: `Skill` denied without `Workflow` makes Claude Code put
+the workflow reference into `Workflow`'s schema. So the first prompt names the hat's skills and the folder names
+under the worktree's `hwlib.REPO_SKILL_FOLDERS` (not the lifecycle skills). A connector is left out per hat by
+`worker.connectors` of the profile (`deniedMcpServers`; denying its tools would leave its manual in the start); the
+one name core knows is `Claude in Chrome` (`--no-chrome`). With `claude-artifacts` off Claude Code offers larger
+built-in `Artifact` tools, which the profile then denies in `worker.deny_tools`. OpenCode workers are not changed.
+Lives in: `bin/hw: CLAUDE_TOOLS_OFF, CLAUDE_IN_CHROME, claude_launch, worker_connectors_off, hat_kit, cmd_spawn,
+hat_intro, repo_skills_line`; `bin/lib/hwdeny.py: claude_settings`; `templates/worker-rules.md` ("Fan out sparingly"
+names no workflow); `profile.template/config/settings.json`; docs/reference.md "On Claude Code".
+Find all: `grep -rn "CLAUDE_TOOLS_OFF\|connectors_off\|deniedMcpServers\|repo_skills_line" bin`
+Checked by: `tests/test_hw_assign.py: RenderedPolicyTests, SpawnTests`, `tests/test_hw_release.py: TemplateDenyTests`,
+`tests/test_hw_worker_rules.py: ReachTests.test_fanning_out_names_sub_agents_only`
+
 ## A task's expected tokens
 Rule: the first `spawn` of a task (no session of it yet) prints `expected tokens for T<id>: … (pass this on to the user
 with the start)` before its JSON line:

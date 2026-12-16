@@ -1940,12 +1940,20 @@ def worker_rules_text(hat):
     return text.replace("{{HW_HOME}}", str(HW_HOME)).replace("{{PROFILE}}", str(PROFILE_DIR))
 
 
+# The built-in Claude Code tools no worker starts with (T446): every call re-reads their schemas. The question dialog,
+# which the worker rules forbid; four tools no worker has a use for; and `Skill`, which takes the skill list with it
+# (a hat's skills load with `hw-employee skill show`). `Skill` is only ever off together with `Workflow`: without
+# `Skill`, Claude Code puts the workflow reference into `Workflow`'s own schema, and the start grows.
+CLAUDE_TOOLS_OFF = ["AskUserQuestion", "Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents", "ShareOnboardingGuide", "Skill"]
+CLAUDE_IN_CHROME = "Claude in Chrome"  # the one name in `worker.connectors` that is a launch flag, not a connector
+
+
 def claude_launch(agent, model, effort, kit):
     """CLI arguments to start a worker with its `kit` (hat_kit): the rules file and the hat's deny policy.
     --add-dir: workers read their brief, rules and knowledge from the profile outside their worktree."""
     return ["--permission-mode", "auto", "-n", agent, "--append-system-prompt-file", str(kit["rules"]),
             "--add-dir", str(PROFILE_DIR), *(["--model", model] if model else []), *(["--effort", effort] if effort else []),
-            "--settings", str(kit["claude_settings"])]
+            "--settings", str(kit["claude_settings"]), *(["--no-chrome"] if CLAUDE_IN_CHROME in kit["connectors_off"] else [])]
 
 
 def worker_deny_tools():
@@ -1957,6 +1965,17 @@ def worker_deny_tools():
         return []
     deny_tools = worker.get("deny_tools")
     return deny_tools if isinstance(deny_tools, list) else []
+
+
+def worker_connectors_off(hat):
+    """The connectors a session of `hat` starts without: each name in `worker.connectors` of the profile's
+    config/settings.json (a connector as Claude Code lists it, and the hats that keep it) whose list lacks the hat.
+    A connector the profile does not name stays on; [] when the profile sets none, or a malformed shape."""
+    worker = hwlib.settings().get("worker")
+    connectors = worker.get("connectors") if isinstance(worker, dict) else None
+    if not isinstance(connectors, dict):
+        return []
+    return [name for name, hats in connectors.items() if isinstance(hats, list) and hat not in hats]
 
 
 def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None, plan=None):
@@ -1991,8 +2010,10 @@ def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_p
         kit["opencode_server"] = private_server(config_dir / "server.log")
         env += [f"OPENCODE_CONFIG_DIR={config_dir}", f"OPENCODE_PASSWORD={kit['opencode_server']['password']}"]
     else:
+        kit["connectors_off"] = worker_connectors_off(hat)
         kit["claude_settings"] = out / f"{agent}-settings.json"
-        kit["claude_settings"].write_text(json.dumps(hwdeny.claude_settings(HW_HOME, deny_tools), indent=2) + "\n")
+        kit["claude_settings"].write_text(json.dumps(hwdeny.claude_settings(
+            HW_HOME, CLAUDE_TOOLS_OFF + deny_tools, [c for c in kit["connectors_off"] if c != CLAUDE_IN_CHROME]), indent=2) + "\n")
     return kit, env
 
 
@@ -2435,13 +2456,13 @@ def cmd_spawn(args):
     # 3. hand over the brief
     require_lock()
     STATUS_DIR.mkdir(parents=True, exist_ok=True)
-    # OpenCode already loaded the rules as an instruction file (hat_kit): naming the file would load them twice
-    rules = ("Your worker rules are already in your instructions (they begin '# You are a Herdwright worker'). Read"
-             if runtime == "opencode" else f"Read your worker rules at {kit['rules']} and")
+    # either runtime already loaded the rules (hat_kit: Claude's system prompt file, OpenCode's instruction file):
+    # naming the file would load them twice
     text = (f"You are the engineering worker, NOT the Herdwright coordinator, for session S{sid} / task T{tid}. "
             f"Do not onboard, acquire the coordinator lock, or change the coordinator's task database. "
             f"Herdwright's home is {HW_HOME}; the user's profile is {PROFILE_DIR}. "
-            f"{rules} your brief at {brief}, then "
+            f"Your worker rules are already in your instructions (they begin '# You are a Herdwright worker'). "
+            f"Read your brief at {brief}, then "
             f"{PROFILE_DIR}/knowledge/repos/{kv['repo']}.md if it exists. "
             f"Your status file is {STATUS_DIR}/S{sid}.log (see 'Report status' in your rules). ")
     text += hat_intro(conn, hat, tid, plan, analyst_paths, worktree)
@@ -2541,6 +2562,7 @@ def hat_intro(conn, hat, tid, plan=None, analyst_paths=None, worktree=None):
     a re-review starts from them, not from anyone's memory of the work), and for a build the blockers it answers, by name."""
     text = (f"You wear the {hat} hat. "
             f"Skills load when they apply (`hw-employee skill show <name>`): {', '.join(emp.hat_skills(hat, worktree))}. "
+            + repo_skills_line(worktree) +
             f"Herdwright's scripts (`hw-employee`, `hw-checks`, ...) are in {HW_HOME / 'bin'}: call them by that path when they are "
             f"not on your PATH. "
             f"Before HW:DONE run {' or '.join(f'`{line}`' for line in emp.finish_lines(hat))}. ")
@@ -2570,6 +2592,22 @@ def hat_intro(conn, hat, tid, plan=None, analyst_paths=None, worktree=None):
     if hat == "build" and (blockers := emp.blockers_to_answer(conn, tid)):
         text += f"{ANSWER_BLOCKERS} {emp.blocker_lines(blockers)}. "
     return text
+
+
+def repo_skills_line(worktree):
+    """The first prompt's sentence naming the repository's own skills and the folder each is in, never their text: no
+    worker starts with the skill list (CLAUDE_TOOLS_OFF), so this is how it learns they exist. "" when there are none.
+    The lifecycle skills are left out: a hat is told the ones it follows with its own skills."""
+    skills = [(skill.parent.name, folder) for folder in hwlib.REPO_SKILL_FOLDERS
+              for skill in sorted(Path(worktree, folder).glob("*/SKILL.md"))] if worktree else []
+    found = {}
+    for name, folder in skills:
+        if name not in hwlib.AIDLC_SKILLS:
+            found.setdefault(name, folder)  # a skill in two folders is named once, with the first
+    if not found:
+        return ""
+    return ("This repository's own skills, by name: " + ", ".join(f"{name} ({folder})" for name, folder in found.items())
+            + ": read a skill's SKILL.md in its folder when it applies. ")
 
 
 def plan_handover(plan, steps):
