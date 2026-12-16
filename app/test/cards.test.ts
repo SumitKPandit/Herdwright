@@ -5,6 +5,7 @@ import { LATER_KEY, NeedsModel, age, type Store } from "../src/renderer/needs.ts
 import { Coordinator } from "../src/main/coordinator/coordinator.ts";
 import type { NeedsItem } from "../src/shared/types.ts";
 import { FakeDriver } from "./fakes.ts";
+import { answerMessage } from "../src/shared/messages.ts";
 
 const question = (n: number, since = "2026-12-15 09:00", task = "T1"): NeedsItem =>
   ({ task, kind: "question", text: `Q${n} (Engineering): which base branch?`, url: null, since });
@@ -200,6 +201,34 @@ test("the pane is empty only when nothing is open, put off or asking", () => {
   assert.equal(model.empty, false);
   model.putOff("Q1");
   assert.equal(model.empty, false, "a card in Later is not 'nothing needs you'");
+});
+
+// T423: a worker's question with options, as the board gives them (plan, "The board item").
+const withOptions = (): NeedsItem => ({
+  ...question(5), text: "Q5 Engineering: Which cache?",
+  options: [{ label: "Redis", why: "already deployed", recommended: true }, { label: "Memcached", why: "lighter", recommended: false }],
+});
+
+test("choosing a card's option sends the same answer as typing it", () => {
+  const model = new NeedsModel(new MemoryStore());
+  model.update([withOptions()]);
+  const chosen = model.open[0].options![0].label;
+  assert.deepEqual(model.answer("Q5", chosen), { send: answerMessage("Q5", "Redis") });
+  assert.equal(model.open[0].sent, true);
+});
+
+test("a card with options still takes an own answer", () => {
+  const model = new NeedsModel(new MemoryStore());
+  model.update([withOptions()]);
+  assert.deepEqual(model.answer("Q5", "  Neither: use the CDN  "), { send: answerMessage("Q5", "Neither: use the CDN") });
+});
+
+test("a sent card with options offers nothing more", () => {
+  const model = new NeedsModel(new MemoryStore());
+  model.update([withOptions()]);
+  model.answer("Q5", "Redis");
+  model.update([withOptions()]);
+  assert.deepEqual(model.actions("Q5"), []);
 });
 
 // Review S1575 nit: a send that fails leaves the card as it was, its actions back.

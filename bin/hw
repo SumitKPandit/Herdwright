@@ -1295,6 +1295,20 @@ def question_line(q, width=200):
     return first + (" …" if len(lines) > 1 or len(lines[0]) > width else "")
 
 
+OPTION_PART = re.compile(r"^([*-])\s+(.+?)(?::\s+(.+))?$")  # the chat's rule: app/src/main/reply.ts, question
+
+
+def question_parts(text):
+    """A question in the option form (T423): its ask, then options as `* Label: why` (recommended) or `- Label: why`,
+    parted by newlines or ` || `. (ask, [{label, why, recommended}], recommended first) or None: all or nothing."""
+    ask, *rest = [p.strip() for line in text.splitlines() for p in line.split(" || ") if p.strip()] or [""]
+    options = [OPTION_PART.match(p) for p in rest]
+    if not ask or not options or not all(options):
+        return None
+    options = [{"label": m[2], "why": m[3] or "", "recommended": m[1] == "*"} for m in options]
+    return ask, sorted(options, key=lambda o: not o["recommended"])
+
+
 def render_digest(conn):
     """`status`: one line per open task (state, what it waits on, sessions as a count, the last event), the open
     questions by their first line and the last few finished tasks. Every detail is in `status --full` and STATUS.md."""
@@ -1401,8 +1415,7 @@ def needs_input(conn, tasks):
     qs = conn.execute("SELECT q.* FROM questions q LEFT JOIN tasks t ON t.id=q.task_id WHERE q.status='open' "
                       "AND t.status IS NOT 'cancelled' ORDER BY q.id").fetchall()  # cancelled work is hidden (Q1109)
     asked = {q["task_id"] for q in qs}
-    items = [{"task": q["task_id"] and f"T{q['task_id']}", "kind": "question", "text": f"Q{q['id']} {question_line(q)}",
-              "url": None, "since": q["asked_at"]} for q in qs]
+    items = [question_item(q) for q in qs]
     for t in tasks:
         if t["status"] == "waiting_user" and t["id"] not in asked:
             items.append(needs_item(t, "waiting on you"))
@@ -1413,6 +1426,15 @@ def needs_input(conn, tasks):
                               (t["id"],)).fetchone()
             items.append(needs_item(t, "ready for review", pr and pr["pr_url"]))
     return sorted(items, key=lambda item: item["since"])
+
+
+def question_item(q):
+    """An open question on the board: with its options as parts when it is in the option form (T423, Q1207)."""
+    item = {"task": q["task_id"] and f"T{q['task_id']}", "kind": "question", "text": f"Q{q['id']} {question_line(q)}",
+            "url": None, "since": q["asked_at"]}
+    if parts := question_parts(q["question"]):
+        item.update(text=f"Q{q['id']} {parts[0]}", options=parts[1])
+    return item
 
 
 def needs_item(t, kind, url=None):

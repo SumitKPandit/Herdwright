@@ -1549,6 +1549,19 @@ class HwTests(unittest.TestCase):
     def questions(self, conn):
         return [r["question"] for r in conn.execute("SELECT question FROM questions ORDER BY id")]
 
+    def test_a_status_question_with_options_is_recorded_and_announced_whole(self):
+        asked = "Engineering: Which cache? || * Redis: already deployed || - Memcached: lighter"
+        conn = self.session()
+        self.z.STATUS_DIR.mkdir(parents=True)
+        (self.z.STATUS_DIR / "S1.log").write_text(f"needs-decision: {asked}\n")
+        events = []
+        self.z.status_events(conn, conn.execute("SELECT * FROM sessions").fetchone(), {}, events)
+        self.assertEqual(self.questions(conn), [asked])
+        self.assertIn(f"Q1: {asked}", events[0])
+        self.output.truncate(0)
+        self.z.cmd_q(["show", "Q1"])
+        self.assertIn(asked, self.output.getvalue())
+
     def test_a_reworded_screen_copy_of_a_status_question_is_no_second_question(self):
         conn, _, alerts = self.status_asked("needs-decision: Red or blue? I recommend red.")
         line, _ = self.settle(self.REWORDED, alerts)

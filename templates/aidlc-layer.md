@@ -6,7 +6,8 @@ skill and this section differ, this section wins. Never edit the skills, and rea
 the repository.
 
 - **Questions.** Every question a skill would ask the user goes to Herdwright as an `HW:QUESTION` block, with its
-  `needs-decision:` status line, never the dialog or an ask-the-user tool; then end your turn.
+  `needs-decision:` status line (its options in the option form, "Report status"), never the dialog or an
+  ask-the-user tool; then end your turn.
 - **One plan.** The plan is the change folder's `plan.md` your first prompt names; there is no second plan. A plan
   session writes it and `ai-workspace/context/` only, leaves it at `Status: draft`, and ends every step with a rough
   time (`~<time>`, like `~40 min`).
