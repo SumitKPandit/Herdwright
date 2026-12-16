@@ -59,6 +59,11 @@ const SCENARIOS = {
       said(2, "And then stop.", true), reply("1 2 3 4 5"), { type: "delivered", id: 2 }, idle],
     probe: "probe.turns()",
   },
+  wakeAfterUser: {
+    events: [idle, { type: "turn", wake: true }, reply("one"), reply("two"), said(1, "Hi.", true), reply("three"), idle],
+    probe: "probe.turns()",
+  },
+  twoReplies: { events: [idle, said(1, "Count."), { type: "turn", wake: false }, reply("First."), reply("Second."), idle], probe: "probe.turns()" },
   questionNotSent: { events: [idle, said(1, "Ask me."), { type: "turn", wake: false }, reply(QUESTION), idle], sends: false, probe: "probe.ownAnswer('my words')" },
   questionSent: { events: [idle, said(1, "Ask me."), { type: "turn", wake: false }, reply(QUESTION), idle], probe: "probe.ownAnswer('my words')" },
   permission: {
