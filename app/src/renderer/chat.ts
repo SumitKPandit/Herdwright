@@ -5,6 +5,7 @@ import { api, byId, element, type ShownEvent } from "./api.ts";
 import { notSentNotice, waitingHeading } from "./inbox.ts";
 import { ReplyQuestion } from "./reply-question.ts";
 import { drawFrames, watchFrames } from "./frames.ts";
+import { stepWords, type LineStep } from "./step-words.ts";
 import { modelLine } from "./model-line.ts";
 import { TAKE_OVER } from "../shared/messages.ts";
 import type { AssistantModel } from "../shared/types.ts";
@@ -22,6 +23,9 @@ export class ChatView {
   private readonly events: ChatEvents;
   private wake = false;
   private permissionOpen = false;
+  private line: HTMLLIElement | null = null; // what the assistant does now, while a turn runs (T430)
+  private step: LineStep = { kind: "working" };
+  private readonly asking = new Map<string, string>(); // open permission requests' tools, by id
   private readonly questions = new WeakMap<Element, ReplyQuestion>(); // a reply's question blocks, by element
   private readonly activity = new ActivityModel();
   private readonly logLines = new Map<ActivityGroup, HTMLLIElement>(); // each folded line, by its group
@@ -50,7 +54,30 @@ export class ChatView {
 
   show(event: ShownEvent): void {
     switch (event.type) {
+      case "state":
+        if (event.state === "working") {
+          if (!this.line) this.step = { kind: "working" };
+          this.drawLine(true);
+        } else {
+          this.line?.remove();
+          this.line = null;
+        }
+        break;
+      case "step":
+        this.step = event.step;
+        this.drawLine();
+        break;
+      case "permission":
+        this.asking.set(event.request.id, event.request.tool);
+        this.drawLine();
+        break;
+      case "permission-closed":
+        this.asking.delete(event.id);
+        this.drawLine();
+        break;
       case "turn":
+        this.step = { kind: "working" }; // a turn after a queued message: no idle between, the line stays
+        this.drawLine();
         this.wake = event.wake;
         this.activity.turnStarted(event.wake);
         this.lastReply = null;
@@ -73,6 +100,7 @@ export class ChatView {
           item.classList.add("queued");
           this.waiting.set(event.id, item);
           this.heading(item);
+          this.placeLine(); // above it: the running turn keeps the line
         }
         break;
       }
@@ -81,6 +109,7 @@ export class ChatView {
         this.waiting.delete(event.id);
         item?.classList.remove("queued");
         if (item) item.querySelector(".who")!.textContent = "You";
+        this.placeLine();
         break;
       }
       case "notice":
@@ -224,6 +253,30 @@ export class ChatView {
     const item = element("li", className);
     item.append(element("p", "who", who));
     this.turns.append(item);
+    this.placeLine();
     return item;
+  }
+
+  /** The status line's words: a permission it waits on, else the turn's latest step. Made only as a turn runs (D3). */
+  private drawLine(make = false): void {
+    if (!this.line) {
+      if (!make) return;
+      this.line = element("li", "status-line");
+      this.line.setAttribute("role", "status");
+      this.line.append(element("span", "words"));
+    }
+    const tool = [...this.asking.values()].at(-1);
+    const words = stepWords(tool ? { kind: "permission", tool } : this.step);
+    const span = this.line.querySelector<HTMLElement>(".words")!;
+    span.textContent = span.title = words;
+    this.placeLine();
+  }
+
+  /** The line sits under the newest item that is not a queued message: the sent message, then the turn's latest reply,
+   *  which lands below a message queued meanwhile (D3, D4, T432). */
+  private placeLine(): void {
+    if (!this.line) return;
+    const last = [...this.turns.children].filter((item) => item !== this.line && !item.classList.contains("queued")).at(-1);
+    this.turns.insertBefore(this.line, last ? last.nextSibling : this.turns.firstChild);
   }
 }
