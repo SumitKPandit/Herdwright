@@ -1,6 +1,6 @@
 // The conversation: the user's messages and the coordinator's turns in a reading column, notices, the quiet activity
 // line (a wake turn's replies, folded) with the board's finished tasks, and the composer.
-import { ActivityModel, clock, type ActivityEntry, type ActivityGroup, type BoardColumn } from "./activity.ts";
+import { ActivityModel, clock, type ActivityGroup, type BoardColumn } from "./activity.ts";
 import { api, byId, element, type ShownEvent } from "./api.ts";
 import { notSentNotice, waitingHeading } from "./inbox.ts";
 import { ReplyQuestion } from "./reply-question.ts";
@@ -20,13 +20,11 @@ export class ChatView {
   private readonly waiting = new Map<number, HTMLLIElement>(); // messages not delivered yet, by id
   private readonly assistant: string;
   private readonly events: ChatEvents;
-  private current: HTMLElement | null = null;
   private wake = false;
   private permissionOpen = false;
   private readonly questions = new WeakMap<Element, ReplyQuestion>(); // a reply's question blocks, by element
   private readonly activity = new ActivityModel();
   private readonly logLines = new Map<ActivityGroup, HTMLLIElement>(); // each folded line, by its group
-  private readonly logEntries = new WeakMap<ActivityEntry, HTMLElement>(); // each entry's body, by entry
   lastReply: string | null = null;
 
   constructor(assistant: string, events: ChatEvents) {
@@ -55,14 +53,12 @@ export class ChatView {
       case "turn":
         this.wake = event.wake;
         this.activity.turnStarted(event.wake);
-        this.current = event.wake ? null : this.addTurn("coordinator", this.assistant);
-        if (this.current) this.current.parentElement!.hidden = true; // drawn with its first reply: no empty label (design F9)
         this.lastReply = null;
         break;
       case "reply": {
         const group = this.activity.reply(event.text);
-        const body = group ? this.logEntry(group) : (this.current ??= this.addTurn("coordinator", this.assistant));
-        body.parentElement!.hidden = false;
+        // each reply is a new message, below anything the user sent: a shown message never changes (T432)
+        const body = group ? this.logEntry(group) : this.addTurn("coordinator", this.assistant);
         body.insertAdjacentHTML("beforeend", event.html ?? "");
         drawFrames(body);
         this.lastReply = event.text;
@@ -77,7 +73,7 @@ export class ChatView {
           item.classList.add("queued");
           this.waiting.set(event.id, item);
           this.heading(item);
-        } else this.current = null; // a queued message waits for this turn to end: its reply stays above it (QA S1572)
+        }
         break;
       }
       case "delivered": {
@@ -124,7 +120,7 @@ export class ChatView {
     if (lines.length) this.scroller.scrollTop = this.scroller.scrollHeight;
   }
 
-  /** The body of this wake turn's entry in its folded line, made on its first reply; the line's summary redrawn. */
+  /** The body of the newest entry in its folded line, made when it arrives; the line's summary redrawn. */
   private logEntry(group: ActivityGroup): HTMLElement {
     let line = this.logLines.get(group);
     if (!line) {
@@ -136,13 +132,10 @@ export class ChatView {
       this.logLines.set(group, line);
     }
     const entry = group.entries.at(-1)!;
-    let body = this.logEntries.get(entry);
-    if (!body) {
-      const item = element("li");
-      item.append(element("time", undefined, clock(entry.time)), (body = element("div", "body prose")));
-      line.querySelector("ol")!.append(item);
-      this.logEntries.set(entry, body);
-    }
+    const body = element("div", "body prose");
+    const item = element("li");
+    item.append(element("time", undefined, clock(entry.time)), body);
+    line.querySelector("ol")!.append(item);
     const fold = this.activity.fold(group);
     const summary = line.querySelector("summary")!;
     const icon = byId<HTMLTemplateElement>("fold-icon").content.cloneNode(true);

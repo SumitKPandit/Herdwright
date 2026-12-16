@@ -16,9 +16,20 @@ test("a wake turn goes to the log, whatever it says", () => {
   const group = model.reply("The plan for T267 is ready. It needs your approval.");
   assert.ok(group, "the reply goes to the log, not the chat");
   assert.deepEqual(group.entries.map((e) => [e.text, e.time.getTime()]), [["The plan for T267 is ready. It needs your approval.", at(13, 58).getTime()]]);
-  model.reply("Second part of the same turn.");
-  assert.equal(group.entries.length, 1, "one entry per turn");
-  assert.match(group.entries[0].text, /Second part/);
+});
+
+// T432, the user (2026-12-16): "send a new message if you've to say something else. If user has sent another message
+// then your next message should appear after it."
+test("a wake turn's later text is a new entry; after the user writes, a new line", () => {
+  const model = new ActivityModel();
+  model.turnStarted(true, at(14, 0));
+  const first = model.reply("one")!;
+  assert.equal(model.reply("two"), first, "the same line");
+  model.userSent();
+  const second = model.reply("three")!;
+  assert.notEqual(second, first);
+  assert.deepEqual(first.entries.map((e) => e.text), ["one", "two"], "a shown entry never changes");
+  assert.deepEqual(second.entries.map((e) => e.text), ["three"]);
 });
 
 test("a turn the user started stays in the chat", () => {
