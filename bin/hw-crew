@@ -163,16 +163,10 @@ def facts(s, live, now=None, accepted=None, git_cache=None):
         flags.append("pane-gone")
     in_place = (hwlib.projects().get(s["repo"]) or {}).get("worktrees") is False
     if not s["external"]:
-        key = (str(s["worktree"]), s["base"])
-        if s["base"] == "-":  # not a git project
-            g = None
-        elif git_cache is not None and key in git_cache:  # one run reads a worktree once, however many sessions share it
-            g = git_cache[key]
-        else:
-            g = git_facts(*key)
-            if git_cache is not None:
-                git_cache[key] = g
-        out["git"] = g
+        cache, key = {} if git_cache is None else git_cache, (str(s["worktree"]), s["base"])
+        if s["base"] != "-" and key not in cache:  # base "-": not a git project; one run reads a worktree once
+            cache[key] = git_facts(*key)
+        g = out["git"] = cache.get(key)
         if g is None and s["status"] != "closed" and s["base"] != "-":
             flags.append("worktree-missing")
         if g and not in_place and s["status"] != "closed":
