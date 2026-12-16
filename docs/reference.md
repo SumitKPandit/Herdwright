@@ -504,6 +504,27 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
   pane, so it is not stopped to have each tool call approved by you. What holds it is its hat's guard, which refuses
   what the hat may not do, and its questions to you. The coordinator runs in the mode your own `claude` starts in.
   <!-- test: test_hw_assign.py::SpawnTests.test_a_claude_worker_is_started_in_auto_permission_mode; test_hw_assign.py::SpawnTests.test_build_records_the_session_and_writes_its_files -->
+- **A worker starts with less than your own `claude` does**, because every call it makes re-reads what it started
+  with. Its rules are in its instructions once; its first prompt does not have it read them again. It starts without
+  seven built-in tools: `AskUserQuestion` (its rules send questions through the coordinator), `Workflow`,
+  `ScheduleWakeup`, `ReportFindings`, `ListAgents`, `ShareOnboardingGuide`, and `Skill`, which takes the skill list
+  with it. So a worker is no longer offered the skills of a plugin or of Claude Code itself; it loads the skills of
+  its hat with `hw-employee skill show <name>`, and its first prompt names the skills in the repository's own skill folders
+  (`.claude/skills`, `.opencode/skills`, `.agents/skills`) with the folder each is in. A worker fans out with
+  sub-agents. To give workers one of the seven back, take its name out of `CLAUDE_TOOLS_OFF` in `bin/hw` (`Skill`
+  only together with `Workflow`: alone it makes the start larger).
+  <!-- test: test_hw_assign.py::SpawnTests.test_the_first_prompt_of_a_claude_worker_does_not_name_the_rules_file; test_hw_assign.py::RenderedPolicyTests.test_a_tool_the_rules_forbid_is_not_offered; test_hw_assign.py::RenderedPolicyTests.test_the_five_unused_built_in_tools_are_not_offered; test_hw_assign.py::RenderedPolicyTests.test_the_skill_list_is_off_for_every_hat; test_hw_assign.py::SpawnTests.test_a_worker_is_told_the_repos_own_skills_by_name; test_hw_worker_skills.py::ListedAndShownTests.test_skill_list_and_show_print_each_one; test_hw_worker_rules.py::ReachTests.test_fanning_out_names_sub_agents_only -->
+- **A connector is on only for the hats you name.** `worker.connectors` in your profile's `config/settings.json` maps
+  a connector, by the name `/mcp` lists it under, to the hats that keep it: `"claude.ai Figma": ["plan", "build",
+  "qa"]` leaves it out of a review's start, and `[]` out of every worker's. A connector you do not name stays on for
+  every hat, and without the setting nothing is turned off. To turn one back on for a hat, add the hat to its list.
+  One name is not a connector: `Claude in Chrome` turns the browser extension's instructions off the same way. It is
+  the only name of this kind Herdwright itself knows, because it is Claude Code's own launch switch (`--no-chrome`);
+  every other name comes from your profile. If you turn
+  `claude-artifacts` off, also put `Artifact`, `ArtifactComments` and `ArtifactData` in `worker.deny_tools`: Claude
+  Code offers those in its place, and they are larger.
+  <!-- test: test_hw_assign.py::RenderedPolicyTests.test_a_connector_is_on_only_for_the_hats_the_profile_names; test_hw_assign.py::RenderedPolicyTests.test_a_profile_that_names_no_connector_turns_none_off -->
+  <!-- note: the Artifact replacement and the sizes were measured on Claude Code 2.1.348, not tested -->
 - **What the coordinator hands to you to run.** Its guard lets it write in Herdwright's folder, your profile and the
   temp directory only, and run nothing but git reads in your project repositories; changing a project is a worker's
   job. Two things follow that it cannot do and gives you as a command to type yourself (with `!` in its prompt):
@@ -605,8 +626,8 @@ it, and two items that would together drop every copy of a line. The start line 
 <!-- test: test_hw_tidy.py::TidyTests.test_apply_refuses_a_stale_item_and_changes_nothing; test_hw_tidy.py::TidyTests.test_apply_refuses_a_duplicate_with_an_item_that_drops_its_original; test_hw_tidy.py::TidyTests.test_each_item_shows_its_lines_reason_and_words_and_no_file_changes; test_hw_tidy.py::TidyTests.test_a_profile_line_that_repeats_the_manual_is_proposed_and_the_manual_is_never_changed; test_hw_tidy.py::TidyTests.test_a_line_citing_herdwright_code_that_exists_is_proposed_as_enforced; test_hw_tidy.py::TidyTests.test_enforced_lines_are_proposed_only_in_the_always_loaded_files; test_hw_tidy.py::TidyTests.test_an_as_of_fact_older_than_30_days_is_stale; test_hw_tidy.py::TidyTests.test_apply_drops_only_the_named_items; test_hw_tidy.py::TidyTests.test_apply_refuses_when_a_file_changed_since_the_proposal_and_changes_nothing; test_hw_tidy.py::TidyTests.test_the_budget_line_names_tidy_from_90_percent -->
 
 In `config/settings.json`: `runtime` (`claude` or `opencode`), `guard` (protected branches, commit format, public remotes) and
-`worker.deny_tools`, the tool names workers may not call. Replace the template's list with your own connectors' write
-tools.
+`worker.deny_tools`, the tool names workers may not call, and `worker.connectors`, the connectors only some hats
+start with ("On Claude Code"). Replace the template's list with your own connectors' write tools.
 <!-- test: test_hw_coordinator.py::RuntimeTests.test_one_key_names_the_runtime_and_another_value_is_refused; test_hw_guard.py::HookTests.test_profile_settings_drive_branches_and_format; test_hw_assign.py::RenderedPolicyTests.test_claude_settings_deny_the_tools_the_profile_names -->
 
 ## Tests

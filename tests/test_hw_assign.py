@@ -23,6 +23,8 @@ import hwlib
 
 HOME = Path(__file__).resolve().parents[1]
 BRIEF = "# Brief\n\n## Plan\n- one\n\n## Definition of done\n- done\n"
+# the built-in Claude Code tools no worker starts with (bin/hw: CLAUDE_TOOLS_OFF), spelled out: the test is the record
+CORE_TOOLS_OFF = ["AskUserQuestion", "Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents", "ShareOnboardingGuide", "Skill"]
 
 
 class AssignCase(unittest.TestCase):
@@ -158,8 +160,36 @@ class SpawnTests(AssignCase):
         self.assertIn("You wear the build hat.", prompt)
         self.assertIn(f"are in {HOME / 'bin'}: call them by that path when they are not on your PATH", prompt)  # no bin/ on a worker's PATH
         self.assertIn("hw-employee finish", prompt)
-        self.assertIn(str(out / "build-t20-rules.md"), prompt)
+        self.assertNotIn(str(out / "build-t20-rules.md"), prompt)  # passed at launch (above): naming it loads the rules twice
 
+    def test_the_first_prompt_of_a_claude_worker_does_not_name_the_rules_file(self):
+        self.spawn("build")
+        prompt = self.mock_prompt_worker.call_args.args[1]
+        self.assertIn("Your worker rules are already in your instructions (they begin '# You are a Herdwright worker'). "
+                      f"Read your brief at {self.brief}", prompt)
+        self.assertNotIn("rules.md", prompt)
+
+    def test_a_worker_is_told_the_repos_own_skills_by_name(self):
+        for folder, name in ((".claude/skills", "build-design-component"), (".agents/skills", "hallmark")):
+            (self.worktree / folder / name).mkdir(parents=True)
+            (self.worktree / folder / name / "SKILL.md").write_text(f"---\nname: {name}\n---\nTHE TEXT OF {name}\n")
+        self.spawn("build")
+        prompt = self.mock_prompt_worker.call_args.args[1]
+        self.assertIn("This repository's own skills, by name: build-design-component (.claude/skills), hallmark (.agents/skills): "
+                      "read a skill's SKILL.md in its folder when it applies. ", prompt)
+        self.assertNotIn("THE TEXT OF", prompt)
+
+    def test_a_repo_without_skills_adds_nothing_to_the_first_prompt(self):
+        self.spawn("build")
+        self.assertNotIn("repository's own skills", self.mock_prompt_worker.call_args.args[1])
+
+    def test_the_claude_first_prompt_names_the_brief_the_knowledge_file_the_status_file_and_the_hats_skills(self):
+        sid = self.spawn("build")
+        prompt = self.mock_prompt_worker.call_args.args[1]
+        for part in (f"your brief at {self.brief}", f"{self.profile}/knowledge/repos/api.md if it exists",
+                     f"Your status file is {self.z.STATUS_DIR}/S{sid}.log", "You wear the build hat.",
+                     *self.z.emp.hat_skills("build", self.worktree)):
+            self.assertIn(part, prompt)
 
     def test_a_claude_worker_is_started_in_auto_permission_mode(self):
         """A Claude worker is started in auto permission mode. Nobody watches a worker's pane to approve its
@@ -977,6 +1007,42 @@ class RenderedPolicyTests(AssignCase):
     def kit(self, hat):
         return self.z.hat_kit(hat, 7, "review-t20", self.worktree)
 
+    def start(self, hat):
+        """What a Claude session of `hat` is started with: its settings file's contents and its launch arguments."""
+        kit, _ = self.kit(hat)
+        return json.loads(kit["claude_settings"].read_text()), self.z.claude_launch(f"{hat}-t20", None, None, kit)
+
+    def test_a_tool_the_rules_forbid_is_not_offered(self):
+        for hat in self.z.emp.hat_names():
+            self.assertIn("AskUserQuestion", self.start(hat)[0]["permissions"]["deny"], hat)
+
+    def test_the_five_unused_built_in_tools_are_not_offered(self):
+        for hat in self.z.emp.hat_names():
+            for tool in ("Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents", "ShareOnboardingGuide"):
+                self.assertIn(tool, self.start(hat)[0]["permissions"]["deny"], f"{hat}: {tool}")
+
+    def test_the_skill_list_is_off_for_every_hat(self):
+        """`Skill` denied takes the skill list out of the start; a hat's skills still load (`hw-employee skill show`:
+        test_hw_worker_skills.py) and the first prompt names them (FirstPromptTests there)."""
+        for hat in self.z.emp.hat_names():
+            self.assertIn("Skill", self.start(hat)[0]["permissions"]["deny"], hat)
+
+    def test_a_connector_is_on_only_for_the_hats_the_profile_names(self):
+        (self.profile / "config" / "settings.json").write_text(json.dumps({"worker": {"connectors": {
+            "designs": ["build", "qa"], "pages": [], "Claude in Chrome": ["build"]}}}))
+        settings, launch = self.start("build")
+        self.assertEqual(settings["deniedMcpServers"], [{"serverName": "pages"}])  # `designs` stays on for a build
+        self.assertNotIn("--no-chrome", launch)
+        settings, launch = self.start("review")
+        self.assertEqual(settings["deniedMcpServers"], [{"serverName": "designs"}, {"serverName": "pages"}])
+        self.assertIn("--no-chrome", launch)
+
+    def test_a_profile_that_names_no_connector_turns_none_off(self):
+        for hat in self.z.emp.hat_names():
+            settings, launch = self.start(hat)
+            self.assertNotIn("deniedMcpServers", settings, hat)
+            self.assertNotIn("--no-chrome", launch, hat)
+
     def test_claude_gets_a_settings_hook_with_the_deny_and_stop_guard(self):
         kit, env = self.kit("review")
         claude = self.z.claude_launch("review-t20", None, None, kit)
@@ -986,13 +1052,13 @@ class RenderedPolicyTests(AssignCase):
         self.assertEqual(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"], str(HOME / "bin" / "hw-deny"))
         self.assertEqual(settings["hooks"]["Stop"][0]["hooks"][0]["command"], f"{HOME / 'bin' / 'hw-employee'} stop-guard")
         self.assertIn("HW_HAT=review", env)
-        self.assertEqual(settings["permissions"]["deny"], [])  # no profile setting: nothing is denied by name
+        self.assertEqual(settings["permissions"]["deny"], CORE_TOOLS_OFF)  # no profile setting: only what core turns off
 
     def test_claude_settings_deny_the_tools_the_profile_names(self):
         tools = ["mcp__tracker__createIssue", "mcp__wiki__updatePage"]
         (self.profile / "config" / "settings.json").write_text(json.dumps({"worker": {"deny_tools": tools}}))
         kit, _ = self.kit("build")
-        self.assertEqual(json.loads(kit["claude_settings"].read_text())["permissions"]["deny"], tools)
+        self.assertEqual(json.loads(kit["claude_settings"].read_text())["permissions"]["deny"], CORE_TOOLS_OFF + tools)
 
 
 if __name__ == "__main__":

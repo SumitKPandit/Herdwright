@@ -5,7 +5,7 @@ import json
 import shutil
 import unittest
 
-from test_hw_assign import HOME, AssignCase
+from test_hw_assign import CORE_TOOLS_OFF, HOME, AssignCase
 
 APACHE_2_SHA256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"  # apache.org/licenses/LICENSE-2.0.txt
 FIRSTMATE_NOTICE = "Copyright (c) 2026 Kun Chen"
@@ -50,7 +50,7 @@ class TemplateDenyTests(AssignCase):
         expected = [f"mcp__claude_ai_Atlassian_MCP__{name}" for name in WRITE_TOOLS]
         for hat in ("build", "review", "qa"):
             kit, _ = self.z.hat_kit(hat, 7, f"{hat}-t20", self.root / "wt")
-            self.assertEqual(json.loads(kit["claude_settings"].read_text())["permissions"]["deny"], expected, hat)
+            self.assertEqual(json.loads(kit["claude_settings"].read_text())["permissions"]["deny"], CORE_TOOLS_OFF + expected, hat)
 
 
 if __name__ == "__main__":
