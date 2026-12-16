@@ -147,6 +147,17 @@ test("the read-only digest is shown with the take-over offer, on Claude Code", a
   fake.end();
 });
 
+// T436: Claude Code runs the start-up hooks before the opening turn; the start screen names the check while they run.
+test("the start-up check is told to the window when the SessionStart hooks start, on Claude Code", async () => {
+  const { events, fake } = await onClaudeCode();
+  const digest = "NOT THE ACTIVE HERDWRIGHT: the lock is held by another live session.";
+  fake.push(sdk.hookStarted("SessionStart"), sdk.hookStarted("Stop"), sdk.hook("SessionStart", `${digest}\n`), sdk.init(), sdk.result());
+  await until(() => events.some((e) => e.type === "state" && e.state === "idle"), "the turn's end");
+  assert.equal(events.filter((e) => e.type === "start-up-check").length, 1);
+  assert.deepEqual(events.find((e) => e.type === "notice"), { type: "notice", text: digest, takeOver: true });
+  fake.end();
+});
+
 test("an active session's start shows no notice, on Claude Code", async () => {
   const { events, fake } = await onClaudeCode();
   fake.push(sdk.hook("SessionStart", "Herdwright session start: …\nboard: http://127.0.0.1:8378/\n"), sdk.init(), sdk.result());

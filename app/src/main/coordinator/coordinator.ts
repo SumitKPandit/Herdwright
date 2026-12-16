@@ -104,6 +104,7 @@ export class Coordinator {
         this.emit({ type: "notice", text: event.text, takeOver: event.takeOver });
         break;
       case "step": // every turn's, a wake's too (D4)
+      case "start-up-check":
       case "model":
         this.emit(event);
         break;

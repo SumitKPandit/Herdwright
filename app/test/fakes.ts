@@ -54,6 +54,7 @@ export class FakeDriver implements Driver {
 
 export const sdk = {
   hook: (event: string, stdout: string) => ({ type: "system", subtype: "hook_response", hook_event: event, stdout, stderr: "", output: stdout }),
+  hookStarted: (event: string) => ({ type: "system", subtype: "hook_started", hook_id: "h1", hook_name: `${event}:startup`, hook_event: event }),
   init: (model = "claude-fable-5-2") => ({ type: "system", subtype: "init", model }),
   text: (text: string) => ({ type: "assistant", message: { content: [{ type: "text", text }] }, parent_tool_use_id: null }),
   thinking: () => ({ type: "assistant", message: { content: [{ type: "thinking", thinking: "…" }] }, parent_tool_use_id: null }),

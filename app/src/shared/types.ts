@@ -33,4 +33,5 @@ export type CoordinatorEvent =
   | { type: "permission-closed"; id: string }
   | { type: "notice"; text: string; takeOver: boolean }
   | { type: "step"; step: Step }
+  | { type: "start-up-check" } // Herdwright's start-up check began, before the opening turn (T436)
   | ({ type: "model" } & AssistantModel);

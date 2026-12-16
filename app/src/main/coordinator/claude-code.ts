@@ -34,6 +34,7 @@ export class ClaudeCodeDriver implements Driver {
   private model: string | undefined; // the session's model id, from each turn's init
   private effort: string | undefined; // from the last Stop hook input; absent on a model without effort
   private models: Promise<ModelInfo[]> | null = null; // Claude Code's list, asked once
+  private checking = false; // the SessionStart hooks were seen starting
 
   constructor(options: { home: string; query?: Query; env?: Record<string, string | undefined> }) {
     this.options = options;
@@ -103,6 +104,10 @@ export class ClaudeCodeDriver implements Driver {
     if (message.type === "system" && message.subtype === "init") {
       this.model = message.model;
       this.emit({ type: "turn-start" });
+    } else if (message.type === "system" && message.subtype === "hook_started" && message.hook_event === "SessionStart") {
+      // every SessionStart hook starts at once under one name ("SessionStart:startup"): the check is the one that takes long
+      if (!this.checking) this.emit({ type: "start-up-check" });
+      this.checking = true;
     } else if (message.type === "system" && message.subtype === "hook_response" && message.hook_event === "SessionStart") {
       const line = (message.stdout ?? "").split("\n").find((l) => l.startsWith(READ_ONLY));
       if (line) this.emit({ type: "notice", text: line, takeOver: true });
