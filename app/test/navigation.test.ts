@@ -34,7 +34,7 @@ test("a link that is not http(s) opens nothing", () => {
   assert.deepEqual(opened, []);
 });
 
-// T422 Q1200: a form in a reply's frame posts into a new window; nothing opens, so its data goes nowhere.
+// T422 Q1200: a form posted into a new window opens nothing, so its data goes nowhere.
 test("a form posted into a new window opens nothing", () => {
   const contents = fakeContents();
   const opened: string[] = [];
