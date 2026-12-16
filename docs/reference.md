@@ -285,6 +285,11 @@ updates Herdwright; rebuild the app only for a new version of the app itself.
   verbatim. The coordinator's own permission requests are cards too, with only Allow and Deny. A link in the chat
   opens in your browser.
   <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass -->
+- The app starts herdr itself: when its window opens and every 30 s after, `bin/hw runner start` starts herdr's
+  server unless one runs, in a session of its own, so closing a terminal or quitting the app leaves it and the workers
+  running. A server you started yourself is used as it is. A server that does not come up is said in the chat once;
+  without herdr the window opens setup's Tools step, which installs it.
+  <!-- test: test_hw_runner.py::RunnerServerTests.test_start_starts_a_server_when_none_runs; test_hw_runner.py::RunnerServerTests.test_start_leaves_a_running_server_alone; test_hw_runner.py::RealRunnerServerTests.test_the_server_outlives_the_process_group_that_started_it; test_app.py::AppSuite.test_the_apps_own_tests_pass -->
 - Workers lists each running worker with its task, hat and state; a row shows its live screen, read-only. Quitting
   with workers running asks first: they go on unwatched until you open the app again.
   <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_board.py::WorkerRouteTests.test_workers_json_lists_running_and_waiting_sessions_only; test_hw_board.py::WorkerRouteTests.test_screen_route_returns_the_workers_screen_and_404s_an_unknown_one -->

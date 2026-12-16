@@ -41,7 +41,50 @@ test("a failing bin/hw runtime is carried in the view, so the window shows it on
 test("when both fail, the view carries both failures", async () => {
   const hw = async (command: string) => { throw failing(`hw: ${command} broke`); };
   const view = await openMainView(hw, starts());
-  assert.deepEqual(view, { view: "main", assistant: "Herdwright", problem: "bin/hw name failed: hw: name broke\nbin/hw runtime failed: hw: runtime broke", stopped: true, ready: false });
+  assert.deepEqual(view, { view: "main", assistant: "Herdwright", problem: "bin/hw name failed: hw: name broke\nbin/hw runtime failed: hw: runtime broke\nbin/hw runner start failed: hw: runner broke", stopped: true, ready: false });
+});
+
+// T441 Story 1: the main view starts the runner's server (bin/hw runner start) before the coordinator.
+const exited = (code: number, stderr: string) => Object.assign(failing(stderr), { code });
+
+test("the main view starts the runner's server, on Claude Code and on OpenCode", async () => {
+  for (const runtime of ["claude", "opencode"]) {
+    const asked: string[] = [];
+    const started: string[] = [];
+    const hw = async (...args: string[]) => {
+      asked.push(args.join(" "));
+      return args[0] === "name" ? "Juniper" : args[0] === "runtime" ? runtime : "the runner's server already runs";
+    };
+    const view = await openMainView(hw, starts((chosen) => void started.push(chosen)));
+    assert.ok(asked.includes("runner start"), `asked: ${asked.join(", ")}`);
+    assert.deepEqual(started, [runtime]);
+    assert.deepEqual(view, { view: "main", assistant: "Juniper", problem: null, stopped: false, ready: false });
+  }
+});
+
+test("a runner's server that does not start is said in the view, and the coordinator still starts", async () => {
+  const started: string[] = [];
+  const hw = async (...args: string[]) => {
+    if (args[0] === "runner") throw exited(1, "hw: the runner's server did not come up: error: no socket");
+    return args[0] === "name" ? "Juniper" : "claude";
+  };
+  const view = await openMainView(hw, starts((runtime) => void started.push(runtime)));
+  assert.deepEqual(started, ["claude"]);
+  assert.deepEqual(view, {
+    view: "main", assistant: "Juniper", problem: "bin/hw runner start failed: hw: the runner's server did not come up: error: no socket", stopped: false, ready: false,
+  });
+});
+
+test("without herdr the window opens setup, not the main view", async () => {
+  const started: string[] = [];
+  const hw = async (...args: string[]) => {
+    if (args[0] === "runner") throw exited(3, "hw: herdr is not installed");
+    return args[0] === "name" ? "Juniper" : "claude";
+  };
+  const view = await openMainView(hw, starts((runtime) => void started.push(runtime)));
+  assert.deepEqual(view, { view: "setup" });
+  assert.deepEqual(started, []);
+
 });
 
 // T436: the one coordinator the app runs, and how far its start got, for a window that reloads or tries again.

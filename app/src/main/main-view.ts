@@ -1,9 +1,9 @@
-// Opening the main view: the assistant's name and the coordinator's runtime come from bin/hw. A failure of either is
-// shown in the window in the command's own words, never dropped (review S1556).
+// Opening the main view: the assistant's name and the coordinator's runtime come from bin/hw, which also starts the
+// runner's server (T441). A failure of any is shown in the window in the command's own words, never dropped (review S1556).
 import type { Runtime } from "./coordinator/coordinator.ts";
 import type { CoordinatorEvent } from "../shared/types.ts";
 
-type Hw = (command: string) => Promise<string>;
+type Hw = (...args: string[]) => Promise<string>;
 
 /** `ready`: the assistant finished its first answer or asked a permission (Q1267), so the window opens on the conversation, not the start screen (T436). */
 export type MainView = { view: "main"; assistant: string; problem: string | null; stopped: boolean; ready: boolean };
@@ -12,19 +12,29 @@ export type MainView = { view: "main"; assistant: string; problem: string | null
 type Started = { begin(runtime: Runtime): Promise<void>; ready: boolean; ended: boolean; problem: string | null };
 
 const DEFAULT_NAME = "Herdwright"; // what `bin/hw name` prints when none is set
+const NO_RUNNER = 3; // `bin/hw runner start`'s exit when herdr is not installed: setup's Tools step installs it (T441 D2)
 
-function failure(command: string, error: unknown): string {
+export function failure(command: string, error: unknown): string {
   const said = (error as { stderr?: string }).stderr?.trim();
   return `bin/hw ${command} failed: ${said || (error as Error).message}`;
 }
 
-/** The main view to show, with any failure in it: the window listens only once it has the view (review S1560). */
-export async function openMainView(hw: Hw, start: Started): Promise<MainView> {
-  const [name, runtime] = await Promise.allSettled([hw("name"), hw("runtime")]);
+/** The main view to show, with any failure in it: the window listens only once it has the view (review S1560).
+ * Without herdr it is the setup view instead, and no coordinator starts. */
+export async function openMainView(hw: Hw, start: Started): Promise<MainView | { view: "setup" }> {
+  const [asked, runner] = await Promise.all([ask(hw), hw("runner", "start").then(() => null, (error: unknown) => error)]);
+  if ((runner as { code?: unknown } | null)?.code === NO_RUNNER) return { view: "setup" };
+  return mainView(asked, start, runner ? failure("runner start", runner) : null);
+}
+
+const ask = (hw: Hw) => Promise.allSettled([hw("name"), hw("runtime")]);
+
+function mainView([name, runtime]: Awaited<ReturnType<typeof ask>>, start: Started, runnerProblem: string | null): MainView {
   if (runtime.status === "fulfilled") void start.begin(runtime.value as Runtime);
   const problems = [
     name.status === "rejected" ? failure("name", name.reason) : null,
     runtime.status === "rejected" ? failure("runtime", runtime.reason) : null,
+    runnerProblem,
     start.ended ? start.problem : null,
   ].filter((problem) => problem !== null);
   return {
@@ -66,7 +76,7 @@ export class CoordinatorStart<C extends { start(): Promise<void> }> implements S
       this.ended = false;
       this.problem = null;
     }
-    return openMainView(hw, this);
+    return mainView(await ask(hw), this, null); // the runner's server is kept by its own look (runner-server.ts)
   }
 
   private heard(event: CoordinatorEvent): void {
