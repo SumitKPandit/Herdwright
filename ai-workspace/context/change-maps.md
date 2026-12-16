@@ -124,13 +124,36 @@ Lives in: `bin/lib/hwconductor.py: waiting_for_slot, move_to_head, drop_wait, st
 Find all: `grep -rn "waiting_for_slot\|move_to_head\|drop_wait\|cmd_queue" bin`
 Checked by: `tests/test_hw_conductor.py: FreedSlotTests`, `tests/test_hw.py: QueueCommandTests`
 
+## A finished build's review and QA
+Rule: a build's DONE wakes nobody when its `finish` ran and nothing needs judgment (a PR with no real QA does): the
+conductor closes the session and spawns `hat=review` then `hat=qa` with the build's task, repo, base, branch and brief,
+after the spawns already waiting; exit 75 queues one, any other refusal is one wake line with the command. A build
+whose DONE did wake (`told` in the conductor's alerts) starts nothing. Follow-ups and Learnings are logged as events
+before the wake is dropped; wrap-up reads `learnings` from `bin/hw task show`.
+Lives in: `bin/lib/hwconductor.py: takes_done, start_review_and_qa, tick`; `bin/hw: report_block, record_block`
+Tell: `.claude/skills/check-workers/SKILL.md`, `.claude/skills/wrap-up/SKILL.md`, `docs/reference.md`
+Checked by: `tests/test_hw_conductor.py: ReviewAndQaAfterBuildTests`, `tests/test_e2e_wake.py: WhoIsWoken, Judgment`,
+`tests/test_e2e_loop.py: Merge, FourSteps` (they drive the conductor-started sessions)
+
+## The coordinator's conversation is compacted
+Rule: at `compaction_level()` tokens (`coordinator_compact_tokens`, 100,000 when absent, 0 = off) the desktop app
+compacts at a turn's end with nothing queued and no card open, once per growth past the level; the compaction is a turn
+of the runtime's own on both (Claude Code: the prompt `/compact`; OpenCode: `POST /api/session/<id>/compact`), so the
+queue holds later messages. A Claude Code terminal coordinator (OpenCode has no such hook) is told once by `hook turn-start` (`compaction_notice`, mark file
+`.cache/compaction-told`). `render_brief` names plans awaiting approval and queued spawns for the start after it.
+Lives in: `app/src/main/coordinator/coordinator.ts: compactIfDue, startTurn`; `claude-code.ts` and `opencode.ts: compact`,
+the `context` driver event; `app/src/main/main-view.ts: openMainView` (asks `bin/hw compaction-level`);
+`bin/hw: compaction_level, cmd_compaction_level, compaction_notice, render_brief`
+Checked by: `app/test/coordinator.test.ts`, `app/test/main-view.test.ts`, `tests/test_app.py: RealClaudeCode, RealOpenCode`,
+`tests/test_hw_coordinator.py: CompactionLevelTests, StartTests`, `tests/test_hw.py: HwTests` (turn-start)
+
 ## A worker's turn end, as the watcher reports it
 Rule: each look reads a session's status file first, then judges its herdr state; a status-file report wins and the
 screen only adds what the file lacks (`block_known`). A QUESTION or BLOCKED the status file asked this turn makes the
 screen's next block of that kind, with no more items, its copy, whatever its words (`status_copy`: workers summarise
 the status line, the screen drops code marks and wraps); a turn end clears it, and a line read after its turn was
 settled counts for no turn (it would swallow the next turn's block). DONE is not paired: only its screen
-copy carries Follow-ups and Learnings (T370); `record_block` keeps Follow-ups as a `follow-ups` event `S<sid>: <text>` ("none", "None.", "-", "N/A" are not kept) and the
+copy carries Follow-ups and Learnings (T370); `record_block` keeps Follow-ups and Learnings as `follow-ups` and `learnings` events `S<sid>: <text>` ("none", "None.", "-", "N/A" are not kept) and the
 Summary on `sessions.summary` (T375). Every agent's state is taken once at the top of a look
 (`live_agents`) and its screen is read later, so before judging an idle/done turn from the screen the look takes
 the state again: if `state_change_seq` moved during the screen reads, it judges nothing and leaves the change to the
