@@ -374,6 +374,12 @@ test("Try again that fails again shows the new failure", () => {
   assert.deepEqual(seen.startAgainStopped.again, { ...COULD_NOT, problem: "bin/hw runtime failed: hw: settings.json is not JSON" });
 });
 
+test("Try again shows nothing of the failed try when the new assistant answers before the start is confirmed", () => {
+  const { screens, turns } = seen.startAgainEarly;
+  assert.deepEqual(screens, { setup: false, main: true, start: false });
+  assert.deepEqual(turns, [["turn coordinator", "ZedGood morning. Nothing needs you."]]);
+});
+
 test("Open the app anyway opens the conversation with the error in it, and a message is not sent", () => {
   const { screens, turns, focus, after, box } = seen.startAnyway;
   assert.deepEqual(screens, { setup: false, main: true, start: false });
