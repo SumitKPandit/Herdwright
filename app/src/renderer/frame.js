@@ -8,12 +8,15 @@ addEventListener("message", async (event) => {
   if (event.source !== parent) return;
   const { kind, source, colors } = event.data ?? {};
   document.documentElement.style.setProperty("--ink", colors?.ink ?? "inherit");
+  document.documentElement.style.setProperty("--accent", colors?.accent ?? "currentColor"); // a link in the window's accent (design N5)
   document.documentElement.style.colorScheme = colors?.dark ? "dark" : "light"; // as the window's, or Chromium paints it opaque
   if (typeof source !== "string") return; // a theme change for an html block: its colours only, its scripts not run again
   try {
     if (kind === "mermaid") {
       await document.fonts.load('15px "Red Hat Text"').catch(() => {}); // Mermaid measures its labels in the face they are drawn in; without it, the fallback
-      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", themeVariables: themeOf(colors) });
+      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", themeVariables: themeOf(colors), fontSize: 14,
+        // drawn at the size shown, so its labels are not scaled down to fit (design N4)
+        quadrantChart: { chartWidth: 320, chartHeight: 320, pointLabelFontSize: 13 }, xyChart: { height: 280 } });
       document.body.innerHTML = (await mermaid.render(`diagram-${++drawn}`, source)).svg;
     } else {
       document.body.innerHTML = source;
@@ -48,6 +51,7 @@ function themeOf(c = {}) {
 }
 
 addEventListener("click", (event) => {
+  if (!event.isTrusted) return; // a block's script clicking its own link is not the user (review S1575)
   const link = event.target instanceof Element && event.target.closest("a[href]");
   if (!link) return;
   event.preventDefault();

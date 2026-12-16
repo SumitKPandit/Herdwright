@@ -46,7 +46,7 @@ const rule = (selector: string) => new RegExp(`\\n${selector.replace(/[.*+?^${}(
 // Story 1 (Q6): the logo sits beside the assistant's name, at the top of the list, right of the window buttons.
 test("the logo and the assistant's name clear the macOS window buttons", () => {
   const top = /<header class="who-bar"[^>]*>([\s\S]*?)<\/header>/.exec(html)?.[1] ?? "";
-  assert.match(top, /<svg class="logo"[\s\S]*<\/svg>\s*<h1 id="assistant">/, "the logo right before the name");
+  assert.match(top, /<svg class="logo"[\s\S]*<\/svg><div class="who"><h1 id="assistant">/, "the logo right before the name");
   const padding = /padding: [^;]* var\(--window-buttons\);/.test(rule(".who-bar")) ? /--window-buttons: (\d+)px/.exec(css)?.[1] : undefined;
   assert.ok(padding && Number(padding) > WINDOW_BUTTONS_END, `.who-bar {${rule(".who-bar")}} must pad its left by --window-buttons, over ${WINDOW_BUTTONS_END}px`);
   assert.match(rule(".window.list-hidden .content-head"), /padding-left: var\(--window-buttons\);/, "with the list hidden, the one bar clears them too (design F13)");
@@ -66,7 +66,7 @@ test("prose keeps a readable line length; wide content does not", () => {
   assert.match(rule(".turns"), /var\(--measure\)/, "the chat's turns");
   assert.match(rule(".composer"), /max-width: [^;]*var\(--measure\)/, "the composer");
   assert.match(rule(".card-view .measure"), /max-width: var\(--measure\);/, "a card's text");
-  assert.match(css, /\.turn \.body > :is\(table, pre, \.frame[^)]*\) \{[^}]*grid-column: 2 \/ -1;/, "tables, code and frames run past the measure");
+  assert.match(css, /\.turns > li > \.body > :is\(table, pre, \.frame[^)]*\) \{[^}]*grid-column: 2 \/ -1;/, "tables, code and frames run past the measure");
   assert.doesNotMatch(rule(".worker-view pre"), /--measure/, "a worker's screen is not held to it");
 });
 
@@ -106,12 +106,14 @@ test("a reply's frames are sealed in a real window", { timeout: 90_000 }, () => 
   const output = execFileSync(electron, [join(import.meta.dirname, "electron", "frame-sandbox.mjs")], { encoding: "utf8", timeout: 80_000 });
   const result = JSON.parse(/^RESULT (.*)$/m.exec(output)?.[1] ?? "null");
   assert.ok(result, output);
-  const [sample, diagram] = result.frames;
-  assert.deepEqual(result.frames.map((f: { origin: string }) => f.origin), ["null", "null"], "opaque origins");
+  const [sample, diagram, quadrant] = result.frames;
+  assert.deepEqual(result.frames.map((f: { origin: string }) => f.origin), ["null", "null", "null"], "opaque origins");
   assert.equal(sample.ran, "yes", "the block's own script runs");
   assert.deepEqual(result.seal, { parentDocument: "blocked", bridge: "blocked", storage: "blocked", fetch: "failed", img: "failed" });
   assert.deepEqual(result.hits, [], "no request reached the network: fetch, image or form");
-  assert.deepEqual(result.opened, ["https://example.com/from-frame"], "a clicked web link opens in the system browser; window.open, another scheme and the form open nothing");
+  assert.deepEqual(result.opened, ["https://example.com/from-frame"], "only a web link the user clicked opens; a script's click or post, window.open, another scheme and the form open nothing (review S1575)");
+  assert.equal(sample.linkColor, "rgb(18, 52, 86)", "a link in an html block takes the theme's accent, not the browser's blue (design N5)");
+  assert.ok(quadrant.label >= 12, `diagram labels drawn at 12 px or more, not scaled down (design N4): ${quadrant.label}`);
   assert.equal(result.runs, 1, "a theme change recolours an html block without running its scripts again");
   assert.equal(diagram.svg, true, "the mermaid block draws");
   assert.ok(result.heights.every((h: number) => h > 20 && h !== 160), `frames take their posted height: ${result.heights}`);

@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- One reply block (a Mermaid diagram or an HTML snippet) in a sandboxed frame (plan T422, Q1a): an opaque origin,
      served by the app's frame scheme with its CSP as a header (frame-scheme.ts). The window posts the block to it; it
-     posts back only its height. Links open in a new window, which the app sends to the system browser. -->
+     posts back only its height and a link the user clicked, which the window opens in the system browser (frames.ts). -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -10,6 +10,7 @@
     @font-face { font-family: "Red Hat Text"; src: url("fonts/RedHatText.ttf") format("truetype"); font-weight: 300 700; }
     html, body { margin: 0; background: transparent; color: var(--ink, inherit); font: 15px/1.5 "Red Hat Text", ui-sans-serif, system-ui, sans-serif; overflow: hidden; }
     body > * { max-width: 100%; }
+    a { color: var(--accent, currentColor); text-decoration-thickness: 1px; }
     img { max-width: 100%; height: auto; }
     svg { display: block; max-width: 100%; max-height: 22rem; width: auto; height: auto; } /* a diagram, not a screenful (design F8) */
     pre { white-space: pre-wrap; font: 13px/1.5 ui-monospace, Menlo, monospace; }

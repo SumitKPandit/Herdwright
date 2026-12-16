@@ -80,6 +80,12 @@ export class NeedsModel {
     return { send: answerMessage(key, answer) };
   }
 
+  /** The message for a card was not sent: the card takes its actions back (review S1575). */
+  notSent(key: string): void {
+    const card = this.card(key);
+    if (card) card.sent = false;
+  }
+
   approve(key: string): string {
     const card = this.card(key)!;
     card.sent = true;

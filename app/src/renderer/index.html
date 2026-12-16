@@ -13,13 +13,13 @@
   <div class="window" id="main" hidden>
     <aside class="list" id="list" aria-label="Inbox">
       <header class="who-bar">
-        <svg class="logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><circle cx="25.5" cy="16" r="5.25"/><circle cx="14.5" cy="8" r="4.25"/><circle cx="14.5" cy="24" r="4.25"/><circle cx="5" cy="16" r="3.75"/></svg><h1 id="assistant">Herdwright</h1><p class="state" id="state" aria-live="polite">Starting</p>
+        <svg class="logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><circle cx="25.5" cy="16" r="5.25"/><circle cx="14.5" cy="8" r="4.25"/><circle cx="14.5" cy="24" r="4.25"/><circle cx="5" cy="16" r="3.75"/></svg><div class="who"><h1 id="assistant">Herdwright</h1><p class="state" id="state" aria-live="polite">Starting</p></div>
         <button class="quiet icon-only" type="button" id="hide-list" aria-label="Hide sidebar" title="Hide sidebar (Control-Command-S)"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" focusable="false"> <path d="M19 21L5 21C3.89543 21 3 20.1046 3 19L3 5C3 3.89543 3.89543 3 5 3L19 3C20.1046 3 21 3.89543 21 5L21 19C21 20.1046 20.1046 21 19 21Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M7.25 10L5.5 12L7.25 14" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M9.5 21V3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> </svg></button>
       </header>
       <nav class="sections" aria-label="What needs you, the conversation and the workers">
         <section aria-labelledby="needs-title"><h2 id="needs-title">Needs you</h2><p class="state-note" id="needs-note">Reading the board…</p><ul class="rows cards-rows" id="needs-rows"></ul></section>
         <section aria-labelledby="later-title" id="later" hidden><h2 id="later-title">Later</h2><ul class="rows" id="later-rows"></ul></section>
-        <section aria-label="Conversation"><ul class="rows" id="conversation-rows"></ul></section>
+        <section class="conversation-section" aria-label="Conversation"><ul class="rows" id="conversation-rows"></ul></section>
         <section aria-labelledby="workers-title"><h2 id="workers-title">Workers</h2><p class="state-note" id="workers-note">Reading workers…</p><ul class="rows" id="worker-rows"></ul></section>
       </nav>
       <footer class="list-foot">
@@ -30,7 +30,7 @@
     <main class="content">
       <header class="content-head">
         <div class="who-strip" id="strip" hidden><svg class="logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><circle cx="25.5" cy="16" r="5.25"/><circle cx="14.5" cy="8" r="4.25"/><circle cx="14.5" cy="24" r="4.25"/><circle cx="5" cy="16" r="3.75"/></svg><h1 id="strip-assistant">Herdwright</h1><p class="state" id="strip-state">Starting</p></div>
-        <h2 id="content-title"></h2><p id="content-meta" aria-live="polite"></p><div class="tools" id="content-tools"></div>
+        <h2 id="content-title"></h2><p id="content-meta" aria-live="polite"></p>
         <div class="tools" id="strip-tools"><button class="outline" type="button" id="strip-needs" hidden>Needs you</button><button class="quiet icon-only" type="button" id="show-list" aria-label="Show sidebar" title="Show sidebar (Control-Command-S)"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" focusable="false"> <path d="M19 21L5 21C3.89543 21 3 20.1046 3 19L3 5C3 3.89543 3.89543 3 5 3L19 3C20.1046 3 21 3.89543 21 5L21 19C21 20.1046 20.1046 21 19 21Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M9.5 21V3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M5.5 10L7.25 12L5.5 14" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> </svg></button></div>
       </header>
       <section class="detail conversation" id="conversation" aria-labelledby="content-title">

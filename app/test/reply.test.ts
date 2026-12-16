@@ -72,3 +72,11 @@ test("a card's text is formatted, its blocks shown as code", () => {
   assert.ok(html.includes("&lt;img"), html);
   assert.ok(!html.includes("<iframe") && html.includes("<pre><code"), html);
 });
+
+// Design N6: a short cell ("30 min") keeps its words on one line; a long one may wrap.
+test("short table cells are marked to stay whole", () => {
+  const html = renderReply("| Step | What | Time |\n|---|---|---|\n| 1 | Add the retry test that fails until the sync retries | 30 min |");
+  assert.match(html, /<td class="short">30 min<\/td>/);
+  assert.match(html, /<td>Add the retry test/);
+  assert.match(renderCardText("| A | B |\n|---|:-:|\n| x | 20 min |"), /<td class="short" align="center">20 min<\/td>/);
+});
