@@ -676,6 +676,24 @@ def finish_event_text(sid, hat, verdict=None):
     return f"S{sid} {hat}" + (f" {verdict}" if verdict else "")
 
 
+# A blocker in a findings draft: a list item tagged `[blocker]` (as `hw-review check-draft` reads a finding), or a QA
+# report's case whose result is fail or blocked (as `hw-qa report-check` reads a case)
+BLOCKER_ITEM = re.compile(r"^\s*(?:[-*]|\d+[.)])\s*\[\s*blocker\s*\]\s*(.*)$", re.I | re.M)
+QA_CASE = re.compile(r"^###\s+\d+\.\s*(.*)$", re.M)
+QA_CASE_OPEN = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*)?Result(?:\*\*)?\s*:\s*[`*]*(?:fail|blocked)\b", re.I | re.M)
+
+
+def findings_blockers(text):
+    """The blockers of a findings draft, in file order: the first line of each, without its tag or case number."""
+    found = [(m.start(), m.group(1)) for m in BLOCKER_ITEM.finditer(text)]
+    heads = list(QA_CASE.finditer(text))
+    for head, nxt in zip(heads, heads[1:] + [None]):
+        body = re.split(r"^##\s", text[head.end():nxt.start() if nxt else len(text)], flags=re.M)[0]
+        if QA_CASE_OPEN.search(body):
+            found.append((head.start(), head.group(1)))
+    return [line.strip() for _, line in sorted(found)]
+
+
 def finish_ran(conn, sid):
     """Whether session `sid` has run `hw-employee finish` (its `finish` event; `finish` refuses an incomplete plan)."""
     return bool(conn.execute("SELECT 1 FROM events WHERE kind='finish' AND text LIKE ?", (f"S{sid} %",)).fetchone())

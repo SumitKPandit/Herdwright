@@ -875,6 +875,158 @@ class FinishTests(AssignDb):
         self.assertEqual(self.conn.execute("SELECT verdict_tree FROM sessions WHERE id=1").fetchone()[0], emp.nogit_stand_in(1, draft))
         self.assertNotEqual(emp.nogit_stand_in(1, draft), emp.nogit_stand_in(1, None))
 
+    def blocked(self, draft, hat="review", verdict="blockers", tid=20):
+        """A `hat` session of task `tid` that finished with `verdict` on a findings draft holding `draft`; returns its id."""
+        sid = self.seed(hat, tid=tid)
+        self.checkout(sid)
+        path = self.root / f"draft-{sid}.md"
+        path.write_text(draft)
+        code, out, err = self.finish("--verdict", verdict, "--draft", str(path), session=sid)
+        self.assertEqual((code, err), (0, ""), out)
+        return sid
+
+    def fix_build(self, *ticked, tid=20):
+        """A build of task `tid` whose plan holds the steps `ticked`, each ticked, and the finish line; returns (id, plan)."""
+        sid = self.seed("build", tid=tid, plan=f"T{tid}-fix-{self.n + 1}-plan.md")
+        plan = self.profile / "briefs" / f"T{tid}-fix-{sid}-plan.md"
+        plan.write_text("".join(f"- [x] {n}. {step}\n" for n, step in enumerate(ticked, 1))
+                        + f"- [ ] {len(ticked) + 1}. Run hw-employee finish and report (HW:DONE)\n")
+        return sid, plan
+
+    TWO_BLOCKERS = ("# Review\n\n- [blocker] src/a.py:3 ground: bug. The guard lets an admin without a role through\n"
+                    "- [nit] src/a.py:9 a name\n- [blocker] src/b.py:7 ground: requirement. The export drops the last row\n"
+                    "Verdict: blockers\n")
+
+    def test_a_clean_verdicts_notes_draft_asks_a_build_nothing(self):
+        self.blocked(self.TWO_BLOCKERS, verdict="clean")  # recorded as `S1 review clean: <file>`: notes, whatever they hold
+        sid, _ = self.fix_build("Fix the parser. Evidence: test_parser")
+        code, out, err = self.finish(session=sid)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(out.splitlines(), [f"finished S{sid} (build, T20)", "  plan 2/2 steps ticked"])
+
+    def test_only_a_build_is_held_to_the_tasks_blockers(self):
+        self.blocked(self.TWO_BLOCKERS)  # S1: two blockers nobody answered
+        self.blocked(self.TWO_BLOCKERS)  # S2: a review finishes on the same task
+        self.blocked("### 1. Login\nResult: fail\n", hat="qa")  # S3: so does a QA
+        sid = self.seed("review")
+        self.checkout(sid)
+        self.assertEqual(self.finish("--verdict", "clean", session=sid)[0], 0)
+        (self.profile / "briefs" / "T20-api-plan.md").unlink(missing_ok=True)
+        sid, _, _ = self.planned()
+        self.assertEqual(self.finish(session=sid)[0], 0)
+        sid, _, _ = self.analysed()
+        code, out, err = self.finish(session=sid)
+        self.assertEqual((code, err), (0, ""), out)
+
+    def state(self):
+        """Everything a finish may change: the events, the sessions' rows and the plan files."""
+        return ([tuple(r) for r in self.conn.execute("SELECT * FROM events")], [tuple(r) for r in self.conn.execute("SELECT * FROM sessions")],
+                {f.name: f.read_text() for f in (self.profile / "briefs").glob("*-plan.md")})
+
+    def test_a_fix_build_with_an_unanswered_blocker_is_refused_and_names_it(self):
+        self.blocked(self.TWO_BLOCKERS)
+        sid, _ = self.fix_build("Close S1#1: the guard asks for a role. Evidence: test_an_admin_without_a_role_is_refused")
+        before = self.state()
+        code, out, err = self.finish(session=sid)
+        self.assertEqual((code, out), (1, ""), err)
+        self.assertIn("S1#2 (src/b.py:7 ground: requirement. The export drops the last row)", err)
+        self.assertNotIn("S1#1", err)
+        self.assertIn("tick a step of your plan that names it", err)
+        self.assertIn("--evidence", err)
+        self.assertEqual(self.state(), before)
+
+    def test_a_fix_build_finishes_when_each_blocker_has_a_ticked_step_with_evidence(self):
+        self.blocked(self.TWO_BLOCKERS)
+        sid, _ = self.fix_build("Close S1#1: the guard asks for a role. Evidence: test_an_admin_without_a_role_is_refused",
+                                "S1#2 stays as it is. Evidence: not fixed: Q12")
+        code, out, err = self.finish(session=sid)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("  blockers answered: 2", out.splitlines())
+
+    def test_a_blocker_named_in_an_unticked_step_or_one_without_evidence_is_unanswered(self):
+        self.blocked(self.TWO_BLOCKERS)
+        sid, plan = self.fix_build("Close S1#1. Evidence: test_a", "Close S1#2")
+        self.assertIn("S1#2", self.finish(session=sid)[2])
+        plan.write_text("- [x] 1. Close S1#1. Evidence: test_a\n- [ ] 2. Push `S1#2`. Evidence: test_b\n")  # open: a push step may be
+        self.assertIn("S1#2", self.finish(session=sid)[2])
+
+    def test_a_qa_reports_failed_and_blocked_cases_are_blockers_to_answer(self):
+        self.blocked("# QA\n\n### 1. Login\nResult: pass\nEvidence: a.png\n\n### 2. Export a report\nResult: fail\n\n"
+                     "### 3. Reset the password\n- **Result**: `blocked`\n\n## Verdict\nblockers\n", hat="qa")
+        sid, _ = self.fix_build("Fix it. Evidence: test_export")
+        code, _, err = self.finish(session=sid)
+        self.assertEqual(code, 1)
+        self.assertIn("S1#1 (Export a report)", err)
+        self.assertIn("S1#2 (Reset the password)", err)
+        self.assertNotIn("Login", err)
+        self.assertNotIn("S1#3", err)
+
+    def test_a_numbered_or_capitalised_blocker_tag_is_read(self):
+        self.blocked("## Findings\n1. [Blocker] ground: requirement (Q1201). A script opens the browser\n   with no click\n"
+                     "2. [Blocker] ground: requirement. The button is hidden\n3. [Should-fix] a name\n* [ blocker ] c.py:1 a third\n", hat="qa")
+        sid, _ = self.fix_build("Fix it. Evidence: test_frames")
+        code, _, err = self.finish(session=sid)
+        self.assertEqual(code, 1)
+        for named in ("S1#1 (ground: requirement (Q1201). A script opens the browser)", "S1#2 (ground: requirement. The button is hidden)",
+                      "S1#3 (c.py:1 a third)"):
+            self.assertIn(named, err)
+        self.assertNotIn("S1#4", err)
+
+    def test_a_blockers_file_with_no_readable_blocker_needs_one_proof_for_the_file(self):
+        self.blocked("- src/a.py:3 high: fix\nverdict: blockers\n")
+        sid, plan = self.fix_build("Fix it. Evidence: test_a")
+        code, _, err = self.finish(session=sid)
+        self.assertEqual(code, 1)
+        self.assertIn(f"S1 (no blocker could be read in {self.profile / 'briefs' / 'T20-review-S1-findings.md'})", err)
+        self.assertNotIn("S1#", err)
+        plan.write_text("- [x] 1. Fix what S1#1 would be. Evidence: test_a\n")  # the name of a blocker is not the file's
+        self.assertEqual(self.finish(session=sid)[0], 1)
+        plan.write_text("- [x] 1. Fix what S1 found. Evidence: test_a\n")
+        code, out, err = self.finish(session=sid)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("  blockers answered: 1", out.splitlines())
+
+    def test_a_findings_file_that_is_gone_needs_one_proof_for_the_file(self):
+        self.blocked(self.TWO_BLOCKERS)
+        (self.profile / "briefs" / "T20-review-S1-findings.md").unlink()
+        sid, plan = self.fix_build("Close S1#1 and S1#2. Evidence: test_a")
+        self.assertIn("S1 (no blocker could be read in ", self.finish(session=sid)[2])
+        plan.write_text("- [x] 1. Answer S1. Evidence: Q12\n")
+        self.assertEqual(self.finish(session=sid)[0], 0)
+
+    def test_a_step_naming_one_blocker_does_not_answer_another_whose_name_it_contains(self):
+        self.blocked("".join(f"- [blocker] a.py:{n} finding {n}\n" for n in range(1, 13)))
+        sid, _ = self.fix_build("Close S1#12 and TS1#2, S1#3x. Evidence: test_twelve")
+        code, _, err = self.finish(session=sid)
+        self.assertEqual(code, 1)
+        self.assertIn("S1#1 (a.py:1 finding 1)", err)
+        self.assertIn("S1#2 (", err)
+        self.assertIn("S1#3 (", err)
+        self.assertNotIn("S1#12", err)
+
+    def test_only_the_blockers_since_the_last_finished_build_are_asked(self):
+        one = "- [blocker] a.py:1 the first\n"
+        self.blocked(one)  # S1
+        sid, _ = self.fix_build("Close S1#1. Evidence: test_a")  # S2 answers it and finishes
+        self.assertEqual(self.finish(session=sid)[0], 0)
+        self.blocked(one)  # S3
+        sid, _ = self.fix_build("Close S3#1. Evidence: test_b")  # S4
+        code, out, err = self.finish(session=sid)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("  blockers answered: 1", out.splitlines())
+        # a build that handed over wrote no `finish` event: the round is not over, its successor answers both
+        self.blocked(one, tid=21)  # S5
+        self.fix_build("Close S5#1. Evidence: test_a", tid=21)  # S6 never finished
+        self.blocked(one, tid=21)  # S7
+        sid, plan = self.fix_build("Close S7#1. Evidence: test_b", tid=21)  # S8
+        code, _, err = self.finish(session=sid)
+        self.assertEqual(code, 1)
+        self.assertIn("S5#1 (a.py:1 the first)", err)
+        self.assertNotIn("S7#1", err)
+        self.assertNotIn("S1#1", err)  # another task's blockers are never asked
+        plan.write_text("- [x] 1. Close S7#1. Evidence: test_b\n- [x] 2. Close S5#1. Evidence: test_a\n")
+        self.assertIn("  blockers answered: 2", self.finish(session=sid)[1].splitlines())
+
     def test_refusals_change_nothing(self):
         self.seed("review")
         self.checkout(1)

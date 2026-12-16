@@ -383,6 +383,37 @@ def remove_paths(worktree, paths):
             target.unlink()
 
 
+BLOCKERS_EVENT = re.compile(r"S(\d+) \S+ blockers: (.+)", re.S)  # a `findings` event of a verdict of blockers, as `finish` writes it
+
+
+def blockers_to_answer(conn, tid):
+    """The blockers the task's next build answers: [(name, the start of its finding)] of every findings file recorded with `blockers`
+    since the task's last finished build (one that handed over wrote no `finish` event, so it ends no round). A
+    blocker's name is S<session>#<n>, the n-th of that session's file; a file in which none can be read, or that is
+    gone, is one blocker named S<session>."""
+    last = conn.execute("SELECT MAX(id) FROM events WHERE task_id=? AND kind='finish' AND text LIKE 'S% build'", (tid,)).fetchone()[0] or 0
+    blockers = []
+    for r in conn.execute("SELECT text FROM events WHERE task_id=? AND kind='findings' AND id>? ORDER BY id", (tid, last)).fetchall():
+        if not (m := BLOCKERS_EVENT.fullmatch(r["text"])):
+            continue
+        session, path = f"S{m.group(1)}", Path(m.group(2))
+        found = hwlib.findings_blockers(path.read_text(errors="replace")) if path.is_file() else []
+        blockers += [(f"{session}#{n}", finding[:80]) for n, finding in enumerate(found, 1)] or [(session, f"no blocker could be read in {path}")]
+    return blockers
+
+
+def unanswered(blockers, steps):
+    """Those of `blockers` that no ticked step with `Evidence:` names whole (S1#1 is not named by S1#12, nor S1 by S1#2)."""
+    proofs = [st["text"] for st in steps if st["done"] and hwlib.STEP_EVIDENCE.search(st["text"])]
+    return [(name, finding) for name, finding in blockers
+            if not any(re.search(rf"(?<!\w){re.escape(name)}(?![\w#])", proof) for proof in proofs)]
+
+
+def blocker_lines(blockers):
+    """`blockers` as a fix build reads them, in its first prompt and in a refusal: each name with its finding."""
+    return "; ".join(f"{name} ({finding})" for name, finding in blockers)
+
+
 def finish(session, *, verdict=None, draft=None, today=None, remove_untracked=False):
     """End a hat session, no model. Refuses (FinishRefused) before changing anything unless: a review/qa has a
     verdict (and a findings draft when it is `blockers`), a build or plan has no verdict, a plan session wrote a plan a
@@ -391,7 +422,9 @@ def finish(session, *, verdict=None, draft=None, today=None, remove_untracked=Fa
     and the report its brief names with a "Not established" section (hwlib.report_problems), the build of a task with
     a size followed such a plan (a small task's build wrote it itself, to the same rules; a task from before the four steps has no size), any other session's own plan has every
     step ticked but the merge/push/raise-PR ones and the final "finish / report" step (which `finish` then ticks
-    itself), a review/qa wrote the own plan file it was given, a review/qa left the code as it found it (one that changed it is an author and gives no verdict), and
+    itself), a build after a verdict of blockers named each blocker (`blockers_to_answer`) in a ticked step of
+    its plan with evidence (`unanswered`; the next review judges the evidence),
+    a review/qa wrote the own plan file it was given, a review/qa left the code as it found it (one that changed it is an author and gives no verdict), and
     the session was not finished before. Then the verdict is stored with the core-tree hash it is about, and the
     findings draft is recorded for whoever fixes. Who may finish which session is `target_session`'s rule. With
     remove_untracked a plan or analyst session in a worktree of its own first removes what appeared untracked since it
@@ -428,6 +461,12 @@ def finish(session, *, verdict=None, draft=None, today=None, remove_untracked=Fa
         held = plan and (hwlib.task_size(conn, tid) or hwlib.is_test_first_plan(text))
         if hat == "build" and held and (problems := hwlib.plan_check_problems(text)):
             raise FinishRefused(f"S{sid}'s plan ({plan.name}): " + "; ".join(problems[:6]))
+        blockers = blockers_to_answer(conn, tid) if hat == "build" else []
+        if left := unanswered(blockers, hwlib.read_steps(plan)):
+            raise FinishRefused(f"S{sid} answers the blockers of an earlier review or QA, and these have no proof on record: "
+                                f"{blocker_lines(left)}. For each, tick a step of your plan that names it: `hw-plan tick "
+                                f"{plan or '<plan>'} <step> --evidence \"<the test or run that proves it closed, or the answer on "
+                                "record if it is not fixed>\"`")
         report = None
         if hat == hwlib.ANALYST_HAT:
             if problems := hwlib.analysis_plan_problems(text):
@@ -464,6 +503,8 @@ def finish(session, *, verdict=None, draft=None, today=None, remove_untracked=Fa
     lines = [f"finished S{sid} ({hat}, T{tid})",
              f"  plan written: {total} steps for the build ({plan})" if hat == hwlib.PLAN_HAT else
              f"  plan {done}/{total} steps ticked" + ("" if done == total else " (only merge/push/raise-PR steps open)")]
+    if blockers:
+        lines.append(f"  blockers answered: {len(blockers)}")
     if verdict:
         lines.append(f"  verdict {verdict}" + (f", findings {draft}" if draft else ""))
     if removed:
