@@ -111,6 +111,23 @@ class CrewTests(unittest.TestCase):
         self.assertEqual(crew.facts(self.session(external=1), self.LIVE)["git"], None)
         self.assertEqual([f for f in crew.facts(self.session(base="-", branch="-"), self.LIVE)["flags"] if "worktree" in f], [])
 
+    def test_reconcile_reads_a_shared_worktree_once(self):
+        rows = [self.session(id=n, status="closed") for n in (1, 2, 3)]
+        calls, real = [], crew.git_facts
+        old = (crew.load_sessions, hwlib.live_agents, crew.load_accepted, crew.git_facts)
+        self.addCleanup(lambda: setattr(crew, "load_sessions", old[0]) or setattr(hwlib, "live_agents", old[1])
+                        or setattr(crew, "load_accepted", old[2]) or setattr(crew, "git_facts", old[3]))
+        crew.load_sessions, hwlib.live_agents, crew.load_accepted = (lambda **k: rows), (lambda: {}), (lambda: [])
+        crew.git_facts = lambda wt, base: calls.append((wt, base)) or real(wt, base)
+        out = __import__("io").StringIO()
+        with __import__("contextlib").redirect_stdout(out):
+            code = crew.cmd_reconcile(__import__("argparse").Namespace(prs=False, json=False, accept=None))
+        self.assertEqual(len(calls), 1)  # three sessions on one worktree and base: one read
+        self.assertEqual(code, 1)
+        lines = out.getvalue().splitlines()
+        self.assertEqual([ln.split(":")[0] for ln in lines], ["S1 T9 t9-x", "S2 T9 t9-x", "S3 T9 t9-x"])
+        self.assertTrue(all("closed-with-unlanded-work (0 uncommitted, 1 unpushed" in ln for ln in lines))
+
     def test_pr_flags(self):
         f = {"pr": "u"}
         self.assertEqual(crew.pr_flags(f, lambda u: "merged"), ["pr-merged (close the session and task?)"])
