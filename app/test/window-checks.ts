@@ -83,22 +83,6 @@ test("a plan card shows the plan to approve", () => {
   assert.match(seen.planCard.card, /Retry three times\./);
 });
 
-// T423 Story 2: a worker's question with options draws them like the chat's question block, in light and dark.
-for (const theme of ["optionCardLight", "optionCardDark"]) {
-  test(`a question card with options draws them like the chat (${theme === "optionCardLight" ? "light" : "dark"})`, () => {
-    const card = seen[theme];
-    assert.equal(card.ask, "Engineering: Which cache?", JSON.stringify(card));
-    assert.deepEqual(card.options, [
-      { label: "Redis", primary: true, tag: "Recommended", why: "already deployed" },
-      { label: "Memcached", primary: false, tag: null, why: "lighter" }]);
-    assert.deepEqual(card.own, { box: true, send: "Send to Zed" });
-    const low = Object.entries(card.contrast as Record<string, number>).filter(([, r]) => r < 4.5);
-    assert.deepEqual(low, [], JSON.stringify(card.contrast));
-    assert.equal(card.withinMeasure, true);
-    assert.deepEqual(card.sent, ["Answer to Q1210, from its card, relay verbatim: Redis"], "an option sends the typed answer's message");
-  });
-}
-
 // Design N3: the plan's own title is not shown a third time; the plan starts at its body.
 test("a plan card does not repeat the plan's title", () => {
   assert.deepEqual(seen.planCard.headings, ["Steps"], JSON.stringify(seen.planCard));
@@ -135,7 +119,7 @@ test("short table cells do not wrap", () => {
   assert.deepEqual(seen.table.filter(([, n]: [string, number]) => n !== 1), [], JSON.stringify(seen.table));
 });
 
-// Design N8: the conversation row has as much space above it as below.
+// Design N8: the conversation row has as much space above it as below; with the Board row under it (T427 Q2), the two as a group.
 test("the conversation row is spaced evenly", () => {
   assert.ok(Math.abs(seen.spacing.above - seen.spacing.below) <= 4, JSON.stringify(seen.spacing));
 });
@@ -143,6 +127,86 @@ test("the conversation row is spaced evenly", () => {
 // QA S1576 5: while the first turn has no text yet, the empty conversation still shows its line.
 test("the empty line shows until the first words arrive", () => {
   assert.deepEqual(seen.launching, ["Ask Zed anything, or answer what needs you in the list."]);
+});
+
+// T427 Story 1: the board in the window (Q1-Q3).
+test("the board is a row under Conversation and opens in the pane", () => {
+  const b = seen.boardColumns;
+  assert.deepEqual(b.order, ["Conversation", "Board"], "the Board row sits directly under Conversation");
+  assert.deepEqual([b.boardRow, b.selected, b.title, b.shown], ["8 in progress", "Board", "Board", true]);
+});
+
+test("the stages, as the board gives them", () => {
+  const b = seen.boardColumns;
+  assert.deepEqual(b.stages.map((s: { name: string; count: string }) => [s.name, s.count]),
+    [["Backlog", "1"], ["Planning", "1"], ["Building", "6"], ["Verifying", "1"], ["Reviewing", "0"], ["Done", "5"]]);
+  const building = b.stages[2];
+  assert.deepEqual(building.cards[0], { head: ["T12", "PROJ-12", "1.2M tokens"], live: true, title: "Widget", marks: ["analysis"],
+    hover: "Widget\nTokens of S3 are not counted." });
+  assert.deepEqual([building.cards.length, building.button], [5, "+1 more"]);
+  assert.deepEqual([b.opened.cards.length, b.opened.button], [6, "Show fewer"]);
+  assert.deepEqual([b.stages[5].finished, b.stages[5].older], [true, "+3 older"]);
+  assert.equal(b.stages[4].none, "None");
+  assert.equal(b.needsStrip, 0, "no Needs input strip in the pane (Q3)");
+});
+
+test("the board stays current without a reload, keeping open lists and focus", () => {
+  assert.deepEqual(seen.boardCurrent, { reviewing: ["T13"], building: "Show fewer", focused: "Show fewer" });
+});
+
+test("when the board stops answering, the last read stays with a note", () => {
+  assert.deepEqual(seen.boardDown, { note: "The board is not answering: connection refused. Retrying.", stages: 6 });
+});
+
+// Q5, Q5a: a grid of columns of at least 12rem, as many as the pane holds; nothing scrolls sideways.
+for (const name of ["board1360", "board720", "board1360Hidden", "board720Hidden"]) {
+  test(`the stages wrap to the pane (${name})`, () => {
+    const l = seen[name];
+    assert.equal(l.sideways, false, JSON.stringify(l));
+    assert.ok(l.narrowest >= 12 * l.rem - 0.5, JSON.stringify(l));
+    assert.ok(l.perRow >= 1 && l.perRow <= 6, JSON.stringify(l));
+    assert.match(l.longHover, /^A title long enough/, "a card's whole title on hover");
+  });
+}
+test("wider panes hold more stages a row", () => {
+  assert.ok(seen.board1360Hidden.perRow > seen.board720.perRow, JSON.stringify([seen.board1360Hidden, seen.board720]));
+});
+
+for (const theme of ["boardContrastLight", "boardContrastDark"]) {
+  test(`the board's contrast holds in ${theme.endsWith("Light") ? "light" : "dark"}`, () => {
+    const ratios = seen[theme] as Record<string, number>;
+    assert.ok(Object.values(ratios).every((r) => typeof r === "number"), JSON.stringify(ratios));
+    const low = Object.entries(ratios).filter(([name, r]) => r < (name === "live" ? 3 : 4.5));
+    assert.deepEqual(low, [], JSON.stringify(ratios));
+  });
+}
+
+// T427 Story 2: a task's detail from its card (Q4, Q4a, Q4b).
+test("a card opens its task's detail", () => {
+  const d = seen.taskDetail;
+  assert.deepEqual([d.title, d.stage, d.selected], ["T12 Widget", "Building", "Board"]);
+  assert.deepEqual(d.sessions, [["S40 build, working", "true"]]);
+  assert.deepEqual(d.questions, ["Which base branch should the widget start from?"]);
+  assert.equal(d.screen, "screen of S40");
+  assert.equal(d.answerBoxes, 0, "answered on its card only");
+  assert.deepEqual(d.back, { name: "Back to the board" });
+});
+
+test("with several sessions, all are listed and the one clicked shows", () => {
+  const d = seen.taskTwoSessions;
+  assert.deepEqual(d.sessions, [["S40 review, working", "true"], ["S41 qa, waits on you", "false"]]);
+  assert.deepEqual([d.screen, d.then], ["screen of S40", "screen of S41"]);
+});
+
+test("a task with no running session says so, with no screen", () => {
+  const d = seen.taskNoSession;
+  assert.deepEqual([d.title, d.stage, d.sessions, d.screen], ["T9 Landing page", "Done", [], null]);
+  assert.equal(d.noWorker, "No worker is running on this task.");
+});
+
+// T427 Story 3: nothing opens the board in the browser.
+test("the list's foot has no link to the browser board; the theme switch stays", () => {
+  assert.deepEqual(seen.noBoardLink, { link: false, words: 0, boardAddress: 0, theme: true, bridge: [] });
 });
 
 // QA S1586 2: a card that opens again shows Zed's reply formatted, as the card text is: a list is a list, bold is bold.

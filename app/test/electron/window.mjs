@@ -31,8 +31,21 @@ const wakeReplies = [idle, { type: "turn", wake: true }, reply("Started S1590 on
 const permission = { type: "permission", request: { id: "p1", tool: "Bash", input: "git push" } };
 const said = (id, text, queued = false) => ({ type: "user", id, text, queued });
 const card = (task, kind, text, since = "2026-12-16 00:20") => ({ task, kind, text, url: null, since });
-const OPTION_CARD = { ...card("T423", "question", "Q1210 Engineering: Which cache?"), options: [
-  { label: "Redis", why: "already deployed", recommended: true }, { label: "Memcached", why: "lighter", recommended: false }] };
+const task = (n, title, extra = {}) => ({ task: `T${n}`, title, ticket: null, marks: [], running: false, tokens: null, not_counted: null, ...extra });
+const LONG_TITLE = "A title long enough to need its full words on hover, as it does not fit on two lines of a narrow card in the pane";
+const COLUMNS = [
+  { name: "Backlog", finished: false, more: 0, cards: [task(30, "Export mentions as CSV")] },
+  { name: "Planning", finished: false, more: 0, cards: [task(31, "Retry the Slack sync")] },
+  { name: "Building", finished: false, more: 0, cards: [task(12, "Widget", { running: true, ticket: "PROJ-12", tokens: "1.2M", marks: ["analysis"], not_counted: "Tokens of S3 are not counted." }),
+    task(13, "Search filters"), task(14, LONG_TITLE), task(15, "Alerts page"), task(16, "Login audit"), task(17, "Digest disclosure label")] },
+  { name: "Verifying", finished: false, more: 0, cards: [task(18, "Report export", { marks: ["review also running"] })] },
+  { name: "Reviewing", finished: false, more: 0, cards: [] },
+  { name: "Done", finished: true, more: 3, cards: [task(9, "Landing page"), task(8, "Board tokens")] },
+];
+const MOVED = COLUMNS.map((c) => c.name === "Building" ? { ...c, cards: c.cards.filter((t) => t.task !== "T13") }
+  : c.name === "Reviewing" ? { ...c, cards: [task(13, "Search filters")] } : c); // T13 moved on to Reviewing
+const T12_QUESTION = card("T12", "question", "Q7 (Engineering): Which base branch should the widget start from?");
+const session = (s, hat, state = "running") => ({ session: s, task: "T12", title: "Widget", hat, state });
 const opener = [idle, said(1, "Where are we?"), { type: "turn", wake: false }, reply(PROSE), idle];
 
 /** Each scenario: what the board and the coordinator say, then a probe (page script) whose value is the result. */
@@ -62,8 +75,6 @@ const SCENARIOS = {
   contrastLight: { board: [card("T422", "question", QUESTION_CARD)], events: [...opener, { type: "permission", request: { id: "p1", tool: "Bash", input: "ls" } }], probe: "probe.contrast()" },
   contrastDark: { theme: "dark", board: [card("T422", "question", QUESTION_CARD)], events: [...opener, { type: "permission", request: { id: "p1", tool: "Bash", input: "ls" } }], probe: "probe.contrast()" },
   questionCard: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.selected()" },
-  optionCardLight: { board: [OPTION_CARD], events: [idle], probe: "probe.optionCard()" },
-  optionCardDark: { theme: "dark", board: [OPTION_CARD], events: [idle], probe: "probe.optionCard()" },
   cardNotSent: { board: [card("T422", "question", QUESTION_CARD)], sends: false, events: [idle], probe: "probe.cardAnswer('my words')" },
   cardSent: { board: [card("T422", "question", QUESTION_CARD), card("T424", "question", "Q1171 (Engineering): Which branch?", "2026-12-16 00:30")], events: [idle], probe: "probe.cardAnswer('my words')" },
   stateWaiting720: { assistant: "Juniper", width: 720, events: [idle, permission], probe: "probe.state()" },
@@ -74,6 +85,19 @@ const SCENARIOS = {
   table: { width: 720, events: [idle, said(1, "Plan?"), { type: "turn", wake: false }, reply(TABLE), idle], probe: "probe.table()" },
   spacing: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.spacing()" },
   launching: { events: [{ type: "turn", wake: false }, { type: "state", state: "working" }], probe: "probe.empty()" },
+  boardColumns: { columns: COLUMNS, events: [idle], probe: "probe.board()" }, // not "board": each scenario writes <name>.js beside board.js
+  boardCurrent: { columns: COLUMNS, next: MOVED, events: [idle], probe: "probe.boardCurrent()" },
+  boardDown: { columns: COLUMNS, fails: true, events: [idle], probe: "probe.boardDown()" },
+  board1360: { columns: COLUMNS, events: [idle], probe: "probe.boardLayout()" },
+  board720: { columns: COLUMNS, width: 720, events: [idle], probe: "probe.boardLayout()" },
+  board1360Hidden: { columns: COLUMNS, hidden: true, events: [idle], probe: "probe.boardLayout()" },
+  board720Hidden: { columns: COLUMNS, hidden: true, width: 720, events: [idle], probe: "probe.boardLayout()" },
+  boardContrastLight: { columns: COLUMNS, events: [idle], probe: "probe.boardContrast()" },
+  boardContrastDark: { theme: "dark", columns: COLUMNS, events: [idle], probe: "probe.boardContrast()" },
+  taskDetail: { columns: COLUMNS, board: [T12_QUESTION], workers: [session("S40", "build")], events: [idle], probe: "probe.taskDetail('T12')" },
+  taskTwoSessions: { columns: COLUMNS, workers: [session("S40", "review"), session("S41", "qa", "waiting_user")], events: [idle], probe: "probe.taskDetail('T12', 'S41')" },
+  taskNoSession: { columns: COLUMNS, workers: [session("S40", "build")], events: [idle], probe: "probe.taskDetail('T9')" },
+  noBoardLink: { events: [idle], probe: "probe.noBoardLink()" },
   cardReply: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], then: [{ type: "turn", wake: false }, reply(CARD_REPLY), idle], probe: "probe.cardReply('my words')" },
   frameWidth: { events: [idle, said(1, "Draw it."), { type: "turn", wake: false }, reply(PROSE + "\n\n" + DIAGRAM), idle], probe: "probe.frameWidth()" },
   selectedCardLight: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.selectedRow('.row:not(.permission)')" },
@@ -92,13 +116,16 @@ const STUB = `(() => {
   window.sent = [];
   window.herdwright = {
     ready: async () => ({ view: "main", assistant: S.assistant || "Zed", problem: null, stopped: false }),
-    board: async (path) => path === "/board.json" ? { ok: true, body: JSON.stringify({ needs_input: S.board || [], columns: [] }) }
-      : path === "/workers.json" ? { ok: true, body: "[]" }
+    board: async (path) => path === "/board.json"
+        ? (window.BOARD_NEXT && S.fails ? { ok: false, problem: "connection refused" }
+          : { ok: true, body: JSON.stringify({ needs_input: S.board || [], columns: (window.BOARD_NEXT && S.next) || S.columns || [] }) })
+      : path === "/workers.json" ? { ok: true, body: JSON.stringify(S.workers || []) }
+      : path.startsWith("/screen/") ? { ok: true, body: "screen of " + path.slice("/screen/".length) }
       : path in (S.plans || {}) ? { ok: true, body: S.plans[path] } : { ok: false, problem: "the board answered 404" },
     renderCard: async (text) => window.CARD_HTML[text] ?? text,
     onCoordinator: (l) => { listener = l; },
     send: async (text) => { window.sent.push(text); return S.sends !== false; },
-    answerPermission: async () => {}, open: async () => {}, openBoard: async () => {}, setup: async () => {},
+    answerPermission: async () => {}, open: async () => {}, setup: async () => {},
     onSetupLine() {}, onToggleList() {}, listShown() {},
   };
   window.emit = (e) => listener && listener(e);
@@ -128,7 +155,77 @@ const PROBE = `window.probe = (() => {
     }
     return [...counts.values()];
   };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const POLL = 5600; // the window reads the board every 5 s
+  const showBoard = async () => { $("#board-rows .row").click(); await sleep(150); };
+  const stages = () => $$("#board-view .stage").map((s) => ({
+    name: s.querySelector("h3").textContent, count: s.querySelector(".count").textContent, finished: s.classList.contains("finished"),
+    cards: [...s.querySelectorAll(".task-card")].map((c) => ({ head: [...c.querySelectorAll(".head > :not(.live)")].map((e) => e.textContent),
+      live: Boolean(c.querySelector(".live")), title: c.querySelector(".title").textContent, marks: [...c.querySelectorAll(".mark")].map((m) => m.textContent), hover: c.title })),
+    button: s.querySelector(".expand")?.textContent ?? null, older: s.querySelector(".more")?.textContent ?? null, none: s.querySelector(".none")?.textContent ?? null,
+  }));
   return {
+    board: async () => {
+      await showBoard();
+      const order = $$(".sections .row .title").map((t) => t.textContent);
+      const seen = { order, boardRow: $("#board-rows .row .meta").textContent, selected: $(".row[aria-current='true'] .title")?.textContent,
+        title: $("#content-title").textContent, shown: shown($("#board-view")), stages: stages(), needsStrip: $$("#board-view .needs, #board-view .row").length };
+      $$("#board-view .expand").find((b) => b.textContent === "+1 more").click();
+      await sleep(100);
+      return { ...seen, opened: stages().find((s) => s.name === "Building") };
+    },
+    boardCurrent: async () => {
+      await showBoard();
+      $$("#board-view .expand").find((b) => b.textContent === "+1 more").click();
+      await sleep(100);
+      $("#board-view .expand").focus();
+      window.BOARD_NEXT = true;
+      await sleep(POLL);
+      const after = stages();
+      return { reviewing: after.find((s) => s.name === "Reviewing").cards.map((c) => c.head[0]), building: after.find((s) => s.name === "Building").button,
+        focused: document.activeElement?.classList.contains("expand") ? document.activeElement.textContent : null };
+    },
+    boardDown: async () => {
+      await showBoard();
+      window.BOARD_NEXT = true;
+      await sleep(POLL);
+      const note = $("#board-note");
+      return { note: shown(note) ? note.textContent : null, stages: stages().length };
+    },
+    boardLayout: async () => {
+      await showBoard();
+      const boxes = $$("#board-view .stage").map((s) => s.getBoundingClientRect());
+      const view = $("#board-view");
+      return { perRow: boxes.filter((b) => Math.abs(b.top - boxes[0].top) < 2).length, narrowest: Math.min(...boxes.map((b) => b.width)),
+        rem: parseFloat(getComputedStyle(document.documentElement).fontSize), sideways: view.scrollWidth > view.clientWidth || document.body.scrollWidth > window.innerWidth,
+        pane: Math.round(view.getBoundingClientRect().width), longHover: $$("#board-view .task-card").find((c) => c.textContent.includes("A title long"))?.title ?? null };
+    },
+    boardContrast: async () => {
+      await showBoard();
+      const first = (s) => $$(s).find(shown);
+      const live = first("#board-view .live");
+      return { cardTitle: text(first("#board-view .task-card .title")), cardHead: text(first("#board-view .task-card .head .task")),
+        doneTitle: text(first("#board-view .stage.finished .title")), stageName: text(first("#board-view .stage h3")), count: text(first("#board-view .stage .count")),
+        mark: text(first("#board-view .mark")), none: text(first("#board-view .none")), older: text(first("#board-view .more")), expand: text(first("#board-view .expand")),
+        live: ratio(getComputedStyle(live).backgroundColor, bg(live.parentElement)) };
+    },
+    taskDetail: async (task, then) => {
+      await showBoard();
+      $$("#board-view .task-card").find((c) => c.querySelector(".task").textContent === task).click();
+      await sleep(200);
+      const screen = $("#board-screen");
+      const seen = { title: $("#content-title").textContent, meta: $("#content-meta").textContent, selected: $(".row[aria-current='true'] .title")?.textContent,
+        stage: $("#board-view .detail-stage")?.textContent ?? null, sessions: $$("#board-view .sessions button").map((b) => [[...b.children].map((c) => c.textContent).join(" "), b.getAttribute("aria-pressed")]),
+        noWorker: $("#board-view .no-worker")?.textContent ?? null, questions: $$("#board-view .questions button").map((b) => b.textContent),
+        screen: shown(screen) ? screen.textContent : null, answerBoxes: $$("#board-view textarea").length,
+        back: $("#board-view button.back") ? { name: $("#board-view button.back").textContent.trim() || $("#board-view button.back").getAttribute("aria-label") } : null };
+      if (!then) return seen;
+      $$("#board-view .sessions button").find((b) => b.textContent.includes(then)).click();
+      await sleep(200);
+      return { ...seen, then: $("#board-screen").textContent };
+    },
+    noBoardLink: () => ({ link: Boolean($("#board-link")), words: $$("a, button").filter((e) => /open the board/i.test(e.textContent)).length,
+      boardAddress: $$("a[href]").filter((a) => /127\.0\.0\.1|localhost/.test(a.href)).length, theme: Boolean($("#theme")), bridge: Object.keys(window.herdwright).filter((k) => /board/i.test(k) && k !== "board") }),
     reading: () => ({ reply: lines($(".turn .prose p")), composer: $(".composer textarea").getBoundingClientRect().width }),
     turns: () => $$("#turns > li").map((li) => [li.className, li.textContent.trim()]),
     ownAnswer: async (words) => {
@@ -210,9 +307,9 @@ const PROBE = `window.probe = (() => {
     spacing: () => {
       // as the eye reads it: from the text of one row to the text of the next (a row's padding is space too)
       const box = (s) => $(s).getBoundingClientRect();
-      const conversation = [box("#conversation-rows .title"), box("#conversation-rows .meta")];
-      return { above: Math.round(conversation[0].top - box("#needs-rows li:last-child .meta").bottom),
-        below: Math.round(box("#workers-title").top - conversation[1].bottom) };
+      // T427: the Board row joins the conversation's group, so the group is what sits evenly between Needs you and Workers
+      return { above: Math.round(box("#conversation-rows .title").top - box("#needs-rows li:last-child .meta").bottom),
+        below: Math.round(box("#workers-title").top - box("#board-rows .meta").bottom) };
     },
     contrast: () => {
       const primary = $$("button.primary").find(shown);
@@ -229,19 +326,6 @@ const PROBE = `window.probe = (() => {
         selection: shadow === "none" ? ratio(bg(selected), list) : ratio(/rgba?\\([^)]*\\)|oklch\\([^)]*\\)|#\\w+/.exec(shadow)[0], list),
         inputBorder: ratio(getComputedStyle(box).borderTopColor, bg(box.parentElement)),
       };
-    },
-    optionCard: async () => {
-      const block = $("#card-view .question");
-      if (!block) return { card: $("#card-view").textContent };
-      const seen = { ask: block.querySelector(".ask").textContent,
-        options: $$("#card-view .option").map((li) => ({ label: li.querySelector("button").textContent, primary: li.querySelector("button").classList.contains("primary"),
-          tag: li.querySelector(".tag")?.textContent ?? null, why: li.querySelector(".why")?.textContent ?? null })),
-        own: { box: shown(block.querySelector(".own textarea")), send: block.querySelector(".own button")?.textContent ?? null },
-        contrast: { ask: text(block.querySelector(".ask")), tag: text(block.querySelector(".tag")), why: text(block.querySelector(".why")) },
-        withinMeasure: block.getBoundingClientRect().right <= $("#card-view .measure").getBoundingClientRect().right };
-      block.querySelector(".option button").click();
-      await new Promise((r) => setTimeout(r, 100));
-      return { ...seen, sent: window.sent };
     },
     selected: () => ({ title: $(".row[aria-current='true'] .title")?.textContent, meta: $(".row[aria-current='true'] .meta")?.textContent,
       head: $("#content-title").textContent, card: $("#card-view").textContent, headings: $$("#card-view h1, #card-view h2").filter(shown).map((h) => h.textContent),

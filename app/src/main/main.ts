@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { boardGet, boardUrl } from "./board.ts";
+import { boardGet } from "./board.ts";
 import { Coordinator, driverFor, type Runtime } from "./coordinator/coordinator.ts";
 import { openMainView } from "./main-view.ts";
 import { dropLauncherSession } from "./environment.ts";
@@ -124,7 +124,6 @@ ipcMain.handle("board:get", (_event, path: string) => folder ? boardGet(join(fol
 ipcMain.handle("open:external", (_event, url: string) => {
   if (isWebLink(url)) void shell.openExternal(url);
 });
-ipcMain.handle("board:open", () => folder && shell.openExternal(boardUrl(join(folder, "profile"))));
 
 // First launch (Story 4): the window drives the steps; each call runs bin/ through setup.ts.
 const lines = (line: string) => window?.webContents.send("setup:line", line);

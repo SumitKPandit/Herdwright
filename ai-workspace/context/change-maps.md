@@ -227,9 +227,12 @@ Checked by: `tests/test_hw_board.py: BoardColumnTests` (option tests), `app/test
 Rule: each open task sits in one stage column, from its state and its sessions' hats; the page draws the columns in
 the order `/board.json` lists them.
 Lives in: `bin/hw: BOARD_COLUMNS, HAT_COLUMNS, NOT_STARTED, DONE_CARDS, board_column` — the rule; `board/index.html`
-— names no column. A new hat (`bin/lib/hwemployee.py: hat_names`) needs a `HAT_COLUMNS` entry.
-Find all: `grep -n "HAT_COLUMNS\|BOARD_COLUMNS" bin/hw`
-Checked by: `tests/test_hw_board.py: BoardColumnTests`
+— names no column. A new hat (`bin/lib/hwemployee.py: hat_names`) needs a `HAT_COLUMNS` entry. The desktop app draws
+the same columns a second time (`app/src/renderer/board-view.ts`, its five-cards-then-"+N more" rule in
+`app/src/renderer/board.ts: BoardModel.stage`, as `board/index.html: limited`) and names the in-progress stages for its
+Board row (`app/src/renderer/board.ts: IN_PROGRESS_STAGES`, T427 Q2a): a renamed or added stage changes it too.
+Find all: `grep -n "HAT_COLUMNS\|BOARD_COLUMNS" bin/hw; grep -rn "IN_PROGRESS_STAGES\|CARDS_SHOWN\|CARD_LIMIT" app/src board`
+Checked by: `tests/test_hw_board.py: BoardColumnTests`; `app/test/board-model.test.ts`, `app/test/window-checks.ts`
 
 ## Worktree setup recipe
 A repo's `"setup"` in `projects.json` (a shell command, or `{"cmd", "timeout"}`; `""` = asked, none needed) runs once in

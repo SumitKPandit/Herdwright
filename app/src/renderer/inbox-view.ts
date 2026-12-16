@@ -2,8 +2,10 @@
 // and NeedsModel; this polls the board, draws the rows and shows the conversation, a card or a worker's screen.
 import type { BoardColumn } from "./activity.ts";
 import { api, byId, element, type ShownEvent } from "./api.ts";
+import { BoardModel } from "./board.ts";
+import { BoardView } from "./board-view.ts";
 import { ChatView } from "./chat.ts";
-import { CONVERSATION, InboxModel, type Row } from "./inbox.ts";
+import { BOARD, CONVERSATION, InboxModel, type Row } from "./inbox.ts";
 import { NeedsModel, type Store } from "./needs.ts";
 import { CardView } from "./needs-view.ts";
 import { WorkerScreen } from "./workers-view.ts";
@@ -21,6 +23,8 @@ export class InboxView {
   private readonly model: InboxModel;
   private readonly chat: ChatView;
   private readonly cards: CardView;
+  private readonly board = new BoardModel();
+  private readonly boardView: BoardView;
   private readonly screen = new WorkerScreen();
   private readonly workers = new WorkersModel();
   private workersRead = false;
@@ -39,7 +43,7 @@ export class InboxView {
       // no storage: the Later pile and the hidden list live for this window only
     }
     this.needs = new NeedsModel(store);
-    this.model = new InboxModel(this.needs, store, assistant);
+    this.model = new InboxModel(this.needs, store, assistant, this.board);
     this.chat = new ChatView(assistant, {
       reply: (text, wake) => { this.model.reply(text, wake); this.draw(); },
       showPermission: () => this.select(this.needs.permissions[0] ? `permission:${this.needs.permissions[0].id}` : CONVERSATION),
@@ -48,15 +52,15 @@ export class InboxView {
       acted: (key) => { this.model.acted(key); this.draw(); },
       select: (key) => this.select(key),
     });
+    this.boardView = new BoardView(this.board, {
+      changed: () => this.draw(),
+      selectCard: (key) => { this.model.selectCard(key); this.draw(); },
+    });
     for (const id of ["assistant", "strip-assistant"]) byId(id).textContent = assistant;
     byId("hide-list").addEventListener("click", () => this.toggleList());
     byId("show-list").addEventListener("click", () => this.toggleList());
     byId("strip-needs").addEventListener("click", () => this.toggleList());
     api.onToggleList(() => this.toggleList());
-    byId("board-link").addEventListener("click", (event) => {
-      event.preventDefault();
-      void api.openBoard();
-    });
     void this.pollBoard();
     void this.pollWorkers();
     setInterval(() => void this.pollBoard(), POLL_MS);
@@ -89,8 +93,9 @@ export class InboxView {
     const answer = await api.board("/board.json");
     this.problems.board = answer.ok ? null : answer.problem;
     if (!answer.ok) return this.draw();
-    const board = JSON.parse(answer.body) as { needs_input: NeedsItem[]; columns?: BoardColumn[] };
+    const board = JSON.parse(answer.body) as { updated?: string; needs_input: NeedsItem[]; columns?: BoardColumn[] };
     this.needs.update(board.needs_input);
+    this.board.update(board.columns ?? [], board.updated);
     this.chat.boardRead(board.columns ?? []);
     this.model.boardRead();
     this.draw();
@@ -150,6 +155,7 @@ export class InboxView {
     byId("later").hidden = sections.later.length === 0;
     byId("later-rows").replaceChildren(...sections.later.map((r) => this.row(r, true)));
     byId("conversation-rows").replaceChildren(this.row(sections.conversation));
+    byId("board-rows").replaceChildren(this.row(sections.board));
     byId("worker-rows").replaceChildren(...sections.workers.map((r) => this.row(r)));
   }
 
@@ -172,8 +178,9 @@ export class InboxView {
     button.append(element("span", "title", row.title), meta);
     if (row.age) button.append(element("span", "age", row.age));
     button.addEventListener("click", () => {
-      if (later) this.needs.reopen(row.key.slice("card:".length));
-      this.select(row.key);
+      if (later) this.model.selectCard(row.key.slice("card:".length)); // back to Needs you, then selected
+      else this.model.select(row.key);
+      this.draw();
     });
     item.append(button);
     return item;
@@ -182,11 +189,13 @@ export class InboxView {
   /** The selected item in the content area; redrawn only when what it shows changed (keeps the answer box as typed). */
   private drawContent(): void {
     const key = this.model.selected;
-    const kind = key === CONVERSATION ? "conversation" : key.startsWith("worker:") ? "worker" : "card";
+    const kind = key === CONVERSATION ? "conversation" : key === BOARD ? "board" : key.startsWith("worker:") ? "worker" : "card";
     byId("conversation").hidden = kind !== "conversation";
     byId("card-view").hidden = kind !== "card";
     byId("worker-view").hidden = kind !== "worker";
+    byId("board-view").hidden = kind !== "board";
     const worker = this.workers.rows.find((w) => `worker:${w.session}` === key) ?? null;
+    if (kind === "board") return this.drawBoard();
     this.screen.show(worker);
     if (kind === "conversation") {
       byId("content-title").textContent = "Conversation"; // the name is at the list's top only (Q1205)
@@ -205,5 +214,18 @@ export class InboxView {
     if (shown === this.drawnContent) return this.cards.refreshAge(key);
     this.drawnContent = shown;
     this.cards.show(key, this.model.workerFor(key));
+  }
+
+  /** The board or a task's detail; redrawn only when what it shows changed (keeps hover and focus, T427). */
+  private drawBoard(): void {
+    const detail = this.board.detail(this.workers.rows, this.needs.open.concat(this.needs.later));
+    byId("content-title").textContent = detail ? `${detail.task} ${detail.title}` : "Board";
+    byId("content-meta").textContent = !detail && this.board.updated ? `Updated ${this.board.updated}` : "";
+    this.note("board-note", this.problems.board, this.board.stages.length ? null : "Reading the board…");
+    this.screen.show(detail?.shown ?? null, byId("board-screen"));
+    const shown = JSON.stringify([BOARD, detail ?? this.board.stages.map((s) => this.board.stage(s))]);
+    if (shown === this.drawnContent) return;
+    this.drawnContent = shown;
+    this.boardView.show(detail);
   }
 }

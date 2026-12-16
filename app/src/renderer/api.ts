@@ -13,7 +13,6 @@ export type Api = {
   renderCard(text: string): Promise<string>; // a card's text as formatted HTML, raw HTML escaped
   board(path: string): Promise<BoardAnswer>;
   open(url: string): Promise<void>;
-  openBoard(): Promise<void>;
   setup(call: string, ...args: unknown[]): Promise<unknown>;
   onSetupLine(listener: (line: string) => void): void;
   onToggleList(listener: () => void): void; // the View menu's Hide Sidebar / Show Sidebar

@@ -16,14 +16,13 @@
         <svg class="logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><circle cx="25.5" cy="16" r="5.25"/><circle cx="14.5" cy="8" r="4.25"/><circle cx="14.5" cy="24" r="4.25"/><circle cx="5" cy="16" r="3.75"/></svg><div class="who"><h1 id="assistant">Herdwright</h1><p class="state" id="state" aria-live="polite">Starting</p></div>
         <button class="quiet icon-only" type="button" id="hide-list" aria-label="Hide sidebar" title="Hide sidebar (Control-Command-S)"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" focusable="false"> <path d="M19 21L5 21C3.89543 21 3 20.1046 3 19L3 5C3 3.89543 3.89543 3 5 3L19 3C20.1046 3 21 3.89543 21 5L21 19C21 20.1046 20.1046 21 19 21Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M7.25 10L5.5 12L7.25 14" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M9.5 21V3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> </svg></button>
       </header>
-      <nav class="sections" aria-label="What needs you, the conversation and the workers">
+      <nav class="sections" aria-label="What needs you, the conversation, the board and the workers">
         <section aria-labelledby="needs-title"><h2 id="needs-title">Needs you</h2><p class="state-note" id="needs-note">Reading the board…</p><ul class="rows cards-rows" id="needs-rows"></ul></section>
         <section aria-labelledby="later-title" id="later" hidden><h2 id="later-title">Later</h2><ul class="rows" id="later-rows"></ul></section>
-        <section class="conversation-section" aria-label="Conversation"><ul class="rows" id="conversation-rows"></ul></section>
+        <section class="conversation-section" aria-label="Conversation and board"><ul class="rows" id="conversation-rows"></ul><ul class="rows" id="board-rows"></ul></section>
         <section aria-labelledby="workers-title"><h2 id="workers-title">Workers</h2><p class="state-note" id="workers-note">Reading workers…</p><ul class="rows" id="worker-rows"></ul></section>
       </nav>
       <footer class="list-foot">
-        <a href="#" id="board-link">Open the board</a>
         <button class="quiet icon-only" type="button" id="theme" aria-pressed="false" aria-label="Dark theme"><span class="to-dark"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" focusable="false"> <path d="M3 11.5066C3 16.7497 7.25034 21 12.4934 21C16.2209 21 19.4466 18.8518 21 15.7259C12.4934 15.7259 8.27411 11.5066 8.27411 3C5.14821 4.55344 3 7.77915 3 11.5066Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> </svg></span><span class="to-light"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" focusable="false"> <path d="M12 18C15.3137 18 18 15.3137 18 12C18 8.68629 15.3137 6 12 6C8.68629 6 6 8.68629 6 12C6 15.3137 8.68629 18 12 18Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M22 12L23 12" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M12 2V1" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M12 23V22" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M20 20L19 19" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M20 4L19 5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M4 20L5 19" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M4 4L5 5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M1 12L2 12" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> </svg></span></button>
       </footer>
     </aside>
@@ -42,6 +41,12 @@
         </form>
       </section>
       <section class="detail card-view" id="card-view" aria-labelledby="content-title" hidden></section>
+      <section class="detail board-view" id="board-view" aria-labelledby="content-title" hidden>
+        <p class="state-note" id="board-note" hidden></p>
+        <div class="stages" id="stages"></div>
+        <div class="task-detail" id="task-detail" hidden></div>
+        <pre id="board-screen" tabindex="0" hidden></pre>
+      </section>
       <section class="detail worker-view" id="worker-view" aria-labelledby="content-title" hidden><pre id="screen-text" tabindex="0"></pre></section>
     </main>
   </div>
