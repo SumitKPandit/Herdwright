@@ -178,6 +178,46 @@ class EarlierAnswersTests(assign.AssignCase):
                       "`hw-employee answers --task` before you ask again. ", self.mock_prompt_worker.call_args.args[1])
 
 
+class FindingsInTheFirstPromptTests(assign.AssignCase):
+    FINDINGS = "Findings drafts from earlier sessions on this task, read them: "
+
+    def test_the_first_prompt_names_earlier_findings_drafts(self):
+        self.z.log_event(self.conn, 20, "findings", "S2 review clean: /tmp/notes.md")
+        self.z.log_event(self.conn, 20, "findings", "S3 qa notes: /tmp/more.md")
+        self.conn.commit()
+        self.spawn("build")
+        self.assertIn(self.FINDINGS + "S2 review clean: /tmp/notes.md; S3 qa notes: /tmp/more.md. ",
+                      self.mock_prompt_worker.call_args.args[1])
+
+    def test_a_build_without_blockers_to_answer_reads_no_blocker_rule(self):
+        bare = self.z.hat_intro(self.conn, "build", 20)
+        self.assertTrue(bare.endswith("Before HW:DONE run `hw-employee finish`. "), bare)  # nothing after the hat's own words
+        self.z.log_event(self.conn, 20, "findings", "S2 review clean: /tmp/notes.md")
+        self.assertEqual(self.z.hat_intro(self.conn, "build", 20), bare + self.FINDINGS + "S2 review clean: /tmp/notes.md. ")
+        # blockers a finished build already answered are not this build's
+        self.z.log_event(self.conn, 21, "findings", "S4 review blockers: /tmp/findings.md")
+        self.z.log_event(self.conn, 21, "finish", "S5 build")
+        self.assertEqual(self.z.hat_intro(self.conn, "build", 21), bare + self.FINDINGS + "S4 review blockers: /tmp/findings.md. ")
+
+
+    def test_a_build_after_blockers_is_told_each_blocker_by_name_and_how_to_answer_it(self):
+        long = "src/b.py:7 ground: requirement. " + "The export drops the last row of every report it writes. " * 3
+        draft = self.root / "findings.md"
+        draft.write_text(f"- [blocker] src/a.py:3 ground: bug. The guard lets an admin through\n- [nit] a name\n- [blocker] {long}\n")
+        self.z.log_event(self.conn, 20, "findings", f"S1 review blockers: {draft}")
+        bare = self.z.hat_intro(self.conn, "review", 20)
+        self.assertNotIn("S1#1", bare)  # only a build answers them
+        intro = self.z.hat_intro(self.conn, "build", 20)
+        self.assertIn("S1#1 (src/a.py:3 ground: bug. The guard lets an admin through)", intro)
+        self.assertIn(f"S1#2 ({long[:80]})", intro)
+        rule = self.z.ANSWER_BLOCKERS
+        self.assertIn(rule, intro)
+        self.assertLessEqual(len(rule.split()), 40)
+        for said in ("tick a plan step that names it", "the test or run that proves it closed", "the answer on record if it is not fixed",
+                     "`--evidence`", "`finish` refuses otherwise"):
+            self.assertIn(said, rule)
+
+
 class HandoverTests(assign.AssignCase):
     """T392: a build near its context limit records its hand-over note with `hw-employee handover`."""
 

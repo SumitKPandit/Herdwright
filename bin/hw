@@ -2529,11 +2529,16 @@ def plan_place_problem(hat, plan, worktree, repo):
     return None
 
 
+# The one rule a build with blockers to answer reads (T445): in its first prompt only, so no other session pays for it
+ANSWER_BLOCKERS = ("You answer these blockers: for each, tick a plan step that names it, with the test or run that proves it "
+                   "closed (or the answer on record if it is not fixed) as `--evidence`; `finish` refuses otherwise:")
+
+
 def hat_intro(conn, hat, tid, plan=None, analyst_paths=None, worktree=None):
     """The hat's paragraph of the first prompt: the hat, its skills, a review's or QA's own plan file, the task's plan
     for a plan session to write and for a build to follow from its first unticked step (never a ticked one again), the
     hand-over note of the build it replaces (T392), and the findings drafts earlier sessions on this task left (a fix or
-    a re-review starts from them, not from anyone's memory of the work)."""
+    a re-review starts from them, not from anyone's memory of the work), and for a build the blockers it answers, by name."""
     text = (f"You wear the {hat} hat. "
             f"Skills load when they apply (`hw-employee skill show <name>`): {', '.join(emp.hat_skills(hat, worktree))}. "
             f"Herdwright's scripts (`hw-employee`, `hw-checks`, ...) are in {HW_HOME / 'bin'}: call them by that path when they are "
@@ -2562,6 +2567,8 @@ def hat_intro(conn, hat, tid, plan=None, analyst_paths=None, worktree=None):
     findings = [r["text"] for r in conn.execute("SELECT text FROM events WHERE task_id=? AND kind='findings' ORDER BY id", (tid,))]
     if findings:
         text += "Findings drafts from earlier sessions on this task, read them: " + "; ".join(findings) + ". "
+    if hat == "build" and (blockers := emp.blockers_to_answer(conn, tid)):
+        text += f"{ANSWER_BLOCKERS} {emp.blocker_lines(blockers)}. "
     return text
 
 

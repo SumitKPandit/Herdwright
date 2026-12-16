@@ -87,6 +87,18 @@ Lives in: `bin/hw: cmd_ready, ready_message, session_records, changed_files, mer
 Find all: `grep -n "def cmd_ready\|def session_records\|def changed_files\|def qa_gaps\|'follow-ups'" bin/hw`
 Checked by: `tests/test_hw_ready.py: ReadyMessageTests`
 
+## Blockers a fix build answers
+Rule: a build after a verdict of `blockers` finishes only when each blocker since the task's last finished build is
+named whole (`S<session>#<n>`, or `S<session>` for a file with no readable blocker) in a ticked step of its plan with
+`Evidence:`; its first prompt lists the names with one fixed sentence (`ANSWER_BLOCKERS`, 37 words, at most 40). No
+charter, rules file or skill carries the rule (T445, Q1282).
+Lives in: `bin/lib/hwlib.py: findings_blockers` (reads a draft), `bin/lib/hwemployee.py: blockers_to_answer, unanswered,
+blocker_lines, finish`, `bin/hw: hat_intro, ANSWER_BLOCKERS`. The draft formats it reads are written to two other
+readers' rules, which must stay in step: `bin/hw-review: FINDING` (a tagged item) and `bin/hw-qa: check_report` (a case
+and its `Result:`).
+Find all: `grep -rn "blockers_to_answer\|findings_blockers\|ANSWER_BLOCKERS" bin`
+Checked by: `tests/test_hw_finish.py: FinishTests` (the blocker tests), `tests/test_hw_employee.py: FindingsInTheFirstPromptTests`
+
 ## Queue order
 Rule: queued spawns start moved first (latest move first), then tasks with a ticket (`tasks.ticket` not blank), then
 the rest, queue order within each; a move or drop is a `conductor` event and lasts until the wait ends.
