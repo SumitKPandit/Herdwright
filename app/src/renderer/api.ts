@@ -10,6 +10,7 @@ export type Api = {
   answerPermission(id: string, allow: boolean): Promise<void>;
   onCoordinator(listener: (event: ShownEvent) => void): void;
   ready(): Promise<MainView | { view: "setup" }>;
+  startAgain(): Promise<MainView>; // the start screen's Try again: a coordinator that ended is replaced
   renderCard(text: string): Promise<string>; // a card's text as formatted HTML, raw HTML escaped
   board(path: string): Promise<BoardAnswer>;
   open(url: string): Promise<void>;

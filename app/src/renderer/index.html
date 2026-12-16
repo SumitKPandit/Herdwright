@@ -52,6 +52,15 @@
   </div>
   <template id="fold-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" focusable="false"> <path d="M9 6L15 12L9 18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> </svg></template>
   <main class="setup" id="setup" hidden></main>
+  <main class="start-screen" id="start" hidden>
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><circle cx="25.5" cy="16" r="5.25"/><circle cx="14.5" cy="8" r="4.25"/><circle cx="14.5" cy="24" r="4.25"/><circle cx="5" cy="16" r="3.75"/></svg>
+    <h1 id="start-name">Herdwright</h1>
+    <p class="getting-ready" id="start-title" aria-live="polite"></p>
+    <p class="doing" id="start-doing" aria-live="polite"></p>
+    <p class="late" id="start-late" aria-live="polite"></p>
+    <pre class="own-words" id="start-problem" hidden></pre>
+    <div class="actions" id="start-actions" hidden><button class="primary" type="button" id="start-again">Try again</button><button type="button" id="start-anyway">Open the app anyway</button></div>
+  </main>
   <script type="module" src="renderer.js"></script>
 </body>
 </html>

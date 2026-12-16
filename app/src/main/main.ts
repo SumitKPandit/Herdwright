@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { boardGet } from "./board.ts";
 import { Coordinator, driverFor, type Runtime } from "./coordinator/coordinator.ts";
-import { openMainView } from "./main-view.ts";
+import { CoordinatorStart, openMainView } from "./main-view.ts";
 import { dropLauncherSession } from "./environment.ts";
 import { FRAME_PRIVILEGES, serveFrames } from "./frame-scheme.ts";
 import { guardFrameFocus } from "./frame-focus.ts";
@@ -27,7 +27,6 @@ const run = promisify(execFile);
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 let window: BrowserWindow | null = null;
-let coordinator: Coordinator | null = null;
 let folder: string | null = null;
 
 function memoryFile(): string {
@@ -89,11 +88,7 @@ function tell(event: CoordinatorEvent): void {
   window?.webContents.send("coordinator", shown);
 }
 
-async function startCoordinator(runtime: Runtime): Promise<void> {
-  if (coordinator) return; // the window reloaded: the coordinator runs on
-  coordinator = new Coordinator(driverFor(runtime, folder!), tell);
-  await coordinator.start();
-}
+const started = new CoordinatorStart((runtime, heard) => new Coordinator(driverFor(runtime, folder!), heard), tell);
 
 function openWindow(): void {
   window = new BrowserWindow({
@@ -115,11 +110,12 @@ function openWindow(): void {
 ipcMain.handle("window:ready", async () => {
   folder = findFolder(setupDeps());
   if (!folder || !existsSync(join(folder, "profile", "profile.md"))) return { view: "setup" };
-  return openMainView(hw, startCoordinator);
+  return openMainView(hw, started);
 });
+ipcMain.handle("start:again", () => started.again(hw));
 ipcMain.handle("card:render", (_event, text: string) => renderCardText(text)); // a card's text, formatted as replies are (Q12)
-ipcMain.handle("chat:send", (_event, text: string) => coordinator?.send(text) ?? false);
-ipcMain.handle("permission:answer", (_event, id: string, allow: boolean) => coordinator?.answerPermission(id, allow));
+ipcMain.handle("chat:send", (_event, text: string) => started.coordinator?.send(text) ?? false);
+ipcMain.handle("permission:answer", (_event, id: string, allow: boolean) => started.coordinator?.answerPermission(id, allow));
 ipcMain.handle("board:get", (_event, path: string) => folder ? boardGet(join(folder, "profile"), path) : { ok: false, problem: "no Herdwright folder" });
 ipcMain.handle("open:external", (_event, url: string) => {
   if (isWebLink(url)) void shell.openExternal(url);
@@ -188,7 +184,7 @@ app.on("window-all-closed", () => app.quit());
 
 let quitting = false;
 app.on("before-quit", (event) => {
-  if (quitting || !coordinator) return;
+  if (quitting || !started.coordinator) return;
   event.preventDefault();
   void confirmQuit({
     runningWorkers: async () => {
@@ -198,7 +194,7 @@ app.on("before-quit", (event) => {
     },
     ask: async (question) => (await (window ? dialog.showMessageBox(window, question) : dialog.showMessageBox(question))).response,
     stopCoordinator: async () => {
-      await coordinator?.stop();
+      await started.coordinator?.stop();
     },
   }).then((quit) => {
     if (!quit) return;
