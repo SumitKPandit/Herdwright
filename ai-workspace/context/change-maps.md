@@ -128,9 +128,11 @@ Checked by: `tests/test_hw_conductor.py: FreedSlotTests`, `tests/test_hw.py: Que
 Rule: a build's DONE wakes nobody when its `finish` ran and nothing needs judgment (a PR with no real QA does): the
 conductor closes the session and spawns `hat=review` then `hat=qa` with the build's task, repo, base, branch and brief,
 after the spawns already waiting; exit 75 queues one, any other refusal is one wake line with the command. A build
-whose DONE did wake (`told` in the conductor's alerts) starts nothing. Follow-ups and Learnings are logged as events
-before the wake is dropped; wrap-up reads `learnings` from `bin/hw task show`.
-Lives in: `bin/lib/hwconductor.py: takes_done, start_review_and_qa, tick`; `bin/hw: report_block, record_block`
+whose DONE did wake (`told` in the conductor's alerts) starts nothing, and a later DONE of it wakes too. A failed
+close of a build the conductor has says who starts its review and QA (`close_failed`). Follow-ups and Learnings are
+logged as events (`keep_notes`), also from a screen block its `done:` status line already recorded; wrap-up reads
+`learnings` from `bin/hw task show`.
+Lives in: `bin/lib/hwconductor.py: takes_done, start_review_and_qa, close_failed, tick`; `bin/hw: report_block, record_block, keep_notes`
 Tell: `.claude/skills/check-workers/SKILL.md`, `.claude/skills/wrap-up/SKILL.md`, `docs/reference.md`
 Checked by: `tests/test_hw_conductor.py: ReviewAndQaAfterBuildTests`, `tests/test_e2e_wake.py: WhoIsWoken, Judgment`,
 `tests/test_e2e_loop.py: Merge, FourSteps` (they drive the conductor-started sessions)

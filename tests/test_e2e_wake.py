@@ -230,10 +230,17 @@ class WhoIsWoken(DaemonCase):
         self.prompted(rf"T{tid} analyst-t{tid} · .*HW:DONE")
 
     def test_a_finished_builds_done_wakes_nobody_once_review_and_qa_started(self):
+        self.taken_care_of([])
+
+    def test_a_done_whose_status_line_came_first_keeps_its_learnings_and_follow_ups(self):
+        """The order a worker's rules give: the `done:` line, which holds neither, then the block (QA S1699)."""
+        self.taken_care_of([{"status": "done: Added the greeting; pr=none; qa=ran the page"}])
+
+    def taken_care_of(self, before_the_block):
         tid = self.w.task()
         self.w.brief(tid, BRANCH)
-        report = [{"block": "DONE", "text": "Summary: Added the greeting\nPR: not raised\nQA: ran the page\n"
-                                            "Follow-ups: greet by name\nLearnings: run make before the tests"}]
+        report = [*before_the_block, {"block": "DONE", "text": "Summary: Added the greeting\nPR: not raised\nQA: ran the page\n"
+                                                               "Follow-ups: greet by name\nLearnings: run make before the tests"}]
         waits = {"turns": [[{"pause": True}]]}
         self.w.script(**{f"build_t{tid}": {"turns": [[*PLANNED, *WORK, FINISH, *report]]}, f"review_t{tid}": waits, f"qa_t{tid}": waits})
         build = self.w.spawn(tid, BRANCH)

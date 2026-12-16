@@ -72,12 +72,14 @@ def replace_handed_over(conn, cli, s, mine):
 def takes_done(conn, alerts, s, needs_judgment):
     """Whether session `s`'s DONE is the conductor's to take care of, so the watcher wakes nobody with it: a build's,
     read after its `finish` ran, that needs no judgment (the watcher says: a PR with no real QA). Any other DONE goes
-    to the coordinator as before; a build's is then remembered, so no review or QA is started behind its back."""
+    to the coordinator as before; a build's is then remembered, so no review or QA is started behind its back and a
+    later DONE of it (sent back, it reports again) goes to the coordinator too."""
     if s["hat"] != "build" or s["external"]:
         return False
-    if not needs_judgment and hwlib.finish_ran(conn, s["id"]):
+    told = alerts.setdefault("conductor", {}).setdefault("told", {})
+    if not needs_judgment and str(s["id"]) not in told and hwlib.finish_ran(conn, s["id"]):
         return True
-    alerts.setdefault("conductor", {}).setdefault("told", {})[str(s["id"])] = True
+    told[str(s["id"])] = True
     return False
 
 
@@ -200,6 +202,16 @@ def start_waiting(conn, cli, closed):
     return [f"{', '.join(closed)} closed: a slot is free; " + "; ".join(parts)]
 
 
+def close_failed(mine, s, rc, out, starts_checks):
+    """The wake lines for a finished session whose close failed: one, once per reason. A build whose review and QA
+    the conductor would start (`starts_checks`) says who starts them, since a close by hand starts neither."""
+    if mine.setdefault("close_failed", {}).get(str(s["id"])) == out:
+        return []
+    mine["close_failed"][str(s["id"])] = out
+    checks = "; its review and QA start once the close succeeds; after a close by hand, spawn them" if starts_checks else ""
+    return [f"S{s['id']} T{s['task_id']} finished but close failed: {out.strip().splitlines()[-1] if out.strip() else rc}{checks}"]
+
+
 def tick(conn, alerts, cli, clock=time.time, idle=frozenset()):
     """One conductor pass for the watcher. Replaces each handed-over build whose turn ended (idle: the ids of sessions
     idle or done at this look) with a fresh one (replace_handed_over). Closes finished sessions that ran `finish`
@@ -217,14 +229,14 @@ def tick(conn, alerts, cli, clock=time.time, idle=frozenset()):
     for s in done:
         waiting_since.pop(str(s["id"]), None)
         rc, out = _run(conn, cli, ["close", f"S{s['id']}", "keep-worktree"])
-        if rc == 0:
-            _event(conn, s["task_id"], f"S{s['id']} {s['hat']} finished: closed")
-            closed.append(f"S{s['id']}")
-            if s["hat"] == "build" and not told.pop(str(s["id"]), False):
-                builds.append(s)
-        elif mine.setdefault("close_failed", {}).get(str(s["id"])) != out:
-            mine["close_failed"][str(s["id"])] = out
-            wakes.append(f"S{s['id']} T{s['task_id']} finished but close failed: {out.strip().splitlines()[-1] if out.strip() else rc}")
+        starts_checks = s["hat"] == "build" and str(s["id"]) not in told
+        if rc != 0:
+            wakes += close_failed(mine, s, rc, out, starts_checks)
+            continue
+        _event(conn, s["task_id"], f"S{s['id']} {s['hat']} finished: closed")
+        closed.append(f"S{s['id']}")
+        told.pop(str(s["id"]), None)
+        builds += [s] if starts_checks else []
     if closed:
         wakes += start_waiting(conn, cli, closed)
     wakes += [line for s in builds if (line := start_review_and_qa(conn, cli, s))]
