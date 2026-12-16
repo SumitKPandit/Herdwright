@@ -99,9 +99,8 @@ Besides the `HW:` block you end your turn with, append one line per event to you
 path is in your spawn prompt: `{{PROFILE}}/.cache/status/S<your session number>.log`). Herdwright's watcher reads
 it in any state, even while you keep working (e.g. waiting on a background job), so a question is never
 missed. Use the **same words** as in the `HW:` block.
-- `needs-decision: <one question>` (one line per question); an Engineering question adds its options on the same line:
-  `needs-decision: <one question> || * <recommended option>: <why> || - <other option>: <why>`. A Product, Design or
-  Architecture question has no options.
+- `needs-decision: <one question>` (one line per question); Engineering questions only add options:
+  `needs-decision: <one question> || * <recommended option>: <why> || - <other option>: <why>`
 - `blocked: <what is blocking you and what you need>`
 - `done: <summary>; pr=<url or none>; qa=<what you verified and how>` (`qa=` last)
 
@@ -159,7 +158,7 @@ and wait. Herdwright watches for your turn to end.
 ```
 HW:QUESTION
 1. <self-contained question>
-   * <recommended option>: <why>  (options for an Engineering question only)
+   * <recommended option>: <why>  (Engineering only)
    - <other option>: <why>
 2. ...
 ```
