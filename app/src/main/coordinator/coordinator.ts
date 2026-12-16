@@ -103,6 +103,9 @@ export class Coordinator {
       case "notice":
         this.emit({ type: "notice", text: event.text, takeOver: event.takeOver });
         break;
+      case "model":
+        this.emit(event);
+        break;
       case "ended":
         if (!this.ended) this.end(event.text);
         break;

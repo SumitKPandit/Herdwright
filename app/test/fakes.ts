@@ -54,12 +54,13 @@ export class FakeDriver implements Driver {
 
 export const sdk = {
   hook: (event: string, stdout: string) => ({ type: "system", subtype: "hook_response", hook_event: event, stdout, stderr: "", output: stdout }),
-  init: () => ({ type: "system", subtype: "init" }),
+  init: (model = "claude-fable-5-2") => ({ type: "system", subtype: "init", model }),
   text: (text: string) => ({ type: "assistant", message: { content: [{ type: "text", text }] }, parent_tool_use_id: null }),
   thinking: () => ({ type: "assistant", message: { content: [{ type: "thinking", thinking: "…" }] }, parent_tool_use_id: null }),
   result: () => ({ type: "result", subtype: "success" }),
 };
 
+type StopHook = (input: Record<string, unknown>) => Promise<unknown>;
 type CanUseTool = (tool: string, input: Record<string, unknown>, options: { signal: AbortSignal; toolUseID?: string }) => Promise<unknown>;
 
 /** Stands in for query(): records its options and the text of each user message, and yields what the test pushes. */
@@ -70,8 +71,17 @@ export function fakeQuery() {
   let failure: Error | null = null;
   const fake = {
     calls: 0,
-    options: null as null | Record<string, unknown> & { canUseTool?: CanUseTool },
+    options: null as null | Record<string, unknown> & { canUseTool?: CanUseTool; hooks?: { Stop?: { hooks: StopHook[] }[] } },
     inputs: [] as string[],
+    /** What getContextUsage() and supportedModels() answer; an Error makes the request fail. */
+    usage: { percentage: 38 } as { percentage: number } | Error,
+    models: [{ value: "claude-fable-5-2", displayName: "Fable 5.2", description: "" }] as { value: string; resolvedModel?: string; displayName: string }[] | Error,
+    usageAsked: [] as unknown[],
+    /** Runs the session's Stop hooks with this input, as Claude Code does at a turn's end. */
+    async stop(input: Record<string, unknown>) {
+      const hooks = (fake.options!.hooks?.Stop ?? []).flatMap((m) => m.hooks);
+      return Promise.all(hooks.map((hook) => hook({ hook_event_name: "Stop", ...input })));
+    },
     inputEnded: false,
     push(...messages: unknown[]) { out.push(...messages); wake?.(); },
     end() { ended = true; wake?.(); },
@@ -84,14 +94,18 @@ export function fakeQuery() {
         fake.inputEnded = true;
         fake.end();
       })();
-      return (async function* () {
+      const answer = <T>(value: T | Error) => (value instanceof Error ? Promise.reject(value) : Promise.resolve(value));
+      return Object.assign((async function* () {
         while (true) {
           while (out.length) yield out.shift();
           if (failure) throw failure;
           if (ended) return;
           await new Promise<void>((resolve) => { wake = resolve; });
         }
-      })();
+      })(), {
+        getContextUsage: (opts: unknown) => { fake.usageAsked.push(opts); return answer(fake.usage); },
+        supportedModels: () => answer(fake.models),
+      });
     }) as never,
   };
   return fake;
@@ -101,10 +115,15 @@ export function fakeQuery() {
 
 const pw = () => randomBytes(8).toString("hex"); // a fresh password per fake server
 
-/** The OpenCode server's API as the driver uses it: an event stream and the prompt and permission-reply routes. */
+/** The OpenCode server's API as the driver uses it: an event stream, the prompt and permission-reply routes, the session and the model list. */
 export class FakeOpenCodeServer {
   password = pw();
   session = "ses_app1";
+  sessionModel: { id: string; providerID: string; variant?: string } = { id: "claude-haiku-4.5", providerID: "github-copilot", variant: "high" };
+  models: { id: string; providerID: string; name: string; limit: { context: number } }[] = [
+    { id: "claude-haiku-4.5", providerID: "github-copilot", name: "Claude Haiku 4.5", limit: { context: 200000 } },
+  ];
+  otherRoutes = true; // false: 404 for every route but event, prompt and reply
   prompts: { text: string; delivery?: string }[] = [];
   replies: { id: string; decision: string }[] = [];
   unauthorised = 0;
@@ -134,6 +153,9 @@ export class FakeOpenCodeServer {
   started(session = this.session) { this.event("session.execution.started", { sessionID: session }); }
   text(text: string, session = this.session) { this.event("session.text.ended", { sessionID: session, assistantMessageID: "msg_1", ordinal: 0, text }); }
   succeeded(session = this.session) { this.event("session.execution.succeeded", { sessionID: session }); }
+  stepEnded(tokens: { input: number; cache: { read: number; write: number } }, session = this.session) {
+    this.event("session.step.ended", { sessionID: session, assistantMessageID: "msg_1", finish: "stop", cost: 0, tokens: { output: 10, reasoning: 0, ...tokens } });
+  }
   asked(id: string, action: string, resources: string[], session = this.session) {
     this.event("permission.asked", { id, sessionID: session, action, resources });
   }
@@ -158,6 +180,10 @@ export class FakeOpenCodeServer {
       if (req.method === "POST" && prompt) {
         this.prompts.push(JSON.parse(body));
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { id: `msg_${this.prompts.length}` } }));
+      } else if (req.method === "GET" && this.otherRoutes && req.url === `/api/session/${this.session}`) {
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { id: this.session, model: this.sessionModel } }));
+      } else if (req.method === "GET" && this.otherRoutes && req.url === "/api/model") {
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ location: {}, data: this.models }));
       } else if (req.method === "POST" && reply) {
         this.replies.push({ id: reply[1], decision: JSON.parse(body).decision });
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: true }));

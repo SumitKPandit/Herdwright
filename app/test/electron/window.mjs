@@ -32,6 +32,7 @@ const permission = { type: "permission", request: { id: "p1", tool: "Bash", inpu
 const said = (id, text, queued = false) => ({ type: "user", id, text, queued });
 const card = (task, kind, text, since = "2026-12-16 00:20") => ({ task, kind, text, url: null, since });
 const opener = [idle, said(1, "Where are we?"), { type: "turn", wake: false }, reply(PROSE), idle];
+const model = { type: "model", model: "Fable 5.2", effort: "high", context: 44 }; // T428: past 40%, so its context part is marked
 
 /** Each scenario: what the board and the coordinator say, then a probe (page script) whose value is the result. */
 const SCENARIOS = {
@@ -57,8 +58,14 @@ const SCENARIOS = {
   names: { events: opener, probe: "probe.names()" },
   hidden: { board: [card("T422", "question", QUESTION_CARD)], hidden: true, width: 720, events: opener, probe: "probe.bars()" },
   hiddenConversation: { hidden: true, width: 720, events: opener, probe: "probe.bars()" },
-  contrastLight: { board: [card("T422", "question", QUESTION_CARD)], events: [...opener, { type: "permission", request: { id: "p1", tool: "Bash", input: "ls" } }], probe: "probe.contrast()" },
-  contrastDark: { theme: "dark", board: [card("T422", "question", QUESTION_CARD)], events: [...opener, { type: "permission", request: { id: "p1", tool: "Bash", input: "ls" } }], probe: "probe.contrast()" },
+  contrastLight: { board: [card("T422", "question", QUESTION_CARD)], events: [...opener, model, { type: "permission", request: { id: "p1", tool: "Bash", input: "ls" } }], probe: "probe.contrast()" },
+  contrastDark: { theme: "dark", board: [card("T422", "question", QUESTION_CARD)], events: [...opener, model, { type: "permission", request: { id: "p1", tool: "Bash", input: "ls" } }], probe: "probe.contrast()" },
+  send720: { width: 720, events: opener, probe: "probe.send()" },
+  send1360: { events: opener, probe: "probe.send()" },
+  modelLight720: { width: 720, events: [...opener, model], probe: "probe.modelLine()" },
+  modelLight1360: { events: [...opener, model], probe: "probe.modelLine()" },
+  modelDark720: { theme: "dark", width: 720, events: [...opener, model], probe: "probe.modelLine()" },
+  modelDark1360: { theme: "dark", events: [...opener, model], probe: "probe.modelLine()" },
   questionCard: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.selected()" },
   cardNotSent: { board: [card("T422", "question", QUESTION_CARD)], sends: false, events: [idle], probe: "probe.cardAnswer('my words')" },
   cardSent: { board: [card("T422", "question", QUESTION_CARD), card("T424", "question", "Q1171 (Engineering): Which branch?", "2026-12-16 00:30")], events: [idle], probe: "probe.cardAnswer('my words')" },
@@ -157,6 +164,23 @@ const PROBE = `window.probe = (() => {
       return { selected: $(".row[aria-current='true'] .title")?.textContent ?? null, value: $("#card-view textarea")?.value ?? null,
         problem: $("#card-view .problem")?.textContent ?? null, disabled: $$("#card-view button, #card-view textarea").some((c) => c.disabled), sent: window.sent };
     },
+    send: () => {
+      const send = $("#composer button[type=submit]"), box = $("#message").getBoundingClientRect(), b = send.getBoundingClientRect();
+      const style = getComputedStyle(send);
+      return { inside: b.left >= box.left && b.right <= box.right && b.top >= box.top && b.bottom <= box.bottom, atRight: box.right - b.right <= 16,
+        fill: rgb(style.backgroundColor)[3] === 0, border: parseFloat(style.borderTopWidth) === 0 || rgb(style.borderTopColor)[3] === 0, bold: Number(style.fontWeight) >= 600 };
+    },
+    modelLine: () => {
+      const line = $("#model-line"), marked = $("#model-line .marked");
+      if (!shown(line)) return null;
+      const box = line.getBoundingClientRect(), composer = $("#composer").getBoundingClientRect();
+      const accent = getComputedStyle(document.documentElement).getPropertyValue("--color-accent");
+      const muted = getComputedStyle(document.documentElement).getPropertyValue("--color-muted");
+      return { text: line.textContent, oneLine: lines(line).length === 1, under: box.top >= $("#message").getBoundingClientRect().bottom - 1,
+        inside: box.left >= composer.left - 1 && box.right <= composer.right + 1,
+        markedAccent: Boolean(marked) && rgb(getComputedStyle(marked).color).join() === rgb(accent).join(),
+        restMuted: rgb(getComputedStyle(line).color).join() === rgb(muted).join() };
+    },
     state: () => {
       const s = $("#state"), box = s.getBoundingClientRect(), hide = $("#hide-list").getBoundingClientRect();
       const clear = box.right <= hide.left || box.left >= hide.right || box.bottom <= hide.top || box.top >= hide.bottom;
@@ -224,6 +248,8 @@ const PROBE = `window.probe = (() => {
         logo: ratio(getComputedStyle($(".list .logo")).fill, list),
         selection: shadow === "none" ? ratio(bg(selected), list) : ratio(/rgba?\\([^)]*\\)|oklch\\([^)]*\\)|#\\w+/.exec(shadow)[0], list),
         inputBorder: ratio(getComputedStyle(box).borderTopColor, bg(box.parentElement)),
+        send: text($("#composer button[type=submit]")),
+        modelLine: $("#model-line") ? text($("#model-line")) : 0, modelContext: $("#model-line .marked") ? text($("#model-line .marked")) : 0,
       };
     },
     selected: () => ({ title: $(".row[aria-current='true'] .title")?.textContent, meta: $(".row[aria-current='true'] .meta")?.textContent,
@@ -257,6 +283,7 @@ app.whenReady().then(async () => {
     } catch (error) {
       results[name] = { error: String(error?.message ?? error) };
     }
+    if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, `${name}.png`), (await win.capturePage()).toPNG()); // T428: screenshots for UI QA, into the folder SHOTS names
   }
   console.log("RESULT " + JSON.stringify(results));
   app.quit();

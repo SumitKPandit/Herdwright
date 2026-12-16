@@ -129,6 +129,20 @@ test("the empty line shows until the first words arrive", () => {
   assert.deepEqual(seen.launching, ["Ask Zed anything, or answer what needs you in the list."]);
 });
 
+// T428 Story 3: the model line sits under the message box on one line, its context part in the accent past 40%.
+test("the model line sits under the message box on one line", () => {
+  for (const name of ["modelLight720", "modelLight1360", "modelDark720", "modelDark1360"]) {
+    assert.deepEqual(seen[name], { text: "Fable 5.2 · high · context 44%", oneLine: true, under: true, inside: true, markedAccent: true, restMuted: true }, name);
+  }
+});
+
+// T428 addendum 1 (the user, 2026-12-16): Send sits inside the message box, at its right edge, as plain bold text.
+test("Send sits inside the message box as plain bold text", () => {
+  for (const name of ["send720", "send1360"]) {
+    assert.deepEqual(seen[name], { inside: true, atRight: true, fill: true, border: true, bold: true }, name);
+  }
+});
+
 // QA S1586 2: a card that opens again shows Zed's reply formatted, as the card text is: a list is a list, bold is bold.
 // Design round 3 R4: the reply is plain text under a quiet label, with no fill and no coloured side rule.
 test("a reopened card shows its reply formatted, under a quiet label", () => {
