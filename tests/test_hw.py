@@ -855,6 +855,12 @@ class HwTests(unittest.TestCase):
         out = self.start_digest({"worker": {"deny_tools": ["tracker_createIssue"]}})
         self.assertNotIn("worker.deny_tools", out)  # the key is set: start stays silent about it
 
+    def test_the_deny_tools_warning_says_what_workers_are_still_denied(self):
+        self.session()
+        out = self.start_digest({})
+        self.assertNotIn('"deny": []', out)  # the list is never empty: core turns built-in tools off (CLAUDE_TOOLS_OFF)
+        self.assertIn("denied only the built-in tools Herdwright turns off", out)
+
     def test_start_warns_when_worker_deny_tools_is_empty(self):
         self.session()
         out = self.start_digest({"worker": {"deny_tools": []}})

@@ -63,7 +63,7 @@ Checked by: `tests/test_hw_worker_rules.py`, `tests/test_hw_worker_skills.py`, `
 
 ## What a Claude worker starts with
 Rule: every call re-reads the start, so a worker starts with only what its hat uses (T446; measured per hat in
-`ai-workspace/changes/t446-smaller-session-start/verification.md`). Its rules reach it once, as
+`ai-workspace/changes/t446-smaller-session-start/verification.md`: first call 25,300 to 32,900 tokens). Its rules reach it once, as
 `--append-system-prompt-file`; the first prompt names no rules file. Seven built-in tools are denied in its settings
 file, `Skill` among them, which takes the skill list along: `Skill` denied without `Workflow` makes Claude Code put
 the workflow reference into `Workflow`'s schema. So the first prompt names the hat's skills and the folder names
