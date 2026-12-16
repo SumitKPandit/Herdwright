@@ -5133,6 +5133,27 @@ def cmd_name(args):
     print(hwlib.assistant_name())
 
 
+RUNNER_START_SECONDS = 15  # how long `runner start` waits for herdr's server to answer (about 1 s on 0.9.5)
+
+
+def cmd_runner(args):
+    """runner start — start the runner's server (herdr's headless `herdr server`) unless one runs, whoever started it,
+    detached so closing a terminal or the app does not stop it. The desktop app runs it when its main view opens and
+    every 30 s after (T441). Exit 0: it runs; 1: it did not come up, in herdr's words; 3: herdr is not installed."""
+    if args != ["start"]:
+        die("usage: hw runner start")
+    if not hwrunner.installed():
+        print("hw: herdr is not installed (bin/hw-setup installs it)", file=sys.stderr)
+        sys.exit(3)
+    log = PROFILE_DIR / ".cache" / "runner-server.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        state = hwrunner.start_server(log, timeout=RUNNER_START_SECONDS)
+    except hwrunner.ServerDidNotStart as e:
+        die(f"the runner's server did not come up: {e}")
+    print("the runner's server already runs" if state == "running" else "started the runner's server")
+
+
 def cmd_start(args, from_hook=False):
     """start [--take-over] — session start in one command: claim the Herdwright lock, then print one bounded
     digest (lock, watcher, what needs the user, running sessions). Read it once and trust it. On Claude Code the
@@ -5333,6 +5354,8 @@ def cmd_help(args):
                                      token cap lifted at once; on: each task's own cap holds again
   name [--set <name> | --ask]        what the assistant is called (`assistant_name` in config/settings.json;
                                      "Herdwright" when it is not set); --ask (hw-setup) asks for it in a terminal
+  runner start                       start herdr's server unless one runs, detached (the desktop app runs it); exit
+                                     1 it did not come up, 3 herdr is not installed
   paths                              (Herdwright home, profile dir, DB/STATUS/config/briefs locations)
   lock status | lock acquire [--take-over] | lock release
                                      one active Herdwright per profile; without the lock only
@@ -5343,7 +5366,7 @@ Session states: """ + ", ".join(SESSION_STATES))
 
 COMMANDS = {"task": cmd_task, "ready": cmd_ready, "log": cmd_log, "q": cmd_q, "spawn": cmd_spawn, "session": cmd_session, "queue": cmd_queue,
             "prompt": cmd_prompt, "relay": cmd_relay, "relay-post": cmd_relay_post, "plan": cmd_plan, "gate": cmd_gate, "merge": cmd_merge, "close": cmd_close, "adopt": cmd_adopt, "watch": cmd_watch, "status": cmd_status,
-            "brief": cmd_brief, "landed": cmd_landed, "doctor": cmd_doctor, "tidy": cmd_tidy, "ack": cmd_ack, "closed-work-check": cmd_closed_work_check, "hook": cmd_hook, "paths": cmd_paths, "start": cmd_start, "board": cmd_board, "first-run": cmd_first_run, "repo": cmd_repo, "setup-done": cmd_setup_done, "coordinator": cmd_coordinator, "runtime": cmd_runtime, "configure": cmd_configure, "name": cmd_name, "lock": cmd_lock, "help": cmd_help}
+            "brief": cmd_brief, "landed": cmd_landed, "doctor": cmd_doctor, "tidy": cmd_tidy, "ack": cmd_ack, "closed-work-check": cmd_closed_work_check, "hook": cmd_hook, "paths": cmd_paths, "start": cmd_start, "board": cmd_board, "first-run": cmd_first_run, "repo": cmd_repo, "setup-done": cmd_setup_done, "coordinator": cmd_coordinator, "runtime": cmd_runtime, "configure": cmd_configure, "name": cmd_name, "runner": cmd_runner, "lock": cmd_lock, "help": cmd_help}
 
 def main(argv):
     if not argv or argv[0] not in COMMANDS:

@@ -13,6 +13,7 @@ import { FRAME_PRIVILEGES, serveFrames } from "./frame-scheme.ts";
 import { guardFrameFocus } from "./frame-focus.ts";
 import { guardNavigation, isWebLink } from "./navigation.ts";
 import { confirmQuit } from "./quit.ts";
+import { keepRunnerServer } from "./runner-server.ts";
 import { renderCardText, renderReply } from "./reply.ts";
 import {
   checkTools, cloneFolder, findFolder, installTools, makeProfile, modelChoices, pickFolder, runtimeChoice, storeModel, type SetupDeps,
@@ -28,6 +29,7 @@ const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 let window: BrowserWindow | null = null;
 let folder: string | null = null;
+let lookingAfterRunner = false; // the 30 s look is armed once, at the first main view; a reload keeps it
 
 function memoryFile(): string {
   return join(app.getPath("userData"), "herdwright-app.json");
@@ -110,7 +112,12 @@ function openWindow(): void {
 ipcMain.handle("window:ready", async () => {
   folder = findFolder(setupDeps());
   if (!folder || !existsSync(join(folder, "profile", "profile.md"))) return { view: "setup" };
-  return openMainView(hw, started);
+  const view = await openMainView(hw, started);
+  if (view.view === "main" && !lookingAfterRunner) {
+    lookingAfterRunner = true;
+    keepRunnerServer(() => hw("runner", "start"), (problem) => tell({ type: "notice", text: problem, takeOver: false }));
+  }
+  return view;
 });
 ipcMain.handle("start:again", () => started.again(hw));
 ipcMain.handle("card:render", (_event, text: string) => renderCardText(text)); // a card's text, formatted as replies are (Q12)
