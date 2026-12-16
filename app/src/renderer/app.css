@@ -76,15 +76,18 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 
 /* the list: who, then Needs you, Later, Conversation, Workers; the board and the theme at its foot */
 .list { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; min-width: 0; background: var(--color-paper-3); border-right: var(--rule-hair) solid var(--color-rule); }
-.who-bar { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-rows: 52px; column-gap: var(--space-xs); align-items: center; padding: 0 var(--space-xs) 0 var(--window-buttons); -webkit-app-region: drag; }
+.who-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: minmax(52px, auto); column-gap: var(--space-xs); align-items: center; padding: 0 var(--space-xs) 0 var(--window-buttons); -webkit-app-region: drag; }
 .who-bar button { -webkit-app-region: no-drag; }
 .logo { width: 22px; height: 22px; fill: var(--color-mark); }
 .who-bar h1, .who-strip h1 { font-size: var(--text-lg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.who-bar .state, .who-strip .state { min-width: 0; font-size: var(--text-sm); color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* beside the name (design F14) */
+.who { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-xs); min-width: 0; }
+.who h1 { min-width: 0; }
+.who-bar .state, .who-strip .state { flex: none; font-size: var(--text-sm); color: var(--color-muted); white-space: nowrap; } /* beside the name (design F14); never cut: it goes under the name when the row is too narrow (QA S1576 2, design N1) */
 .who-bar .state::before, .who-strip .state::before { content: "· "; }
 .state.waiting { color: var(--color-focus); font-weight: 600; }
 .sections { overflow-y: auto; min-height: 0; padding: var(--space-xs) var(--space-xs) var(--space-md); display: grid; gap: var(--space-md); align-content: start; }
 .sections h2 { padding: 0 var(--space-xs) var(--space-2xs); font-family: var(--font-body); font-size: var(--text-sm); font-weight: 600; letter-spacing: 0; color: var(--color-muted); }
+.sections .conversation-section { margin-top: calc(-1 * var(--space-xs)); } /* no heading above it: the row's own padding is its top space, so it sits as far from the rows above as from Workers below (design N8) */
 .sections .state-note { padding: var(--space-2xs) var(--space-xs); }
 .rows { display: grid; gap: 2px; }
 .row { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--space-xs); padding: var(--space-xs); text-align: left; font-weight: 400; border: 0; border-radius: var(--radius-control); }
@@ -112,7 +115,7 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .content-head h2 { font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .content-head p { font-size: var(--text-sm); color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .content-head .tools { display: flex; gap: var(--space-xs); -webkit-app-region: no-drag; }
-.content-head #content-tools { margin-left: auto; }
+.content-head #strip-tools { margin-left: auto; }
 .detail { min-height: 0; min-width: 0; }
 .state-note { font-size: var(--text-sm); color: var(--color-muted); }
 .state-note.error { color: var(--color-error); }
@@ -121,10 +124,10 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .conversation { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
 .conversation .scroll { overflow-y: auto; min-height: 0; padding: var(--space-lg); }
 .turns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, var(--measure)) minmax(0, 1fr); row-gap: var(--space-md); }
-.turns > li, .turn .body { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; row-gap: var(--space-2xs); align-content: start; }
-.turns > li > *, .turn .body > * { grid-column: 2; min-width: 0; }
-.turn .body > :is(table, pre, .frame, .wide) { grid-column: 2 / -1; justify-self: start; max-width: 100%; }
-.turn .body > .frame { display: block; width: 100%; max-width: calc(var(--measure) * 4 / 3); height: 160px; border: 0; } /* the frame posts its own height (frames.ts); the column plus a third (design F8) */
+.turns > li, .turns > li > .body { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; row-gap: var(--space-2xs); align-content: start; }
+.turns > li > *, .turns > li > .body > * { grid-column: 2; min-width: 0; } /* a turn's own body: an activity entry keeps its one-row grid (design N2, F10) */
+.turns > li > .body > :is(table, pre, .frame, .wide) { grid-column: 2 / -1; justify-self: start; max-width: 100%; }
+.prose > .frame { display: block; width: 100%; max-width: calc(var(--measure) * 4 / 3); height: 160px; border: 0; } /* the frame posts its own height (frames.ts); the column plus a third (design F8) */
 .turn .who { font-size: var(--text-xs); color: var(--color-muted); }
 .turn .who a { font-weight: 600; }
 .turn.user .who, .turn.user .bubble { justify-self: end; }
@@ -135,7 +138,7 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .turn.done p { font-size: var(--text-sm); color: var(--color-ink-2); }
 .turn.done b { color: var(--color-ink); }
 .empty-line { margin: 20vh auto 0; max-width: var(--measure); text-align: center; color: var(--color-muted); } /* one plain line (design F12, Q1203) */
-.turns:not(:empty) + .empty-line { display: none; }
+.turns:has(> li:not([hidden])) + .empty-line { display: none; } /* a turn not drawn yet is not a word (QA S1576 5) */
 .composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-xs); align-items: end; max-width: calc(var(--measure) + 2 * var(--space-lg)); width: 100%; margin-inline: auto; padding: var(--space-sm) var(--space-lg) var(--space-lg); }
 
 /* a reply's formatted content */
@@ -152,6 +155,7 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .prose th, .prose td { padding: var(--space-2xs) var(--space-sm); border-bottom: var(--rule-hair) solid var(--color-rule); text-align: left; vertical-align: top; }
 .prose :is(th, td) { overflow-wrap: normal; word-break: normal; } /* words stay whole; the table scrolls sideways (design F7) */
 .prose th { color: var(--color-muted); font-weight: 600; white-space: nowrap; }
+.prose td.short { white-space: nowrap; } /* "30 min" stays whole; the long column wraps (reply.ts, design N6) */
 .prose blockquote { margin: 0; padding-left: var(--space-sm); border-left: 2px solid var(--color-accent-rule); color: var(--color-ink-2); }
 
 /* a question in a reply: the recommended option first, the others with their why, then the user's own words */
@@ -183,6 +187,8 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .card-view .lead, .card-view .text > :first-child { font-family: var(--font-display); font-size: var(--text-lg); font-weight: 600; color: var(--color-ink); }
 .card-view .reply { font-size: var(--text-sm); color: var(--color-ink-2); padding: var(--space-xs) var(--space-sm); border-left: 2px solid var(--color-accent-rule); background: var(--color-paper-2); }
 .card-view .input { margin: 0; font-family: var(--font-mono); font-size: var(--text-sm); color: var(--color-ink); white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--space-sm); background: var(--color-paper-3); border-radius: var(--radius-control); max-height: 50vh; overflow-y: auto; }
+.card-view .plan .prose > h1:first-child { display: none; } /* the row and the header name it already (design N3) */
+.card-view .plan .prose > h1:first-child + * { margin-top: 0; }
 .card-view .plan { padding: var(--space-md); background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); }
 .card-view .actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: center; }
 .card-view .sent { font-size: var(--text-sm); color: var(--color-muted); }
