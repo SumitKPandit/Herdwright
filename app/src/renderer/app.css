@@ -14,7 +14,7 @@
   --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px;
   --text-xs: 0.8125rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.75rem;
   --dur-micro: 120ms; --dur-short: 200ms; --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --list: clamp(16rem, 24vw, 22rem); --measure: 30.5rem; /* about 68 characters of Red Hat Text a line (Q1198); ch is its zero, which is wider */ --container: 1920px;
+  --list: clamp(16rem, 24vw, 22rem); --measure: 61rem; /* twice Q1198's 30.5rem, about 136 characters of Red Hat Text a line (T431, Q1224: "Twice of now"); ch is its zero, which is wider */ --container: 1920px;
   --color-paper: oklch(96.5% 0.012 85); --color-paper-2: oklch(99.5% 0.004 85); --color-paper-3: oklch(93.5% 0.014 85);
   --color-ink: oklch(32% 0.012 60); --color-ink-2: oklch(40% 0.012 60); --color-muted: oklch(50% 0.014 60);
   --color-rule: oklch(89% 0.014 85); --color-hover: oklch(94% 0.016 85);
@@ -193,7 +193,7 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 
 /* a card, at the content's full height: its text at the reading measure, the answer below */
 .card-view { overflow-y: auto; padding: var(--space-lg); }
-.card-view .measure { max-width: var(--measure); display: grid; gap: var(--space-sm); }
+.card-view .measure { max-width: 30.5rem; display: grid; gap: var(--space-sm); } /* Q1198's width, not the chat's: these screens go with T434 (user, 2026-12-16) */
 .card-view .lead, .card-view .text > :first-child { font-family: var(--font-display); font-size: var(--text-lg); font-weight: 600; color: var(--color-ink); }
 .card-view .reply { display: grid; gap: var(--space-2xs); font-size: var(--text-sm); } /* plain text under a quiet label, as a turn is: no fill, no side rule (design round 3 R4) */
 .card-view .reply .who { color: var(--color-muted); font-weight: 600; }
