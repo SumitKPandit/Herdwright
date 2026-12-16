@@ -50,7 +50,7 @@ export class CardView {
     const measure = element("div", "measure");
     measure.append(this.formattedText(words, "text prose"));
     if (card.kind === "plan awaiting approval" && card.task) measure.append(this.plan(card.task));
-    if (card.reply) measure.append(element("p", "reply", `${this.assistant}: ${card.reply}`));
+    if (card.reply) measure.append(this.reply(card.reply));
     const actions = element("div", "actions");
     const problem = element("span", "problem");
     problem.setAttribute("aria-live", "polite");
@@ -65,6 +65,13 @@ export class CardView {
     actions.append(problem);
     measure.append(actions);
     view.replaceChildren(measure);
+  }
+
+  /** The assistant's reply to a card that opened again, formatted as the card text is (QA S1586 2), under its name. */
+  private reply(text: string): HTMLElement {
+    const reply = element("section", "reply");
+    reply.append(element("p", "who", this.assistant), this.formattedText(text, "prose"));
+    return reply;
   }
 
   /** Text formatted in the main process (raw HTML escaped, reply.ts); plain until it arrives. */

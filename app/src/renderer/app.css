@@ -82,8 +82,7 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .who-bar h1, .who-strip h1 { font-size: var(--text-lg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .who { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-xs); min-width: 0; }
 .who h1 { min-width: 0; }
-.who-bar .state, .who-strip .state { flex: none; font-size: var(--text-sm); color: var(--color-muted); white-space: nowrap; } /* beside the name (design F14); never cut: it goes under the name when the row is too narrow (QA S1576 2, design N1) */
-.who-bar .state::before, .who-strip .state::before { content: "· "; }
+.who-bar .state, .who-strip .state { flex: 0 1 auto; min-width: 0; font-size: var(--text-sm); color: var(--color-muted); } /* beside the name (design F14); never cut: it goes under the name when the row is too narrow, and wraps rather than run under the Hide sidebar button (QA S1576 2, S1586 3, design N1) */
 .state.waiting { color: var(--color-focus); font-weight: 600; }
 .sections { overflow-y: auto; min-height: 0; padding: var(--space-xs) var(--space-xs) var(--space-md); display: grid; gap: var(--space-md); align-content: start; }
 .sections h2 { padding: 0 var(--space-xs) var(--space-2xs); font-family: var(--font-body); font-size: var(--text-sm); font-weight: 600; letter-spacing: 0; color: var(--color-muted); }
@@ -98,9 +97,13 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .row .waiting { color: var(--color-focus); font-weight: 600; }
 .row.new .meta { color: var(--color-ink); font-weight: 700; }
 .row.new .title { font-weight: 700; } /* the new-reply mark: weight and colour only (Q1181, design F15) */
-.row[aria-current="true"] { background: var(--color-paper); box-shadow: inset 3px 0 0 var(--color-accent); } /* the bar carries the 3:1 (design F3) */
 .row.permission { background: var(--color-accent-soft); }
 .row.permission .title { color: var(--color-ink); font-weight: 600; }
+/* the selected row: a solid ink fill, text inverted (user, round 2: the side stripe read as "cheap ai slop"; Hallmark
+ * gate 3; design round 3 R1). After .row.permission and .row.new, which it must outrank. */
+.row[aria-current="true"], .row[aria-current="true"]:hover { background: var(--color-ink); box-shadow: none; }
+.row[aria-current="true"] .title { color: var(--color-paper-2); font-weight: 600; }
+.row[aria-current="true"] :is(.meta, .age, .waiting) { color: var(--color-rule); }
 @starting-style { .rows.cards-rows .row { opacity: 0; transform: translateY(6px); } }
 .rows.cards-rows .row { transition: opacity var(--dur-short) var(--ease-out), transform var(--dur-short) var(--ease-out), background-color var(--dur-micro) ease-out; }
 .list-foot { display: flex; align-items: center; gap: var(--space-xs); padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); font-size: var(--text-sm); }
@@ -126,7 +129,10 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .turns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, var(--measure)) minmax(0, 1fr); row-gap: var(--space-md); }
 .turns > li, .turns > li > .body { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; row-gap: var(--space-2xs); align-content: start; }
 .turns > li > *, .turns > li > .body > * { grid-column: 2; min-width: 0; } /* a turn's own body: an activity entry keeps its one-row grid (design N2, F10) */
-.turns > li > .body > :is(table, pre, .frame, .wide) { grid-column: 2 / -1; justify-self: start; max-width: 100%; }
+.turns > li > .body > :is(table, pre, .wide) { grid-column: 2 / -1; justify-self: start; max-width: 100%; }
+.turns > li > .body > .frame, .turns > li > .body > .frame-link { grid-column: 2 / -1; justify-self: start; max-width: calc(var(--measure) * 4 / 3); } /* its own rule: the one above would outrank the cap (design round 3 R2) */
+.prose > .frame-link { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-sm); margin-top: var(--space-2xs); font-size: var(--text-sm); color: var(--color-ink-2); }
+.frame-link .address { font-family: var(--font-mono); overflow-wrap: anywhere; min-width: 0; } /* the full address, never cut: the user reads it before opening (review S1585) */
 .prose > .frame { display: block; width: 100%; max-width: calc(var(--measure) * 4 / 3); height: 160px; border: 0; } /* the frame posts its own height (frames.ts); the column plus a third (design F8) */
 .turn .who { font-size: var(--text-xs); color: var(--color-muted); }
 .turn .who a { font-weight: 600; }
@@ -185,7 +191,9 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .card-view { overflow-y: auto; padding: var(--space-lg); }
 .card-view .measure { max-width: var(--measure); display: grid; gap: var(--space-sm); }
 .card-view .lead, .card-view .text > :first-child { font-family: var(--font-display); font-size: var(--text-lg); font-weight: 600; color: var(--color-ink); }
-.card-view .reply { font-size: var(--text-sm); color: var(--color-ink-2); padding: var(--space-xs) var(--space-sm); border-left: 2px solid var(--color-accent-rule); background: var(--color-paper-2); }
+.card-view .reply { display: grid; gap: var(--space-2xs); font-size: var(--text-sm); } /* plain text under a quiet label, as a turn is: no fill, no side rule (design round 3 R4) */
+.card-view .reply .who { color: var(--color-muted); font-weight: 600; }
+.card-view .reply .prose { color: var(--color-ink-2); }
 .card-view .input { margin: 0; font-family: var(--font-mono); font-size: var(--text-sm); color: var(--color-ink); white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--space-sm); background: var(--color-paper-3); border-radius: var(--radius-control); max-height: 50vh; overflow-y: auto; }
 .card-view .plan .prose > h1:first-child { display: none; } /* the row and the header name it already (design N3) */
 .card-view .plan .prose > h1:first-child + * { margin-top: 0; }

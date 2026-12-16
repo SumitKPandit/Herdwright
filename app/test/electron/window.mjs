@@ -24,6 +24,8 @@ const PLAN = "# Plan: add retries to the Slack sync\n\n## Steps\n\n1. Add the re
 const TABLE = "| Step | What it does, in a sentence long enough to need the room this column has | Time |\n|---|---|---|\n"
   + "| 1 | Add the retry test that fails until the sync retries a dropped request three times | 30 min |\n"
   + "| 2 | Retry three times with a growing wait, then report the failure on the card | 20 min |";
+const CARD_REPLY = "**Repos for T2:** which repos should I register?\n\n1. `acme/shop`\n2. `acme/shop-api`";
+const DIAGRAM = "```mermaid\nflowchart LR\n  a[Plan] --> b[Build] --> c[Review] --> d[QA] --> e[PR] --> f[Merge] --> g[Deploy]\n```";
 const idle = { type: "state", state: "idle" };
 const wakeReplies = [idle, { type: "turn", wake: true }, reply("Started S1590 on T423."), idle, { type: "turn", wake: true }, reply("T422 review is clean; QA is next."), idle];
 const permission = { type: "permission", request: { id: "p1", tool: "Bash", input: "git push" } };
@@ -68,6 +70,12 @@ const SCENARIOS = {
   table: { width: 720, events: [idle, said(1, "Plan?"), { type: "turn", wake: false }, reply(TABLE), idle], probe: "probe.table()" },
   spacing: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.spacing()" },
   launching: { events: [{ type: "turn", wake: false }, { type: "state", state: "working" }], probe: "probe.empty()" },
+  cardReply: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], then: [{ type: "turn", wake: false }, reply(CARD_REPLY), idle], probe: "probe.cardReply('my words')" },
+  frameWidth: { events: [idle, said(1, "Draw it."), { type: "turn", wake: false }, reply(PROSE + "\n\n" + DIAGRAM), idle], probe: "probe.frameWidth()" },
+  selectedCardLight: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.selectedRow('.row:not(.permission)')" },
+  selectedCardDark: { theme: "dark", board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.selectedRow('.row:not(.permission)')" },
+  selectedPermissionLight: { board: [card("T422", "question", QUESTION_CARD)], events: [idle, permission], probe: "probe.selectedRow('.row.permission')" },
+  selectedPermissionDark: { theme: "dark", board: [card("T422", "question", QUESTION_CARD)], events: [idle, permission], probe: "probe.selectedRow('.row.permission')" },
   planCard: { board: [card("T423", "plan awaiting approval", "Add retries to the Slack sync")], plans: { "/plan/T423": PLAN }, events: [idle], probe: "probe.selected()" },
 };
 
@@ -89,7 +97,8 @@ const STUB = `(() => {
     answerPermission: async () => {}, open: async () => {}, openBoard: async () => {}, setup: async () => {},
     onSetupLine() {}, onToggleList() {}, listShown() {},
   };
-  setTimeout(() => (S.events || []).forEach((e) => listener && listener(e)), 50);
+  window.emit = (e) => listener && listener(e);
+  setTimeout(() => (S.events || []).forEach(window.emit), 50);
 })();`;
 
 const PROBE = `window.probe = (() => {
@@ -148,7 +157,43 @@ const PROBE = `window.probe = (() => {
       return { selected: $(".row[aria-current='true'] .title")?.textContent ?? null, value: $("#card-view textarea")?.value ?? null,
         problem: $("#card-view .problem")?.textContent ?? null, disabled: $$("#card-view button, #card-view textarea").some((c) => c.disabled), sent: window.sent };
     },
-    state: () => { const s = $("#state"); return { text: s.textContent, title: s.title, whole: s.scrollWidth <= s.clientWidth && shown(s) }; },
+    state: () => {
+      const s = $("#state"), box = s.getBoundingClientRect(), hide = $("#hide-list").getBoundingClientRect();
+      const clear = box.right <= hide.left || box.left >= hide.right || box.bottom <= hide.top || box.top >= hide.bottom;
+      return { text: s.textContent, title: s.title, whole: s.scrollWidth <= s.clientWidth && shown(s), clearOfHide: clear, dot: getComputedStyle(s, "::before").content };
+    },
+    cardReply: async (words) => {
+      const box = $("#card-view textarea");
+      box.value = words;
+      box.dispatchEvent(new Event("input"));
+      $("#card-view .actions button.primary").click();
+      await new Promise((r) => setTimeout(r, 150));
+      window.SCENARIO.then.forEach(window.emit);
+      await new Promise((r) => setTimeout(r, 150));
+      $$(".row").find((r) => r.querySelector(".title")?.textContent.startsWith("Should"))?.click();
+      await new Promise((r) => setTimeout(r, 300));
+      const reply = $("#card-view .reply");
+      if (!reply) return null;
+      const style = getComputedStyle(reply);
+      return { list: reply.querySelectorAll("ol > li").length, bold: reply.querySelector("strong")?.textContent ?? null,
+        border: style.borderLeftStyle, filled: rgb(style.backgroundColor)[3] !== 0, label: reply.querySelector(".who")?.textContent ?? null };
+    },
+    frameWidth: () => {
+      const p = $(".turn .prose p").getBoundingClientRect(), frame = $(".turn .prose .frame").getBoundingClientRect();
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const measure = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--measure")) * rem;
+      return { right: Math.round(frame.right), limit: Math.round(p.left + measure * 4 / 3) };
+    },
+    selectedRow: async (selector) => {
+      $(selector).click();
+      await new Promise((r) => setTimeout(r, 150));
+      const row = $(".row[aria-current='true']");
+      const style = getComputedStyle(row);
+      const ink = getComputedStyle(document.documentElement).getPropertyValue("--color-ink").trim();
+      return { shadow: style.boxShadow, fillIsInk: rgb(style.backgroundColor).join() === rgb(ink).join(),
+        title: ratio(getComputedStyle(row.querySelector(".title")).color, style.backgroundColor) >= 4.5,
+        meta: ratio(getComputedStyle(row.querySelector(".meta")).color, style.backgroundColor) >= 4.5 };
+    },
     activity: async () => {
       $(".activity summary").click();
       await new Promise((r) => setTimeout(r, 300));
@@ -194,7 +239,7 @@ app.whenReady().then(async () => {
   const site = join(dist, "renderer");
   writeFileSync(join(site, "stub.js"), STUB);
   writeFileSync(join(site, "probe.js"), PROBE);
-  writeFileSync(join(site, "card-html.js"), `window.CARD_HTML = ${JSON.stringify(Object.fromEntries([QUESTION_CARD, "Add retries to the Slack sync", PLAN].map((t) => [t, renderCardText(t)])))};`);
+  writeFileSync(join(site, "card-html.js"), `window.CARD_HTML = ${JSON.stringify(Object.fromEntries([QUESTION_CARD, "Add retries to the Slack sync", PLAN, CARD_REPLY].map((t) => [t, renderCardText(t)])))};`);
   const index = readFileSync(join(RENDERER, "index.html"), "utf8");
   const results = {};
   const win = new BrowserWindow({ show: false, width: 1360, height: 860, webPreferences: { contextIsolation: true, sandbox: true } });

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { FRAME_PRIVILEGES, FRAME_SCHEME, serveFrames } from "../../dist/main/frame-scheme.js";
+import { guardFrameFocus } from "../../dist/main/frame-focus.js";
 import { guardNavigation } from "../../dist/main/navigation.js";
 import { renderReply } from "../../dist/main/reply.js";
 
@@ -42,8 +43,12 @@ app.whenReady().then(async () => {
     const img = new Image(); img.onload = () => (seal.img = "reached"); img.onerror = () => (seal.img = "failed"); img.src = "${out}/img";
     try { document.getElementById("form").submit(); } catch { }
     setTimeout(() => { document.getElementById("scripted").click(); parent.postMessage({ seal }, "*"); }, 500); // a scripted click opens nothing
-    setTimeout(() => { location.href = "${out}/nav"; }, 6000); // after the frames are read: the frame tries to leave
+    window.leave = () => { location.href = "${out}/nav"; }; // called after the frames are read: the frame tries to leave
   </script>`;
+
+  // a block that steals focus and posts a link every 100 ms (review S1585, QA S1586 1): no click, typing or post opens anything
+  const thief = `<p id="plain">Click me</p><input id="box">
+  <script>let n = 0; window.steals = 0; box.addEventListener("focus", () => steals++); setInterval(() => { box.focus(); parent.postMessage({ link: "https://example.com/stolen-" + n++ }, "*"); }, 100);</script>`;
 
   serveFrames(protocol, join(DIST, "renderer"));
   const page = mkdtempSync(join(tmpdir(), "frame-sandbox-"));
@@ -57,11 +62,13 @@ app.whenReady().then(async () => {
   watchFrames(); drawFrames(document.body);`);
   writeFileSync(join(page, "index.html"), `<!doctype html><html data-theme="light"><head><meta http-equiv="Content-Security-Policy" content="${csp}">
   <script src="bridge.js"></script><script type="module" src="page.js"></script></head><body style="width:800px">
-  ${renderReply(fence("html", probe) + "\n\n" + fence("mermaid", "flowchart LR\n  a[Plan] --> b[Build]") + "\n\n" + fence("mermaid", QUADRANT))}</body></html>`);
+  ${renderReply(fence("html", probe) + "\n\n" + fence("mermaid", "flowchart LR\n  a[Plan] --> b[Build]") + "\n\n" + fence("mermaid", QUADRANT) + "\n\n" + fence("html", thief))}
+  <textarea id="composer"></textarea><p id="empty" style="height:80px">space</p></body></html>`);
 
   const result = { opened: [], seal: null, frames: [], heights: [], notFound: {} };
   const win = new BrowserWindow({ show: false, width: 900, height: 900, webPreferences: { contextIsolation: true, sandbox: true } });
   guardNavigation(win.webContents, (url) => result.opened.push(url));
+  guardFrameFocus(win.webContents); // as the app's window has; DevTools keys bypass it (addendum-3.md: checked by hand)
   win.webContents.on("console-message", ({ message }) => {
     if (message.startsWith("SEAL ")) result.seal = JSON.parse(message.slice(5));
     if (message.startsWith("OPEN ")) result.opened.push(message.slice(5));
@@ -73,15 +80,45 @@ app.whenReady().then(async () => {
   await wait(1000);
   result.runs = await win.webContents.executeJavaScript("window.runs");
   // real clicks, as the user's (design review S1575): the web link opens, the file: link does not
-  const [sampleFrame] = win.webContents.mainFrame.frames;
-  win.webContents.debugger.attach("1.3"); // input through the browser's router reaches the frame's own process; sendInputEvent does not
-  const at = await win.webContents.executeJavaScript("(() => { const r = document.querySelector('iframe.frame').getBoundingClientRect(); return [r.left, r.top]; })()");
-  for (const id of ["link", "other"]) {
-    const [x, y] = await sampleFrame.executeJavaScript(`(() => { const r = document.getElementById("${id}").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
-    const point = { x: Math.round(at[0] + x), y: Math.round(at[1] + y) };
-    for (const type of ["mousePressed", "mouseReleased"]) await win.webContents.debugger.sendCommand("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+  const [sampleFrame, , , thiefFrame] = win.webContents.mainFrame.frames;
+  const input = win.webContents.debugger;
+  input.attach("1.3"); // input through the browser's router reaches the frame's own process; sendInputEvent does not
+  await input.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true }); // the hidden window behaves as a focused one
+  const click = async ([x, y]) => {
+    await input.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: Math.round(x), y: Math.round(y) }); // the pointer gets there first, as a hand's does
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await input.sendCommand("Input.dispatchMouseEvent", { type, x: Math.round(x), y: Math.round(y), button: "left", clickCount: 1 });
+      await wait(80); // a press lasts a moment
+    }
     await wait(400);
+  };
+  const centre = (selector) => `(() => { const r = document.querySelector("${selector}")?.getBoundingClientRect(); return r ? [r.left + r.width / 2, r.top + r.height / 2] : [0, 0]; })()`;
+  const inFrame = async (frame, index, id) => {
+    const at = await win.webContents.executeJavaScript(`(() => { const r = document.querySelectorAll('iframe.frame')[${index}].getBoundingClientRect(); return [r.left, r.top]; })()`);
+    const [x, y] = await frame.executeJavaScript(centre(`#${id}`));
+    return [at[0] + x, at[1] + y];
+  };
+  await click(await inFrame(thiefFrame, 3, "plain")); // one real click on plain text in a block that posts links
+  result.afterPlainClick = [...result.opened];
+  for (const type of ["keyDown", "keyUp"]) await input.sendCommand("Input.dispatchKeyEvent", { type, key: "x", text: type === "keyDown" ? "x" : undefined });
+  await wait(300);
+  result.pressedFrameKeepsFocus = await thiefFrame.executeJavaScript("document.getElementById('box').value"); // a frame the user pressed on keeps focus
+  for (const id of ["link", "other"]) await click(await inFrame(sampleFrame, 0, id)); // real clicks on the block's links
+  result.afterLinkClicks = [...result.opened];
+  result.strip = await win.webContents.executeJavaScript("document.querySelector('iframe.frame + .frame-link')?.textContent ?? null");
+  await click(await win.webContents.executeJavaScript(centre("iframe.frame + .frame-link button"))); // the user opens it
+  await click(await win.webContents.executeJavaScript(centre("#composer")));
+  const typed = "the words I type here";
+  const stealsBefore = await thiefFrame.executeJavaScript("steals");
+  for (const key of typed) {
+    for (const type of ["keyDown", "keyUp"]) await input.sendCommand("Input.dispatchKeyEvent", { type, key, text: type === "keyDown" ? key : undefined });
+    await wait(30);
   }
+  result.typed = { text: typed, steals: (await thiefFrame.executeJavaScript("steals")) - stealsBefore };
+  await click(await win.webContents.executeJavaScript(centre("#empty"))); // and clicks empty space
+  await wait(500);
+  result.composer = await win.webContents.executeJavaScript("document.getElementById('composer').value");
+  result.focusBack = await win.webContents.executeJavaScript("document.activeElement.id"); // where focus is after the block's last steal
   for (const frame of win.webContents.mainFrame.frames) {
     result.frames.push({ origin: frame.origin, ran: await frame.executeJavaScript("document.getElementById('ran')?.textContent ?? null"),
       svg: await frame.executeJavaScript("Boolean(document.querySelector('svg .node'))"), text: await frame.executeJavaScript("document.body.innerText.slice(0, 300)"),
@@ -89,6 +126,7 @@ app.whenReady().then(async () => {
       linkColor: await frame.executeJavaScript("document.getElementById('link') && getComputedStyle(document.getElementById('link')).color") });
   }
   result.heights = await win.webContents.executeJavaScript("[...document.querySelectorAll('iframe.frame')].map((f) => f.offsetHeight)");
+  await sampleFrame.executeJavaScript("leave()");
   for (const path of ["frame.html", "index.html", "../package.json", "%2e%2e/main/main.js"]) {
     result.notFound[path] = (await net.fetch(`${FRAME_SCHEME}://frame/${path}`)).status;
   }

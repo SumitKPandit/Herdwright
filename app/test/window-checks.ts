@@ -128,3 +128,31 @@ test("the conversation row is spaced evenly", () => {
 test("the empty line shows until the first words arrive", () => {
   assert.deepEqual(seen.launching, ["Ask Zed anything, or answer what needs you in the list."]);
 });
+
+// QA S1586 2: a card that opens again shows Zed's reply formatted, as the card text is: a list is a list, bold is bold.
+// Design round 3 R4: the reply is plain text under a quiet label, with no fill and no coloured side rule.
+test("a reopened card shows its reply formatted, under a quiet label", () => {
+  assert.deepEqual(seen.cardReply, { list: 2, bold: "Repos for T2:", border: "none", filled: false, label: "Zed" });
+});
+
+// Design round 3 R2: a diagram stops at the reading column plus a third (design F8), not at the window's edge.
+test("a diagram is no wider than the column plus a third", () => {
+  assert.ok(seen.frameWidth.right <= seen.frameWidth.limit, JSON.stringify(seen.frameWidth));
+});
+
+// Design round 3 R1 (user: the side stripe "looks like cheap ai slop"): the selected row is a solid ink fill with
+// inverted text, no stripe; its text reads at 4.5:1, a permission row's too.
+for (const name of ["selectedCardLight", "selectedCardDark", "selectedPermissionLight", "selectedPermissionDark"]) {
+  test(`the selected row is an ink fill with inverted text (${name})`, () => {
+    assert.deepEqual(seen[name], { shadow: "none", fillIsInk: true, title: true, meta: true });
+  });
+}
+
+// Design round 3 R3: no dot before the state, so nothing dangles when it wraps under the name.
+// QA S1586 3: at 720 px the waiting state stays clear of the Hide sidebar button.
+test("the state has no leading dot and stays clear of the Hide sidebar button", () => {
+  for (const name of ["stateWaiting720", "stateWaiting1360", "stateIdle720"]) {
+    assert.equal(seen[name].dot, "none", name);
+    assert.equal(seen[name].clearOfHide, true, `${name}: ${JSON.stringify(seen[name])}`);
+  }
+});
