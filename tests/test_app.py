@@ -32,6 +32,7 @@ class AppSuite(unittest.TestCase):
 
 
 REAL = APP / "test" / "real"
+UNUSED_TOOLS = ("Workflow", "ScheduleWakeup", "AskUserQuestion", "ReportFindings", "ShareOnboardingGuide", "ListAgents")  # T448
 OPENCODE_MODEL = os.environ.get("SMOKE_OPENCODE_MODEL", "")
 
 
@@ -62,6 +63,28 @@ def replies_after_turns(events):
         elif e["type"] == "reply" and turns:
             turns[-1][1] += e["text"]
     return [tuple(t) for t in turns]
+
+
+def big_file(home):
+    """A file of about 17,000 tokens: reading it takes a fresh conversation past its runtime's COMPACT_AT."""
+    (home / "big.txt").write_text("".join(f"Line {n}: the quick brown fox jumps over the lazy dog.\n" for n in range(1500)))
+
+
+# tokens: above a fresh session's context on that runtime (about 24,000 and 10,000), below it once big.txt is read
+COMPACT_AT = {"claude": 35_000, "opencode": 20_000}
+
+
+def assert_compacted(case, events, run):
+    """T448: past the size the app's coordinator compacts its conversation by itself, and it holds less after."""
+    said = run.stdout + run.stderr
+    steps = [e["step"]["kind"] for e in events if e["type"] == "step"]
+    case.assertIn("compacting", steps, said)
+    at = next(i for i, e in enumerate(events) if e["type"] == "step" and e["step"]["kind"] == "compacting")
+    before = [e["context"] for e in events[:at] if e["type"] == "model" and "context" in e]
+    after = [e["context"] for e in events[at:] if e["type"] == "model" and "context" in e]
+    case.assertTrue(before and after, said)
+    case.assertLess(after[-1], before[-1], said)
+    case.assertEqual(sum(e["type"] == "user" for e in events), 1 + ("AFTER" in said), said)  # the compaction is no message of the user's
 
 
 def assert_model_line(case, events, run):
@@ -102,6 +125,26 @@ class RealClaudeCode(unittest.TestCase):
         self.assertFalse(wake)
         self.assertIn("PELICAN", reply)
         assert_model_line(self, events, run)
+
+    def test_the_apps_coordinator_starts_without_the_tools_it_never_called(self):
+        """T448: the tools are gone from the session, and its context is smaller for it."""
+        self.hooks()
+        seen = {}
+        for mode in ("plain", ""):
+            run, lines = events_of("claude-tools.ts", self.home, *[mode] * bool(mode))
+            seen[mode] = {line["type"]: line.get("tools", line.get("tokens")) for line in lines}
+            self.assertEqual(set(seen[mode]), {"tools", "context"}, run.stdout + run.stderr)
+        left_out = set(UNUSED_TOOLS) & set(seen["plain"]["tools"])
+        self.assertTrue(left_out, f"none of {UNUSED_TOOLS} is a tool of this runtime: {seen['plain']['tools']}")
+        self.assertEqual(set(seen["plain"]["tools"]) - set(seen[""]["tools"]), left_out)
+        self.assertLess(seen[""]["context"], seen["plain"]["context"])
+
+    def test_the_apps_coordinator_compacts_its_conversation_past_the_size(self):
+        self.hooks()
+        big_file(self.home)
+        run, events = events_of("claude-compaction.ts", self.home, COMPACT_AT["claude"])
+        assert_compacted(self, events, run)
+        self.assertEqual(self.log.read_text().splitlines(), ["SessionStart"] * 2, run.stdout)  # the start ran again after it
 
     def test_the_apps_coordinator_is_woken_by_an_async_rewake_stop_hook(self):
         woke = self.home / "woke"
@@ -149,7 +192,8 @@ server.terminate(); server.wait(10)
 class RealOpenCode(unittest.TestCase):
     """The app's OpenCode driver on a real `opencode serve` in a scratch home and config (no bin/hw command runs)."""
 
-    def test_the_opencode_driver_chats_is_woken_and_answers_a_permission(self):
+    def scratch(self):
+        """A scratch home and the command that opens a real `opencode serve` session in it."""
         tmp = tempfile.TemporaryDirectory(prefix="hw-app-opencode-")
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name).resolve()
@@ -166,6 +210,10 @@ class RealOpenCode(unittest.TestCase):
         wrapper = root / "serve.sh"
         wrapper.write_text(f"#!/bin/sh\nexec {serve} {home} {config} {OPENCODE_MODEL}\n")
         wrapper.chmod(0o755)
+        return home, wrapper
+
+    def test_the_opencode_driver_chats_is_woken_and_answers_a_permission(self):
+        home, wrapper = self.scratch()
         run, events = events_of("opencode-coordinator.ts", home, wrapper)
         turns = replies_after_turns(events)
         self.assertGreaterEqual(len(turns), 3, run.stdout + run.stderr)
@@ -174,3 +222,9 @@ class RealOpenCode(unittest.TestCase):
         self.assertTrue([e for e in events if e["type"] == "permission"], run.stdout)
         self.assertEqual((home / "hello.txt").read_text().strip(), "HELLO")
         assert_model_line(self, events, run)
+
+    def test_the_opencode_driver_compacts_the_conversation_past_the_size(self):
+        home, wrapper = self.scratch()
+        big_file(home)
+        run, events = events_of("opencode-compaction.ts", home, wrapper, COMPACT_AT["opencode"])
+        assert_compacted(self, events, run)

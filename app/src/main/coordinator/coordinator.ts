@@ -1,5 +1,6 @@
 // The coordinator as the window sees it: one session on the install's runtime. Messages typed while it works, or
 // while it waits on a permission card, wait here and go one at a time; a turn the app did not start is a wake.
+// Once its conversation holds `compactAt` tokens it is compacted at a turn's end, when nothing waits to be sent (T448).
 import { OPENING } from "../../shared/messages.ts";
 import type { CoordinatorEvent } from "../../shared/types.ts";
 import { ClaudeCodeDriver } from "./claude-code.ts";
@@ -19,12 +20,16 @@ export class Coordinator {
   private nextId = 0;
   private readonly queued: { id: number; text: string }[] = [];
   private readonly permissions = new Set<string>();
+  private context = 0; // what the conversation holds, in tokens, as the driver last said
+  private compactionAsked = false; // since the conversation last grew past compactAt
   private readonly driver: Driver;
   private readonly emit: (event: CoordinatorEvent) => void;
+  private readonly compactAt: number; // 0: never
 
-  constructor(driver: Driver, listener: (event: CoordinatorEvent) => void) {
+  constructor(driver: Driver, listener: (event: CoordinatorEvent) => void, compactAt = 0) {
     this.driver = driver;
     this.emit = listener;
+    this.compactAt = compactAt;
   }
 
   /** Starts the coordinator and sends the opening message, so it leads with what needs the user. */
@@ -62,19 +67,34 @@ export class Coordinator {
     this.emit({ type: "state", state: "ended" });
   }
 
-  private async deliver(text: string): Promise<void> {
+  private deliver(text: string): Promise<void> {
+    return this.startTurn(() => this.driver.send(text), "The message did not reach the coordinator");
+  }
+
+  /** Starts a turn of the app's own: `ask` hands the runtime what starts it; `failed` is said when it does not arrive. */
+  private async startTurn(ask: () => Promise<void>, failed: string): Promise<void> {
     this.busy = true;
     this.appTurn = true;
     this.emit({ type: "state", state: "working" });
     try {
-      await this.driver.send(text);
+      await ask();
     } catch (error) {
       this.busy = false;
       this.appTurn = false;
-      this.emit({ type: "notice", text: `The message did not reach the coordinator: ${(error as Error).message}`, takeOver: false });
+      this.emit({ type: "notice", text: `${failed}: ${(error as Error).message}`, takeOver: false });
       this.emit({ type: "state", state: "idle" });
       this.sendNext();
     }
+  }
+
+  /** Compacts the conversation once it holds compactAt tokens, between turns and when no message or card waits; once
+   *  for each time it grows past that size, so a compaction that leaves it as large is not asked for again. */
+  private compactIfDue(): void {
+    if (!this.compactAt || this.context < this.compactAt || this.compactionAsked) return;
+    if (this.ended || this.busy || this.permissions.size > 0) return;
+    this.compactionAsked = true;
+    void this.startTurn(() => this.driver.compact(), "The conversation was not compacted");
+    this.emit({ type: "step", step: { kind: "compacting" } }); // the window's line says so from the start
   }
 
   private handle(event: DriverEvent): void {
@@ -92,6 +112,12 @@ export class Coordinator {
         this.busy = false;
         this.sendNext(); // before idle: a card answered mid-turn must not reopen on this turn's end
         if (!this.busy) this.emit({ type: "state", state: "idle" });
+        this.compactIfDue();
+        break;
+      case "context":
+        this.context = event.tokens;
+        if (event.tokens < this.compactAt) this.compactionAsked = false;
+        this.compactIfDue();
         break;
       case "permission":
         this.permissions.add(event.request.id);
