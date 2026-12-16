@@ -215,13 +215,14 @@ Checked by: `tests/test_hw.py: HwTests.test_status_prints_one_line_per_task_with
 Rule: a question's ask, then options, `* Label: why` the recommended one and `- Label: why` the others, all or
 nothing; recommended first. A worker's question is stored as text and parted by newlines or ` || ` only when the
 board is read: its Needs input item then has `text` `Q<n> <ask>` and `options`. Its app card draws them like a
-reply's `question` block; choosing one sends `answerMessage` as a typed answer does.
+reply's `question` block; choosing one sends `answerMessage` as a typed answer does, and the second press of a
+double-click is ignored (it would land on the next card's option). Only Engineering questions carry options.
 Lives in: `bin/hw: OPTION_PART, question_parts, question_item` — the board; `app/src/main/reply.ts: question` — the
 chat's block, the same rule; `app/src/renderer/needs-view.ts: CardView.options` — the card; `templates/worker-rules.md`
 ("Report status") — the form workers write.
 Find all: `grep -n "OPTION_PART\|question_parts\|\[\*-\]" bin/hw app/src/main/reply.ts`
 Checked by: `tests/test_hw_board.py: BoardColumnTests` (option tests), `app/test/reply.test.ts`, `app/test/cards.test.ts`,
-`app/test/window-checks.ts` (option card)
+`app/test/window-checks.ts` (option card, double-click)
 
 ## Board stage columns
 Rule: each open task sits in one stage column, from its state and its sessions' hats; the page draws the columns in
