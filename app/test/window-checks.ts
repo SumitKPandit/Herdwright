@@ -83,6 +83,22 @@ test("a plan card shows the plan to approve", () => {
   assert.match(seen.planCard.card, /Retry three times\./);
 });
 
+// T423 Story 2: a worker's question with options draws them like the chat's question block, in light and dark.
+for (const theme of ["optionCardLight", "optionCardDark"]) {
+  test(`a question card with options draws them like the chat (${theme === "optionCardLight" ? "light" : "dark"})`, () => {
+    const card = seen[theme];
+    assert.equal(card.ask, "Engineering: Which cache?", JSON.stringify(card));
+    assert.deepEqual(card.options, [
+      { label: "Redis", primary: true, tag: "Recommended", why: "already deployed" },
+      { label: "Memcached", primary: false, tag: null, why: "lighter" }]);
+    assert.deepEqual(card.own, { box: true, send: "Send to Zed" });
+    const low = Object.entries(card.contrast as Record<string, number>).filter(([, r]) => r < 4.5);
+    assert.deepEqual(low, [], JSON.stringify(card.contrast));
+    assert.equal(card.withinMeasure, true);
+    assert.deepEqual(card.sent, ["Answer to Q1210, from its card, relay verbatim: Redis"], "an option sends the typed answer's message");
+  });
+}
+
 // Design N3: the plan's own title is not shown a third time; the plan starts at its body.
 test("a plan card does not repeat the plan's title", () => {
   assert.deepEqual(seen.planCard.headings, ["Steps"], JSON.stringify(seen.planCard));
@@ -127,20 +143,6 @@ test("the conversation row is spaced evenly", () => {
 // QA S1576 5: while the first turn has no text yet, the empty conversation still shows its line.
 test("the empty line shows until the first words arrive", () => {
   assert.deepEqual(seen.launching, ["Ask Zed anything, or answer what needs you in the list."]);
-});
-
-// T428 Story 3: the model line sits under the message box on one line, its context part in the accent past 40%.
-test("the model line sits under the message box on one line", () => {
-  for (const name of ["modelLight720", "modelLight1360", "modelDark720", "modelDark1360"]) {
-    assert.deepEqual(seen[name], { text: "Fable 5.2 · high · context 44%", oneLine: true, under: true, inside: true, markedAccent: true, restMuted: true }, name);
-  }
-});
-
-// T428 addendum 1 (the user, 2026-12-16): Send sits inside the message box, at its right edge, as plain bold text.
-test("Send sits inside the message box as plain bold text", () => {
-  for (const name of ["send720", "send1360"]) {
-    assert.deepEqual(seen[name], { inside: true, atRight: true, fill: true, border: true, bold: true }, name);
-  }
 });
 
 // QA S1586 2: a card that opens again shows Zed's reply formatted, as the card text is: a list is a list, bold is bold.

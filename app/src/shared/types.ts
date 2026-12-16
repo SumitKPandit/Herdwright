@@ -7,6 +7,7 @@ export type NeedsItem = {
   text: string;
   url: string | null;
   since: string;
+  options?: { label: string; why: string; recommended: boolean }[]; // a question in the option form, recommended first
 };
 
 /** One row of `/workers.json`. */

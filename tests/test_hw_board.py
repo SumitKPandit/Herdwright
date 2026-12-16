@@ -147,6 +147,50 @@ class BoardColumnTests(BoardCase):
         self.assertEqual((item["task"], item["kind"]), (None, "question"))
         self.assertIn(f"Q{q} Shall I tidy the profile?", item["text"])
 
+    def test_a_plain_question_gives_no_options(self):
+        self.question(None, "Shall I tidy the profile?\nIt has three stale briefs.")
+        self.assertNotIn("options", self.needs()[0])
+
+    # T423: a question in the option form (plan, "The option form") gives the board its ask and options.
+    ASK = "Engineering: Which cache?"
+    OPTIONS = [{"label": "Redis", "why": "already deployed", "recommended": True},
+               {"label": "Memcached", "why": "lighter", "recommended": False},
+               {"label": "None", "why": "the pages are fast enough", "recommended": False}]
+
+    def recorded(self, block):
+        """The question of `block`, recorded as the watcher does for a running worker session, and its board item."""
+        s = self.session(self.task())
+        self.z.record_block(self.conn, s, block)
+        self.conn.commit()
+        return self.needs()[0]
+
+    def test_a_question_with_options_gives_the_board_its_ask_and_options(self):
+        line = f"needs-decision: {self.ASK} || - Memcached: lighter || * Redis: already deployed || - None: the pages are fast enough"
+        item = self.recorded(self.z.status_blocks([line])[0])
+        self.assertEqual(item["text"], f"Q1 {self.ASK}")
+        self.assertEqual(item["options"], [self.OPTIONS[0], self.OPTIONS[1], self.OPTIONS[2]])
+
+    def test_a_block_question_with_options_gives_the_board_the_same_options(self):
+        screen = (f"HW:QUESTION\n1. {self.ASK}\n   - Memcached: lighter\n   * Redis: already deployed\n"
+                  "   - None: the pages are fast enough\n")
+        item = self.recorded(self.z.parse_block(screen))
+        self.assertEqual(item["text"], f"Q1 {self.ASK}")
+        self.assertEqual(item["options"], self.OPTIONS)
+
+    def test_a_question_whose_options_do_not_parse_stays_text(self):
+        text = f"{self.ASK} || * Redis: already deployed || Memcached, which is lighter"
+        q = self.question(None, text)
+        item = self.needs()[0]
+        self.assertNotIn("options", item)
+        self.assertEqual(item["text"], f"Q{q} {text}")
+
+    def test_the_worker_rules_option_example_gives_options(self):
+        rules = (HOME / "templates" / "worker-rules.md").read_text()
+        example = re.search(r"`(needs-decision: [^`]*\|\|[^`]*)`", rules)
+        self.assertIsNotNone(example, "the worker rules show a needs-decision line in the option form")
+        item = self.recorded(self.z.status_blocks([example.group(1)])[0])
+        self.assertTrue(item.get("options"), item)
+
     def planned_and_checked(self):
         t = self.task()
         s = self.session(t, "plan", status="finished", plan="/w/plan.md")

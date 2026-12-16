@@ -48,7 +48,8 @@ export class CardView {
     byId("content-title").textContent = [card.task, KINDS[card.kind] ?? card.kind, number].filter(Boolean).join(" ");
     byId("content-meta").textContent = age(card.since, new Date());
     const measure = element("div", "measure");
-    measure.append(this.formattedText(words, "text prose"));
+    const choosing = card.options && this.needs.actions(card.key).includes("Send");
+    if (!choosing) measure.append(this.formattedText(words, "text prose"));
     if (card.kind === "plan awaiting approval" && card.task) measure.append(this.plan(card.task));
     if (card.reply) measure.append(this.reply(card.reply));
     const actions = element("div", "actions");
@@ -56,7 +57,8 @@ export class CardView {
     problem.setAttribute("aria-live", "polite");
     if (card.sent) actions.append(element("span", "sent", `Sent to ${this.assistant}.`));
     for (const action of this.needs.actions(card.key)) {
-      if (action === "Send") this.answerBox(card, measure, actions, problem);
+      if (action === "Send" && choosing) measure.append(this.options(card, words, problem));
+      else if (action === "Send") this.answerBox(card, measure, actions, problem);
       else if (action === "Approve") actions.append(this.button("Approve", "primary", () => void this.send(card.key, this.needs.approve(card.key), measure, problem)));
       else if (action === "Open PR") actions.append(this.button("Open PR", "primary", () => void api.open(this.needs.link(card.key)!)));
       else if (action === "Later") actions.append(this.button("Later", "quiet", () => { this.needs.putOff(card.key); this.events.acted(`card:${card.key}`); })); // beside the main action (design N7)
@@ -102,7 +104,29 @@ export class CardView {
     return section;
   }
 
-  private answerBox(card: Card, measure: HTMLElement, actions: HTMLElement, problem: HTMLElement): void {
+  /** A question with options, drawn like the chat's question block (reply.ts: question): one click sends a label. */
+  private options(card: Card, ask: string, problem: HTMLElement): HTMLElement {
+    const block = element("div", "question");
+    const list = element("ul", "options");
+    for (const option of card.options!) {
+      const item = element("li", option.recommended ? "option recommended" : "option");
+      item.append(this.button(option.label, option.recommended ? "primary" : "", () => {
+        const result = this.needs.answer(card.key, option.label);
+        if ("send" in result) void this.send(card.key, result.send, block.closest<HTMLElement>(".measure") ?? block, problem);
+      }));
+      if (option.recommended) item.append(element("span", "tag", "Recommended"));
+      if (option.why) item.append(element("span", "why", option.why));
+      list.append(item);
+    }
+    const own = element("div", "own");
+    this.answerBox(card, own, own, problem, ""); // the recommended option is the one primary button, as in the chat
+    block.append(element("p", "ask", ask), list, own);
+    const prose = element("div", "text prose");
+    prose.append(block);
+    return prose;
+  }
+
+  private answerBox(card: Card, measure: HTMLElement, actions: HTMLElement, problem: HTMLElement, sendClass = "primary"): void {
     const box = element("textarea");
     box.rows = 3;
     box.placeholder = "Your answer";
@@ -116,7 +140,7 @@ export class CardView {
         box.setAttribute("aria-invalid", "true");
         return;
       }
-      if (await this.send(card.key, result.send, measure, problem)) this.drafts.delete(card.key);
+      if (await this.send(card.key, result.send, box.closest<HTMLElement>(".measure") ?? measure, problem)) this.drafts.delete(card.key);
     };
     box.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -125,7 +149,7 @@ export class CardView {
       }
     });
     measure.append(box);
-    actions.append(this.button(`Send to ${this.assistant}`, "primary", () => void send()));
+    actions.append(this.button(`Send to ${this.assistant}`, sendClass, () => void send()));
   }
 
   private permission(request: PermissionRequest, view: HTMLElement): void {
