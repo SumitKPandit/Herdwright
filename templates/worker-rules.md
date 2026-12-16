@@ -99,7 +99,7 @@ Besides the `HW:` block you end your turn with, append one line per event to you
 path is in your spawn prompt: `{{PROFILE}}/.cache/status/S<your session number>.log`). Herdwright's watcher reads
 it in any state, even while you keep working (e.g. waiting on a background job), so a question is never
 missed. Use the **same words** as in the `HW:` block.
-- `needs-decision: <one question, with options and your recommendation, on one line>` (one line per question)
+- `needs-decision: <one question> || * <recommended option>: <why> || - <other option>: <why>` (one line per question)
 - `blocked: <what is blocking you and what you need>`
 - `done: <summary>; pr=<url or none>; qa=<what you verified and how>` (`qa=` last)
 
@@ -157,6 +157,8 @@ and wait. Herdwright watches for your turn to end.
 ```
 HW:QUESTION
 1. <self-contained question, with the options you see and their trade-offs, and your recommendation if you have one>
+   * <recommended option>: <why>
+   - <other option>: <why>
 2. ...
 ```
 
