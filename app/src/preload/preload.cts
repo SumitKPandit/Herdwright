@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld("herdwright", {
     ipcRenderer.on("coordinator", (_event, value) => listener(value));
   },
   ready: () => ipcRenderer.invoke("window:ready"),
+  startAgain: () => ipcRenderer.invoke("start:again"),
   renderCard: (text: string) => ipcRenderer.invoke("card:render", text),
   board: (path: string) => ipcRenderer.invoke("board:get", path),
   open: (url: string) => ipcRenderer.invoke("open:external", url),

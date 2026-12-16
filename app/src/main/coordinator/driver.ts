@@ -10,6 +10,7 @@ export type DriverEvent =
   | { type: "notice"; text: string; takeOver: boolean }
   | { type: "ended"; text: string }
   | { type: "step"; step: Step }
+  | { type: "start-up-check" }
   | ({ type: "model" } & AssistantModel);
 
 /** The `"model"` event with only the parts the runtime gave. */

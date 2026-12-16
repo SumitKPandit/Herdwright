@@ -252,6 +252,24 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .task-detail .no-worker { color: var(--color-muted); }
 .board-view pre { margin: 0; padding: var(--space-sm) var(--space-md); font-family: var(--font-mono); font-size: 0.8125rem; line-height: 1.4; color: var(--color-ink); background: var(--color-paper-3); border-radius: var(--radius-control); white-space: pre; overflow: auto; min-height: 0; }
 
+/* the start screen: the mark, the name, what it is doing; one centred column, nothing to press until it fails */
+.start-screen { height: 100%; display: grid; align-content: center; justify-items: center; gap: var(--space-2xs); padding: var(--space-xl) var(--space-lg) calc(var(--space-xl) * 2); text-align: center; -webkit-app-region: drag; }
+.start-screen .logo { width: 56px; height: 56px; margin-bottom: var(--space-md); }
+.start-screen h1 { font-size: var(--text-xl); }
+.start-screen .getting-ready { margin-top: var(--space-2xs); font-size: var(--text-lg); color: var(--color-ink-2); }
+.start-screen .doing, .start-screen .late { min-height: 1.5em; font-size: var(--text-sm); color: var(--color-muted); } /* the row is kept when empty: nothing jumps when a line arrives */
+.start-screen .doing { margin-top: var(--space-md); }
+.start-screen .late { color: var(--color-ink); }
+.start-screen .logo circle { animation: herd var(--dur-herd, 1.6s) ease-in-out infinite; }
+.start-screen .logo circle:nth-child(4) { animation-delay: 0s; }    /* the small dot on the left leads */
+.start-screen .logo circle:nth-child(2), .start-screen .logo circle:nth-child(3) { animation-delay: 0.2s; }
+.start-screen .logo circle:nth-child(1) { animation-delay: 0.4s; }
+@keyframes herd { 0%, 60%, 100% { opacity: 1; } 30% { opacity: 0.35; } }
+.start-screen.failed .logo circle { animation: none; }
+.start-screen.failed .getting-ready { color: var(--color-error); font-weight: 600; }
+.start-screen .own-words { margin: var(--space-md) 0 0; width: min(100%, var(--measure)); max-height: 12rem; overflow: auto; padding: var(--space-sm); text-align: left; font-family: var(--font-mono); font-size: var(--text-sm); color: var(--color-ink); background: var(--color-paper-3); border-radius: var(--radius-control); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-app-region: no-drag; }
+.start-screen .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-xs); margin-top: var(--space-md); -webkit-app-region: no-drag; }
+@media (prefers-reduced-motion: reduce) { .start-screen .logo circle { animation: none; } }
 /* first launch: one step at a time, one column */
 .setup { max-width: 40rem; margin-inline: auto; padding: var(--space-xl) var(--space-lg); display: grid; gap: var(--space-lg); align-content: start; height: 100%; overflow-y: auto; }
 .setup h1 { font-size: var(--text-xl); }

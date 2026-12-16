@@ -75,7 +75,7 @@ test("with the list hidden one bar holds the name and a quiet Needs you", () => 
 
 // T430 D2, D2a (Q1234): no state words at the top, only the logo and the name, whatever the state or what is open.
 test("the top shows the name and no state words", () => {
-  for (const name of ["stateWaiting720", "stateWaiting1360", "stateIdle720", "stateStarting720", "hiddenConversation", "permission"]) {
+  for (const name of ["stateWaiting720", "stateWaiting1360", "stateIdle720", "hiddenConversation", "permission"]) {
     const { assistant, top } = seen[name];
     assert.deepEqual(top, { name: assistant, state: [], meta: "" }, name);
   }
@@ -292,8 +292,105 @@ test("a queued message gets the line when its turn starts; the running turn keep
 
 test("a wake turn and the opening turn show the line at the chat's end", () => {
   assert.deepEqual({ text: line("lineWake")?.text, last: line("lineWake")?.last }, { text: "Running a command: bin/hw status", last: true });
-  assert.deepEqual({ text: line("lineOpening")?.text, last: line("lineOpening")?.last }, { text: "Working", last: true });
+  assert.equal(seen.startOpening.doing, "Starting up…"); // T436: the opening turn is behind the start screen, which says what it does
 });
 
 // Protects (T430 plan): the chat stays scrolled to its newest item.
 test("the chat is scrolled to its newest item", () => assert.equal(seen.scrolled, true));
+
+// T436, "Existing behaviour to protect": the opening turn's answer is the assistant's turn, and the opening message is not shown.
+test("the first answer shows as the assistant's turn, with no message of the user's", () => {
+  assert.deepEqual(seen.startFirstAnswer, [["turn coordinator", "ZedGood morning. Nothing needs you."]]);
+});
+
+test("a take-over notice from start-up reaches the conversation", () => {
+  const notice = seen.startTakeOver.find(([kind]: [string]) => kind.startsWith("turn notice"));
+  assert.match(notice?.[1] ?? "", /NOT THE ACTIVE HERDWRIGHT/, JSON.stringify(seen.startTakeOver));
+});
+
+test("without a profile the window shows the setup screens", () => {
+  assert.deepEqual(seen.noProfile, { setup: true, main: false, start: false });
+});
+
+// T436, Story 1: a start screen until the assistant can take a message and answer it.
+const GETTING_READY = { screens: { setup: false, main: false, start: true }, title: "Getting ready…", late: "", problem: null, buttons: [] as string[] };
+const FAILURE = "bin/hw coordinator --serve ended before it opened a session.";
+const COULD_NOT = { screens: { setup: false, main: false, start: true }, name: "Zed", title: "Couldn't get ready.", doing: null, late: null,
+  buttons: ["Try again", "Open the app anyway"], focus: "start-again" };
+
+test("the app opens on the start screen, with the assistant's name and no conversation", () => {
+  assert.deepEqual(seen.startOpen, { ...GETTING_READY, name: "Juniper", doing: "Starting up…", focus: seen.startOpen.focus });
+});
+
+test("with no step reported yet the line says only that it is starting up", () => {
+  assert.equal(seen.startOpen.doing, "Starting up…");
+  assert.equal(seen.startOpening.doing, "Starting up…");
+});
+
+test("the start screen says what the assistant is doing, each stage replacing the last", () => {
+  assert.deepEqual(seen.startDoing, ["Starting up…", "Starting up…", "Reading my notes…", "Checking what's in progress…", "Almost ready…"]);
+});
+
+test("the conversation opens once the assistant finished its first answer, with the cursor in the message box", () => {
+  assert.deepEqual(seen.startReady, { screens: { setup: false, main: true, start: false }, turns: [["turn coordinator", "ZedGood morning. Nothing needs you."]],
+    focus: "message", title: "Zed" });
+});
+
+test("a permission asked while getting ready opens the conversation (Q1267)", () => {
+  assert.deepEqual(seen.startPermission.screens, { setup: false, main: true, start: false }, JSON.stringify(seen.startPermission));
+});
+
+test("a reloaded window opens on the conversation when the assistant is already ready", () => {
+  assert.deepEqual(seen.startReloaded.screens, { setup: false, main: true, start: false });
+  assert.equal(seen.startReloaded.focus, "message");
+});
+
+test("the start screen's words and mark are readable, light and dark", () => {
+  for (const name of ["startLight", "startDark", "startEndedDark"]) {
+    const { logo, ...words } = seen[name];
+    for (const [part, contrast] of Object.entries(words)) if (contrast !== null) assert.ok((contrast as number) >= 4.5, `${name} ${part} ${contrast}`);
+    assert.ok(logo >= 3, `${name} logo ${logo}`);
+  }
+});
+
+// T436, Story 2: getting ready fails.
+test("a coordinator that ends before its first answer stays on the start screen, with the error and both buttons", () => {
+  assert.deepEqual(seen.startEnded, { ...COULD_NOT, problem: FAILURE });
+});
+
+test("a failing bin/hw runtime shows the same failure screen, in the command's words", () => {
+  assert.deepEqual(seen.startStopped, { ...COULD_NOT, problem: "bin/hw runtime failed: hw: settings.json is not JSON" });
+});
+
+test("Try again goes back to getting ready, and nothing of the failed try shows once the conversation opens", () => {
+  const { asked, again, turns, screens } = seen.startAgain;
+  assert.equal(asked, 1);
+  assert.deepEqual({ ...again, focus: undefined }, { ...GETTING_READY, name: "Zed", doing: "Starting up…", focus: undefined });
+  assert.deepEqual(turns, [["turn coordinator", "ZedGood morning. Nothing needs you."]]);
+  assert.deepEqual(screens, { setup: false, main: true, start: false });
+});
+
+test("Try again that fails again shows the new failure", () => {
+  assert.deepEqual(seen.startAgainStopped.again, { ...COULD_NOT, problem: "bin/hw runtime failed: hw: settings.json is not JSON" });
+});
+
+test("Open the app anyway opens the conversation with the error in it, and a message is not sent", () => {
+  const { screens, turns, focus, after, box } = seen.startAnyway;
+  assert.deepEqual(screens, { setup: false, main: true, start: false });
+  assert.deepEqual(turns, [["turn notice", `Herdwright${FAILURE}`]]);
+  assert.equal(focus, "message");
+  assert.equal(after.at(-1)[1], `Herdwright${NOT_SENT}`);
+  assert.equal(box, "Are you there?");
+});
+
+// T436, Story 3: getting ready takes very long.
+test("after 90 seconds the start screen says it is taking longer than usual, and keeps saying what it does", () => {
+  const { before, after } = seen.startLate;
+  assert.deepEqual({ ...before, focus: undefined }, { ...GETTING_READY, name: "Zed", doing: "Starting up…", late: "This is taking longer than usual.", focus: undefined });
+  assert.deepEqual([after.doing, after.late, after.screens.start], ["Checking what's in progress…", "This is taking longer than usual.", true]);
+});
+
+test("a failure after the taking-longer line replaces it", () => {
+  assert.equal(seen.startLateFailed.before.late, "This is taking longer than usual.");
+  assert.deepEqual(seen.startLateFailed.after, { ...COULD_NOT, problem: FAILURE });
+});
