@@ -1,9 +1,7 @@
 // A coordinator reply as the window shows it: markdown turned into HTML, with the reply blocks the app draws itself
-// (plan T422, "Rich replies"): a `question` block becomes a question with its options and a free-text box; a `mermaid`
-// or `html` block becomes a sandboxed frame (no `allow-same-origin`) that the window posts the source to. A block that
-// does not parse, and any other fenced block, shows as code, so nothing is dropped.
+// (plan T422, "Rich replies"): a `question` block becomes a question with its options and a free-text box. A block that
+// does not parse, and any other fenced block, shows as code, so nothing is dropped and nothing in a reply runs (T452).
 import { Marked, type Renderer, type Tokens } from "marked";
-import { FRAME_PAGE } from "./frame-scheme.ts";
 
 // the coordinator's raw HTML is shown as text, never as markup
 function rawHtmlAsText({ text }: { text: string }): string {
@@ -32,7 +30,6 @@ export function renderCardText(text: string): string {
 /** A fenced block the app draws, or false for marked's own code block. */
 function block({ lang, text }: Tokens.Code): string | false {
   if (lang === "question") return question(text);
-  if (lang === "mermaid" || lang === "html") return frame(lang, text);
   return false;
 }
 
@@ -55,11 +52,6 @@ function question(text: string): string | false {
     + `<ul class="options">${items.join("")}</ul>`
     + '<div class="own"><textarea rows="2" aria-label="Your own answer" placeholder="Your own answer"></textarea>'
     + '<button type="button" data-own>Send</button><span class="problem" aria-live="polite"></span></div></div>\n';
-}
-
-function frame(kind: string, source: string): string {
-  return `<iframe class="frame" sandbox="allow-scripts" src="${FRAME_PAGE}" data-kind="${kind}"`
-    + ` data-source="${escapeHtml(source)}" title="${kind === "mermaid" ? "Diagram" : "Sample"}"></iframe>\n`;
 }
 
 function escapeHtml(text: string): string {

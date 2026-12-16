@@ -45,6 +45,17 @@ test("a question's answer that was not sent stays in its box", () => {
   assert.equal(seen.questionSent.answered, "You answered: my words");
 });
 
+// T452 (brief): a reply's question is answered by real input: a mouse press, the keyboard, typed words.
+const PICKED = ['Answer to "Include deleted mentions?", from your reply: Exclude them'];
+
+test("a real click on a reply's option sends its answer", () => assert.deepEqual(seen.questionClick, PICKED));
+
+test("Tab and Enter answer a reply's question", () => assert.deepEqual(seen.questionKeys, { focused: true, sent: PICKED }));
+
+test("typed words in a reply's own-answer box are sent", () => {
+  assert.deepEqual(seen.questionTyped, ['Answer to "Include deleted mentions?", from your reply: my words']);
+});
+
 // Design F9: while Zed waits on its permission request no empty turn label shows.
 test("no empty turn while the assistant waits on a permission", () => {
   assert.equal(seen.permission.emptyTurns, 0);
@@ -229,11 +240,6 @@ test("the list's foot has no link to the browser board; the theme switch stays",
 // Design round 3 R4: the reply is plain text under a quiet label, with no fill and no coloured side rule.
 test("a reopened card shows its reply formatted, under a quiet label", () => {
   assert.deepEqual(seen.cardReply, { list: 2, bold: "Repos for T2:", border: "none", filled: false, label: "Zed" });
-});
-
-// Design round 3 R2: a diagram stops at the reading column plus a third (design F8), not at the window's edge.
-test("a diagram is no wider than the column plus a third", () => {
-  assert.ok(seen.frameWidth.right <= seen.frameWidth.limit, JSON.stringify(seen.frameWidth));
 });
 
 // Design round 3 R1 (user: the side stripe "looks like cheap ai slop"): the selected row is a solid ink fill with

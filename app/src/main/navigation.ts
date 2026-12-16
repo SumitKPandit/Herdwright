@@ -12,7 +12,7 @@ export function guardNavigation(contents: WebContents, openExternal: (url: strin
     open(url);
   });
   contents.setWindowOpenHandler(({ url, postBody }) => {
-    if (!postBody) open(url); // a form posted from a reply's frame goes nowhere (T422 Q1200)
+    if (!postBody) open(url); // a form posted into a new window goes nowhere (T422 Q1200)
     return { action: "deny" };
   });
 }

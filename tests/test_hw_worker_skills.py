@@ -33,7 +33,7 @@ SCRIPT_CHECKED_RULES = {10: ("debug output", "debug_leftovers"), 13: ("No new de
                         18: ("no secret in code or logs", "secrets")}
 # dependencies a brief or plan records, which rule 13 allows: the desktop app's (T417 plan, "New dependencies")
 RECORDED_DEPENDENCIES = {("app/package.json", name) for name in
-                         ("@anthropic-ai/claude-agent-sdk", "electron", "electron-builder", "marked", "mermaid",
+                         ("@anthropic-ai/claude-agent-sdk", "electron", "electron-builder", "marked",
                           "typescript")}
 BASE_BRANCHES = ("herdwright", "origin/herdwright", "main", "origin/main")
 QA_REPORT = """# QA report: T9

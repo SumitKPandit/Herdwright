@@ -41,29 +41,18 @@ test("a malformed block shows as plain code", () => {
   assert.ok(html.includes("<pre><code") && html.includes("no options here"), html);
 });
 
-test("a mermaid block and an html block become sandboxed frames", () => {
-  const diagram = "flowchart LR\n  a[\"Plan\"] --> b";
-  const sample = "<svg viewBox='0 0 10 10'><circle r='4'/></svg><script>parent.herdwright</script>";
-  const html = renderReply("Text before\n\n" + fence("mermaid", diagram) + "\n\n**between**\n\n" + fence("html", sample));
-  const frames = [...html.matchAll(/<iframe[^>]*>/g)].map((m) => m[0]);
-  assert.equal(frames.length, 2, html);
-  for (const frame of frames) {
-    assert.match(frame, / sandbox="allow-scripts"/, "no popups: a block opens a page only through a clicked link (Q1201)");
-    assert.doesNotMatch(frame, /allow-same-origin/);
-    assert.match(frame, / src="herdwright-frame:\/\/frame\/frame\.html"/);
-  }
-  assert.deepEqual(attr(html, "data-kind"), ["mermaid", "html"]);
-  assert.deepEqual(attr(html, "data-source"), [diagram, sample]);
-  assert.ok(!html.includes("<script>"), "the source is carried escaped");
-  assert.ok(html.includes("<strong>between</strong>") && html.includes("Text before"), html);
+// T452 (user, 2026-12-16): a reply draws no diagram and no preview; their blocks read as code.
+test("a mermaid block shows as code", () => {
+  const html = renderReply("Text before\n\n" + fence("mermaid", 'flowchart LR\n  a["Plan"] --> b') + "\n\n**after**");
+  assert.ok(html.includes('<pre><code class="language-mermaid">flowchart LR\n  a[&quot;Plan&quot;] --&gt; b'), html);
+  assert.ok(!html.includes("<iframe"), html);
+  assert.ok(html.includes("Text before") && html.includes("<strong>after</strong>"), html);
 });
 
-test("a large embedded image reaches its frame whole", () => {
-  const png = Buffer.alloc(2 * 1024 * 1024, 7).toString("base64");
-  const sample = `<img alt="logo" src="data:image/png;base64,${png}">`;
-  const [source] = attr(renderReply(fence("html", sample)), "data-source");
-  assert.equal(source.length, sample.length);
-  assert.equal(source.slice(-40), sample.slice(-40));
+test("an html block shows as code", () => {
+  const html = renderReply(fence("html", "<svg viewBox='0 0 10 10'><circle r='4'/></svg><script>parent.herdwright</script>"));
+  assert.ok(html.includes('<pre><code class="language-html">&lt;svg') && html.includes("&lt;script&gt;parent.herdwright"), html);
+  assert.ok(!html.includes("<iframe") && !html.includes("<script>"), html);
 });
 
 test("a card's text is formatted, its blocks shown as code", () => {

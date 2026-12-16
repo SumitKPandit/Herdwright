@@ -1,5 +1,5 @@
 // The app's main process: one window, one coordinator on the install's runtime, the board read for cards and workers.
-import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem, protocol, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem, shell } from "electron";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -9,8 +9,6 @@ import { boardGet } from "./board.ts";
 import { Coordinator, driverFor, type Runtime } from "./coordinator/coordinator.ts";
 import { CoordinatorStart, openMainView } from "./main-view.ts";
 import { dropLauncherSession } from "./environment.ts";
-import { FRAME_PRIVILEGES, serveFrames } from "./frame-scheme.ts";
-import { guardFrameFocus } from "./frame-focus.ts";
 import { guardNavigation, isWebLink } from "./navigation.ts";
 import { confirmQuit } from "./quit.ts";
 import { keepRunnerServer } from "./runner-server.ts";
@@ -23,7 +21,6 @@ import { useLoginShellPath } from "./shell-path.ts";
 import type { CoordinatorEvent } from "../shared/types.ts";
 
 dropLauncherSession(process.env); // before anything runs bin/hw or the coordinator
-protocol.registerSchemesAsPrivileged([FRAME_PRIVILEGES]); // before ready: a reply's frames load from it
 const run = promisify(execFile);
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
@@ -104,7 +101,6 @@ function openWindow(): void {
     webPreferences: { preload: here("../preload/preload.cjs"), contextIsolation: true, sandbox: true },
   });
   guardNavigation(window.webContents, (url) => void shell.openExternal(url));
-  guardFrameFocus(window.webContents);
   void window.loadFile(here("../renderer/index.html"));
   window.on("closed", () => (window = null));
 }
@@ -167,7 +163,6 @@ ipcMain.handle("setup:finish", () => window?.reload());
 
 app.whenReady().then(() => {
   useLoginShellPath();
-  serveFrames(protocol, here("../renderer"));
   if (!app.isPackaged) app.dock?.setIcon(here("../icon.png")); // the packaged app's bundle carries it
   openWindow();
   addSidebarItem();
