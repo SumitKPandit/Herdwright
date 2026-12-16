@@ -60,6 +60,13 @@ assistant, not a team server: one profile, one coordinator.
   build that takes over, a fix round or a restarted session is told the first unticked step and not to redo a ticked
   one.
   <!-- test: test_hw_assign.py::FourStepTests.test_a_second_build_continues_from_the_first_unticked_step; test_hw_assign.py::FourStepTests.test_a_fix_round_on_a_finished_plan_adds_its_steps_below; test_hw_finish.py::FinishTests.test_a_build_on_a_test_first_plan_finishes_only_with_evidence_on_each_tick; test_hw_plan.py::CheckTests.test_a_tick_says_where_its_evidence_is -->
+- **A fix round proves each blocker closed.** A build that follows a review or QA verdict of `blockers` is told each
+  blocker by name in its first prompt (`S<session>#<n>`: the n-th `[blocker]` item, or failed or blocked QA case, of
+  that session's findings file; a file where none can be read is one blocker, `S<session>`). `hw-employee finish`
+  refuses it until each name stands in a ticked step of its plan with evidence: the test or run that proves it
+  closed, or the answer on record if it is not fixed. The next review judges the evidence. Only blockers since the
+  task's last finished build are asked; a build with none finishes and is prompted as before.
+  <!-- test: test_hw_finish.py::FinishTests.test_a_fix_build_with_an_unanswered_blocker_is_refused_and_names_it; test_hw_finish.py::FinishTests.test_a_fix_build_finishes_when_each_blocker_has_a_ticked_step_with_evidence; test_hw_finish.py::FinishTests.test_a_qa_reports_failed_and_blocked_cases_are_blockers_to_answer; test_hw_finish.py::FinishTests.test_a_blockers_file_with_no_readable_blocker_needs_one_proof_for_the_file; test_hw_finish.py::FinishTests.test_only_the_blockers_since_the_last_finished_build_are_asked; test_hw_finish.py::FinishTests.test_only_a_build_is_held_to_the_tasks_blockers; test_hw_employee.py::FindingsInTheFirstPromptTests.test_a_build_after_blockers_is_told_each_blocker_by_name_and_how_to_answer_it; test_hw_employee.py::FindingsInTheFirstPromptTests.test_a_build_without_blockers_to_answer_reads_no_blocker_rule -->
 - **A small task skips the plan session**: its build writes the plan itself, to the same rules (it finishes only
   on such a plan), then QA and review follow. The coordinator's manual tells it to mark a task small at intake when it is one repository, leaves no
   decision open and is about an hour of work or less, and to tell you; you can overrule it either way
