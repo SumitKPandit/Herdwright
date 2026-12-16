@@ -128,6 +128,51 @@ class CrewTests(unittest.TestCase):
         self.assertEqual([ln.split(":")[0] for ln in lines], ["S1 T9 t9-x", "S2 T9 t9-x", "S3 T9 t9-x"])
         self.assertTrue(all("closed-with-unlanded-work (0 uncommitted, 1 unpushed" in ln for ln in lines))
 
+    def reconcile(self, rows, *args):
+        """`hw-crew reconcile <args>` over the sessions `rows`: (exit code, what it printed, the worktrees whose git
+        facts it read)."""
+        read, real = [], crew.git_facts
+        old = (crew.load_sessions, hwlib.live_agents, crew.load_accepted, crew.git_facts)
+        self.addCleanup(lambda: setattr(crew, "load_sessions", old[0]) or setattr(hwlib, "live_agents", old[1])
+                        or setattr(crew, "load_accepted", old[2]) or setattr(crew, "git_facts", old[3]))
+        crew.load_sessions = lambda ref=None, statuses=crew.LIVE_STATUSES: [r for r in rows if r["status"] in statuses]
+        hwlib.live_agents, crew.load_accepted = (lambda: {}), (lambda: [])
+        crew.git_facts = lambda wt, base: read.append(str(wt)) or real(wt, base)
+        out = __import__("io").StringIO()
+        with __import__("contextlib").redirect_stdout(out), __import__("contextlib").redirect_stderr(out):
+            code = crew.main(["reconcile", *args])
+        return code, out.getvalue(), read
+
+    def running_and_closed(self):
+        """A running session whose pane is gone, and a closed one whose worktree holds an unpushed commit."""
+        other = self.root / "wt2"
+        sh("git", "worktree", "add", "-q", "-b", "feat/y", str(other), "origin/main", cwd=self.root / "clone")
+        return [self.session(id=1, branch="feat/y", worktree=str(other)), self.session(id=2, status="closed", pane_id=None)]
+
+    def test_reconcile_without_scope_reports_live_and_closed_together(self):
+        code, out, _ = self.reconcile(self.running_and_closed())
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"S1 T9 t9-x: .*pane-gone")
+        self.assertRegex(out, r"S2 T9 t9-x: closed-with-unlanded-work")
+
+    def test_reconcile_only_live_skips_closed_sessions(self):
+        code, out, read = self.reconcile(self.running_and_closed(), "--only", "live")
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"S1 T9 t9-x: .*pane-gone")
+        self.assertNotIn("closed-with-unlanded-work", out)
+        self.assertNotIn(str(self.wt), read)  # the closed session's worktree is not read
+
+    def test_reconcile_only_live_reports_finished_unpushed(self):
+        code, out, _ = self.reconcile([self.session(status="finished", pane_id=None)], "--only", "live")
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"S1 T9 t9-x: .*finished-unpushed")
+
+    def test_reconcile_only_closed_reports_unlanded_work_only(self):
+        code, out, _ = self.reconcile(self.running_and_closed(), "--only", "closed")
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"S2 T9 t9-x: closed-with-unlanded-work")
+        self.assertNotIn("pane-gone", out)
+
     def test_pr_flags(self):
         f = {"pr": "u"}
         self.assertEqual(crew.pr_flags(f, lambda u: "merged"), ["pr-merged (close the session and task?)"])

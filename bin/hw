@@ -74,6 +74,7 @@ SPEND_LEDGER_PATH = PROFILE_DIR / "db" / "spend.jsonl"
 WAKE_QUEUE_PATH = PROFILE_DIR / ".cache" / "wake-queue.json"
 WATCHER_PID_PATH = PROFILE_DIR / ".cache" / "watch.pid"
 WATCHER_LOCK_PATH = PROFILE_DIR / ".cache" / "watch.lock"
+CLOSED_WORK_STAMP_PATH = PROFILE_DIR / ".cache" / "closed-work-check.stamp"  # the day the closed-work check last started
 ARM_STAMP_PATH = PROFILE_DIR / ".cache" / "hook-arm.stamp"  # touched by the Stop hook's arm step on every firing
 
 RUNTIMES = ("claude", "opencode")  # an install runs on one of them, Herdwright and its workers alike: install_runtime()
@@ -3875,6 +3876,7 @@ def cmd_watch(args):
             if daemon and server_alive(record):
                 wake_coordinator(record, pane, [lost])
             sys.exit(3)
+        start_closed_work_check()  # a session left open for days has no start to do it
         if daemon and not server_alive(record):
             print("COORDINATOR GONE: its OpenCode server has stopped, so there is no session to wake. The watcher ends.", flush=True)
             return False
@@ -4509,6 +4511,30 @@ def script_findings(label, script, *args, limit=6):
     if r.returncode != 1 or not lines:
         return []
     return [f"{label}:", *(f"  {l[:200]}" for l in lines[:limit]), *([f"  … {len(lines) - limit} more (bin/{script})"] if len(lines) > limit else [])]
+
+
+def cmd_closed_work_check(args):
+    """closed-work-check — the once-a-day look at the worktrees of closed sessions, which `start` no longer takes
+    (T438): unlanded work found there becomes one wake event nobody has seen yet, so the watcher or the next `start`
+    shows it. An accepted finding stays quiet. `start` and the watcher start it (start_closed_work_check)."""
+    found = script_findings("closed sessions whose worktree holds unlanded work (all of them: `bin/hw-crew reconcile --only closed`)",
+                            "hw-crew", "reconcile", "--only", "closed")
+    if found:
+        with wake_queue() as q:  # not queue_add: that records an event as already shown
+            q["events"].append({"id": q["next"], "ts": now(), "text": "\n".join(found), "shown": 0, "acked": False})
+            q["next"] += 1
+
+
+def start_closed_work_check():
+    """Start the day's `closed-work-check` in the background unless one was started today. The day is written before
+    the process starts, so two callers at the same moment start one."""
+    today = f"{datetime.now():%Y-%m-%d}"
+    if CLOSED_WORK_STAMP_PATH.exists() and CLOSED_WORK_STAMP_PATH.read_text() == today:
+        return
+    CLOSED_WORK_STAMP_PATH.parent.mkdir(parents=True, exist_ok=True)
+    CLOSED_WORK_STAMP_PATH.write_text(today)
+    subprocess.Popen([sys.executable, str(HW_HOME / "bin" / "hw"), "closed-work-check"], stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True, env=os.environ | {"HW_PROFILE_DIR": str(PROFILE_DIR)})
 
 
 WATCH_SECONDS = 3.0  # how often a watcher looks at the sessions unless it is told otherwise
@@ -5150,6 +5176,7 @@ def cmd_start(args, from_hook=False):
     conn = db()
     if not non_interactive() and holds_lock():
         notes += keep_daily_copy()
+        start_closed_work_check()
     if hwlib.settings().get("setup_pending") and conn.execute("SELECT 1 FROM tasks LIMIT 1").fetchone():
         notes.append(SETUP_PENDING)  # from the first task on, until onboarding runs `setup-done`
     if deny_note := deny_tools_line():
@@ -5187,7 +5214,7 @@ def cmd_start(args, from_hook=False):
         out.append("read now: " + ", ".join(str(p) for p in files if p not in loaded))
     out += notes + render_brief(conn)
     if holds_lock():  # read-only sessions only report what the DB says
-        out += script_findings("sessions out of step with the DB (hw-crew)", "hw-crew", "reconcile")
+        out += script_findings("sessions out of step with the DB (hw-crew)", "hw-crew", "reconcile", "--only", "live")
         out += script_findings("core commits not on main yet (hw-core-sync)", "hw-core-sync", "--check")
         out += script_findings("git guard (hw-guard)", "hw-guard", "audit")
     pending = [f"  [E{e['id']}] {e['ts']} {e['text'].splitlines()[0][:160]}" for e in queue_pending()]
@@ -5263,6 +5290,8 @@ def cmd_help(args):
                                      worker session
   ack <E-id>... | ack --all          retire handled watcher events; un-acked ones are shown again after a further turn
                                      (up to 3 times) and always by `start`
+  closed-work-check                  the once-a-day look at closed sessions' worktrees (`start` and the watcher start
+                                     it in the background): unlanded work found there becomes one wake event
   watch [interval-seconds] [--once | --daemon]
                                      run under Monitor, or `watch --once` as a background shell: exits after the first
                                      event(s). --daemon (OpenCode; `start` runs it): long-lived, wakes the coordinator's
@@ -5314,7 +5343,7 @@ Session states: """ + ", ".join(SESSION_STATES))
 
 COMMANDS = {"task": cmd_task, "ready": cmd_ready, "log": cmd_log, "q": cmd_q, "spawn": cmd_spawn, "session": cmd_session, "queue": cmd_queue,
             "prompt": cmd_prompt, "relay": cmd_relay, "relay-post": cmd_relay_post, "plan": cmd_plan, "gate": cmd_gate, "merge": cmd_merge, "close": cmd_close, "adopt": cmd_adopt, "watch": cmd_watch, "status": cmd_status,
-            "brief": cmd_brief, "landed": cmd_landed, "doctor": cmd_doctor, "tidy": cmd_tidy, "ack": cmd_ack, "hook": cmd_hook, "paths": cmd_paths, "start": cmd_start, "board": cmd_board, "first-run": cmd_first_run, "repo": cmd_repo, "setup-done": cmd_setup_done, "coordinator": cmd_coordinator, "runtime": cmd_runtime, "configure": cmd_configure, "name": cmd_name, "lock": cmd_lock, "help": cmd_help}
+            "brief": cmd_brief, "landed": cmd_landed, "doctor": cmd_doctor, "tidy": cmd_tidy, "ack": cmd_ack, "closed-work-check": cmd_closed_work_check, "hook": cmd_hook, "paths": cmd_paths, "start": cmd_start, "board": cmd_board, "first-run": cmd_first_run, "repo": cmd_repo, "setup-done": cmd_setup_done, "coordinator": cmd_coordinator, "runtime": cmd_runtime, "configure": cmd_configure, "name": cmd_name, "lock": cmd_lock, "help": cmd_help}
 
 def main(argv):
     if not argv or argv[0] not in COMMANDS:

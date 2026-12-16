@@ -11,13 +11,15 @@ Usage
   hw-crew state [S<id>|agent] [--json]
       facts per live session (default: every running / waiting_user / finished session): DB status, herdr state,
       branch, dirty and unpushed counts, last commit, diffstat against base, plan progress, PR
-  hw-crew reconcile [--prs] [--json]
+  hw-crew reconcile [--only live|closed] [--prs] [--json]
       only the mismatches between the DB and reality, one line each; exit 0 none, 1 some.
+      --only live looks at running / waiting_user / finished sessions (`hw start` runs this), --only closed at
+      closed ones (`hw closed-work-check` runs this once a day); without it, at both.
       --prs also asks hw-pr whether a session's PR is already merged/closed (network).
       --json prints {"findings": [...], "accepted": [...], "accepted_count": N}.
   hw-crew accept <S<id>|agent> [reason...]
       mark that session's current closed-with-unlanded-work finding accepted, with the reason: it stays
-      quiet in reconcile (and therefore in `hw start`) until the worktree's unlanded state changes.
+      quiet in reconcile (and therefore in `hw closed-work-check`) until the worktree's unlanded state changes.
   hw-crew reconcile --accept <S<id>|agent> [reason...]
       same as accept.
   hw-crew unaccept <S<id>|agent>
@@ -44,6 +46,7 @@ import hwlib  # noqa: E402
 import hwrunner  # noqa: E402
 
 LIVE_STATUSES = ("running", "waiting_user", "finished")
+RECONCILE_STATUSES = {"live": LIVE_STATUSES, "closed": ("closed",), None: LIVE_STATUSES + ("closed",)}  # by `--only`
 NO_PLAN_MINUTES = 10
 ACCEPTED_NAME = "crew-accepted.json"  # under <profile>/.cache: one current acceptance record per session
 
@@ -302,7 +305,7 @@ def cmd_reconcile(a, verdict_of=None):
     live = hwlib.live_agents()
     records = load_accepted()
     found, accepted_out, git_cache = [], [], {}
-    for s in load_sessions(statuses=LIVE_STATUSES + ("closed",)):
+    for s in load_sessions(statuses=RECONCILE_STATUSES[getattr(a, "only", None)]):
         if s["status"] == "closed" and s["external"]:
             continue
         f = facts(s, live, accepted=records, git_cache=git_cache)
@@ -352,6 +355,7 @@ def main(argv=None):
     st.add_argument("session", nargs="?")
     st.add_argument("--json", action="store_true")
     rc = sub.add_parser("reconcile")
+    rc.add_argument("--only", choices=("live", "closed"))
     rc.add_argument("--prs", action="store_true")
     rc.add_argument("--json", action="store_true")
     rc.add_argument("--accept", nargs="+", metavar="REF",
