@@ -79,6 +79,10 @@ test("a question block with a Q-id carries it, and needs no options", () => {
   assert.deepEqual(attr(open, "data-question-id"), ["Q13"]);
   assert.ok(open.includes("The old one changed.") && open.includes("<textarea"), open);
   assert.ok(!open.includes("data-answer"), open);
+  // S1742#1: a bullet line followed by prose is part of the ask, not options.
+  const prose = renderReply(fence("question Q5", "Which store should T9 use?\n- Postgres is what we run today\nPlease decide before Friday."));
+  assert.ok(prose.includes("Please decide before Friday.") && prose.includes("<textarea") && !prose.includes("<pre"), prose);
+  assert.ok(!prose.includes("data-answer"), prose);
 });
 
 test("a plan block is a place the window reads the plan into", () => {

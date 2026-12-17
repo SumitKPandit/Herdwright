@@ -47,7 +47,9 @@ const OPTION = /^([*-])\s+(.+?)(?::\s+(.+))?$/;
 function question(text: string, id?: string): string | false {
   const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
   const askLines = id ? lines.findIndex((line) => OPTION.test(line)) : 1;
-  const [asked, rest] = askLines < 0 ? [lines, []] : [lines.slice(0, askLines), lines.slice(askLines)];
+  const allOptions = askLines >= 0 && lines.slice(askLines).every((line) => OPTION.test(line));
+  // A brought question whose bullets are followed by prose has no options: every line is the ask.
+  const [asked, rest] = askLines < 0 || (id && !allOptions) ? [lines, []] : [lines.slice(0, askLines), lines.slice(askLines)];
   const ask = asked[0];
   const options = rest.map((line): Option | null => {
     const option = OPTION.exec(line);
