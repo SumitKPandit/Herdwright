@@ -18,6 +18,7 @@ export type Api = {
   onSetupLine(listener: (line: string) => void): void;
   onToggleList(listener: () => void): void; // the View menu's Hide Sidebar / Show Sidebar
   listShown(shown: boolean): void; // keeps the menu item's words in step with the list
+  needsYou(count: number): void; // T453: this many new items need the user; the main process notifies
 };
 
 export const api = (window as unknown as { herdwright: Api }).herdwright;

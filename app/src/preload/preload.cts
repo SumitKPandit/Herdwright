@@ -20,4 +20,5 @@ contextBridge.exposeInMainWorld("herdwright", {
     ipcRenderer.on("list:toggle", () => listener());
   },
   listShown: (shown: boolean) => ipcRenderer.send("list:shown", shown),
+  needsYou: (count: number) => ipcRenderer.send("needs:arrived", count),
 });

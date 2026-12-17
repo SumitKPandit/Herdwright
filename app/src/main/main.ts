@@ -10,6 +10,7 @@ import { Coordinator, driverFor, type Runtime } from "./coordinator/coordinator.
 import { CoordinatorStart, openMainView } from "./main-view.ts";
 import { dropLauncherSession } from "./environment.ts";
 import { guardNavigation, isWebLink } from "./navigation.ts";
+import { announceArrivals, showWaiting } from "./arrival.ts";
 import { confirmQuit } from "./quit.ts";
 import { keepRunnerServer } from "./runner-server.ts";
 import { renderCardText, renderReply } from "./reply.ts";
@@ -160,6 +161,12 @@ ipcMain.handle("setup:storeModel", (_event, model: string, variant: string | nul
 ipcMain.handle("setup:profile", () => existsSync(join(folder!, "profile", "profile.md")));
 ipcMain.handle("setup:makeProfile", (_event, user: string, assistant: string) => makeProfile(folder!, user, assistant, setupDeps()));
 ipcMain.handle("setup:finish", () => window?.reload());
+const GLASS = "/System/Library/Sounds/Glass.aiff";
+ipcMain.on("needs:arrived", (_event, count: unknown) => announceArrivals(count, {
+  chime: () => execFile("afplay", [GLASS], () => {}), // shortcut: no chime when the sound or afplay is missing; nothing else depends on it
+  bounce: () => app.dock?.bounce("informational"),
+}));
+ipcMain.on("needs:waiting", (_event, count: unknown) => showWaiting(count, { badge: (n) => app.setBadgeCount(n) }));
 
 app.whenReady().then(() => {
   useLoginShellPath();
