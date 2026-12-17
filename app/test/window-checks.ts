@@ -464,3 +464,52 @@ test("a failed board read reports nothing and loses nothing (1.13)", () => {
 test("the window reports every item waiting for the badge, dropping as one is answered (Q1367)", () => {
   assert.deepEqual(seen.waitingBadge, { first: 2, closed: 1 });
 });
+
+// T464: what attaching a file must keep (plan, "Existing behaviour to protect").
+test("Enter sends the message; Shift+Enter makes a new line in it", () => {
+  assert.deepEqual(seen.composerKeys, { sent: ["one\ntwo"], box: "" });
+});
+
+test("pasted text goes into the message box as the page pastes it", () => {
+  assert.equal(seen.pasteText.stopped, false);
+});
+
+// T464 Story 1: attach with the button.
+test("two attached files and words are sent as one message; the chips show before sending and clear after", () => {
+  const seenAttach = seen.attachSend;
+  assert.deepEqual(seenAttach.before, [["a.png", "image", true], ["b.txt", "file", false]]);
+  assert.deepEqual(seenAttach.sent.at(-1), "look");
+  assert.deepEqual(seenAttach.files.at(-1), ["/Users/me/a.png", "/Users/me/b.txt"]);
+  assert.deepEqual({ after: seenAttach.after, box: seenAttach.box, label: seenAttach.label }, { after: [], box: "", label: "Attach files" });
+});
+
+test("a cancelled picker leaves the message box as it was", () => {
+  assert.deepEqual({ ...seen.attachCancelled, label: undefined, removeLabel: undefined },
+    { before: [], after: [], sent: [], files: [], box: "kept", label: undefined, removeLabel: undefined });
+});
+
+test("a file removed before sending is not sent", () => {
+  assert.equal(seen.attachRemove.removeLabel, "Remove a.png");
+  assert.deepEqual(seen.attachRemove.files.at(-1), ["/Users/me/b.txt"]);
+});
+
+test("files are sent with an empty message box", () => {
+  assert.deepEqual([seen.attachOnly.sent.at(-1), seen.attachOnly.files.at(-1)], ["", ["/Users/me/b.txt"]]);
+});
+
+// Story 2: drag and drop.
+test("dropped files become pending chips, nothing sent, and the window stays", () => {
+  assert.deepEqual(seen.dropTwo, { over: [true, true], showing: true, dropped: true, after: false,
+    pending: [["a.png", "image", true], ["b.txt", "file", false]], sent: [] });
+});
+
+// Story 3: paste a screenshot (D1: saved by the main process).
+test("a pasted image is saved and pending as a chip with its thumbnail", () => {
+  assert.deepEqual(seen.pasteImage, { stopped: true, saved: [3], pending: [["pasted-1.png", "image", true]] });
+});
+
+// Story 4 (D4): the sent message shows its words and a chip per file, never the paths.
+test("a sent message shows its words and a chip per file, not the paths", () => {
+  assert.deepEqual(seen.sentChips, { bubble: "look", paths: false,
+    chips: [["a.png", "image", true], ["b.txt", "file", false], ["shots", "folder", false]] });
+});
