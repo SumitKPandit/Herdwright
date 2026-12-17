@@ -11,7 +11,7 @@ export type Api = {
   onCoordinator(listener: (event: ShownEvent) => void): void;
   ready(): Promise<MainView | { view: "setup" }>;
   startAgain(): Promise<MainView>; // the start screen's Try again: a coordinator that ended is replaced
-  renderCard(text: string): Promise<string>; // a card's text as formatted HTML, raw HTML escaped
+  renderCard(text: string): Promise<string>; // a brought plan as formatted HTML, raw HTML escaped, its blocks as code (T434)
   board(path: string): Promise<BoardAnswer>;
   open(url: string): Promise<void>;
   setup(call: string, ...args: unknown[]): Promise<unknown>;

@@ -65,7 +65,6 @@ test("prose keeps a readable line length; wide content does not", () => {
   assert.match(css, /--measure: \d+(\.\d+)?rem;/, "a measure sized to Red Hat Text, not to the width of its zero (QA S1572)");
   assert.match(rule(".turns"), /var\(--measure\)/, "the chat's turns");
   assert.match(rule(".composer"), /max-width: [^;]*var\(--measure\)/, "the composer");
-  assert.match(rule(".card-view .measure"), /max-width: 30\.5rem;/, "a card's text keeps Q1198's width (T431: out of scope, going with T434)");
   assert.match(css, /\.turns > li > \.body > :is\(table, pre[^)]*\) \{[^}]*grid-column: 2 \/ -1;/, "tables and code run past the measure");
   assert.doesNotMatch(rule(".worker-view pre"), /--measure/, "a worker's screen is not held to it");
 });
