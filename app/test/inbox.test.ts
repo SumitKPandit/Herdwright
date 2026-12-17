@@ -31,7 +31,7 @@ const stages = (counts: Record<string, number>): BoardColumn[] => {
 
 test("the list's sections, in order: Conversation, Board, Workers; no Needs you or Later (T434)", () => {
   const { model } = inbox();
-  model.boardRead(3);
+  model.boardRead(3, []);
   model.workersRead([worker("S1", "T1"), worker("S2", "T5"), worker("S3", "T6")]);
   const s = model.sections();
   assert.deepEqual(Object.keys(s), ["conversation", "board", "workers", "count"]);
@@ -41,7 +41,7 @@ test("the list's sections, in order: Conversation, Board, Workers; no Needs you 
   assert.deepEqual(s.workers.map((r) => r.key), ["worker:S1", "worker:S2", "worker:S3"]);
 
   const empty = inbox();
-  empty.model.boardRead(0);
+  empty.model.boardRead(0, []);
   assert.equal(empty.model.sections().count, null, "no count when nothing waits");
 });
 
@@ -61,17 +61,17 @@ test("a selected item that disappears hands the selection on", () => {
 
 test("the Board row is never handed on, whatever the board holds (T427)", () => {
   const { model } = inbox();
-  model.boardRead(0);
+  model.boardRead(0, []);
   model.select("board");
   model.workersRead([]);
-  model.boardRead(0);
+  model.boardRead(0, []);
   model.changed();
   assert.equal(model.selected, "board");
 });
 
 test("a new reply marks the conversation row while it is not selected", () => {
   const { model } = inbox();
-  model.boardRead(0);
+  model.boardRead(0, []);
   model.workersRead([worker("S1", "T1")]);
   model.select("worker:S1");
   model.reply("## Both are started\n\nT422 is building.", false);
@@ -85,7 +85,7 @@ test("a new reply marks the conversation row while it is not selected", () => {
 
 test("a new reply marks the conversation row while the Board row is selected (T427)", () => {
   const { model } = inbox();
-  model.boardRead(0);
+  model.boardRead(0, []);
   model.select("board");
   model.reply("T12 moved to review.", false);
   assert.equal(model.sections().conversation.new, true);
@@ -93,7 +93,7 @@ test("a new reply marks the conversation row while the Board row is selected (T4
 
 test("a quiet turn does not mark the conversation new", () => {
   const { model } = inbox();
-  model.boardRead(0);
+  model.boardRead(0, []);
   model.reply("T350 moved on to QA by itself.", true);
   assert.equal(model.sections().conversation.new, false);
 });
@@ -134,7 +134,7 @@ test("the not-sent notice promises nothing a restart may not do", () => {
 test("the board is a row under Conversation, counting the tasks in progress (T427 Q2)", () => {
   const { board, model } = inbox();
   board.update(stages({ Planning: 2, Building: 3, Reviewing: 1, Backlog: 4, Done: 9 }));
-  model.boardRead(0);
+  model.boardRead(0, []);
   const row = model.sections().board;
   assert.deepEqual([row.key, row.title, row.meta], ["board", "Board", ["6 in progress"]]);
   model.select("board");
@@ -144,16 +144,16 @@ test("the board is a row under Conversation, counting the tasks in progress (T42
 test("with nothing in progress the Board row says so (T427 Q2a)", () => {
   const { board, model } = inbox();
   board.update(stages({ Backlog: 4, Done: 9 }));
-  model.boardRead(0);
+  model.boardRead(0, []);
   assert.deepEqual(model.sections().board.meta, ["Nothing in progress"]);
 });
 
 test("the Board row's count follows the board (T427)", () => {
   const { board, model } = inbox();
   board.update(stages({ Planning: 2, Building: 3, Reviewing: 1 }));
-  model.boardRead(0);
+  model.boardRead(0, []);
   board.update(stages({ Planning: 2, Building: 3, Verifying: 1, Reviewing: 1 }));
-  model.boardRead(0);
+  model.boardRead(0, []);
   assert.deepEqual(model.sections().board.meta, ["7 in progress"]);
 });
 
@@ -161,7 +161,7 @@ test("the Board row's count follows the board (T427)", () => {
 test("back to the columns from a task's detail, by Back or the Board row (T427 Q4b)", () => {
   const { board, model } = inbox();
   board.update(stages({ Building: 6 }));
-  model.boardRead(0);
+  model.boardRead(0, []);
   model.select("board");
   board.toggle("Building");
   board.open("T1");
@@ -176,11 +176,11 @@ test("back to the columns from a task's detail, by Back or the Board row (T427 Q
 test("a task that leaves the board closes its detail (T427)", () => {
   const { board, model } = inbox();
   board.update(stages({ Building: 1 }));
-  model.boardRead(0);
+  model.boardRead(0, []);
   model.select("board");
   board.open("T1");
   board.update(stages({}));
-  model.boardRead(0);
+  model.boardRead(0, []);
   assert.equal(board.task, null);
   assert.equal(model.selected, "board");
 });
@@ -194,9 +194,9 @@ test("the count reads 'N need you', and nothing at 0", () => {
 
 test("the count follows the board's reads", () => {
   const { model } = inbox();
-  model.boardRead(2);
+  model.boardRead(2, []);
   assert.equal(model.sections().count, "2 need you");
-  model.boardRead(1);
+  model.boardRead(1, []);
   assert.equal(model.sections().count, "1 needs you", "an answered item leaves the count on the next read");
   model.hideList();
   assert.equal(model.sections().count, "1 needs you", "with the list hidden, the count still shows (in the header)");
