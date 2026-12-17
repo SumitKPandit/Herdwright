@@ -126,6 +126,14 @@ class RealClaudeCode(unittest.TestCase):
         self.assertIn("PELICAN", reply)
         assert_model_line(self, events, run)
 
+    def test_the_apps_coordinator_starts_on_the_model_saved_for_its_next_start(self):
+        """T455: the model picker saves to settings.local.json; a new start must run on it."""
+        self.hooks()
+        run, events = events_of("claude-coordinator.ts", self.home)
+        told = [e for e in events if e["type"] == "model"]
+        self.assertTrue(told, run.stdout + run.stderr)
+        self.assertIn("haiku", told[-1]["model"].lower(), told)
+
     def test_the_apps_coordinator_starts_without_the_tools_it_never_called(self):
         """T448: the tools are gone from the session, and its context is smaller for it."""
         self.hooks()

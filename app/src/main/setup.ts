@@ -131,6 +131,12 @@ export async function storeModel(folder: string, model: string, variant: string 
   return deps.run(`${folder}/bin/hw`, ["configure", "--model", model, ...(variant ? ["--variant", variant] : [])], { cwd: folder });
 }
 
+/** T455: the assistant's pick, saved for its next start only (workers stay set in chat); no effort keeps the saved one (Q1323). */
+export async function saveAssistantChoice(folder: string, model: string, effort: string | undefined, deps: SetupDeps): Promise<string | null> {
+  const saved = await deps.run(`${folder}/bin/hw`, ["configure", "--step", "coordinator", "--model", model, ...(effort ? ["--effort", effort] : [])], { cwd: folder });
+  return saved.code === 0 ? null : saved.output.trim();
+}
+
 /** The profile, named after the user (`bin/hw first-run`), then what the assistant is called (`bin/hw name --set`;
  * blank keeps the default, as `name --ask` does). User, Q1163: the name screen asks both. */
 export async function makeProfile(folder: string, userName: string, assistantName: string, deps: SetupDeps): Promise<{ problem: string } | null> {

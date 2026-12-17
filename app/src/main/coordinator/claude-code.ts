@@ -2,6 +2,7 @@
 // `claude` in a terminal (decision Q4). Each turn opens with a `system init` message and closes with a `result`;
 // a turn the Stop hook's asyncRewake starts arrives the same way with no input (plan, Decisions: turn markers).
 import { query as sdkQuery, type ModelInfo, type Query as SdkQuery, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { ModelChoice } from "../../shared/types.ts";
 import { modelEvent, type Driver, type DriverEvent } from "./driver.ts";
 
 export type Query = typeof sdkQuery;
@@ -76,6 +77,18 @@ export class ClaudeCodeDriver implements Driver {
     this.waiting.delete(id);
   }
 
+  async choices(): Promise<ModelChoice[]> {
+    return this.messages ? choicesFrom(await this.modelList()) : [];
+  }
+
+  async switchTo(model: string, effort?: string): Promise<void> {
+    await this.messages!.setModel(model);
+    if (effort) await this.messages!.applyFlagSettings({ effortLevel: effort } as Parameters<SdkQuery["applyFlagSettings"]>[0]);
+    this.model = model;
+    this.effort = effort;
+    await this.tellModel();
+  }
+
   /** Ends the input, so the CLI ends; closes it after STOP_WAIT_MS if it is still in a turn. */
   async stop(): Promise<void> {
     this.closed = true;
@@ -135,11 +148,14 @@ export class ClaudeCodeDriver implements Driver {
   /** The model by Claude Code's display name, the effort and the context use; a request that fails leaves its part out. */
   private async tellModel(): Promise<void> {
     const messages = this.messages!;
-    this.models ??= messages.supportedModels().catch(() => []);
-    const [usage, models] = await Promise.all([messages.getContextUsage({ detail: "summary" }).catch(() => null), this.models]);
+    const [usage, models] = await Promise.all([messages.getContextUsage({ detail: "summary" }).catch(() => null), this.modelList()]);
     const listed = models.find((m) => m.value === this.model || m.resolvedModel === this.model);
     this.emit(modelEvent({ model: listed?.displayName ?? this.model, effort: this.effort, context: usage?.percentage }));
     if (usage?.totalTokens !== undefined) this.emit({ type: "context", tokens: usage.totalTokens });
+  }
+
+  private modelList(): Promise<ModelInfo[]> {
+    return (this.models ??= this.messages!.supportedModels().catch(() => []));
   }
 
   private ask(tool: string, input: Record<string, unknown>, signal: AbortSignal, toolUseID?: string) {
@@ -158,6 +174,14 @@ export class ClaudeCodeDriver implements Driver {
       this.emit({ type: "permission", request: { id, tool, input: describe(input) } });
     });
   }
+}
+
+/** T455: Claude Code's models as the picker offers them, in its order; `max` never (Q1323: it cannot be saved). */
+export function choicesFrom(models: ModelInfo[]): ModelChoice[] {
+  return models.map((m) => ({
+    value: m.value, name: m.displayName, description: m.description ?? "",
+    efforts: m.supportsEffort ? (m.supportedEffortLevels ?? []).filter((e) => e !== "max") : [],
+  }));
 }
 
 /** What the status line shows of a tool's input (T430): the command, the file, the pattern or the helper's task, else all of it. */

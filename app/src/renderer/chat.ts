@@ -5,9 +5,8 @@ import { api, byId, element, type ShownEvent } from "./api.ts";
 import { notSentNotice, waitingHeading } from "./inbox.ts";
 import { ReplyQuestion } from "./reply-question.ts";
 import { stepWords, type LineStep } from "./step-words.ts";
-import { modelLine } from "./model-line.ts";
+import { ModelPickerView } from "./model-picker-view.ts";
 import { TAKE_OVER } from "../shared/messages.ts";
-import type { AssistantModel } from "../shared/types.ts";
 
 export type ChatEvents = {
   reply(text: string, wake: boolean): void; // a reply arrived: the inbox marks the conversation row
@@ -28,6 +27,7 @@ export class ChatView {
   private readonly questions = new WeakMap<Element, ReplyQuestion>(); // a reply's question blocks, by element
   private readonly activity = new ActivityModel();
   private readonly logLines = new Map<ActivityGroup, HTMLLIElement>(); // each folded line, by its group
+  private readonly picker = new ModelPickerView();
   lastReply: string | null = null;
 
   constructor(assistant: string, events: ChatEvents) {
@@ -113,25 +113,15 @@ export class ChatView {
         this.notice(event.text, event.takeOver);
         break;
       case "model":
-        this.drawModelLine(event);
+        this.picker.show(event);
+        return;
+      case "model-waiting":
+        this.picker.wait(event.waiting);
         return;
       default:
         return;
     }
     this.scroller.scrollTop = this.scroller.scrollHeight;
-  }
-
-  /** "Fable 5.2 · high · context 38%" under the message box; the context part in the accent past 40%. */
-  private drawModelLine(event: AssistantModel): void {
-    const target = byId("model-line");
-    const line = modelLine(event);
-    target.hidden = !line;
-    if (!line) return;
-    const last = line.words.length - 1;
-    target.replaceChildren(...line.words.flatMap((word, i) => [
-      ...(i ? [" · "] : []),
-      i === last && line.marked ? element("span", "marked", word) : word,
-    ]));
   }
 
   /** The board was read: a task newly in its Done column is one line in the chat (Q2a). */

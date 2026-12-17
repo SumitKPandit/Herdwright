@@ -2,7 +2,8 @@
 // while it waits on a permission card, wait here and go one at a time; a turn the app did not start is a wake.
 // Once its conversation holds `compactAt` tokens it is compacted at a turn's end, when nothing waits to be sent (T448).
 import { OPENING } from "../../shared/messages.ts";
-import type { CoordinatorEvent } from "../../shared/types.ts";
+import type { CoordinatorEvent, ModelChoice } from "../../shared/types.ts";
+import { pickLabel } from "../../renderer/model-picker.ts";
 import { ClaudeCodeDriver } from "./claude-code.ts";
 import type { Driver, DriverEvent } from "./driver.ts";
 import { OpenCodeDriver } from "./opencode.ts";
@@ -13,6 +14,9 @@ export function driverFor(runtime: Runtime, home: string): Driver {
   return runtime === "opencode" ? new OpenCodeDriver({ home }) : new ClaudeCodeDriver({ home });
 }
 
+/** Saves the assistant's model and effort for its next start; the problem in words, or null. */
+export type SaveChoice = (model: string, effort?: string) => Promise<string | null>;
+
 export class Coordinator {
   private busy = false; // a turn runs, or the message the app sent has not started one yet
   private appTurn = false; // the next turn is the one the app's message starts
@@ -20,16 +24,20 @@ export class Coordinator {
   private nextId = 0;
   private readonly queued: { id: number; text: string }[] = [];
   private readonly permissions = new Set<string>();
+  private waiting: { choice: ModelChoice; effort?: string } | null = null; // T455: a pick made mid-reply, applied at its end (Q1328)
   private context = 0; // what the conversation holds, in tokens, as the driver last said
   private compactionAsked = false; // since the conversation last grew past compactAt
   private readonly driver: Driver;
   private readonly emit: (event: CoordinatorEvent) => void;
   private readonly compactAt: number; // 0: never
 
-  constructor(driver: Driver, listener: (event: CoordinatorEvent) => void, compactAt = 0) {
+  private readonly save: SaveChoice;
+
+  constructor(driver: Driver, listener: (event: CoordinatorEvent) => void, compactAt = 0, save: SaveChoice = async () => null) {
     this.driver = driver;
     this.emit = listener;
     this.compactAt = compactAt;
+    this.save = save;
   }
 
   /** Starts the coordinator and sends the opening message, so it leads with what needs the user. */
@@ -58,6 +66,20 @@ export class Coordinator {
   async answerPermission(id: string, allow: boolean): Promise<void> {
     await this.driver.answerPermission(id, allow);
     this.closePermission(id);
+  }
+
+  choices(): Promise<ModelChoice[]> {
+    return this.driver.choices();
+  }
+
+  /** Switches the assistant and saves the pick for its next start; mid-reply, the last pick waits for the reply to end. */
+  async pick(choice: ModelChoice, effort?: string): Promise<void> {
+    if (this.busy) {
+      this.waiting = { choice, effort };
+      this.emit({ type: "model-waiting", waiting: pickLabel(choice, effort) });
+      return;
+    }
+    await this.apply(choice, effort);
   }
 
   async stop(): Promise<void> {
@@ -109,6 +131,10 @@ export class Coordinator {
         this.emit({ type: "reply", text: event.text });
         break;
       case "turn-end":
+        if (this.waiting) {
+          void this.applyWaiting(); // busy until the pick holds, so a queued message runs on it
+          break;
+        }
         this.busy = false;
         this.sendNext(); // before idle: a card answered mid-turn must not reopen on this turn's end
         if (!this.busy) this.emit({ type: "state", state: "idle" });
@@ -138,6 +164,27 @@ export class Coordinator {
         if (!this.ended) this.end(event.text);
         break;
     }
+  }
+
+  private async apply(choice: ModelChoice, effort?: string): Promise<void> {
+    try {
+      await this.driver.switchTo(choice.value, effort);
+    } catch (error) {
+      this.emit({ type: "notice", text: `The model could not be switched: ${(error as Error).message}`, takeOver: false });
+      return;
+    }
+    const problem = await this.save(choice.value, effort);
+    if (problem) this.emit({ type: "notice", text: `The choice was not saved for the next start: ${problem}`, takeOver: false });
+  }
+
+  private async applyWaiting(): Promise<void> {
+    while (this.waiting) {
+      const { choice, effort } = this.waiting;
+      this.waiting = null;
+      await this.apply(choice, effort);
+    }
+    this.emit({ type: "model-waiting", waiting: null });
+    this.handle({ type: "turn-end" });
   }
 
   private closePermission(id: string): void {

@@ -179,6 +179,30 @@ test("the model line sits under the message box on one line", () => {
   }
 });
 
+// T455 Story 1, round 2 design: the model and effort are one bordered button; the context stands apart.
+test("the model line's model and effort are a button that opens the picker", () => {
+  assert.deepEqual(seen.pickerNone, { plain: "Fable 5.2 · high · context 44%" }, "no choices (OpenCode): plain text as today");
+  assert.deepEqual(seen.pickerApplied, { button: ["Fable 5.2", "high"], waits: null, context: "context 44%", bordered: true });
+  const { open, arrowed, closed, picked, refocused } = seen.pickerOpen;
+  assert.deepEqual(open, { shown: true, expanded: "true", models: [["Fable 5.2", "true"], ["Opus 5.5", "false"], ["Haiku 5.5", "false"]],
+    efforts: [["low", "false"], ["medium", "false"], ["high", "true"], ["xhigh", "false"]], focused: open.focused });
+  assert.match(open.focused, /^Fable 5\.2/, "the current model has focus");
+  assert.equal(arrowed, "Opus 5.5", "arrow keys move within a row");
+  assert.deepEqual([closed, picked, refocused], [true, [], true], "Esc closes unchanged");
+});
+
+// T455 Story 2: clicking a model moves to its efforts (the current one kept, else its highest); an effort picks.
+test("a model then an effort picks both; a model with no effort picks at once", () => {
+  assert.deepEqual(seen.pickerSwitch, { efforts: [["low", "false"], ["medium", "false"], ["high", "true"]], stillOpen: true, closed: true,
+    picked: [["claude-opus-5-5", "medium"]] });
+  assert.deepEqual(seen.pickerNoEffort, { closed: true, picked: [["claude-haiku-5-5", null]] });
+});
+
+// T455 Q1328: a pick made mid-reply shows beside the button until it applies.
+test("a waiting pick is drawn beside the button", () => {
+  assert.deepEqual(seen.pickerWaiting, { button: ["Fable 5.2", "high"], waits: "Opus 5.5 · high applies after this reply", context: "context 44%", bordered: true });
+});
+
 // T428 addendum 1 (the user, 2026-12-16): Send sits inside the message box, at its right edge, as plain bold text.
 test("Send sits inside the message box as plain bold text", () => {
   for (const name of ["send720", "send1360"]) {

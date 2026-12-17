@@ -57,6 +57,11 @@ const firstAnswer = [starting, working, { type: "turn", wake: false }, working, 
 const ended = { type: "state", state: "ended" };
 const FAILED = { type: "notice", text: "bin/hw coordinator --serve ended before it opened a session.", takeOver: false };
 const model = { type: "model", model: "Fable 5.2", effort: "high", context: 44 }; // T428: past 40%, so its context part is marked
+const CHOICES = [ // T455: as the driver gives Claude Code's list
+  { value: "claude-fable-5-2", name: "Fable 5.2", description: "Most capable", efforts: ["low", "medium", "high", "xhigh"] },
+  { value: "claude-opus-5-5", name: "Opus 5.5", description: "Deep work", efforts: ["low", "medium", "high"] },
+  { value: "claude-haiku-5-5", name: "Haiku 5.5", description: "Fastest", efforts: [] },
+];
 
 /** Each scenario: what the board and the coordinator say, then a probe (page script) whose value is the result. */
 const SCENARIOS = {
@@ -100,6 +105,14 @@ const SCENARIOS = {
   modelLight1360: { events: [...opener, model], probe: "probe.modelLine()" },
   modelDark720: { theme: "dark", width: 720, events: [...opener, model], probe: "probe.modelLine()" },
   modelDark1360: { theme: "dark", events: [...opener, model], probe: "probe.modelLine()" },
+  pickerOpen: { choices: CHOICES, events: [...opener, model], probe: "probe.pickerOpen()" },
+  pickerSwitch: { choices: CHOICES, events: [...opener, model], probe: "probe.pickerSwitch()" },
+  pickerNoEffort: { choices: CHOICES, events: [...opener, model], probe: "probe.pickerNoEffort()" },
+  pickerWaiting: { choices: CHOICES, events: [...opener, model, { type: "model-waiting", waiting: "Opus 5.5 · high" }], probe: "probe.pickerLine()" },
+  pickerApplied: { choices: CHOICES, events: [...opener, model, { type: "model-waiting", waiting: "Opus 5.5 · high" }, { type: "model-waiting", waiting: null }], probe: "probe.pickerLine()" },
+  pickerFootReplying: { choices: CHOICES, events: [...opener, model, working], probe: "probe.pickerFoot()" },
+  pickerFootIdle: { choices: CHOICES, events: [...opener, model, working, idle], probe: "probe.pickerFoot()" },
+  pickerNone: { events: [...opener, model], probe: "probe.pickerLine()" },
   questionCard: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.selected()" },
   optionCardLight: { board: [OPTION_CARD], events: [idle], probe: "probe.optionCard()" },
   optionCardDark: { theme: "dark", board: [OPTION_CARD], events: [idle], probe: "probe.optionCard()" },
@@ -190,6 +203,7 @@ const STUB = `(() => {
   // T436: the start screen's 90 seconds pass at once, so a scenario can see what comes after them
   if (S.soon) { const later = window.setTimeout; window.setTimeout = (run, ms, ...rest) => later(run, ms >= 60000 ? 100 : ms, ...rest); }
   window.sent = [];
+  window.picked = [];
   window.reports = [];
   window.waits = [];
   window.herdwright = {
@@ -206,6 +220,7 @@ const STUB = `(() => {
     onCoordinator: (l) => { listener = l; },
     send: async (text) => { window.sent.push(text); return S.sends !== false; },
     answerPermission: async () => {}, open: async () => {}, setup: async () => {},
+    modelChoices: async () => S.choices || [], pickModel: async (choice, effort) => { window.picked.push([choice.value, effort ?? null]); },
     startAgain: async () => { window.again++; (S.early || []).forEach(window.emit); return { view: "main", assistant: S.assistant || "Zed", problem: null, stopped: false, ready: false, ...S.again }; },
     onSetupLine() {}, onToggleList() {}, listShown() {},
   };
@@ -427,6 +442,49 @@ const PROBE = `window.probe = (() => {
         inside: box.left >= composer.left - 1 && box.right <= composer.right + 1,
         markedAccent: Boolean(marked) && rgb(getComputedStyle(marked).color).join() === rgb(accent).join(),
         restMuted: rgb(getComputedStyle(line).color).join() === rgb(muted).join() };
+    },
+    /** T455: the model line as parts: the button's words, any waiting pick, the context; or its plain text with no button. */
+    pickerLine: () => {
+      const pick = $("#model-line .pick");
+      return pick ? { button: [...pick.querySelectorAll(".model, .effort")].map((e) => e.textContent), waits: $("#model-line .waits")?.textContent ?? null,
+        context: $("#model-line .context")?.textContent ?? null, bordered: parseFloat(getComputedStyle(pick).borderTopWidth) > 0 }
+        : { plain: $("#model-line").textContent };
+    },
+    pickerOpen: async () => {
+      $("#model-line .pick").click();
+      await sleep(100);
+      const panel = $("#picker");
+      const open = { shown: shown(panel), expanded: $("#model-line .pick").getAttribute("aria-expanded"),
+        models: $$("#picker .models button").map((b) => [b.querySelector(".name").textContent, b.getAttribute("aria-checked")]),
+        efforts: $$("#picker .efforts button").map((b) => [b.textContent, b.getAttribute("aria-checked")]), focused: document.activeElement?.textContent ?? null };
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      const arrowed = document.activeElement?.querySelector(".name")?.textContent ?? null;
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await sleep(50);
+      return { open, arrowed, closed: !shown(panel), picked: window.picked, refocused: document.activeElement === $("#model-line .pick") };
+    },
+    pickerFoot: async () => {
+      $("#model-line .pick").click();
+      await sleep(50);
+      return $("#picker .foot")?.textContent ?? null;
+    },
+    pickerSwitch: async () => {
+      $("#model-line .pick").click();
+      await sleep(50);
+      $$("#picker .models button").find((b) => b.textContent.startsWith("Opus 5.5")).click();
+      await sleep(50);
+      const efforts = $$("#picker .efforts button").map((b) => [b.textContent, b.getAttribute("aria-checked")]);
+      const stillOpen = shown($("#picker"));
+      $$("#picker .efforts button").find((b) => b.textContent === "medium").click();
+      await sleep(50);
+      return { efforts, stillOpen, closed: !shown($("#picker")), picked: window.picked };
+    },
+    pickerNoEffort: async () => {
+      $("#model-line .pick").click();
+      await sleep(50);
+      $$("#picker .models button").find((b) => b.textContent.startsWith("Haiku 5.5")).click();
+      await sleep(50);
+      return { closed: !shown($("#picker")), picked: window.picked };
     },
     cardReply: async (words) => {
       const box = $("#card-view textarea");
