@@ -21,7 +21,7 @@ These apply to every project unless its own instructions explicitly override the
   - schema/API/contract changes: anything others rely on;
   - a new dependency, a deletion, or touching shared, external or production state (the plan decides these only when it names the specific deletion, dependency or state change);
   - anything neither the approved plan nor an existing codebase convention settles.
-- **Anything that leaves this session** (commit, push, PR, comment, message) is always asked; a commit, push or PR only after the user reviews the actual diff and explicitly approves that action. Plan approval never covers it; approval of one action does not carry forward.
+- **Anything that leaves this session** (commit, push, PR, comment, message) is always asked; a commit, push or PR only after the user reviews the actual diff and explicitly approves that action. Plan approval never covers it; approval of one action does not carry forward. Exception: the standing go-aheads the user switched on (`bin/hw configure`): merging a task with clean review and QA, approving a plan with no product, design or business decision open, carrying core commits to the local `main`. A push, PR, post or a merge over a failed check is still asked.
 - Only write facts you verified in this session (read the code or ran it). Names, comments and docs are leads, not evidence.
 - Cite the evidence: file path plus function, class or config key, never a line number (they go stale).
 - A "why" needs a source (commit, PR, comment or the user); name it, never infer intent.

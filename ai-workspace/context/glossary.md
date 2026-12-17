@@ -14,6 +14,8 @@
 | verdict | a review's or QA's result: `clean` or `blockers` | `VERDICTS` | `bin/lib/hwemployee.py` |
 | blocker to answer | a blocker of a findings file recorded with verdict `blockers` since the task's last finished build; named `S<session>#<n>` (n-th in the file), or `S<session>` when none can be read | `blockers_to_answer`, `findings_blockers` | `bin/lib/hwemployee.py`, `bin/lib/hwlib.py` |
 | ready message | the short message on a finished task: what changed, how QA proved it, what review found, lines worth the user's eyes | `cmd_ready` | `bin/hw` |
+| standing go-ahead | an action the user approved once for every task, done without asking each time: the automatic merge, plan approval by rule, core sync after merge | `GO_AHEADS`, `auto_merge`, `auto_plan_approval`, `core_sync_after_merge` (settings) | `bin/hw`, `bin/lib/hwlib.py`, `bin/lib/hwconductor.py: merge_clean` |
+| open decision | a product, design or business decision a plan leaves open (`plan check <T> ok open=<owner>`), or an open question of the task: the plan waits for the user | `OPEN_OWNERS`, `plan_checked` | `bin/hw` |
 | core / profile | shared code on `main` / one user's data, never on `main` | `PROFILE_ENTRY`, `core_tree` | `bin/lib/hwlib.py` |
 | token figure | a session's, step's or task's tokens: input, output, cache-write, cache-read kept apart, then the total | `fmt_usage`, `TOKEN_PARTS`, `session_tokens`, `task_tokens` | `bin/hw`, `bin/hw-history` (the one transcript reader and its index) |
 | expected tokens | the token range a task will likely use: the middle half of the totals of past done, fully counted tasks of its size (at least 5), or why there is none; shown at its first spawn and in the ready message | `expected_tokens`, `EXPECTED_MIN_TASKS` | `bin/hw` |

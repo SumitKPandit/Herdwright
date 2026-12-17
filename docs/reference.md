@@ -61,9 +61,12 @@ assistant, not a team server: one profile, one coordinator.
 - **A build starts only on a plan the coordinator checked against the brief** (`bin/hw plan check`, which holds the
   plan to what `hw-plan check` and the plan session's own finish hold it to). Your own approval
   of the plan is off by default; switch it on (`bin/hw configure --plan-approval on`, or tell the coordinator) and
-  no build starts until you approved its plan. On a task with a brief per repository each plan is checked and
+  no build starts until you approved its plan, unless the coordinator's check finds nothing for you to decide: then
+  `bin/hw plan check <T> ok` approves it by rule (switch that off with `--auto-plan-approval off`). A plan the
+  coordinator marks `open=Product`, `open=Design` or `open=Business`, or a task with an open question, still waits
+  for you. On a task with a brief per repository each plan is checked and
   approved on its own (`repo=<repo>`): the check of one does not start the build of another.
-  <!-- test: test_hw_assign.py::FourStepTests.test_a_build_waits_for_a_finished_plan_and_the_coordinators_check; test_hw_assign.py::FourStepTests.test_a_plan_check_holds_what_hw_plan_check_holds; test_hw_finish.py::FinishTests.test_a_plan_session_finishes_on_what_hw_plan_check_holds; test_hw_plan.py::CheckTests.test_a_plan_check_holds_what_lint_holds; test_hw_assign.py::FourStepTests.test_the_check_of_one_plan_does_not_start_the_build_on_another_brief; test_hw_assign.py::FourStepTests.test_plan_approval_is_given_for_one_plan_of_a_task_with_two; test_hw_assign.py::FourStepTests.test_a_new_plan_needs_a_new_check; test_hw_assign.py::FourStepTests.test_plan_approval_is_off_by_default_and_when_on_a_build_waits_for_the_users_words; test_e2e_loop.py::FourSteps.test_with_plan_approval_on_the_build_waits_for_the_users_approval; test_hw_configure.py::OnClaudeCode.test_plan_approval_is_off_until_the_user_switches_it_on_and_off_again -->
+  <!-- test: test_hw_assign.py::FourStepTests.test_a_build_waits_for_a_finished_plan_and_the_coordinators_check; test_hw_assign.py::FourStepTests.test_a_plan_check_holds_what_hw_plan_check_holds; test_hw_finish.py::FinishTests.test_a_plan_session_finishes_on_what_hw_plan_check_holds; test_hw_plan.py::CheckTests.test_a_plan_check_holds_what_lint_holds; test_hw_assign.py::FourStepTests.test_the_check_of_one_plan_does_not_start_the_build_on_another_brief; test_hw_assign.py::FourStepTests.test_plan_approval_is_given_for_one_plan_of_a_task_with_two; test_hw_assign.py::FourStepTests.test_a_new_plan_needs_a_new_check; test_hw_assign.py::FourStepTests.test_plan_approval_is_off_by_default_and_when_on_a_build_waits_for_the_users_words; test_e2e_loop.py::FourSteps.test_with_plan_approval_on_the_build_waits_for_the_users_approval; test_hw_configure.py::OnClaudeCode.test_plan_approval_is_off_until_the_user_switches_it_on_and_off_again; test_hw_assign.py::FourStepTests.test_a_checked_plan_with_nothing_open_is_approved_by_rule; test_hw_assign.py::FourStepTests.test_a_plan_with_an_open_decision_still_waits_for_the_user; test_hw_assign.py::FourStepTests.test_an_open_question_of_the_task_keeps_the_plan_for_the_user; test_hw_assign.py::FourStepTests.test_open_takes_product_design_or_business; test_hw_assign.py::FourStepTests.test_with_plan_approval_by_rule_off_every_plan_waits_for_the_user -->
 - **A build continues from the ticks.** Each ticked step says where its evidence is (a test name or a commit), and a
   build that takes over, a fix round or a restarted session is told the first unticked step and not to redo a ticked
   one.
@@ -86,6 +89,12 @@ assistant, not a team server: one profile, one coordinator.
 - **A merge waits for a clean review and a clean QA** by sessions that did not write the code, in `bin/hw merge` and in
   the git hooks; your override is possible and is logged.
   <!-- test: test_e2e_loop.py::Merge.test_a_merge_waits_for_a_clean_review_and_qa; test_hooks.py::ReferenceTransaction.test_unreviewed_work_is_not_merged; test_hooks.py::ReferenceTransaction.test_work_that_changed_after_its_verdicts_is_not_merged; test_hooks.py::ReferenceTransaction.test_the_users_override_is_logged -->
+- **Standing go-aheads**, each on until you switch it off with `bin/hw configure`: once review and QA of a task in
+  Herdwright's own checkout are clean, the watcher merges its branch through `bin/hw merge` (`--auto-merge`) and
+  carries its core commits to your local `main` with `bin/hw-core-sync --apply`, never pushing (`--core-sync-after-merge`);
+  a refused merge or a stopped sync is told to the coordinator once. The task's finished note says in one
+  "Without you:" line what was approved, merged or carried without you.
+  <!-- test: test_hw_conductor.py::AutomaticMergeTests.test_a_task_with_clean_review_and_qa_is_merged_by_the_conductor; test_hw_conductor.py::AutomaticMergeTests.test_a_clean_task_is_merged_and_its_core_commit_reaches_main; test_hw_conductor.py::AutomaticMergeTests.test_no_merge_while_review_or_qa_is_not_clean; test_hw_conductor.py::AutomaticMergeTests.test_a_refused_automatic_merge_wakes_once; test_hw_conductor.py::AutomaticMergeTests.test_only_a_branch_of_herdwrights_checkout_on_its_branch_is_merged; test_hw_conductor.py::AutomaticMergeTests.test_with_the_automatic_merge_off_the_conductor_merges_nothing; test_hw_conductor.py::AutomaticMergeTests.test_a_core_sync_that_stops_wakes_once; test_hw_conductor.py::AutomaticMergeTests.test_with_core_sync_after_merge_off_nothing_goes_to_main; test_hw_configure.py::OnClaudeCode.test_each_standing_go_ahead_switches_off_and_on_alone; test_hw_ready.py::ReadyMessageTests.test_the_ready_message_says_in_one_line_what_went_without_the_user -->
 - **A worker that reports done without QA is flagged**, and a session is closed and its worktree removed only when its
   work has landed. The plan's last line, which `hw-employee finish` ticks after the build's last commit, is no work: a
   merged worktree whose only uncommitted change is that tick is removed; any other change still keeps it.
@@ -692,7 +701,7 @@ when `SMOKE_OPENCODE_MODEL` names a model; each is skipped, with its reason, oth
   your work data (usually a private one).
   <!-- test: test_hooks.py::PreCommit.test_a_profile_branch_takes_profile_and_core -->
 - Improving Herdwright: a change that helps any user is committed as a core-only commit, and `bin/hw-core-sync`
-  cherry-picks it onto `main`. When a task branch merged your profile branch in to resolve a conflict, the commit
+  cherry-picks it onto `main` (the watcher runs it after each of its own merges unless `--core-sync-after-merge off`). When a task branch merged your profile branch in to resolve a conflict, the commit
   that conflicts on `main` takes your profile branch's version of the conflicted files, and one last commit, with the
   merge commit's message, brings what the merge commit itself changed; the sync is refused, and `main` left as it
   was, if `main` would then differ from your profile branch in a file it changed. Change folders
