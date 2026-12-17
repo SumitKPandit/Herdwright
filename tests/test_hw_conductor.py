@@ -434,6 +434,13 @@ class FreedSlotTests(ConductorCase):
         self.assertEqual(self.spawns(cli), [["spawn", *self.args(21, "qa")]])
         self.assertNotIn("T20 qa", wake[0])
 
+    def test_a_pass_runs_only_close_and_spawn_without_a_clean_task(self):
+        self.waits(21, "qa")
+        self.closable("build")
+        cli = self.cli()
+        self.tick(cli)
+        self.assertEqual(cli.words(), ["close", "spawn"])
+
     def test_a_close_with_nothing_waiting_wakes_nobody(self):
         self.waits(20, "plan")  # spawned since (the session below): no longer waiting
         self.conn.execute("INSERT INTO tasks(id,title,worktype,status,created_at,updated_at) VALUES (22,'Gone','story','done','x','x')")

@@ -713,6 +713,34 @@ class CoreSyncCheckTests(unittest.TestCase):
             self.assertIn("core.txt:1: matches 'acme'", r.stderr)
             self.assertEqual(git("ls-remote", "public", "main").stdout, pushed_before)
 
+    def test_apply_without_push_writes_no_remote(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True)
+            repo.mkdir()
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "t@t")
+            git("config", "user.name", "t")
+            (repo / "bin").mkdir()
+            (repo / "bin" / "hw-core-sync").write_text((HOME / "bin" / "hw-core-sync").read_text())
+            (repo / "a").write_text("1\n")
+            git("add", ".")
+            git("commit", "-qm", "init")
+            git("init", "-q", "--bare", str(root / "origin.git"))
+            git("remote", "add", "origin", str(root / "origin.git"))
+            git("push", "-q", "origin", "main")
+            git("checkout", "-qb", "profile/me")
+            (repo / "core.txt").write_text("c\n")
+            git("add", "core.txt")
+            git("commit", "-qm", "core change")
+            before = git("ls-remote", "origin").stdout
+            r = subprocess.run(["python3", str(repo / "bin" / "hw-core-sync"), "--apply"],
+                               capture_output=True, text=True, cwd=repo)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(git("log", "-1", "--format=%s", "main").stdout.strip(), "core change")
+            self.assertEqual(git("ls-remote", "origin").stdout, before)
+
     def test_check_exits_2_off_a_profile_branch_so_callers_can_tell_it_from_waiting_commits(self):
         with tempfile.TemporaryDirectory() as tmp:
             git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True, capture_output=True, text=True)
