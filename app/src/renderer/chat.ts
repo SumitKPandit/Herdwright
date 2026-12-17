@@ -53,6 +53,7 @@ export class ChatView {
   show(event: ShownEvent): void {
     switch (event.type) {
       case "state":
+        this.picker.setReplying(event.state === "working");
         if (event.state === "working") {
           if (!this.line) this.step = { kind: "working" };
           this.drawLine(true);
