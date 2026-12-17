@@ -21,6 +21,9 @@ REPOSITORY = "https://github.com/SumitKPandit/Herdwright"
 REFERENCE = f"{REPOSITORY}/blob/main/docs/reference.md"
 OLD_HEADINGS = ("One git worktree per agent", "A guard on every session")  # mechanisms, not benefits (T466 finding 4)
 CLONE = f"git clone {REPOSITORY}.git"
+DOWNLOAD = f"{REPOSITORY}/releases/latest"  # T467 round 2: the app first
+FIRST_OPEN = "right-click"  # an unsigned app opens with right-click > Open the first time (docs/reference.md)
+ROLES = ("planner", "builder", "tester", "reviewer")  # in task order; no names (Q1415)
 DOMAIN = "hw.sumitkpandit.com"
 SITE_URL = f"https://{DOMAIN}/"
 APACHE = "https://www.apache.org/licenses/LICENSE-2.0"
@@ -54,7 +57,6 @@ FEATURES = {  # the features on the page (plan D1 after D11); the rest are in do
     "model-per-step": "test_hw_configure.py::OnClaudeCode.test_each_step_runs_on_its_own_model_and_effort_and_what_it_lacks_is_what_holds_for_every_session",
     "session-limit-queue": "test_hw.py::HwTests.test_max_running_counts_only_herdwrights_own_sessions_and_queues_the_rest",
     "setup-check": "test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool",
-    "every-claim-tested": "test_readme_claims.py::ReadmeClaims.test_every_block_is_backed_by_a_test_or_says_what_else_it_is",
     "licence": "test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text",
     "token-cap": "test_hw_tokens.py::TokenTests.test_reaching_the_cap_stops_the_workers_and_asks_once",
     "desktop-app": "test_app.py::AppSuite.test_the_apps_own_tests_pass",
@@ -245,14 +247,38 @@ class LandingPageTests(unittest.TestCase):
         self.assertTrue({"brief-and-worktree", "coordinator-hands-off"} <= {
             attrs.get("data-feature") for _, attrs, _, _ in self.page.elements}, "the blocks stay")
 
-    def test_the_tested_claims_promise_comes_right_after_the_hero(self):
-        sections = [(attrs.get("id"), n) for n, (tag, attrs, _, ancestors) in enumerate(self.page.elements)
-                    if tag == "section" and not any(t == "section" for t, _ in ancestors)]
-        band = self.position(lambda tag, attrs: attrs.get("data-feature") == "every-claim-tested")
-        self.assertEqual(sections[0][0], "top")
-        self.assertTrue(sections[1][1] < band and (len(sections) < 3 or band < sections[2][1]),
-                        "the tested-claims block is in the first section after the hero")
-        self.assertRegex(self.html, rf'href="{re.escape(REPOSITORY)}/blob/main/tests/test_landing_page.py"')
+    def test_the_page_does_not_advertise_its_own_tests(self):
+        self.assertNotIn("every-claim-tested", [attrs.get("data-feature") for _, attrs, _, _ in self.page.elements])
+        self.assertNotIn(f"{REPOSITORY}/blob/main/tests/test_landing_page.py", self.html)
+
+    def hero(self):
+        return [(tag, attrs) for tag, attrs, _, ancestors in self.page.elements if ("section", "top") in ancestors]
+
+    def test_the_hero_leads_with_the_app_download(self):
+        links = [attrs.get("href") for tag, attrs in self.hero() if tag == "a"]
+        self.assertTrue(links and links[0] == DOWNLOAD, "the hero's first link is the download")
+        self.assertRegex(self.html, rf'<a [^>]*href="{re.escape(DOWNLOAD)}"[^>]*>\s*Download for Mac\s*</a>')
+        top = self.html[self.html.find('id="top"'):]
+        top = top[:top.find("</section>")]
+        flat = " ".join(top.split())
+        self.assertIn(CLONE, flat, "the clone line follows it")
+        self.assertLess(flat.find("Download for Mac"), flat.find(CLONE))
+        self.assertIn(FIRST_OPEN, flat.lower(), "the first-open step is next to it")
+
+    def test_the_hero_shows_the_desktop_app(self):
+        shots = [attrs for tag, attrs in self.hero() if tag == "img" and attrs.get("src") != LOGO]
+        self.assertTrue(shots and all(a["src"].startswith("app-") for a in shots), "the current app, not the old board")
+        self.assertTrue(any(tag == "source" and attrs.get("srcset", "").startswith("app-") for tag, attrs in self.hero()),
+                        "with its dark variant")
+
+    def test_the_team_section_shows_the_four_roles_in_order(self):
+        self.assertTrue('id="team"' in self.html, "a section id=team")
+        section = self.html[self.html.find('id="team"'):]
+        section = section[:section.find("</section>")].lower()
+        places = [section.find(role) for role in ROLES]
+        self.assertNotIn(-1, places)
+        self.assertEqual(places, sorted(places), "in task order")
+        self.assertEqual(problems(self.html), [], "each block names its test")
 
     def test_the_requirements_are_next_to_the_call_to_action(self):
         hero = [b for b in self.page.blocks if b["line"] and "macOS" in b["text"] and "herdr" in b["text"]]
@@ -275,7 +301,7 @@ class LandingPageTests(unittest.TestCase):
         self.assertIn("Free and open source", self.html)
 
     def test_the_call_to_action_links_to_the_repository(self):
-        self.assertRegex(self.html, rf'<a [^>]*href="{re.escape(REPOSITORY)}"[^>]*>\s*Get started on GitHub\s*</a>')
+        self.assertRegex(self.html, rf'<a [^>]*href="{re.escape(REPOSITORY)}"[^>]*>')  # the second call to action
         self.assertIn(CLONE, " ".join(self.html.split()))
 
     def test_every_claim_is_backed_by_a_test_that_exists(self):
@@ -335,7 +361,8 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(tags.count("h1"), 1)
         levels = [int(tag[1]) for tag in tags if re.fullmatch(r"h[1-6]", tag)]
         self.assertEqual([b for a, b in zip(levels, levels[1:]) if b > a + 1], [], "heading levels never skip")
-        self.assertNotIn("video", tags, "no video yet (T467 D6: later)")
+        for video in [attrs for tag, attrs, _, _ in self.page.elements if tag == "video"]:
+            self.assertTrue(video.get("poster") and video.get("aria-label"), "a video has a poster and says what it shows")
         images = [attrs for tag, attrs, _, _ in self.page.elements if tag == "img"]
         self.assertTrue(all(a.get("alt") == "" for a in images if a.get("src") == LOGO), "the logo is decoration")
         for shot in [a for a in images if a.get("src") != LOGO]:  # real screenshots (T467 D6)

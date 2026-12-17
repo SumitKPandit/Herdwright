@@ -164,6 +164,15 @@ class ReadmeClaims(unittest.TestCase):
         self.assertNotIn(-1, places)
         self.assertEqual(places, sorted(places))  # in this order
 
+    def test_the_front_page_leads_with_the_app_download(self):
+        readme = (HOME / "README.md").read_text()
+        start = re.search(r"^## Start\b.*?(?=^## |\Z)", readme, re.M | re.S).group(0)
+        steps = re.findall(r"^\d+\. .*?(?=^\d+\. |\Z)", start, re.M | re.S)
+        self.assertIn("https://github.com/SumitKPandit/Herdwright/releases/latest", steps[0], "step 1 downloads the app")
+        self.assertIn("right-click", steps[0].lower(), "and names the first-open step")
+        self.assertNotIn("git clone", steps[0])
+        self.assertIn("git clone", start, "the clone is the second path")
+
 
 if __name__ == "__main__":
     unittest.main()
