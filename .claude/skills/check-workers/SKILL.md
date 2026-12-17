@@ -42,7 +42,9 @@ repeat), and flags a usage limit and wakes me once. Each event it prints is
      problems back before it goes further.
    - `Plan written` (a plan session's `HW:DONE`) → `bin/hw plan check T<id>`, read its rows against the brief's
      requirements, then `bin/hw plan check T<id> ok` and spawn the build; a plan that misses a requirement's test
-     or a behaviour to protect goes back to a plan session. With plan approval on, the user sees the plan first.
+     or a behaviour to protect goes back to a plan session. With plan approval on, the user sees the plan first: an
+     open decision it states that no question holds is recorded with `bin/hw q add T<id> "<decision>"`, so the user
+     answers it with the plan (`relay`).
    - a PR URL → `bin/hw-pr state <url>` instead of reading the PR by hand. Before accepting a PR as ready
      for review: `bin/hw-pr ready-check <url>`; send the worker back if it lists problems.
    - when the DB and reality may disagree → `bin/hw-crew reconcile` (`bin/hw start` runs it for running, waiting and
