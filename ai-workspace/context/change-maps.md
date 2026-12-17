@@ -137,6 +137,20 @@ Tell: `.claude/skills/check-workers/SKILL.md`, `.claude/skills/wrap-up/SKILL.md`
 Checked by: `tests/test_hw_conductor.py: ReviewAndQaAfterBuildTests`, `tests/test_e2e_wake.py: WhoIsWoken, Judgment`,
 `tests/test_e2e_loop.py: Merge, FourSteps` (they drive the conductor-started sessions)
 
+## Standing go-aheads
+Rule: three settings, each on unless `settings.json` holds `false` (`hwlib.auto_merge_on`, `auto_plan_approval_on`,
+`core_sync_after_merge_on`; `bin/hw configure --auto-merge|--auto-plan-approval|--core-sync-after-merge on|off`).
+With plan approval on, `plan check <T> ok` also records a `plan-approve` event "approved by rule" unless
+`open=<Product|Design|Business>` is given or the task has an open question. When a conductor pass closes a review or
+QA session, it merges the task's branch with `bin/hw merge <branch>` if it belongs to Herdwright's checkout, is based
+on its current branch, is not in it and passes the gate (`clean_unmerged`), then runs `hw-core-sync --apply` (never
+`--push`) and `--check`; a refused merge or stopped sync wakes once per reason. Each logs a `conductor` event the
+ready message's "Without you:" line reads (`without_you`).
+Lives in: `bin/lib/hwlib.py`; `bin/hw: cmd_configure, GO_AHEADS, plan_checked, without_you`; `bin/lib/hwconductor.py: clean_unmerged, merge_clean, tick`
+Tell: `AGENTS.md` (Core directive 1), `manual.md`, `docs/reference.md`, `templates/aidlc-layer.md`
+Checked by: `tests/test_hw_conductor.py: AutomaticMergeTests`, `tests/test_hw_assign.py: FourStepTests`,
+`tests/test_hw_configure.py`, `tests/test_hw_ready.py`
+
 ## The coordinator's conversation is compacted
 Rule: at `compaction_level()` tokens (`coordinator_compact_tokens`, 100,000 when absent, 0 = off) the desktop app
 compacts at a turn's end with nothing queued and no card open, once per growth past the level; the compaction is a turn

@@ -27,7 +27,7 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
 | hw-pretool | `bin/hw-pretool` | keeps the coordinator from doing the work itself | hwdeny, hwlib, hwshell | hook |
 | hw-plan | `bin/hw-plan` | plan check, tick and progress | hwlib | `hw-plan --help` |
 | gates | `bin/lib/hwgates.py` | written rules turned into refusals (assignment, merge gate) | hwemployee, hwlib | library |
-| conductor | `bin/lib/hwconductor.py` | moves a task from plan to build to review/QA; replaces a handed-over build with a fresh one (`replace_handed_over`) | hwlib | library |
+| conductor | `bin/lib/hwconductor.py` | moves a task from plan to build to review/QA; replaces a handed-over build with a fresh one (`replace_handed_over`); merges a task with clean review and QA and carries its core commits to main (`merge_clean`) | hwlib, hwgates | library |
 | tidy | `bin/lib/hwtidy.py` | finds the profile lines `bin/hw tidy` proposes to drop (duplicate, enforced, stale) and drops accepted ones from text | none | library |
 | shared | `bin/lib/hwlib.py` | paths, git, plans, answers, AI-DLC detection | hwrunner (`live_agents`) | library |
 | runner | `bin/lib/hwrunner.py` | the one module that runs herdr, its server too (`installed`, `server_running`, `start_server`); another runner is added here | hwlib (`run_bounded`) | library |
