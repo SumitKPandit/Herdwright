@@ -321,9 +321,10 @@ Checked by: `tests/test_hw_assign.py: SpawnTests` (recipe tests), `tests/test_hw
 ## Coordinator memory (T460)
 Rule: the coordinator's conversation is kept without being asked, folded at the next start into topics (rules to
 `lessons.md`, facts to `knowledge/`, never core), deleted only after every write; the start index stays inside the
-context budget; a compacted session is pointed back to its short-term file.
+context budget, and so do lessons (one that does not fit waits in `lessons-waiting.md`, retried each fold); a
+compacted session is pointed back to its short-term file.
 Lives in: `bin/hw: remember_prompt, remember_reply` (from `cmd_hook` turn-start and arm); `previous_memories,
-fold_in_background, memory_fold, fold_answer, write_topics, consolidate, write_index` (from `cmd_start`);
+fold_in_background, memory_fold, fold_answer, write_lessons, write_topics, consolidate, write_index` (from `cmd_start`);
 `memory_index, memory_search, cmd_memory`; `start_reading` names `profile/memory/index.md`, so `.claude/settings.json`
 has a third start-file hook. OpenCode has no capture yet.
 Find all: `grep -n "memory" bin/hw .claude/settings.json`

@@ -159,6 +159,25 @@ class BudgetTests(MemoryCase):
         self.assertFalse((self.long / "index.md").exists())
         self.assertIn("memory: 5 older topics are not in the start index", self.output.getvalue())
 
+    def test_a_lesson_that_does_not_fit_waits_outside_the_budget_and_the_next_fold_retries_it(self):
+        self.fold_topic(0)
+        words = sum(n for f, n in self.z.context_words()[0].items() if f != "index.md")
+        self.settings({"runtime": "claude", "context_budget_words": words + 6})  # room for one short lesson only
+        self.short.mkdir(parents=True, exist_ok=True)
+        (path := self.short / "s.md").write_text("## User\nx\n")
+        self.fold(path, {"topics": [{"slug": "t", "title": "T", "text": "t"}], "lessons": ["one two three", "four five six seven"]})
+        counted, budget = self.z.context_words()
+        self.assertLessEqual(sum(counted.values()), budget)
+        self.assertIn("one two three", (self.profile / "lessons.md").read_text())
+        self.assertEqual("- four five six seven\n", (self.profile / "lessons-waiting.md").read_text())
+        self.start(env=self.CLAUDE, hook=[])
+        self.assertIn("memory: 1 lesson(s) wait for room in the context budget in", self.output.getvalue())
+        self.settings({"runtime": "claude", "context_budget_words": words + 100})
+        path.write_text("## User\nx\n")
+        self.fold(path, {"topics": []})
+        self.assertIn("four five six seven", (self.profile / "lessons.md").read_text())
+        self.assertFalse((self.profile / "lessons-waiting.md").exists())
+
     def fold_topic(self, n):
         self.short.mkdir(parents=True, exist_ok=True)
         path = self.short / f"old{n}.md"
