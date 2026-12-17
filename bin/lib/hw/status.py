@@ -396,7 +396,8 @@ def board_data(conn):
         columns[name].append(board_card(conn, t, marks))
     done = conn.execute("SELECT * FROM tasks WHERE status='done' ORDER BY updated_at DESC, id DESC").fetchall()
     columns["Done"] = [board_card(conn, t, []) for t in done[:DONE_CARDS]]
-    return {"updated": now(), "needs_input": needs_input(conn, tasks),
+    needs = needs_input(conn, tasks)
+    return {"updated": now(), "needs_input": needs, "needs_count": len(one_per_plan(needs)),
             "columns": [{"name": name, "cards": cards, "finished": name == "Done",  # the page sets finished work quieter
                          "more": len(done) - DONE_CARDS if name == "Done" and len(done) > DONE_CARDS else 0}
                         for name, cards in columns.items()]}
@@ -441,6 +442,12 @@ def needs_input(conn, tasks):
                               (t["id"],)).fetchone()
             items.append(needs_item(t, "ready for review", pr and pr["pr_url"]))
     return sorted(items, key=lambda item: item["since"])
+
+
+def one_per_plan(items):
+    """The items as the user is brought them (T434 D2): a plan to approve takes its task's open questions along."""
+    planned = {i["task"] for i in items if i["kind"] == "plan awaiting approval"}
+    return [i for i in items if not (i["kind"] == "question" and i["task"] in planned)]
 
 
 def question_item(q):

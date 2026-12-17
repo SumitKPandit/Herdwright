@@ -457,6 +457,41 @@ def answer_question(conn, q, ans, delivered=False, resume=None):
             conn.execute("UPDATE sessions SET status='running', updated_at=? WHERE id=? AND status='waiting_user'", (now(), q["session_id"]))
 
 
+def fenced(kind, body=""):
+    """A fenced block the app draws (app/src/main/reply.ts), its fence longer than any run of backticks inside."""
+    fence = "`" * max(3, 1 + max((len(r) for r in re.findall(r"`+", body)), default=0))
+    return f"{fence}{kind}\n{body + chr(10) if body else ''}{fence}\n"
+
+
+def question_block(q):
+    parts = question_parts(q["question"])
+    body = "\n".join([parts[0], *(f"{'*' if o['recommended'] else '-'} {o['label']}" + (f": {o['why']}" if o["why"] else "")
+                                  for o in parts[1])]) if parts else q["question"]
+    return fenced(f"question Q{q['id']}", body)
+
+
+def cmd_next(args):
+    """The oldest item that needs the user, ready to paste into the conversation as one message (T434): a question as
+    a block the app answers, a plan with its task's open questions and an approve block, a PR with its link."""
+    conn = db()
+    tasks = conn.execute("SELECT * FROM tasks WHERE status NOT IN ('cancelled','done') ORDER BY id").fetchall()
+    items = one_per_plan(needs_input(conn, tasks))
+    if not items:
+        print("Nothing needs you.")
+        return
+    item, title = items[0], dict((f"T{t['id']}", t["title"]) for t in tasks)
+    if item["kind"] == "question":
+        q = question(conn, item["text"].split()[0])
+        print(f"1 of {len(items)} · {item['task'] or 'no task'} · question\n\n{question_block(q)}", end="")
+    elif item["kind"] == "plan awaiting approval":
+        qs = conn.execute("SELECT * FROM questions WHERE task_id=? AND status='open' ORDER BY id",
+                          (task_number(item["task"]),)).fetchall()
+        blocks = [fenced(f"plan {item['task']}"), *map(question_block, qs), fenced(f"approve {item['task']}")]
+        print(f"1 of {len(items)} · {item['task']} · plan to approve: {title[item['task']]}\n\n" + "\n".join(blocks), end="")
+    else:
+        print(f"1 of {len(items)} · {item['task']} · {item['kind']}: {title[item['task']]}" + (f"\n\n{item['url']}" if item["url"] else ""))
+
+
 def cmd_q(args):
     if not args:
         die("q add <task-id|-> <question> [session=S] | q answer <qid> <answer> | q list | q show <qid>")

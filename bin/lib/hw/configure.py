@@ -233,6 +233,18 @@ def cmd_start(args, from_hook=False):
     if not non_interactive() and holds_lock():
         notes += keep_daily_copy()
         start_closed_work_check()
+        if folds := previous_memories():
+            for path in folds:
+                fold_in_background(path)
+            notes.append(f"memory: folding {len(folds)} earlier session(s)' conversation into {long_memory_dir()} in the background")
+        if long_memory_dir().exists() and (left_out := write_index()):
+            notes.append(f"memory: {left_out} older topics are not in the start index (it holds the newest, at most {MEMORY_INDEX_LINES}, that fit the context budget): "
+                         "`bin/hw memory search <words>`")
+        if (waiting := lessons_waiting_file()).exists():
+            notes.append(f"memory: {len(waiting.read_text().splitlines())} lesson(s) wait for room in the context budget in {waiting}; "
+                         "`bin/hw tidy` frees room, the next fold adds them")
+    if (own := short_memory_file()) and own.exists():
+        notes.append(f"this session's conversation so far (short-term memory): {own}. Read it when your context was compacted.")
     if hwlib.settings().get("setup_pending") and conn.execute("SELECT 1 FROM tasks LIMIT 1").fetchone():
         notes.append(SETUP_PENDING)  # from the first task on, until onboarding runs `setup-done`
     if deny_note := deny_tools_line():
@@ -298,6 +310,7 @@ def cmd_help(args):
                                      token total and expected tokens
   log <T|-> <text...> [kind=note]
   q add <T|-> <question...> [session=S] | q answer <Q> <answer...> | q list (first lines) | q show <Q> (whole)
+  next                               the oldest item that needs the user, as the app's blocks (`relay` skill)
   brief <T> repo= base= branch= [hat=analyst] [force]
                                      scaffold the brief from the task, projects.json, repo notes and plan
                                      block; leaves <FILL: …> for the model, which spawn refuses. hat=analyst: the
@@ -339,6 +352,10 @@ def cmd_help(args):
   merge <branch> [dir] [--override "<reason>"]
                                      `git merge --no-ff` only past the gate; --override is the user's call, logged
   adopt <pane-id> <T> [repo=]        track a session Herdwright didn't start (user's own)
+  memory show <topic> | memory search <words> | memory fold <file>
+                                     the coordinator's long-term memory (profile/memory/, its index.md loaded at
+                                     start); search: ranked, over every topic; fold: one earlier session's short-term
+                                     file, which start runs
   hook arm | stop-guard | turn-start Claude hooks (.claude/settings.json): tokenless watcher re-arm, a turn-end
                                      guard and a turn-start mark; act only in the session holding the lock
   hook session-start [manual] [n]    Claude hook of a session's start: runs `start` itself; with n it prints the
