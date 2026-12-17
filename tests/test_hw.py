@@ -40,6 +40,28 @@ class HwTests(unittest.TestCase):
         self.z.CLAUDE_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
         self.z.CLAUDE_CONFIG_PATH.write_text(json.dumps(data))
 
+    def test_a_patch_on_the_loaded_hw_reaches_every_command_group(self):
+        """bin/hw's parts share its one namespace, so a test patch by name reaches commands defined in any part."""
+        class Reached(Exception):
+            pass
+
+        def reached(*a, **k):
+            raise Reached
+
+        commands = {"task": ["add", "x"], "session": ["set", "S1"], "merge": ["T1"], "watch": [], "ack": ["T1"],
+                    "close": ["S1"], "relay": ["S1", "x"]}
+        with patch.object(self.z, "require_lock", reached):
+            for name, args in commands.items():
+                with self.subTest(command=name), self.assertRaises(Reached):
+                    self.z.COMMANDS[name](args)
+
+    def test_bin_hw_is_an_entry_point_with_small_parts(self):
+        """Parallel work on bin/hw conflicts less when each command group is its own file (T449)."""
+        self.assertLess(len((HOME / "bin/hw").read_text().splitlines()), 300)
+        for part in sorted((HOME / "bin/lib/hw").glob("*.py")):
+            with self.subTest(part=part.name):
+                self.assertLess(len(part.read_text().splitlines()), 1000)
+
     def test_legacy_lock_identity(self):
         self.assertTrue(self.z.same_holder({"claude_session": "old"}, {"agent_session": "old"}))
         self.assertFalse(self.z.same_holder({"agent_session": "a", "pid": 1},

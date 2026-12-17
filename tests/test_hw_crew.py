@@ -12,7 +12,7 @@ import _load
 import hwlib
 
 crew = _load.load("hw-crew")
-SCHEMA = re.search(r'SCHEMA = """(.*?)"""', (_load.HOME / "bin" / "hw").read_text(), re.S).group(1)
+SCHEMA = re.search(r'SCHEMA = """(.*?)"""', (_load.HOME / "bin" / "lib" / "hw" / "store.py").read_text(), re.S).group(1)
 
 
 def sh(*cmd, cwd=None):
