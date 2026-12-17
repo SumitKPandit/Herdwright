@@ -217,6 +217,22 @@ class BoardColumnTests(BoardCase):
         self.event(t, "plan-check", hwlib.plan_event_text("/w/plan.md", "checked"))
         self.assertEqual([(i["task"], i["kind"]) for i in self.needs()], [(f"T{t}", "plan awaiting approval")])
 
+    def test_a_plan_and_its_tasks_questions_count_as_one_item(self):
+        # T434 D2: a plan and its task's open questions are brought together, so they count once
+        self.settings({"plan_approval": True})
+        t = self.planned_and_checked()
+        self.question(t, "Which log entry keeps one?")
+        self.question(t, "Merge or keep?")
+        self.question(self.task(), "Another task's question")
+        self.assertEqual(self.board()["needs_count"], 2)
+
+    def test_an_approved_plan_leaves_the_count(self):
+        self.settings({"plan_approval": True})
+        t = self.planned_and_checked()
+        self.assertEqual(self.board()["needs_count"], 1)
+        self.event(t, "plan-approve", hwlib.plan_event_text("/w/plan.md", 'approved: "ok"'))
+        self.assertEqual(self.board()["needs_count"], 0)
+
     def test_a_checked_plan_needs_no_input_when_approval_is_off(self):
         self.planned_and_checked()
         self.assertEqual(self.needs(), [])
