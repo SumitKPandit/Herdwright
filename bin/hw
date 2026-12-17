@@ -4107,7 +4107,8 @@ def cmd_watch(args):
                     alerts.get(s["id"], {}).pop("look_error", None)
             for s in open_prs:
                 events.extend(pr_events(conn, s, alerts))
-            events += hwconductor.tick(conn, alerts, hw_cli, idle=idle, free=lambda: slot_free(conn))
+            events += hwconductor.tick(conn, alerts, hw_cli, idle=idle, free=lambda: slot_free(conn),
+                                       may_prompt=lambda tid: not token_cap_hold(conn, tid))
             first = False
             conn.commit()
             conn.close()
