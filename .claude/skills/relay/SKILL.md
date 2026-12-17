@@ -30,5 +30,5 @@ unchanged: one item per message. It draws as blocks the user answers with a clic
 (```question Q<id>```), a plan to approve with its task's open questions (```plan T<id>```, read by the app, then
 ```approve T<id>```), a PR ready for review with its link. The answers come back as:
 - "Answer to Q<id>, from the conversation, relay verbatim: <answer>" → step 2 with that answer.
-- "Approve T<id>'s plan (bin/hw plan approve), from the conversation." → `bin/hw plan approve T<id> "Approve T<id>'s plan, from the conversation"`.
+- "Approve T<id>'s plan (bin/hw plan approve), from the conversation." (the app's fixed message, not typed) → `bin/hw plan approve T<id> "Approve T<id>'s plan, from the conversation"`.
 - "Changes to T<id>'s plan, relay verbatim: <text>" → send the plan back to a plan session with the text.
