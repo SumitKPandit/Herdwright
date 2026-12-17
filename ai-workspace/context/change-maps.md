@@ -37,7 +37,7 @@ Checked by: `tests/test_hw_tokens.py`, `tests/test_hw_handover.py`, `tests/test_
 `tests/test_hw_conductor.py: HandoverTests`
 
 ## The coordinator's always-loaded context
-Rule: the coordinator, and no worker, gets `manual.md`, `profile.md` and `lessons.md` at every session start; together
+Rule: the coordinator, and no worker, gets `manual.md`, `profile.md`, `lessons.md` and `memory/index.md` at every session start; together
 they have a word budget. `AGENTS.md` is not among them: it is the repo file, under maintain-context's own budget.
 Lives in: `bin/hw: manual_file, manual_parts, start_reading, session_start_hook` — Claude Code, one hook per manual
 part and per start file; `.claude/settings.json` SessionStart — those hooks, one entry each; `bin/hw: coordinator_kit`
@@ -317,3 +317,14 @@ Lives in: `bin/hw: setup_worktree, cmd_spawn` (step 1), `cmd_repo` (`repo setup`
 Find all: `grep -rn "setup_worktree\|WORKTREE_SETUP_PENDING\|repo setup" bin .claude docs`
 Checked by: `tests/test_hw_assign.py: SpawnTests` (recipe tests), `tests/test_hw.py: RepoAddTests`,
 `tests/test_hw_repo_instructions.py: ToolInsideItselfTests.test_new_task_asks_a_repos_recipe_once`
+
+## Coordinator memory (T460)
+Rule: the coordinator's conversation is kept without being asked, folded at the next start into topics (rules to
+`lessons.md`, facts to `knowledge/`, never core), deleted only after every write; the start index stays inside the
+context budget; a compacted session is pointed back to its short-term file.
+Lives in: `bin/hw: remember_prompt, remember_reply` (from `cmd_hook` turn-start and arm); `previous_memories,
+fold_in_background, memory_fold, fold_answer, write_topics, consolidate, write_index` (from `cmd_start`);
+`memory_index, memory_search, cmd_memory`; `start_reading` names `profile/memory/index.md`, so `.claude/settings.json`
+has a third start-file hook. OpenCode has no capture yet.
+Find all: `grep -n "memory" bin/hw .claude/settings.json`
+Checked by: `tests/test_memory.py`
