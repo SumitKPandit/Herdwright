@@ -109,6 +109,12 @@ class FoldTests(MemoryCase):
         self.assertNotIn("port 4000", kept)
         self.assertNotIn("Never send a pen-test reply", kept)
 
+    def test_a_knowledge_path_given_with_its_folder_is_not_doubled(self):
+        """QA, 2026-12-17: the real model answered `knowledge/environments.md` for `environments.md`."""
+        self.fold(self.previous(), dict(self.ANSWER, knowledge=[{"file": "knowledge/environments.md", "text": "port 4000"}]))
+        self.assertIn("port 4000", (self.profile / "knowledge" / "environments.md").read_text())
+        self.assertFalse((self.profile / "knowledge" / "knowledge").exists())
+
     def test_the_fold_writes_nothing_outside_the_profile(self):
         answer = dict(self.ANSWER, knowledge=[{"file": "../../manual.md", "text": "x"}])
         path = self.previous()
