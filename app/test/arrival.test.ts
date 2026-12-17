@@ -1,7 +1,8 @@
 // T453: the app chimes, bounces its Dock icon and badges it when something new needs the user.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NeedsModel } from "../src/renderer/needs.ts";
+import { InboxModel } from "../src/renderer/inbox.ts";
+import { BoardModel } from "../src/renderer/board.ts";
 import { announceArrivals, showWaiting } from "../src/main/arrival.ts";
 import type { NeedsItem } from "../src/shared/types.ts";
 
@@ -11,46 +12,47 @@ const plan = item("T2", "plan awaiting approval");
 const waiting = item("T4", "waiting on you");
 const review = item("T3", "ready for review");
 
-// Story 1: a board read's arrivals
+// Story 1: a board read's arrivals, counted by the list's model (T434 moved them off the Needs you section)
+const read = (model: InboxModel, items: NeedsItem[]) => model.boardRead(items.length, items);
+const fresh = () => new InboxModel(null, new BoardModel());
+
 test("a new item on a later read is one arrival (1.1)", () => {
-  const needs = new NeedsModel(null);
-  needs.update([question]);
-  assert.equal(needs.update([question, plan]), 1);
+  const model = fresh();
+  read(model, [question]);
+  assert.equal(read(model, [question, plan]), 1);
 });
 
 test("each of the board's four kinds counts (1.2)", () => {
-  const needs = new NeedsModel(null);
-  needs.update([]);
-  assert.equal(needs.update([question, waiting, plan, review]), 4);
+  const model = fresh();
+  read(model, []);
+  assert.equal(read(model, [question, waiting, plan, review]), 4);
 });
 
 test("items already waiting at the first read do not count (1.3)", () => {
-  assert.equal(new NeedsModel(null).update([question, plan, waiting]), 0);
+  assert.equal(read(fresh(), [question, plan, waiting]), 0);
 });
 
-test("an item seen before does not count again, in Later or not (1.4)", () => {
-  const needs = new NeedsModel(null);
-  needs.update([question, plan]);
-  needs.putOff("T2 plan awaiting approval");
-  assert.equal(needs.update([question, plan]), 0);
+test("an item seen before does not count again (1.4)", () => {
+  const model = fresh();
+  read(model, [question, plan]);
+  assert.equal(read(model, [question, plan]), 0);
 });
 
 test("an item that left and comes back is an arrival (1.5)", () => {
-  const needs = new NeedsModel(null);
-  needs.update([waiting]);
-  needs.update([]);
-  assert.equal(needs.update([waiting]), 1);
+  const model = fresh();
+  read(model, [waiting]);
+  read(model, []);
+  assert.equal(read(model, [waiting]), 1);
 });
 
 test("the badge counts every item waiting, permissions too, and drops as they are answered (Q1367)", () => {
-  const needs = new NeedsModel(null);
-  needs.update([question, plan, waiting]);
-  needs.putOff("T2 plan awaiting approval");
-  needs.addPermission({ id: "p1", tool: "Bash", input: "ls" });
-  assert.equal(needs.waiting, 4);
-  needs.closePermission("p1");
-  needs.update([question]);
-  assert.equal(needs.waiting, 1);
+  const model = fresh();
+  model.boardRead(3, [question, plan, waiting]);
+  model.permissionsOpen(1);
+  assert.equal(model.waiting, 4);
+  model.permissionsOpen(0);
+  model.boardRead(1, [question]);
+  assert.equal(model.waiting, 1);
 });
 
 // Story 1: the main process (Q1364: the Glass chime, a Dock bounce and a badge; no banner)
