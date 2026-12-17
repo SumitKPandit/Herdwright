@@ -423,3 +423,7 @@ test("a reply of the assistant is not reported (1.12)", () => {
 test("a failed board read reports nothing and loses nothing (1.13)", () => {
   assert.deepEqual(seen.arrivalBoardDown, { first: [], failed: [], after: [1] });
 });
+
+test("the window reports every item waiting for the badge, dropping as one is answered (Q1367)", () => {
+  assert.deepEqual(seen.waitingBadge, { first: 2, closed: 1 });
+});

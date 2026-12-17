@@ -111,6 +111,11 @@ export class NeedsModel {
     return [...first, "Later"];
   }
 
+  /** Every item waiting on the user, put off or not, and the permission requests: the Dock badge (T453 Q1367). */
+  get waiting(): number {
+    return this.cards.length + this.asks.length;
+  }
+
   /** Nothing open, put off or asking: the pane may say nothing needs the user. */
   get empty(): boolean {
     return this.cards.length + this.asks.length === 0;
