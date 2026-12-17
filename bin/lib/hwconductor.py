@@ -5,20 +5,15 @@ effects are `bin/hw` commands run through `cli`, the same entry points a person 
 A finished hat session is closed once it has run `hw-employee finish` (its herdr pane and spend are settled), and a
 finished build's review and QA are started (start_review_and_qa) unless its DONE went to the coordinator (takes_done). A build
 that handed over (`hw-employee handover`) is closed once its turn ends and a fresh build is started on its worktree.
-A task of Herdwright's own checkout whose review and QA are clean is merged (merge_clean) and its core commits carried
-to the local main, never pushed: the standing go-aheads the user switched on (T447).
 """
 import hashlib
 import os
-import re
 import shlex
-import subprocess
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import hwgates  # noqa: E402
 import hwlib  # noqa: E402
 
 FINISH_WAIT = 60  # seconds a DONE session may wait for its `hw-employee finish` before Herdwright is told
@@ -229,89 +224,19 @@ def close_failed(mine, s, rc, out, starts_checks):
     return [f"S{s['id']} T{s['task_id']} finished but close failed: {out.strip().splitlines()[-1] if out.strip() else rc}{checks}"]
 
 
-def _last_line(out, rc):
-    return (out.strip().splitlines() or [f"exited {rc}"])[-1]
 
-
-def _once(mine, kind, tid, line):
-    """`line` the first time this task says it for `kind`, else None: a refusal is told once per reason."""
-    told = mine.setdefault(kind, {})
-    if told.get(str(tid)) == line:
-        return None
-    told[str(tid)] = line
-    return line
-
-
-def core_sync_in(home):
-    """The default `sync`: `bin/hw-core-sync <args>` run in Herdwright's checkout (not a `bin/hw` command)."""
-    def sync(args):
-        r = subprocess.run([sys.executable, str(Path(home) / "bin" / "hw-core-sync"), *args], cwd=home,
-                           capture_output=True, text=True)
-        return r.returncode, r.stdout + r.stderr
-    return sync
-
-
-def clean_unmerged(conn, home, tid):
-    """(branch, the checkout's branch) of task `tid` when the conductor may merge it, else None: its latest review or
-    QA session's branch belongs to Herdwright's checkout `home`, is based on the branch `home` has checked out, is not
-    in it yet, and passes the merge gate (`bin/hw merge` checks the gate again)."""
-    s = conn.execute("SELECT * FROM sessions WHERE task_id=? AND hat IN ('review','qa') ORDER BY id DESC", (tid,)).fetchone()
-    into = hwlib.git(home, "branch", "--show-current").stdout.strip()
-    if not s or not into or s["base"] != into:
-        return None
-    common = [hwlib.git(d, "rev-parse", "--path-format=absolute", "--git-common-dir") for d in (home, s["worktree"])]
-    if not all(r.ok for r in common) or common[0].stdout.strip() != common[1].stdout.strip():
-        return None
-    head = hwlib.git(home, "rev-parse", "--verify", "--quiet", f"refs/heads/{s['branch']}")
-    if not head.ok or hwlib.git(home, "merge-base", "--is-ancestor", head.stdout.strip(), "HEAD").ok:
-        return None
-    if hwgates.merge_problems(conn, hwlib.core_tree(home, head.stdout.strip())):
-        return None
-    return s["branch"], into
-
-
-def merge_clean(conn, cli, sync, home, tid, mine):
-    """Merge task `tid` with `bin/hw merge <branch>` (its gate and hooks apply) when clean_unmerged allows and the
-    automatic merge is on; then carry its core commits to main (`hw-core-sync --apply`, never --push) when core sync
-    after merge is on, and `--check` that none still waits. Returns wake lines: a refused merge or a stopped sync,
-    once per reason."""
-    found = hwlib.auto_merge_on() and clean_unmerged(conn, home, tid)
-    if not found:
-        return []
-    branch, into = found
-    rc, out = _run(conn, cli, ["merge", branch])
-    if rc != 0:
-        line = _once(mine, "merge_refused", tid, f"T{tid} automatic merge of {branch} refused: {_last_line(out, rc)}")
-        return [line] if line else []
-    _event(conn, tid, f"merged {branch} into {into} without the user")
-    if not hwlib.core_sync_after_merge_on():
-        return []
-    rc, out = sync(["--apply"])
-    picked = re.search(r"cherry-picked (\d+) commit", out)
-    if rc == 0:
-        rc, out = sync(["--check"])
-    if rc != 0:
-        _event(conn, tid, f"core sync after merge stopped: {_last_line(out, rc)}")
-        line = _once(mine, "sync_stopped", tid, f"T{tid} core sync after merge stopped: {_last_line(out, rc)}")
-        return [line] if line else []
-    _event(conn, tid, f"core sync after merge: {picked.group(1) if picked else 0} core commits carried to main")
-    return []
-
-
-def tick(conn, alerts, cli, clock=time.time, idle=frozenset(), free=lambda: False, may_prompt=lambda tid: True,
-         sync=None, home=hwlib.HW_HOME):
+def tick(conn, alerts, cli, clock=time.time, idle=frozenset(), free=lambda: False, may_prompt=lambda tid: True):
     """One conductor pass for the watcher. Replaces each handed-over build whose turn ended (idle: the ids of sessions
     idle or done at this look) with a fresh one (replace_handed_over). Closes finished sessions that ran `finish`
     (keeping their worktree: review and QA read it) and flags one that has not after FINISH_WAIT. A close that frees a slot while a spawn waits for one
     starts the waiting spawns (start_waiting) and says what it did in one line; so does a slot freed otherwise (`free`:
     a worker started waiting on the user), unless a held answer the watcher can give now (may_prompt: the task is not
     stopped at its token cap) waits for it. Then each closed build's review and QA are started (start_review_and_qa),
-    unless its DONE went to the coordinator (takes_done). A task whose review or QA closed is merged when clean
-    (merge_clean; sync: runs `hw-core-sync`, by default in `home`). Returns the lines that need Herdwright."""
+    unless its DONE went to the coordinator (takes_done). Returns the lines that need Herdwright."""
     mine = alerts.setdefault("conductor", {})
     waiting_since = mine.setdefault("finishing", {})
     told = mine.setdefault("told", {})  # builds whose DONE the coordinator has: it starts their review and QA
-    wakes, closed, builds, checked = [], [], [], []
+    wakes, closed, builds = [], [], []
     for s in handed_over_sessions(conn, idle):
         if line := replace_handed_over(conn, cli, s, mine):
             wakes.append(line)
@@ -327,12 +252,9 @@ def tick(conn, alerts, cli, clock=time.time, idle=frozenset(), free=lambda: Fals
         closed.append(f"S{s['id']}")
         told.pop(str(s["id"]), None)
         builds += [s] if starts_checks else []
-        checked += [s["task_id"]] if s["hat"] in hwgates.GATE_HATS and s["task_id"] not in checked else []
     if (closed or waiting_for_slot(conn) and free()) and not held_answers(conn, idle, may_prompt):
         wakes += start_waiting(conn, cli, closed)
     wakes += [line for s in builds if (line := start_review_and_qa(conn, cli, s))]
-    for tid in checked:
-        wakes += merge_clean(conn, cli, sync or core_sync_in(home), home, tid, mine)
     live = {str(s["id"]) for s in waiting}
     for sid in [k for k in told if k not in live | {str(s["id"]) for s in done}]:  # closed by hand, or working again
         del told[sid]
