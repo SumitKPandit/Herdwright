@@ -1,12 +1,16 @@
 // What the preload bridge gives the window (src/preload/preload.cts).
-import type { CoordinatorEvent, ModelChoice } from "../shared/types.ts";
+import type { Attachment, CoordinatorEvent, ModelChoice } from "../shared/types.ts";
 import type { MainView } from "../main/main-view.ts";
 
 export type ShownEvent = CoordinatorEvent & { html?: string };
 export type BoardAnswer = { ok: true; body: string } | { ok: false; problem: string };
 
 export type Api = {
-  send(text: string): Promise<boolean>; // false: not sent, the coordinator has stopped
+  send(text: string, files?: Attachment[]): Promise<boolean>; // false: not sent, the coordinator has stopped
+  pickFiles(): Promise<Attachment[]>; // T464: the system picker; none when cancelled
+  describe(paths: string[]): Promise<Attachment[]>; // T464: dropped paths as chips show them
+  pathForFile(file: File): string; // T464: a dropped file's path ("" when it has none)
+  savePastedImage(bytes: Uint8Array): Promise<Attachment>; // T464: a pasted image, saved as a PNG (D1)
   answerPermission(id: string, allow: boolean): Promise<void>;
   onCoordinator(listener: (event: ShownEvent) => void): void;
   ready(): Promise<MainView | { view: "setup" }>;

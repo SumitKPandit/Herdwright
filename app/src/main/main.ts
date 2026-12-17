@@ -1,5 +1,5 @@
 // The app's main process: one window, one coordinator on the install's runtime, the board read for the count, tasks and workers.
-import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem, nativeImage, shell } from "electron";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -14,12 +14,13 @@ import { announceArrivals, showWaiting } from "./arrival.ts";
 import { confirmQuit } from "./quit.ts";
 import { keepRunnerServer } from "./runner-server.ts";
 import { renderCardText, renderReply } from "./reply.ts";
+import { describeFile, removeOldPastes, savePastedImage } from "./attachments.ts";
 import {
   checkTools, cloneFolder, findFolder, installTools, makeProfile, modelChoices, pickFolder, runtimeChoice, saveAssistantChoice, storeModel, type SetupDeps,
   type SetupReport,
 } from "./setup.ts";
 import { useLoginShellPath } from "./shell-path.ts";
-import type { CoordinatorEvent, ModelChoice } from "../shared/types.ts";
+import type { Attachment, CoordinatorEvent, ModelChoice } from "../shared/types.ts";
 
 dropLauncherSession(process.env); // before anything runs bin/hw or the coordinator
 const run = promisify(execFile);
@@ -110,6 +111,7 @@ function openWindow(): void {
 ipcMain.handle("window:ready", async () => {
   folder = findFolder(setupDeps());
   if (!folder || !existsSync(join(folder, "profile", "profile.md"))) return { view: "setup" };
+  removeOldPastes(pastes());
   const view = await openMainView(hw, started);
   if (view.view === "main" && !lookingAfterRunner) {
     lookingAfterRunner = true;
@@ -119,7 +121,17 @@ ipcMain.handle("window:ready", async () => {
 });
 ipcMain.handle("start:again", () => started.again(hw));
 ipcMain.handle("card:render", (_event, text: string) => renderCardText(text)); // a brought plan, formatted as replies are, its blocks as code (Q12, T434)
-ipcMain.handle("chat:send", (_event, text: string) => started.coordinator?.send(text) ?? false);
+ipcMain.handle("chat:send", (_event, text: string, files?: Attachment[]) => started.coordinator?.send(text, files) ?? false);
+// T464: files given to the assistant in the chat, described for their chips; a pasted image saved first (D1)
+const pastes = () => join(folder!, "profile", ".cache", "attachments");
+const thumbnail = async (path: string) => (await nativeImage.createThumbnailFromPath(path, { width: 64, height: 64 })).toDataURL();
+const describeAll = (paths: string[]) => Promise.all(paths.map((path) => describeFile(path, thumbnail)));
+ipcMain.handle("files:describe", (_event, paths: string[]) => describeAll(paths));
+ipcMain.handle("files:pick", async () => {
+  const chosen = await dialog.showOpenDialog(window!, { properties: ["openFile", "openDirectory", "multiSelections"], message: "Attach files" });
+  return chosen.canceled ? [] : describeAll(chosen.filePaths);
+});
+ipcMain.handle("files:paste", (_event, bytes: Uint8Array) => describeFile(savePastedImage(bytes, pastes()), thumbnail));
 ipcMain.handle("model:choices", () => started.coordinator?.choices() ?? []);
 ipcMain.handle("model:pick", (_event, choice: ModelChoice, effort?: string) => started.coordinator?.pick(choice, effort));
 ipcMain.handle("permission:answer", (_event, id: string, allow: boolean) => started.coordinator?.answerPermission(id, allow));

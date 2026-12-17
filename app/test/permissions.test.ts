@@ -100,7 +100,7 @@ for (const [name, open] of [["Claude Code", claudeCode], ["OpenCode", openCode]]
     model.add(card);
     assert.deepEqual(model.open, [card]);
     await run.coordinator.send("while you wait");
-    assert.deepEqual(run.events.filter((e) => e.type === "user"), [{ type: "user", id: 1, text: "while you wait", queued: true }]);
+    assert.deepEqual(run.events.filter((e) => e.type === "user"), [{ type: "user", id: 1, text: "while you wait", files: [], queued: true }]);
     await run.coordinator.answerPermission(card.id, true);
     model.close(card.id);
     assert.deepEqual(model.open, []);

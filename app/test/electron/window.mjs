@@ -186,6 +186,19 @@ const SCENARIOS = {
   arrivalReply: { events: [...opener, { type: "turn", wake: false }, reply("Done."), idle], probe: "probe.reported()" },
   waitingBadge: { board: [card("T422", "question", "Q1170 (Engineering): Should the CSV export include deleted mentions?")], events: [idle, permission], probe: "probe.waits()" },
   arrivalBoardDown: { board: [card("T422", "question", "Q1170 (Engineering): Should the CSV export include deleted mentions?")], nextNeeds: [card("T422", "question", "Q1170 (Engineering): Should the CSV export include deleted mentions?"), card("T424", "waiting on you", "Pick a name")], events: [idle], probe: "probe.arrivalsAfterFailure()" },
+  // T464: what attaching must keep (plan, "Existing behaviour to protect")
+  composerKeys: { events: opener, input: [["press", "#message"], ["type", "one"], ["shiftEnter"], ["type", "two"], ["key", "Enter"]], probe: "probe.composer()" },
+  pasteText: { events: opener, probe: "probe.paste([['text/plain', 'pasted words']])" },
+  // T464: give the assistant a file (plan, Stories 1-4)
+  attachSend: { events: opener, picked: ["/Users/me/a.png", "/Users/me/b.txt"], probe: "probe.attach({ text: 'look' })" },
+  attachCancelled: { events: opener, picked: [], probe: "probe.attach({ text: 'kept', send: false })" },
+  attachRemove: { events: opener, picked: ["/Users/me/a.png", "/Users/me/b.txt"], probe: "probe.attach({ text: 'one', remove: 'a.png' })" },
+  attachOnly: { events: opener, picked: ["/Users/me/b.txt"], probe: "probe.attach({ text: '' })" },
+  dropTwo: { events: opener, probe: "probe.drop(['a.png', 'b.txt'])" },
+  pasteImage: { events: opener, probe: "probe.paste([['image/png', { name: 'image.png', bytes: [1, 2, 3] }]])" },
+  sentChips: { events: [idle, { type: "user", id: 1, text: "look", queued: false, files: [
+    { path: "/Users/me/a.png", name: "a.png", kind: "image", thumbnail: "data:image/png;base64,AA" },
+    { path: "/Users/me/b.txt", name: "b.txt", kind: "file" }, { path: "/Users/me/shots", name: "shots", kind: "folder" }] }], probe: "probe.sentChips()" },
 };
 
 const STUB = `(() => {
@@ -198,6 +211,9 @@ const STUB = `(() => {
   // T436: the start screen's 90 seconds pass at once, so a scenario can see what comes after them
   if (S.soon) { const later = window.setTimeout; window.setTimeout = (run, ms, ...rest) => later(run, ms >= 60000 ? 100 : ms, ...rest); }
   window.sent = [];
+  window.sentFiles = [];
+  window.saved = [];
+  const TINY = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
   window.picked = [];
   window.reports = [];
   window.waits = [];
@@ -213,7 +229,11 @@ const STUB = `(() => {
       : path in (S.plans || {}) ? { ok: true, body: S.plans[path] } : { ok: false, problem: "the board answered 404" },
     renderCard: async (text) => window.CARD_HTML[text] ?? text,
     onCoordinator: (l) => { listener = l; },
-    send: async (text) => { window.sent.push(text); return S.sends !== false; },
+    send: async (text, files = []) => { window.sent.push(text); window.sentFiles.push(files.map((f) => f.path)); return S.sends !== false; },
+    pickFiles: async () => window.herdwright.describe(S.picked || []),
+    describe: async (paths) => paths.map((path) => ({ path, name: path.split("/").pop(), ...(path.endsWith(".png") ? { kind: "image", thumbnail: TINY } : { kind: "file" }) })),
+    pathForFile: (file) => "/drop/" + file.name,
+    savePastedImage: async (bytes) => { window.saved.push(bytes.length); return { path: "/cache/pasted-1.png", name: "pasted-1.png", kind: "image", thumbnail: TINY }; },
     answerPermission: async (id, allow) => { window.answered = [...(window.answered || []), [id, allow]]; }, open: async () => {}, setup: async () => {},
     modelChoices: async () => S.choices || [], pickModel: async (choice, effort) => { window.picked.push([choice.value, effort ?? null]); },
     startAgain: async () => { window.again++; (S.early || []).forEach(window.emit); return { view: "main", assistant: S.assistant || "Zed", problem: null, stopped: false, ready: false, ...S.again }; },
@@ -397,6 +417,45 @@ const PROBE = `window.probe = (() => {
       return { disabled: $$(".question button, .question textarea").some((c) => c.disabled), value: block.querySelector("textarea").value,
         problem: block.querySelector(".problem").textContent, answered: block.querySelector(".answered")?.textContent ?? null, sent: window.sent };
     },
+    /** T464: each chip in a list as [name, kind, has a thumbnail]. */
+    chips: (within) => $$(within + " .chip").map((c) => [c.querySelector(".name").textContent, c.dataset.kind, Boolean(c.querySelector("img"))]),
+    attach: async ({ text, remove, send = true }) => {
+      $("#message").value = text;
+      $("#attach").click();
+      await sleep(150);
+      const before = probe.chips("#pending");
+      const removeLabel = $("#pending button.remove")?.getAttribute("aria-label") ?? null;
+      if (remove) $$("#pending .chip").find((c) => c.querySelector(".name").textContent === remove).querySelector("button.remove").click();
+      await sleep(50);
+      if (send) $("#composer").requestSubmit();
+      await sleep(150);
+      return { before, after: probe.chips("#pending"), sent: window.sent, files: window.sentFiles, box: $("#message").value,
+        label: $("#attach").getAttribute("aria-label"), removeLabel };
+    },
+    drop: async (names) => {
+      const data = new DataTransfer();
+      for (const name of names) data.items.add(new File(["x"], name));
+      const fire = (type) => { const e = new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }); $("#chat-scroll").dispatchEvent(e); return e.defaultPrevented; };
+      const over = [fire("dragenter"), fire("dragover")];
+      const showing = $("#conversation").classList.contains("dropping");
+      const dropped = fire("drop");
+      await sleep(150);
+      return { over, showing, dropped, after: $("#conversation").classList.contains("dropping"), pending: probe.chips("#pending"), sent: window.sent };
+    },
+    sentChips: () => {
+      const item = $("#turns > li.user");
+      return { bubble: item.querySelector(".bubble").textContent, chips: probe.chips("#turns"), paths: item.textContent.includes("/Users/") };
+    },
+    composer: () => ({ sent: window.sent, box: $("#message").value }),
+    /** A paste of the given [type, text] items into the message box: was the page's own paste (the default) stopped? */
+    paste: async (items) => {
+      const data = new DataTransfer();
+      for (const [type, value] of items) typeof value === "string" ? data.setData(type, value) : data.items.add(new File([new Uint8Array(value.bytes)], value.name, { type }));
+      const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+      $("#message").dispatchEvent(event);
+      await sleep(200);
+      return { stopped: event.defaultPrevented, saved: window.saved, pending: probe.chips("#pending") };
+    },
     keyed: () => ({ focused: window.FOCUSED, sent: window.sent }),
     header: () => ({ ...probe.top(), emptyTurns: $$(".turn.coordinator").filter((t) => shown(t) && !t.querySelector(".body")?.textContent.trim()).length }),
     newMark: () => { const row = $(".row.new"); return row && { title: getComputedStyle(row.querySelector(".title")).fontWeight,
@@ -568,10 +627,10 @@ async function click(page, { x, y }, clickCount) {
   await wait(120);
 }
 
-async function key(page, keyCode) {
-  page.sendInputEvent({ type: "keyDown", keyCode });
-  if (keyCode === "Enter") page.sendInputEvent({ type: "char", keyCode }); // a key press's default action comes with its char event (T452)
-  page.sendInputEvent({ type: "keyUp", keyCode });
+async function key(page, keyCode, modifiers = []) {
+  page.sendInputEvent({ type: "keyDown", keyCode, modifiers });
+  if (keyCode === "Enter") page.sendInputEvent({ type: "char", keyCode, modifiers }); // a key press's default action comes with its char event (T452)
+  page.sendInputEvent({ type: "keyUp", keyCode, modifiers });
   await wait(60);
 }
 
@@ -579,6 +638,7 @@ async function key(page, keyCode) {
 const INPUT = {
   press: async (page, selector) => click(page, await centre(page, selector), 1),
   key,
+  shiftEnter: (page) => key(page, "Enter", ["shift"]),
   tabTo: async (page, selector) => {
     const focused = () => page.executeJavaScript(`document.activeElement === document.querySelector(${JSON.stringify(selector)})`);
     for (let presses = 0; presses < 20 && !(await focused()); presses++) await key(page, "Tab");

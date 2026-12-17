@@ -114,12 +114,25 @@ test("a turn the app did not start is shown as a wake, on OpenCode, and other se
 });
 
 for (const [name, open] of [["Claude Code", onClaudeCode], ["OpenCode", onOpenCode]] as const) {
+  // T464 D2, D3, D4: the assistant gets the text and a line per file; the window gets the files apart from the text
+  test(`a message with files reaches the assistant with their paths, on ${name}`, async (t) => {
+    const { coordinator, events, runtime } = await open(t as never);
+    await runtime.turn("Hello.");
+    await runtime.end();
+    const files = [{ path: "/Users/me/My Shots/a.png", name: "a.png", kind: "image" as const, thumbnail: "data:image/png;base64,AA" },
+      { path: "/Users/me/notes", name: "notes", kind: "folder" as const }];
+    await coordinator.send("look", files);
+    await until(() => runtime.sent().length === 2, "the message");
+    assert.equal(runtime.sent()[1], "look\n\nAttached: /Users/me/My Shots/a.png\nAttached: /Users/me/notes");
+    assert.deepEqual(events.findLast((e) => e.type === "user"), { type: "user", id: 1, text: "look", files, queued: false });
+  });
+
   test(`a message sent mid-turn is queued and delivered once, on ${name}`, async (t) => {
     const { coordinator, events, runtime, ...rest } = await open(t as never);
     await runtime.turn("Working on it.");
     await coordinator.send("and T5?");
     assert.deepEqual(runtime.sent(), [OPENING]);
-    assert.deepEqual(events.filter((e) => e.type === "user"), [{ type: "user", id: 1, text: "and T5?", queued: true }]);
+    assert.deepEqual(events.filter((e) => e.type === "user"), [{ type: "user", id: 1, text: "and T5?", files: [], queued: true }]);
     await runtime.end();
     await until(() => runtime.sent().length === 2, "the queued message");
     assert.deepEqual(runtime.sent(), [OPENING, "and T5?"]);

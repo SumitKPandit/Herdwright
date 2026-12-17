@@ -8,7 +8,8 @@ import { PlanApproval, ReplyQuestion } from "./reply-question.ts";
 import { stepWords, type LineStep } from "./step-words.ts";
 import { ModelPickerView } from "./model-picker-view.ts";
 import { TAKE_OVER } from "../shared/messages.ts";
-import type { PermissionRequest } from "../shared/types.ts";
+import type { Attachment, PermissionRequest } from "../shared/types.ts";
+import { PendingFiles } from "./attachments.ts";
 
 export type ChatEvents = {
   reply(text: string, wake: boolean): void; // a reply arrived: the inbox marks the conversation row
@@ -29,6 +30,7 @@ export class ChatView {
   private readonly activity = new ActivityModel();
   private readonly logLines = new Map<ActivityGroup, HTMLLIElement>(); // each folded line, by its group
   private readonly picker = new ModelPickerView();
+  private readonly pending = new PendingFiles(); // T464: files to go with the next message
   lastReply: string | null = null;
 
   constructor(assistant: string, events: ChatEvents) {
@@ -43,6 +45,9 @@ export class ChatView {
       void this.submit(box);
     });
     this.turns.addEventListener("click", (event) => void this.answer(event.target as Element));
+    byId("attach").addEventListener("click", async () => this.attach(await api.pickFiles()));
+    box.addEventListener("paste", (event) => this.paste(event));
+    this.takeDrops(byId("conversation"));
     box.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -100,7 +105,8 @@ export class ChatView {
       case "user": {
         this.activity.userSent();
         const item = this.addItem("turn user", "You");
-        item.append(element("p", "bubble", event.text));
+        if (event.text) item.append(element("p", "bubble", event.text));
+        if (event.files?.length) item.append(this.chips(event.files, false));
         if (event.queued) {
           item.classList.add("queued");
           this.waiting.set(event.id, item);
@@ -256,11 +262,92 @@ export class ChatView {
 
   private async submit(box: HTMLTextAreaElement): Promise<void> {
     const text = box.value.trim();
-    if (!text) return;
+    const files = this.pending.files;
+    if (!text && !files.length) return;
     box.value = "";
-    if (await api.send(text)) return;
+    this.setPending([]);
+    if (await api.send(text, files)) return;
     if (!box.value) box.value = text; // never lose what the user typed (QA S1561 G1)
+    this.attach(files); // nor what they attached
     this.notice(notSentNotice(this.assistant), false);
+  }
+
+  /** T464: files picked, dropped or pasted join the ones waiting for the next message. */
+  private attach(files: Attachment[]): void {
+    this.pending.add(files);
+    this.setPending(this.pending.files);
+  }
+
+  private setPending(files: Attachment[]): void {
+    if (!files.length) this.pending.clear();
+    const list = byId("pending");
+    list.replaceWith(Object.assign(this.chips(files, true), { id: "pending", hidden: !files.length }));
+  }
+
+  /** A list of chips: a thumbnail or an icon, the name, and on a pending one a remove button. */
+  private chips(files: Attachment[], removable: boolean): HTMLUListElement {
+    const list = element("ul", "chips");
+    list.setAttribute("aria-label", removable ? "Files to send" : "Files sent");
+    for (const file of files) {
+      const chip = element("li", "chip");
+      chip.dataset.kind = file.kind;
+      let thumb: HTMLElement;
+      if (file.thumbnail) {
+        thumb = element("img", "thumb");
+        (thumb as HTMLImageElement).src = file.thumbnail;
+        (thumb as HTMLImageElement).alt = "";
+      } else {
+        thumb = element("span", "thumb");
+        thumb.append(byId<HTMLTemplateElement>(file.kind === "folder" ? "folder-icon" : "file-icon").content.cloneNode(true));
+      }
+      const name = element("span", "name", file.name);
+      name.title = file.name;
+      chip.append(thumb, name);
+      if (removable) {
+        const remove = element("button", "quiet remove");
+        remove.type = "button";
+        remove.setAttribute("aria-label", `Remove ${file.name}`);
+        remove.append(byId<HTMLTemplateElement>("remove-icon").content.cloneNode(true));
+        remove.addEventListener("click", () => {
+          this.pending.remove(file.path);
+          this.setPending(this.pending.files);
+        });
+        chip.append(remove);
+      }
+      list.append(chip);
+    }
+    return list;
+  }
+
+  /** An image on the clipboard is saved as a file and attached (D1); anything else pastes as the page pastes it. */
+  private paste(event: ClipboardEvent): void {
+    const images = [...(event.clipboardData?.files ?? [])].filter((file) => file.type.startsWith("image/"));
+    if (!images.length) return;
+    event.preventDefault();
+    void Promise.all(images.map(async (file) => api.savePastedImage(new Uint8Array(await file.arrayBuffer()))))
+      .then((files) => this.attach(files));
+  }
+
+  /** Files dragged over the conversation show the drop state; dropped, they are attached, and the window stays. */
+  private takeDrops(area: HTMLElement): void {
+    const carriesFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
+    const over = (event: DragEvent) => {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      area.classList.add("dropping");
+    };
+    area.addEventListener("dragenter", over);
+    area.addEventListener("dragover", over);
+    area.addEventListener("dragleave", (event) => {
+      if (!area.contains(event.relatedTarget as Node | null)) area.classList.remove("dropping");
+    });
+    area.addEventListener("drop", async (event) => {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      area.classList.remove("dropping");
+      const paths = [...event.dataTransfer!.files].map((file) => api.pathForFile(file)).filter(Boolean);
+      if (paths.length) this.attach(await api.describe(paths));
+    });
   }
 
   private notice(text: string, takeOver: boolean): void {

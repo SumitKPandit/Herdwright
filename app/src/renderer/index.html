@@ -31,10 +31,12 @@
         <div class="tools" id="strip-tools"><button class="outline needs-count" type="button" id="strip-count" hidden></button><button class="quiet icon-only" type="button" id="show-list" aria-label="Show sidebar" title="Show sidebar (Control-Command-S)"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" focusable="false"> <path d="M19 21L5 21C3.89543 21 3 20.1046 3 19L3 5C3 3.89543 3.89543 3 5 3L19 3C20.1046 3 21 3.89543 21 5L21 19C21 20.1046 20.1046 21 19 21Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M9.5 21V3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M5.5 10L7.25 12L5.5 14" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> </svg></button></div>
       </header>
       <section class="detail conversation" id="conversation" aria-labelledby="content-title">
+        <div class="drop-over" id="drop-over" role="status" aria-live="polite"><p><b>Drop to attach</b><br><span>The files go with your next message</span></p></div>
         <div class="scroll" id="chat-scroll"><ol class="turns" id="turns"></ol><p class="empty-line" id="empty-line"></p></div>
         <form class="composer" id="composer">
           <label class="visually-hidden" for="message" id="message-label">Message</label>
-          <div class="message-box"><textarea id="message" rows="2" placeholder="Message"></textarea><button class="send" type="submit">Send</button></div>
+          <ul class="chips" id="pending" aria-label="Files to send" hidden></ul>
+          <div class="message-box"><textarea id="message" rows="2" placeholder="Message"></textarea><button class="quiet icon-only attach" type="button" id="attach" aria-label="Attach files" title="Attach files"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.4 11.1 12.6 19.9a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg></button><button class="send" type="submit">Send</button></div>
           <p class="model-line" id="model-line" hidden></p><div class="picker" id="picker" role="dialog" aria-label="Model and effort" hidden></div>
         </form>
       </section>
@@ -48,6 +50,9 @@
     </main>
   </div>
   <template id="fold-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" focusable="false"> <path d="M9 6L15 12L9 18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> </svg></template>
+  <template id="file-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/></svg></template>
+  <template id="folder-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg></template>
+  <template id="remove-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></template>
   <main class="setup" id="setup" hidden></main>
   <main class="start-screen" id="start" hidden>
     <svg class="logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><circle cx="25.5" cy="16" r="5.25"/><circle cx="14.5" cy="8" r="4.25"/><circle cx="14.5" cy="24" r="4.25"/><circle cx="5" cy="16" r="3.75"/></svg>

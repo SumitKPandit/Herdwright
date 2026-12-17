@@ -21,6 +21,9 @@ export type AssistantModel = { model?: string; effort?: string; context?: number
 /** T455: one model the assistant can switch to, as its runtime lists it; `efforts` empty when it takes none. */
 export type ModelChoice = { value: string; name: string; description: string; efforts: string[] };
 
+/** T464: a file given to the assistant in the chat; it reads it by path. A thumbnail (data URL) for an image only. */
+export type Attachment = { path: string; name: string; kind: "image" | "file" | "folder"; thumbnail?: string };
+
 /** What the coordinator module tells the window. */
 /** One step of the coordinator's turn, as the runtime reports it (T430): the model asked, compacting, or a tool used. */
 export type Step = { kind: "thinking" } | { kind: "compacting" } | { kind: "tool"; tool: string; detail: string };
@@ -29,7 +32,7 @@ export type CoordinatorEvent =
   | { type: "state"; state: "starting" | "working" | "idle" | "ended" }
   | { type: "turn"; wake: boolean }
   | { type: "reply"; text: string }
-  | { type: "user"; id: number; text: string; queued: boolean }
+  | { type: "user"; id: number; text: string; files: Attachment[]; queued: boolean }
   | { type: "delivered"; id: number }
   | { type: "permission"; request: PermissionRequest }
   | { type: "permission-closed"; id: string }
