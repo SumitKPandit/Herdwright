@@ -299,6 +299,33 @@ class Judgment(LoopCase):
                     self.assertEqual(self.w.events("finish"), [])
 
 
+class SentBack(LoopCase):
+    """A build sent back after a DONE without `finish` runs it and reports again: that DONE is read before the close."""
+
+    def sent_back(self, second):
+        s = self.w.started(BRANCH, turns=[[*PLANNED, *WORK, *done("First try", qa="ran it")], [FINISH, *second]])
+        self.assertIn("HW:DONE · First try", self.w.watch_once().stdout)
+        self.w.hw("prompt", s["session"], "Run hw-employee finish, then report again")
+        return s
+
+    def test_its_second_done_is_read_and_wakes_the_coordinator_before_it_is_closed(self):
+        """The coordinator had its first DONE, so it keeps the build and starts its review and QA (hwconductor: takes_done)."""
+        s = self.sent_back(done("Added the greeting", qa="ran it"))
+        self.assertIn("HW:DONE · Added the greeting", self.w.watch_once().stdout)
+        self.w.watch_ticks(2)
+        self.assertEqual(self.w.events("done"), ["First try", "Added the greeting"])
+        self.assertEqual(self.w.session(s["session"])["status"], "closed")
+        self.assertEqual(self.w.rows("SELECT hat FROM sessions WHERE hat IN ('review','qa')"), [])
+
+    def test_its_second_done_that_needs_judgment_wakes_the_coordinator(self):
+        s = self.sent_back(done("Added the greeting", qa="none", pr="https://github.com/o/r/pull/7"))
+        out = self.w.watch_once().stdout
+        self.assertIn("HW:DONE · Added the greeting", out)
+        self.assertIn("PR with no real QA in its QA: line", out)
+        self.w.watch_ticks(2)
+        self.assertEqual(self.w.rows("SELECT hat FROM sessions WHERE hat IN ('review','qa')"), [])
+
+
 class Hold(DaemonCase):
     """OpenCode cannot refuse a turn's end, and Claude Code's case of work tracked with no watcher armed arises when a
     turn ends: here the watcher does not end with a turn, so that case does not arise."""

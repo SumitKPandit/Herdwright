@@ -557,6 +557,25 @@ class PromptTests(GateCase):
             self.z.cmd_prompt([f"S{self.sid}", "hello"])
         self.assertEqual(self.mock_prompt_worker.call_args.args, ("build-t20", "hello"))
 
+    def test_a_prompt_puts_a_finished_session_back_to_running_and_leaves_any_other_status(self):
+        """A session sent back after its DONE is working again (T457): its next DONE is read before it is closed."""
+        for before, after in (("finished", "running"), ("running", "running"), ("waiting_user", "waiting_user")):
+            with self.subTest(before):
+                self.conn.execute("UPDATE sessions SET status=? WHERE id=?", (before, self.sid))
+                self.conn.commit()
+                with self.state("idle"):
+                    self.z.cmd_prompt([f"S{self.sid}", "Run finish, then report again"])
+                self.assertEqual(self.conn.execute("SELECT status FROM sessions WHERE id=?", (self.sid,)).fetchone()[0], after)
+
+    def test_a_sent_back_review_that_runs_finish_is_not_closed_before_its_next_done(self):
+        self.conn.execute("UPDATE sessions SET status='finished', hat='review' WHERE id=?", (self.sid,))
+        self.conn.commit()
+        with self.state("idle"):
+            self.z.cmd_prompt([f"S{self.sid}", "Run finish --verdict, then report again"])
+        self.conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (20,'x','finish',?)", (f"S{self.sid} review",))
+        self.conn.commit()
+        self.assertEqual(self.z.hwconductor.finished_sessions(self.conn), ([], []))
+
     def dies(self, call, *texts):
         self.output.seek(0)
         self.output.truncate(0)
