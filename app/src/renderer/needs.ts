@@ -40,14 +40,16 @@ export class NeedsModel {
   private cards: Card[] = [];
   private readonly putOffKeys: Set<string>;
   private readonly asks: PermissionRequest[] = [];
+  private read = false;
 
   constructor(store: Store | null) {
     this.store = store;
     this.putOffKeys = new Set(this.load());
   }
 
-  /** The board's items, polled. A card keeps its sent state and reply; a put-off key whose item is gone is dropped. */
-  update(items: NeedsItem[]): void {
+  /** The board's items, polled. A card keeps its sent state and reply; a put-off key whose item is gone is dropped.
+   *  Returns the arrivals: keys the read before did not list (none on the first read, T453 Q1320). */
+  update(items: NeedsItem[]): number {
     const before = new Map(this.cards.map((c) => [c.key, c]));
     this.cards = items.map((item) => {
       const key = cardKey(item);
@@ -56,6 +58,9 @@ export class NeedsModel {
     const listed = new Set(this.cards.map((c) => c.key));
     for (const key of this.putOffKeys) if (!listed.has(key)) this.putOffKeys.delete(key);
     this.save();
+    const arrivals = this.read ? [...listed].filter((key) => !before.has(key)).length : 0;
+    this.read = true;
+    return arrivals;
   }
 
   get open(): Card[] {
