@@ -167,18 +167,25 @@ def secrets(files):
     return out
 
 
+def without_moved_lines(files):
+    """The files with only the added lines that are new: one whose exact text the same diff removes was moved (T449)."""
+    removed = {t.strip() for f in files for t in f["removed"]}
+    return [dict(f, added=[(n, t) for n, t in f["added"] if t.strip() not in removed]) for f in files]
+
+
 def analyze(diff):
     files = parse_diff(diff)
+    new = without_moved_lines(files)
     return {"files": len(files), "added": sum(len(f["added"]) for f in files), "removed": sum(len(f["removed"]) for f in files),
             "biggest": [{"file": f["path"], "added": len(f["added"]), "removed": len(f["removed"])}
                         for f in sorted(files, key=lambda f: -(len(f["added"]) + len(f["removed"])))[:5]],
             "tests_changed": [f["path"] for f in files if is_test(f["path"])],
             "source_without_test": files_without_test(files),
-            "debug_leftovers": debug_leftovers(files),
+            "debug_leftovers": debug_leftovers(new),
             "new_dependencies": new_dependencies(files),
             "migrations": [f["path"] for f in files if MIGRATION_PATH.search(f["path"])],
             "large_changes": large_changes(files),
-            "secrets": secrets(files)}
+            "secrets": secrets(new)}
 
 
 def render_facts(d):
