@@ -1800,22 +1800,6 @@ def cmd_ready(args):
         conn.close()  # tests run many commands in one process: an open connection warns into their output
 
 
-def without_you(conn, tid):
-    """The ready message's one line on what the standing go-aheads did for task tid, or None: the latest plan approval
-    when it was by rule, the conductor's merge and its core sync (hwconductor: merge_clean)."""
-    def latest(kind, like):
-        row = conn.execute("SELECT text FROM events WHERE task_id=? AND kind=? AND text LIKE ? ORDER BY id DESC",
-                           (tid, kind, like)).fetchone()
-        return row["text"] if row else None
-    approval = conn.execute("SELECT text FROM events WHERE task_id=? AND kind='plan-approve' ORDER BY id DESC", (tid,)).fetchone()
-    merged = latest("conductor", "merged % without the user")
-    synced = latest("conductor", "core sync after merge: % carried to main")
-    parts = (["plan approved by rule"] if approval and APPROVED_BY_RULE in approval["text"] else []) + (
-        [merged.removesuffix(" without the user")] if merged else []) + (
-        [synced.removeprefix("core sync after merge: ")] if synced else [])
-    return "Without you: " + "; ".join(parts) if parts else None
-
-
 def ready_message(conn, tid, t):
     """The text of `ready` for task t."""
     rounds = {hat: conn.execute("SELECT * FROM sessions WHERE task_id=? AND hat=? ORDER BY id", (tid, hat)).fetchall()
@@ -1861,7 +1845,6 @@ def ready_message(conn, tid, t):
         sid, _, text = e["text"].partition(": ")
         if sid in ids and f"follow-up: {one_line(text)}" not in eyes:
             eyes.append(f"follow-up: {one_line(text)}")
-    lines += [line] if (line := without_you(conn, tid)) else []
     lines.append("Worth your eyes:")
     lines += [f"  - {e}" for e in eyes[:READY_EYES]] or ["  - nothing flagged"]
     if len(eyes) > READY_EYES:
@@ -2666,7 +2649,7 @@ def plan_handover(plan, steps):
     return text + f"Every step of it is done: add the steps of this assignment below them, numbered on from {steps[-1]['n'] + 1}. "
 
 
-PLAN_USAGE = 'plan check <T> [repo=<repo>] [ok [open=<Product|Design|Business>]] | plan approve <T> [repo=<repo>] "<the user\'s words>"'
+PLAN_USAGE = 'plan check <T> [repo=<repo>] [ok] | plan approve <T> [repo=<repo>] "<the user\'s words>"'
 
 
 def plan_to_judge(conn, tid, repo, doing):
@@ -2703,31 +2686,18 @@ def plan_shown(conn, tid, repo):
           f"plan session with what is missing.")
 
 
-def plan_recorded(conn, tid, plan, kind, said, quiet=False):
-    """Record Herdwright's check or the user's approval of `plan` and say what its build still waits for (unless quiet)."""
+def plan_recorded(conn, tid, plan, kind, said):
+    """Record Herdwright's check or the user's approval of `plan` and say what its build still waits for."""
     require_lock()
     log_event(conn, tid, kind, hwlib.plan_event_text(plan, said))
     conn.commit()
-    if not quiet:
-        print(hwlib.build_wait_problem(conn, tid, plan) or f"recorded; a build may start on T{tid}")
+    print(hwlib.build_wait_problem(conn, tid, plan) or f"recorded; a build may start on T{tid}")
 
 
-OPEN_OWNERS = ("Product", "Design", "Business")  # a plan that leaves their decision open waits for the user
-APPROVED_BY_RULE = "approved by rule: no product, design or business decision open"
-
-
-def plan_checked(conn, tid, repo, open_owner=None):
-    """Record the check; with plan approval on and its rule on, also approve the plan when nothing is open: no
-    `open=<owner>` from the coordinator and no open question of the task."""
+def plan_checked(conn, tid, repo):
     s, plan, _ = plan_to_judge(conn, tid, repo, "check")
-    questions = [f"Q{r[0]}" for r in conn.execute("SELECT id FROM questions WHERE task_id=? AND status='open' ORDER BY id", (tid,))]
-    by_rule = hwlib.plan_approval() and hwlib.auto_plan_approval_on() and not open_owner and not questions
     plan_recorded(conn, tid, plan, "plan-check", f"checked against {Path(s['brief']).name}: every requirement has a test, "
-                  "the behaviour to protect is listed" + (f"; open={open_owner}" if open_owner else ""), quiet=by_rule)
-    if by_rule:
-        plan_recorded(conn, tid, plan, "plan-approve", APPROVED_BY_RULE)
-    elif questions and hwlib.plan_approval() and hwlib.auto_plan_approval_on():
-        print(f"{', '.join(questions)} {'is' if len(questions) == 1 else 'are'} open on T{tid}: the user approves this plan")
+                  "the behaviour to protect is listed")
 
 
 def plan_approved(conn, tid, repo, words):
@@ -2742,9 +2712,7 @@ def cmd_plan(args):
     plan session and its build. `check` reads the task's plan file mechanically (as `hw-plan check` does: the
     behaviour to protect, a new test per requirement, well-formed steps that each name their tests) and prints its
     two test sections and the brief to read them against; `check <T> ok` records that Herdwright compared them and
-    found every requirement of the brief with a test and the behaviour to protect listed; with plan approval on it
-    also approves the plan by rule (`configure --auto-plan-approval`) unless `open=<Product|Design|Business>` names
-    a decision the plan leaves open or the task has an open question. `approve` records the
+    found every requirement of the brief with a test and the behaviour to protect listed. `approve` records the
     user's approval in their words; a build waits for it only when they switched plan approval on (`configure
     --plan-approval on`). A task with a brief per repository has a plan per repository: `repo=` says which one."""
     if len(args) < 2 or args[0] not in ("check", "approve"):
@@ -2755,11 +2723,8 @@ def cmd_plan(args):
     repo, said = plan_arguments(args)
     if args[0] == "approve" and len(said) == 1:
         plan_approved(conn, tid, repo, said[0])
-    elif args[0] == "check" and said[:1] == ["ok"] and len(said) <= 2:
-        owner = said[1].removeprefix("open=") if len(said) == 2 and said[1].startswith("open=") else None
-        if len(said) == 2 and owner not in OPEN_OWNERS:
-            die(f"open= takes {', '.join(OPEN_OWNERS[:-1])} or {OPEN_OWNERS[-1]}, not '{owner or said[1]}'")
-        plan_checked(conn, tid, repo, owner)
+    elif args[0] == "check" and said == ["ok"]:
+        plan_checked(conn, tid, repo)
     elif args[0] == "check" and not said:
         plan_shown(conn, tid, repo)
     else:
@@ -2817,6 +2782,8 @@ def send_prompt(conn, s, text, redirect, what, check_open_questions=False):
     if not ok:
         die(f"prompt to S{s['id']} failed: {err.strip()}")
     resume_session(conn, s["id"])
+    # sent back after its DONE, it works again: its next DONE is read before the conductor closes it (T457)
+    conn.execute("UPDATE sessions SET status='running' WHERE id=? AND status='finished'", (s["id"],))
     log_event(conn, s["task_id"], "prompt", f"S{s['id']} {what}" + (" (redirect)" if redirect else ""))
     conn.commit()
     print(f"prompted S{s['id']} ({state}): {what}")
@@ -5176,10 +5143,6 @@ def cmd_runtime(args):
 CONFIGURE_KEYS = ("model", "effort", "variant", "max-sessions")
 PLAN_APPROVAL = {"on": True, "off": None}
 TOKEN_CAPS = {"on": None, "off": False}  # settings.json `token_caps`: off lifts every task's cap; on holds each again
-# the standing go-aheads: option -> (settings.json key, what configure calls it); each on unless the key holds false
-GO_AHEADS = {"auto-merge": ("auto_merge", "automatic merge"),
-             "auto-plan-approval": ("auto_plan_approval", "plan approval by rule"),
-             "core-sync-after-merge": ("core_sync_after_merge", "core sync after merge")}
 COORDINATOR_NOTE = ("the coordinator's own choice holds from its next start: a session that is running keeps its model, "
                     "which only you can change there (Claude Code: /model; OpenCode: its model picker)")
 
@@ -5203,14 +5166,7 @@ def configure_report(runtime):
         lines.append("plan approval on: a build starts only after you approved its plan")
     if not token_caps_on():
         lines.append("token caps    lifted for every task (`--token-cap on` holds each task's own cap again)")
-    lines.append(go_aheads_line())
     return lines + [f"stored in     {path}"]
-
-
-def go_aheads_line():
-    """configure's line on the standing go-aheads: each by name, on or off."""
-    return "standing go-aheads  " + " · ".join(
-        f"{name} {'on' if getattr(hwlib, key + '_on')() else 'off'}" for key, name in GO_AHEADS.values())
 
 
 def store_step(runtime, step, values):
@@ -5227,8 +5183,7 @@ def store_step(runtime, step, values):
 
 def cmd_configure(args):
     """configure [--model <model>] [--effort <effort> | --variant <variant>] [--max-sessions <n>] [--step <step>]
-    [--plan-approval on|off] [--token-cap on|off] [--auto-merge on|off] [--auto-plan-approval on|off]
-    [--core-sync-after-merge on|off] [--clear <key>]…
+    [--plan-approval on|off] [--token-cap on|off] [--clear <key>]…
     — show, set or clear what the user chose for the sessions Herdwright starts: the model, its effort (Claude Code)
     or variant (OpenCode), and how many sessions may be open at once. Herdwright ships no model, effort or variant:
     what is not set is not passed, so Claude Code's own default applies; OpenCode needs a model, which `coordinator`
@@ -5239,18 +5194,16 @@ def cmd_configure(args):
     Herdwright's home, which `claude` reads; without one it runs the model you start it with). --plan-approval on
     makes every build wait for the user's approval of its plan (`plan approve`); off, the default, for Herdwright's
     check alone. --token-cap off lifts every task's token cap (`task set T<id> token_cap=`) at once; on, the default,
-    holds each task's own cap again. The standing go-aheads, each on by default: --auto-merge off stops the conductor
-    merging a task whose review and QA are clean; --auto-plan-approval off makes every plan wait for the user when plan
-    approval is on; --core-sync-after-merge off stops it carrying the merged core commits to the local main. --clear <key> (model, effort, variant, max-sessions) removes a choice. Prints
+    holds each task's own cap again. --clear <key> (model, effort, variant, max-sessions) removes a choice. Prints
     what now holds."""
     runtime = install_runtime()
     path, keys = MODEL_CONFIG[runtime]
-    values, step, approval, caps, go_aheads = {}, None, None, None, {}
+    values, step, approval, caps = {}, None, None, None
     while args:
         flag = args.pop(0)
         value = args.pop(0) if args else None
         key = flag[2:] if flag.startswith("--") else None
-        if value is None or key not in (*CONFIGURE_KEYS, "clear", "step", "plan-approval", "token-cap", *GO_AHEADS):
+        if value is None or key not in (*CONFIGURE_KEYS, "clear", "step", "plan-approval", "token-cap"):
             die(cmd_configure.__doc__.split(" — ")[0].replace("configure", "usage: hw configure", 1))
         if key == "step":
             if value not in STEPS:
@@ -5268,11 +5221,6 @@ def cmd_configure(args):
             if value not in TOKEN_CAPS:
                 die(f"--token-cap takes on or off, not '{value}'")
             caps = value
-            continue
-        if key in GO_AHEADS:
-            if value not in ("on", "off"):
-                die(f"--{key} takes on or off, not '{value}'")
-            go_aheads[GO_AHEADS[key][0]] = None if value == "on" else False
             continue
         if key == "clear" and value not in CONFIGURE_KEYS:
             die(f"--clear takes one of {', '.join(CONFIGURE_KEYS)}, not '{value}'")
@@ -5295,8 +5243,6 @@ def cmd_configure(args):
         die("--max-sessions counts every session: it is not a step's (leave --step out)")
     if step and not values and approval:
         die("--plan-approval holds for every build: it is not a step's (leave --step out)")
-    if step and go_aheads:
-        die(f"--{next(o for o, (k, _) in GO_AHEADS.items() if k in go_aheads)} holds for every task: it is not a step's (leave --step out)")
     if step and caps:
         die("--token-cap holds for every task: it is not a step's (leave --step out)")
     if step and not values:
@@ -5304,10 +5250,8 @@ def cmd_configure(args):
     if runtime == "claude" and step == COORDINATOR and values.get("effort") == SESSION_ONLY_EFFORT:
         die(f"Claude Code keeps the effort '{SESSION_ONLY_EFFORT}' for one session only, never as a setting: "
             f"start the coordinator with `claude --effort {SESSION_ONLY_EFFORT}`, or set a lower one here")
-    if values or approval or caps or go_aheads:
+    if values or approval or caps:
         require_profile()
-    if go_aheads:
-        store_config(PROFILE_DIR / "config" / "settings.json", go_aheads)
     if approval:
         store_config(PROFILE_DIR / "config" / "settings.json", {"plan_approval": PLAN_APPROVAL[approval]})
     if caps:
