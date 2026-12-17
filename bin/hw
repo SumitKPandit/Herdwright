@@ -4464,6 +4464,7 @@ def fold_answer(raw):
             raise ValueError(f"topic name {t['slug']!r} is not kebab-case")
     root = (PROFILE_DIR / "knowledge").resolve()
     for k in knowledge:
+        k["file"] = k["file"].removeprefix("knowledge/")  # the model often names the folder too (QA, 2026-12-17)
         if not (root / k["file"]).resolve().is_relative_to(root):
             raise ValueError(f"knowledge file {k['file']!r} is outside {root}")
     return topics, lessons, knowledge
