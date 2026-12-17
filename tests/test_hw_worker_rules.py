@@ -1,4 +1,4 @@
-"""The rules a worker loads before its brief (bin/hw: hat_kit): only what its hat needs, and no rule lost (T350).
+"""The rules a worker loads before its brief (bin/lib/hw/spawn.py: hat_kit): only what its hat needs, and no rule lost (T350).
 The core rules every hat loads, the profile's rules.md sections scoped to hats, and the on-demand skills a hat reads."""
 import re
 import unittest
@@ -214,7 +214,7 @@ class ReachTests(KitCase):
                         self.assertIn(flat(anchor), reachable, f"{hat} ({where}) misses: {anchor[:60]}")
 
     def test_fanning_out_names_sub_agents_only(self):
-        """No worker has the `Workflow` tool (bin/hw: CLAUDE_TOOLS_OFF), so the rule names no workflow."""
+        """No worker has the `Workflow` tool (bin/lib/hw/spawn.py: CLAUDE_TOOLS_OFF), so the rule names no workflow."""
         for hat in HATS:
             self.assertIn("- **Fan out sparingly.** Use sub-agents only for many independent units of work, at most",
                           self.kit_text(hat), hat)

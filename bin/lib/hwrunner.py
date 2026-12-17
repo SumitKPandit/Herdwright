@@ -25,7 +25,7 @@ def run(cmd):
 
 
 def herdr(*args):
-    """Any herdr command: bin/hw: herdr_json creates workspaces and reads an agent with it, its callers reading the JSON."""
+    """Any herdr command: bin/lib/hw/lock.py: herdr_json creates workspaces and reads an agent with it, its callers reading the JSON."""
     return run(["herdr", *args])
 
 

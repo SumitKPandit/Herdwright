@@ -40,7 +40,7 @@ def read_lines(file, text):
 
 
 def words_of(lines):
-    return sum(len(line.text.split()) for line in lines)  # as `bin/hw: context_words` counts
+    return sum(len(line.text.split()) for line in lines)  # as `bin/lib/hw/watch.py: context_words` counts
 
 
 def item(kind, lines, reason):

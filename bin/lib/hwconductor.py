@@ -51,7 +51,7 @@ def handed_over_sessions(conn, idle):
 
 def replace_handed_over(conn, cli, s, mine):
     """Close a handed-over build keeping its worktree, and spawn a fresh build with its arguments and runtime there:
-    its first prompt names the note (bin/hw: hat_intro). Returns a wake line, or None when the fresh build started."""
+    its first prompt names the note (bin/lib/hw/sessions.py: hat_intro). Returns a wake line, or None when the fresh build started."""
     tag = f"S{s['id']} T{s['task_id']}"
     rc, out = _run(conn, cli, ["close", f"S{s['id']}", "keep-worktree"])
     if rc != 0:
