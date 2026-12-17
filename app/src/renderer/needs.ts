@@ -118,7 +118,7 @@ export class NeedsModel {
 
   /** Nothing open, put off or asking: the pane may say nothing needs the user. */
   get empty(): boolean {
-    return this.cards.length + this.asks.length === 0;
+    return this.waiting === 0;
   }
 
   putOff(key: string): void {
