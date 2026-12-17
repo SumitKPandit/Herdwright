@@ -1,8 +1,12 @@
 // The window's only way to reach the main process: a few named calls (context isolation on, no Node in the page).
-const { contextBridge, ipcRenderer } = require("electron") as typeof import("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron") as typeof import("electron");
 
 contextBridge.exposeInMainWorld("herdwright", {
-  send: (text: string) => ipcRenderer.invoke("chat:send", text),
+  send: (text: string, files?: unknown[]) => ipcRenderer.invoke("chat:send", text, files),
+  pickFiles: () => ipcRenderer.invoke("files:pick"),
+  describe: (paths: string[]) => ipcRenderer.invoke("files:describe", paths),
+  pathForFile: (file: File) => webUtils.getPathForFile(file),
+  savePastedImage: (bytes: Uint8Array) => ipcRenderer.invoke("files:paste", bytes),
   answerPermission: (id: string, allow: boolean) => ipcRenderer.invoke("permission:answer", id, allow),
   onCoordinator: (listener: (event: unknown) => void) => {
     ipcRenderer.on("coordinator", (_event, value) => listener(value));

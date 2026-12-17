@@ -2,8 +2,9 @@
 // while it waits on a permission card, wait here and go one at a time; a turn the app did not start is a wake.
 // Once its conversation holds `compactAt` tokens it is compacted at a turn's end, when nothing waits to be sent (T448).
 import { OPENING } from "../../shared/messages.ts";
-import type { CoordinatorEvent, ModelChoice } from "../../shared/types.ts";
+import type { Attachment, CoordinatorEvent, ModelChoice } from "../../shared/types.ts";
 import { pickLabel } from "../../renderer/model-picker.ts";
+import { messageWithFiles } from "../../renderer/attachments.ts";
 import { ClaudeCodeDriver } from "./claude-code.ts";
 import type { Driver, DriverEvent } from "./driver.ts";
 import { OpenCodeDriver } from "./opencode.ts";
@@ -53,13 +54,14 @@ export class Coordinator {
   }
 
   /** False when the coordinator has stopped: the message was not taken. */
-  async send(text: string): Promise<boolean> {
+  async send(text: string, files: Attachment[] = []): Promise<boolean> {
     if (this.ended) return false;
     const id = ++this.nextId;
     const wait = this.busy || this.permissions.size > 0;
-    this.emit({ type: "user", id, text, queued: wait });
-    if (wait) this.queued.push({ id, text });
-    else await this.deliver(text);
+    this.emit({ type: "user", id, text, files, queued: wait });
+    const message = messageWithFiles(text, files);
+    if (wait) this.queued.push({ id, text: message });
+    else await this.deliver(message);
     return true;
   }
 
