@@ -19,6 +19,7 @@ SITE = HOME / "docs"
 PAGE = SITE / "index.html"
 REPOSITORY = "https://github.com/SumitKPandit/Herdwright"
 REFERENCE = f"{REPOSITORY}/blob/main/docs/reference.md"
+OLD_HEADINGS = ("One git worktree per agent", "A guard on every session")  # mechanisms, not benefits (T466 finding 4)
 CLONE = f"git clone {REPOSITORY}.git"
 DOMAIN = "hw.sumitkpandit.com"
 SITE_URL = f"https://{DOMAIN}/"
@@ -55,6 +56,9 @@ FEATURES = {  # the features on the page (plan D1 after D11); the rest are in do
     "setup-check": "test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool",
     "every-claim-tested": "test_readme_claims.py::ReadmeClaims.test_every_block_is_backed_by_a_test_or_says_what_else_it_is",
     "licence": "test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text",
+    "token-cap": "test_hw_tokens.py::TokenTests.test_reaching_the_cap_stops_the_workers_and_asks_once",
+    "desktop-app": "test_app.py::AppSuite.test_the_apps_own_tests_pass",
+    "go-aheads": "test_hw_configure.py::OnClaudeCode.test_each_standing_go_ahead_switches_off_and_on_alone",
 }
 
 
@@ -223,6 +227,53 @@ class LandingPageTests(unittest.TestCase):
         self.assertIn(REFERENCE, footer)
         self.assertIn("Apache License 2.0", " ".join(b["text"] for b in self.page.blocks))
 
+    def position(self, test):
+        return next(n for n, (tag, attrs, _, _) in enumerate(self.page.elements) if test(tag, attrs))
+
+    def test_the_hero_names_the_pain_before_any_graphic(self):
+        hero = [(tag, attrs) for tag, attrs, _, ancestors in self.page.elements if ("section", "top") in ancestors]
+        tags = [tag for tag, _ in hero]
+        self.assertIn("h1", tags)
+        graphics = [n for n, (tag, _) in enumerate(hero) if tag in {"canvas", "img"}]
+        self.assertTrue(all(n > tags.index("h1") for n in graphics), "on a phone the h1 comes before any graphic")
+        lead = " ".join(b["text"] for b in self.page.blocks if "one-coordinator" in b["features"])
+        self.assertIn("babysit", lead.lower(), "the line under the h1 names the pain")
+
+    def test_section_headings_lead_with_the_benefit(self):
+        headings = [" ".join(b.split()) for b in re.findall(r"<h2[^>]*>(.*?)</h2>", self.html, re.S)]
+        self.assertEqual([h for h in headings if h in OLD_HEADINGS], [])
+        self.assertTrue({"brief-and-worktree", "coordinator-hands-off"} <= {
+            attrs.get("data-feature") for _, attrs, _, _ in self.page.elements}, "the blocks stay")
+
+    def test_the_tested_claims_promise_comes_right_after_the_hero(self):
+        sections = [(attrs.get("id"), n) for n, (tag, attrs, _, ancestors) in enumerate(self.page.elements)
+                    if tag == "section" and not any(t == "section" for t, _ in ancestors)]
+        band = self.position(lambda tag, attrs: attrs.get("data-feature") == "every-claim-tested")
+        self.assertEqual(sections[0][0], "top")
+        self.assertTrue(sections[1][1] < band and (len(sections) < 3 or band < sections[2][1]),
+                        "the tested-claims block is in the first section after the hero")
+        self.assertRegex(self.html, rf'href="{re.escape(REPOSITORY)}/blob/main/tests/test_landing_page.py"')
+
+    def test_the_requirements_are_next_to_the_call_to_action(self):
+        hero = [b for b in self.page.blocks if b["line"] and "macOS" in b["text"] and "herdr" in b["text"]]
+        self.assertTrue(hero, "one line names macOS and herdr")
+        text = hero[0]["text"]
+        self.assertTrue("Claude Code" in text and "OpenCode" in text)
+        self.assertTrue(test_refs(hero[0]), "it names its test")
+        self.assertLess(self.html.find("macOS"), self.html.find('id="hand-off"') if 'id="hand-off"' in self.html
+                        else self.html.find("</section>"), "in the hero")
+
+    def test_the_faq_answers_the_objections_before_start(self):
+        faq = self.position(lambda tag, attrs: attrs.get("id") == "faq")
+        start = self.position(lambda tag, attrs: attrs.get("id") == "start")
+        self.assertLess(faq, start)
+        questions = [" ".join(q.split()) for q in re.findall(r"<h3[^>]*>(.*?)</h3>",
+                     self.html[self.html.find('id="faq"'):self.html.find('id="start"')], re.S)]
+        for asked in ("Does it touch my main branch?", "What does it cost?", "Which OS?"):
+            self.assertIn(asked, questions)
+        self.assertNotIn("Can my team use it?", questions)
+        self.assertIn("Free and open source", self.html)
+
     def test_the_call_to_action_links_to_the_repository(self):
         self.assertRegex(self.html, rf'<a [^>]*href="{re.escape(REPOSITORY)}"[^>]*>\s*Get started on GitHub\s*</a>')
         self.assertIn(CLONE, " ".join(self.html.split()))
@@ -284,11 +335,13 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(tags.count("h1"), 1)
         levels = [int(tag[1]) for tag in tags if re.fullmatch(r"h[1-6]", tag)]
         self.assertEqual([b for a, b in zip(levels, levels[1:]) if b > a + 1], [], "heading levels never skip")
-        self.assertFalse({"picture", "video"} & set(tags), "no photographs or screenshots (plan D5)")
-        self.assertEqual({attrs.get("src") for tag, attrs, _, _ in self.page.elements if tag == "img"}, {LOGO},
-                         "the only image is the logo (plan D5)")
-        self.assertTrue(all(attrs.get("alt") == "" for tag, attrs, _, _ in self.page.elements if tag == "img"),
-                        "the logo beside the name is decoration")
+        self.assertNotIn("video", tags, "no video yet (T467 D6: later)")
+        images = [attrs for tag, attrs, _, _ in self.page.elements if tag == "img"]
+        self.assertTrue(all(a.get("alt") == "" for a in images if a.get("src") == LOGO), "the logo is decoration")
+        for shot in [a for a in images if a.get("src") != LOGO]:  # real screenshots (T467 D6)
+            with self.subTest(shot.get("src")):
+                self.assertTrue(shot.get("alt", "").strip(), "a screenshot says what it shows")
+                self.assertTrue(shot.get("width") and shot.get("height"), "its size is set: no layout shift")
         self.assertIn("viewport", [attrs.get("name") for tag, attrs, _, _ in self.page.elements if tag == "meta"])
 
     def test_the_animation_is_decorative_and_stops_for_reduced_motion(self):
