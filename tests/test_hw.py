@@ -2025,6 +2025,24 @@ class HwTests(unittest.TestCase):
         self.config({})  # no limit set: nothing is queued
         self.z.require_capacity(conn, 7, "claude", "qa")
 
+    def test_a_worker_waiting_on_the_user_holds_no_slot_unless_it_carried_on_working(self):
+        conn = self.session()
+        conn.execute("UPDATE sessions SET status='waiting_user'")
+        conn.commit()
+        (self.root / "config").mkdir(exist_ok=True)
+        (self.root / "config" / "settings.json").write_text(json.dumps({"runtime": "claude"}))
+        self.config({"max_running": 2})
+        idle = {"qa:p1": {"agent": "claude", "agent_status": "idle"}}
+        with patch.object(self.z, "live_agents", return_value=idle):
+            self.assertEqual(self.z.running_count(conn, "claude"), 1)  # the coordinator only
+            self.assertTrue(self.z.slot_free(conn))
+            self.z.require_capacity(conn, 7, "claude", "qa")  # not queued
+        with patch.object(self.z, "live_agents", return_value={"qa:p1": {"agent": "claude", "agent_status": "working"}}):
+            self.assertEqual(self.z.running_count(conn, "claude"), 2)  # it asked and carried on: it works, so it counts
+            self.assertFalse(self.z.slot_free(conn))
+        with patch.object(self.z, "live_agents", return_value={}):  # herdr can't be listed: the DB's word, waiting is not working
+            self.assertEqual(self.z.running_count(conn, "claude"), 1)
+
     def test_context_budget_check(self):
         self.z.HW_HOME = self.root / "home"
         self.z.HW_HOME.mkdir()

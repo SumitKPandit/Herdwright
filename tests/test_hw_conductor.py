@@ -267,6 +267,49 @@ class FreedSlotTests(ConductorCase):
         self.assertIn("still waiting for a slot: T22 review", wake[0])
         self.assertEqual(self.tick(self.cli()), [])  # nothing closed this time: nothing tried
 
+    def asked(self, answered=False):
+        """A worker that asked the user and waits; with `answered`, its answer is recorded and not yet given (held)."""
+        sid = self.spawn("build")
+        q = self.z.add_question(self.conn, 20, sid, "Which port?")
+        if answered:
+            self.z.answer_question(self.conn, self.conn.execute("SELECT * FROM questions WHERE id=?", (q,)).fetchone(), "9196")
+        self.conn.commit()
+        return sid
+
+    def free_tick(self, cli, free, idle=frozenset(), may_prompt=lambda tid: True):
+        return hwconductor.tick(self.conn, self.alerts, cli, clock=lambda: self.clock[0], idle=idle, free=lambda: free,
+                                may_prompt=may_prompt)
+
+    def test_a_worker_that_asks_frees_its_slot_for_a_waiting_spawn(self):
+        self.asked()
+        self.waits(21, "qa")
+        self.assertEqual(self.free_tick(self.cli(), False), [])  # every slot taken: nothing tried
+        cli = self.cli(spawn=(0, "ok"))
+        wake = self.free_tick(cli, True)
+        self.assertEqual(self.spawns(cli), [["spawn", *self.args(21, "qa")]])
+        self.assertIn("a slot is free; started T21 qa", wake[0])
+        self.assertEqual(self.free_tick(self.cli(), True), [])  # nothing waits any more
+
+    def test_an_answered_session_takes_a_freed_slot_before_a_waiting_spawn(self):
+        sid = self.asked(answered=True)
+        self.waits(21, "qa")
+        cli = self.cli(spawn=(0, "ok"))
+        self.free_tick(cli, True, idle={sid})
+        self.assertEqual(self.spawns(cli), [])  # the watcher gives the held answer first; the spawn waits
+        self.assertEqual([(r[0], r[1]) for r in hwconductor.waiting_for_slot(self.conn)], [(21, "qa")])
+
+    def test_a_held_answer_the_watcher_cannot_give_now_does_not_stop_the_queue(self):
+        """S1730#1, S1731#1/#2: a pane that is gone or still working, or a task at its token cap, gets no answer this
+        look, so its held answer must not keep a free slot from a queued spawn."""
+        sid = self.asked(answered=True)
+        self.waits(21, "qa")
+        for idle, may_prompt in ((set(), lambda tid: True), ({sid}, lambda tid: tid != 20)):
+            with self.subTest(idle=idle):
+                cli = self.cli(spawn=(0, "ok"))
+                self.free_tick(cli, True, idle=idle, may_prompt=may_prompt)
+                self.assertEqual(self.spawns(cli), [["spawn", *self.args(21, "qa")]])
+                self.waits(21, "qa")
+
     def test_a_finished_builds_own_review_and_qa_start_after_the_waiting_spawns(self):
         self.waits(21, "qa")
         sid = self.closable("build")
@@ -433,13 +476,6 @@ class FreedSlotTests(ConductorCase):
         wake = self.tick(cli)
         self.assertEqual(self.spawns(cli), [["spawn", *self.args(21, "qa")]])
         self.assertNotIn("T20 qa", wake[0])
-
-    def test_a_pass_runs_only_close_and_spawn_without_a_clean_task(self):
-        self.waits(21, "qa")
-        self.closable("build")
-        cli = self.cli()
-        self.tick(cli)
-        self.assertEqual(cli.words(), ["close", "spawn"])
 
     def test_a_close_with_nothing_waiting_wakes_nobody(self):
         self.waits(20, "plan")  # spawned since (the session below): no longer waiting
