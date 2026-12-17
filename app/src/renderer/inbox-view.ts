@@ -78,6 +78,7 @@ export class InboxView {
         this.needs.turnEnded(this.chat.lastReply);
       }
     } else return;
+    api.waiting(this.needs.waiting);
     this.chat.permissions(this.needs.permissions.length > 0);
     this.model.changed();
     this.draw();
@@ -90,6 +91,7 @@ export class InboxView {
     const board = JSON.parse(answer.body) as { updated?: string; needs_input: NeedsItem[]; columns?: BoardColumn[] };
     const arrivals = this.needs.update(board.needs_input);
     if (arrivals) api.needsYou(arrivals);
+    api.waiting(this.needs.waiting);
     this.board.update(board.columns ?? [], board.updated);
     this.chat.boardRead(board.columns ?? []);
     this.model.boardRead();
