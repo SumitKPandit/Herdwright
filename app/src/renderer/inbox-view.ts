@@ -67,7 +67,10 @@ export class InboxView {
   /** The coordinator's events: the chat's turns, its state, its permission requests and its turn's end. */
   async coordinatorEvent(event: ShownEvent): Promise<void> {
     this.chat.show(event);
-    if (event.type === "permission") this.needs.addPermission(event.request);
+    if (event.type === "permission") {
+      this.needs.addPermission(event.request);
+      api.needsYou(1);
+    }
     else if (event.type === "permission-closed") this.needs.closePermission(event.id);
     else if (event.type === "state") {
       if (event.state === "idle") {
@@ -85,7 +88,8 @@ export class InboxView {
     this.problems.board = answer.ok ? null : answer.problem;
     if (!answer.ok) return this.draw();
     const board = JSON.parse(answer.body) as { updated?: string; needs_input: NeedsItem[]; columns?: BoardColumn[] };
-    this.needs.update(board.needs_input);
+    const arrivals = this.needs.update(board.needs_input);
+    if (arrivals) api.needsYou(arrivals);
     this.board.update(board.columns ?? [], board.updated);
     this.chat.boardRead(board.columns ?? []);
     this.model.boardRead();
