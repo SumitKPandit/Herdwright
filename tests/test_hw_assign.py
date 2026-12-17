@@ -531,13 +531,63 @@ class FourStepTests(AssignCase):
         web, web_plan = self.second_repo()
         self.planned()
         self.planned(plan_file=web_plan, **web)
-        (self.profile / "config" / "settings.json").write_text(json.dumps({"plan_approval": True}))
+        self.approval_by_hand()
         for repo in ("api", "web"):
             self.hw(self.z.cmd_plan, "check", "T20", f"repo={repo}", "ok")
         self.assertIn("say which with repo=api or repo=web", self.hw(self.z.cmd_plan, "approve", "T20", "go", code=1))
         self.assertIn("recorded; a build may start on T20", self.hw(self.z.cmd_plan, "approve", "T20", "repo=web", "go"))
         self.refused("build", "plan approval is on and the user has not approved this plan")
         self.assertEqual(self.session(self.spawn("build", **web))["hat"], "build")
+
+    def approval_by_hand(self, rule=False):
+        """Plan approval on; the rule that approves a plan with nothing open at its check off unless `rule`."""
+        settings = {"plan_approval": True} | ({} if rule else {"auto_plan_approval": False})
+        (self.profile / "config" / "settings.json").write_text(json.dumps(settings))
+
+    def approvals(self):
+        return [r[0] for r in self.conn.execute("SELECT text FROM events WHERE task_id=20 AND kind='plan-approve'")]
+
+    def test_a_checked_plan_with_nothing_open_is_approved_by_rule(self):
+        self.planned()
+        self.approval_by_hand(rule=True)
+        said = self.hw(self.z.cmd_plan, "check", "T20", "ok")
+        self.assertIn("recorded; a build may start on T20", said)
+        self.assertEqual(len(self.approvals()), 1)
+        self.assertIn("approved by rule: no product, design or business decision open", self.approvals()[0])
+        self.assertEqual(self.session(self.spawn("build"))["hat"], "build")
+
+    def test_a_plan_with_an_open_decision_still_waits_for_the_user(self):
+        self.planned()
+        self.approval_by_hand(rule=True)
+        self.hw(self.z.cmd_plan, "check", "T20", "ok", "open=Product")
+        self.assertEqual(self.approvals(), [])
+        check, = [r[0] for r in self.conn.execute("SELECT text FROM events WHERE task_id=20 AND kind='plan-check'")]
+        self.assertIn("open=Product", check)
+        self.refused("build", "plan approval is on and the user has not approved this plan")
+
+    def test_an_open_question_of_the_task_keeps_the_plan_for_the_user(self):
+        self.planned()
+        self.approval_by_hand(rule=True)
+        self.conn.execute("INSERT INTO questions(task_id, question, status, asked_at) VALUES (20, 'Which copy?', 'open', 'x')")
+        self.conn.commit()
+        qid = self.conn.execute("SELECT MAX(id) FROM questions").fetchone()[0]
+        said = self.hw(self.z.cmd_plan, "check", "T20", "ok")
+        self.assertEqual(self.approvals(), [])
+        self.assertIn(f"Q{qid} is open on T20: the user approves this plan", said)
+
+    def test_open_takes_product_design_or_business(self):
+        self.planned()
+        self.approval_by_hand(rule=True)
+        said = self.hw(self.z.cmd_plan, "check", "T20", "ok", "open=Engineering", code=1)
+        self.assertIn("open= takes Product, Design or Business, not 'Engineering'", said)
+        self.assertIsNone(self.conn.execute("SELECT 1 FROM events WHERE task_id=20 AND kind LIKE 'plan-%'").fetchone())
+
+    def test_with_plan_approval_by_rule_off_every_plan_waits_for_the_user(self):
+        self.planned()
+        self.approval_by_hand()
+        self.hw(self.z.cmd_plan, "check", "T20", "ok")
+        self.assertEqual(self.approvals(), [])
+        self.refused("build", "plan approval is on and the user has not approved this plan")
 
     def test_a_new_plan_needs_a_new_check(self):
         self.planned()
@@ -547,8 +597,8 @@ class FourStepTests(AssignCase):
 
     def test_plan_approval_is_off_by_default_and_when_on_a_build_waits_for_the_users_words(self):
         self.planned()
+        self.approval_by_hand()
         self.hw(self.z.cmd_plan, "check", "T20", "ok")
-        (self.profile / "config" / "settings.json").write_text(json.dumps({"plan_approval": True}))
         self.refused("build", "plan approval is on and the user has not approved this plan")
         self.assertIn("recorded; a build may start on T20", self.hw(self.z.cmd_plan, "approve", "T20", "looks right, go"))
         self.assertIn('"looks right, go"', self.conn.execute("SELECT text FROM events WHERE kind='plan-approve'").fetchone()[0])

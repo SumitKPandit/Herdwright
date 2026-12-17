@@ -18,6 +18,9 @@ def keys_in(value):
     return {key for inner in value for key in keys_in(inner)} if isinstance(value, list) else set()
 
 
+ALL_GO_AHEADS_ON = "standing go-aheads  automatic merge on · plan approval by rule on · core sync after merge on"
+
+
 class TemplateTests(unittest.TestCase):
     def test_the_template_ships_no_model_effort_or_variant(self):
         for path in sorted(TEMPLATE.glob("*.json")):
@@ -76,7 +79,7 @@ class OnClaudeCode(ConfigureCase):
     def test_with_nothing_set_a_worker_is_started_without_model_or_effort_so_claude_codes_own_default_applies(self):
         self.assertEqual(self.configure(), ["runtime       claude (Claude Code)", "model         not set: Claude Code's own default applies",
                                             "effort        not set: Claude Code's own default applies", "max sessions  not set: no limit",
-                                            f"stored in     {self.config}"])
+                                            ALL_GO_AHEADS_ON, f"stored in     {self.config}"])
         sid = self.spawn("build")
         self.assertNotIn("--model", self.launch())
         self.assertNotIn("--effort", self.launch())
@@ -197,8 +200,40 @@ class OnClaudeCode(ConfigureCase):
         self.assertIn("plan approval on: a build starts only after you approved its plan", said)
         self.assertTrue(hwlib.plan_approval())
         self.assertEqual(json.loads((self.profile / "config" / "settings.json").read_text()), {"runtime": "claude", "plan_approval": True})
-        self.assertNotIn("plan approval", " ".join(self.configure("--plan-approval", "off")))
+        self.assertNotIn("plan approval on:", " ".join(self.configure("--plan-approval", "off")))
         self.assertFalse(hwlib.plan_approval())
+
+    GO_AHEADS = (("auto-merge", "auto_merge", "automatic merge"),
+                 ("auto-plan-approval", "auto_plan_approval", "plan approval by rule"),
+                 ("core-sync-after-merge", "core_sync_after_merge", "core sync after merge"))
+
+    def settings(self):
+        return json.loads((self.profile / "config" / "settings.json").read_text())
+
+    def test_the_three_standing_go_aheads_are_on_until_switched_off(self):
+        said = self.configure()
+        self.assertIn(ALL_GO_AHEADS_ON, said)
+
+    def test_each_standing_go_ahead_switches_off_and_on_alone(self):
+        import hwlib
+        for option, key, name in self.GO_AHEADS:
+            said = " ".join(self.configure(f"--{option}", "off"))
+            self.assertIn(f"{name} off", said)
+            self.assertEqual(self.settings(), {"runtime": "claude", key: False})
+            self.assertFalse(getattr(hwlib, f"{key}_on")())
+            for _, other, other_name in self.GO_AHEADS:
+                if other != key:
+                    self.assertIn(f"{other_name} on", said)
+                    self.assertTrue(getattr(hwlib, f"{other}_on")())
+            self.assertIn(f"{name} on", " ".join(self.configure(f"--{option}", "on")))
+            self.assertTrue(getattr(hwlib, f"{key}_on")())
+
+    def test_a_standing_go_ahead_takes_on_or_off_and_no_step(self):
+        before = self.settings()
+        self.refused("--auto-merge takes on or off, not 'maybe'", "--auto-merge", "maybe")
+        self.refused("--auto-merge holds for every task: it is not a step's (leave --step out)",
+                     "--step", "build", "--auto-merge", "off")
+        self.assertEqual(self.settings(), before)
 
     def test_other_keys_of_the_file_stay(self):
         self.config.write_text(json.dumps({"effort_by_kind": {"design": "high"}, "max_running": 3}))
@@ -222,7 +257,8 @@ class OnOpenCode(ConfigureCase):
     def test_what_the_user_asked_for_is_stored_confirmed_and_used_by_the_next_worker(self):
         said = self.configure("--model", "acme/m-1", "--variant", "low", "--max-sessions", "2")
         self.assertEqual(said, ["runtime       opencode (OpenCode)", "model         acme/m-1", "variant       low",
-                                "max sessions  2 open OpenCode sessions at once, Herdwright's and yours included", f"stored in     {self.config}"])
+                                "max sessions  2 open OpenCode sessions at once, Herdwright's and yours included", ALL_GO_AHEADS_ON,
+                                f"stored in     {self.config}"])
         self.assertEqual(self.stored(), {"model": "acme/m-1", "variant": "low", "max_running": 2})
         sid = self.spawn("build")
         self.assertEqual(self.created()["model"], {"providerID": "acme", "id": "m-1", "variant": "low"})

@@ -1,5 +1,6 @@
 """The lifecycle conductor: a finished hat session is closed once it has run `finish`. The DB, the spawn path and the git
 worktree are real (throwaway profile); only the `bin/hw` child process is a recording fake."""
+import json
 import sqlite3
 import unittest
 
@@ -555,6 +556,147 @@ class HandoverTests(ConductorCase):
         self.tick(real_close, idle={sid})
         self.assertEqual(self.session(sid)["status"], "closed")
         self.assertEqual({p: (self.worktree / p).read_text() for p in before}, before)
+
+
+class Sync:
+    """A fake `bin/hw-core-sync` run in the checkout: records each call's arguments, answers from `replies` (the
+    first argument -> (rc, output))."""
+
+    def __init__(self, **replies):
+        self.calls, self.replies = [], replies
+
+    def __call__(self, args):
+        self.calls.append(args)
+        return self.replies.get(args[0].lstrip("-"), (0, "cherry-picked 2 commit(s) onto main"))
+
+
+class AutomaticMergeTests(ConductorCase):
+    """T447: a task whose review and QA are clean is merged into Herdwright's checkout by the conductor, and its core
+    commits carried to main; the checkout here is the throwaway repo the task's worktree belongs to."""
+
+    def setUp(self):
+        super().setUp()
+        (self.worktree / "guard.py").write_text("def require_role(user): return user.admin\n")
+        hwlib.git(self.worktree, "commit", "-qam", "guard")
+        self.home = self.repo
+
+    def setting(self, **values):
+        path = self.profile / "config" / "settings.json"
+        path.write_text(json.dumps(json.loads(path.read_text()) | values if path.exists() else values))
+
+    def verdict(self, hat, verdict="clean"):
+        tree = hwlib.core_tree(self.worktree)
+        cur = self.conn.execute(
+            "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,verdict,verdict_tree,core_start,created_at,updated_at) "
+            "VALUES (20,'api','main',?,?,?,'finished',?,?,?,?,'x','x')",
+            (self.branch, str(self.worktree), f"{hat}-t20", hat, verdict, tree, tree))
+        self.ran_finish(cur.lastrowid)
+        return cur.lastrowid
+
+    def tick(self, cli, sync=None, home=None):
+        self.sync = sync or Sync()
+        return hwconductor.tick(self.conn, self.alerts, cli, clock=lambda: self.clock[0],
+                                sync=self.sync, home=home or self.home)
+
+    def merges(self, cli):
+        return [c for c in cli.calls if c[0] == "merge"]
+
+    def test_a_task_with_clean_review_and_qa_is_merged_by_the_conductor(self):
+        self.verdict("review")
+        self.verdict("qa")
+        cli = self.cli()
+        self.assertEqual(self.tick(cli), [])
+        self.assertEqual(self.merges(cli), [["merge", self.branch]])
+        said = [r[0] for r in self.conn.execute("SELECT text FROM events WHERE task_id=20 AND kind='conductor'")]
+        self.assertIn(f"merged {self.branch} into main without the user", said)
+
+    def test_no_merge_while_review_or_qa_is_not_clean(self):
+        self.verdict("review", "blockers")
+        self.verdict("qa")
+        cli = self.cli()
+        self.assertEqual(self.tick(cli), [])
+        self.assertEqual(self.merges(cli), [])
+        self.assertEqual(self.sync.calls, [])
+        self.verdict("review")  # QA alone now: its own verdict is the only one this pass closes
+        self.conn.execute("DELETE FROM sessions WHERE hat='qa'")
+        cli = self.cli()
+        self.tick(cli)
+        self.assertEqual(self.merges(cli), [])
+        self.assertEqual(self.sync.calls, [])
+
+    def test_a_refused_automatic_merge_wakes_once(self):
+        self.verdict("review")
+        self.verdict("qa")
+        cli = self.cli(merge=(1, "hw: refused: merging it into main would conflict in guard.py"))
+        wake = self.tick(cli)
+        self.assertEqual(len(wake), 1)
+        self.assertIn(f"T20 automatic merge of {self.branch} refused: hw: refused: merging it into main would conflict in guard.py", wake[0])
+        self.assertEqual(self.sync.calls, [])
+        self.verdict("qa")  # another pass that closes a verdict of the task: the same refusal is not told again
+        self.assertEqual(self.tick(cli), [])
+
+    def test_only_a_branch_of_herdwrights_checkout_on_its_branch_is_merged(self):
+        self.verdict("review")
+        self.verdict("qa")
+        other = self.root / "other"
+        other.mkdir()
+        hwlib.git(other, "init", "-q", "-b", "main")
+        cli = self.cli()
+        self.tick(cli, home=other)
+        self.assertEqual(self.merges(cli), [])
+        hwlib.git(self.repo, "checkout", "-qb", "elsewhere")  # the checkout is on another branch than the task's base
+        self.verdict("qa")
+        cli = self.cli()
+        self.tick(cli)
+        self.assertEqual(self.merges(cli), [])
+
+    def test_an_already_merged_branch_is_not_merged_again(self):
+        hwlib.git(self.repo, "merge", "-q", "--no-ff", "-m", "by hand", self.branch)
+        self.verdict("review")
+        self.verdict("qa")
+        cli = self.cli()
+        self.tick(cli)
+        self.assertEqual(self.merges(cli), [])
+        self.assertEqual(self.sync.calls, [])
+
+    def test_with_the_automatic_merge_off_the_conductor_merges_nothing(self):
+        self.setting(auto_merge=False)
+        self.verdict("review")
+        self.verdict("qa")
+        cli = self.cli()
+        self.tick(cli)
+        self.assertEqual(self.merges(cli), [])
+
+    def test_after_a_merge_the_core_commits_are_carried_to_main_and_not_pushed(self):
+        self.verdict("review")
+        self.verdict("qa")
+        self.tick(self.cli())
+        self.assertEqual(self.sync.calls, [["--apply"], ["--check"]])
+        said = [r[0] for r in self.conn.execute("SELECT text FROM events WHERE task_id=20 AND kind='conductor'")]
+        self.assertIn("core sync after merge: 2 core commits carried to main", said)
+
+    def test_a_core_sync_that_stops_wakes_once(self):
+        for stop in (Sync(apply=(1, "cherry-pick failed\nstopped at abc123")), Sync(check=(1, "1 core commit waits"))):
+            self.alerts.clear()
+            self.conn.execute("DELETE FROM sessions WHERE hat IN ('review','qa')")
+            self.verdict("review")
+            self.verdict("qa")
+            cli = self.cli()
+            wake = self.tick(cli, sync=stop)
+            self.assertEqual(len(wake), 1)
+            self.assertIn("T20 core sync after merge stopped: ", wake[0])
+            self.assertIn(stop.replies[next(iter(stop.replies))][1].splitlines()[-1], wake[0])
+            self.verdict("qa")
+            self.assertEqual(self.tick(cli, sync=stop), [])
+
+    def test_with_core_sync_after_merge_off_nothing_goes_to_main(self):
+        self.setting(core_sync_after_merge=False)
+        self.verdict("review")
+        self.verdict("qa")
+        cli = self.cli()
+        self.tick(cli)
+        self.assertEqual(self.merges(cli), [["merge", self.branch]])
+        self.assertEqual(self.sync.calls, [])
 
 
 if __name__ == "__main__":
