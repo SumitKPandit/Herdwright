@@ -12,7 +12,7 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
   coordinator still needs herdr started by hand. With none running every API command exits 1 with `server_not_running`, while `herdr status server`
   exits 0 either way (read its text or `status --json`: `server.running`); `herdr server` stays in the foreground and a
   second one refuses; only `--session <name>` gives a separate socket (seen on 0.9.5, T441).
-- Claude Code or OpenCode, the runtime of the coordinator and its workers (`runtime` in the profile's `config/settings.json`): `bin/hw` (`claude_launch`, `start_opencode`).
+- Claude Code or OpenCode, the runtime of the coordinator and its workers (`runtime` in the profile's `config/settings.json`): `bin/lib/hw/spawn.py` (`claude_launch`, `start_opencode`).
 - GitHub through `gh`: `bin/lib/hwpr.py`, `bin/hw-pr`. git: `bin/lib/hwlib.py` (`git`), `bin/hw-guard`.
 - The profile (`profile/`, or `HW_PROFILE_DIR`): the user's data, DB `db/hw.db`, briefs and config. Not core: it is
   never committed to `main`.
@@ -20,8 +20,8 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
 ## Codemap
 | Module | Path | Purpose | Depends on | Entry point |
 |---|---|---|---|---|
-| hw | `bin/hw` | task DB, spawn (and a repo's worktree setup recipe; what a Claude worker starts without: change-maps.md "What a Claude worker starts with"), watch, relay, close, plan check, token figures and cap, a build's hand-over ask (`handover_check`), the ready message on a finished task, the board (`board_data`, `BoardHandler`; `start` runs `board serve` through `board_line`), `runner start` for the desktop app | hw-history, hwconductor, hwdeny, hwemployee, hwgates, hwlib, hwpr, hwrunner, hwtidy | `bin/hw help` |
-| hw-history | `bin/hw-history` | the one transcript reader: an incremental index of each session's tokens, tools and commands and its context (`context`: the last call of its own transcript), the coordinator's use; `insights`: where one task's tokens went, read on demand; `last_text`: the text a Claude Code turn ended with, which the watcher reads to tell this turn's HW:WAITING (`bin/hw: turn_text`, read before the turn-end re-check, then `turn_wait`); `bin/hw` loads it as a module (`load_sibling`) | hwlib | `hw-history --help` |
+| hw | `bin/hw` (an entry point: `PARTS`, `COMMANDS`, `main`), its code in `bin/lib/hw/` parts run in order inside its one namespace, so a patch on the loaded `hw` reaches all: `store` (paths, schema, `db`, first run, old names), `lock`, `settings`, `status` (digest, board data), `tasks` (task, ready, log, q), `spawn` (brief, spawn), `sessions` (plan, prompt, relay, gate, merge, session, queue, landed, close, adopt), `reports` (worker reports, ack), `watch` (watch, hook), `doctor` (doctor, tidy, paths, status, closed-work-check), `board`, `configure` (configure, name, runner, start, help) | task DB, spawn (and a repo's worktree setup recipe; what a Claude worker starts without: change-maps.md "What a Claude worker starts with"), watch, relay, close, plan check, token figures and cap, a build's hand-over ask (`handover_check`), the ready message on a finished task, the board (`board_data`, `BoardHandler`; `start` runs `board serve` through `board_line`), `runner start` for the desktop app | hw-history, hwconductor, hwdeny, hwemployee, hwgates, hwlib, hwpr, hwrunner, hwtidy | `bin/hw help` |
+| hw-history | `bin/hw-history` | the one transcript reader: an incremental index of each session's tokens, tools and commands and its context (`context`: the last call of its own transcript), the coordinator's use; `insights`: where one task's tokens went, read on demand; `last_text`: the text a Claude Code turn ended with, which the watcher reads to tell this turn's HW:WAITING (`bin/lib/hw/reports.py: turn_text`, read before the turn-end re-check, then `turn_wait`); `bin/hw` loads it as a module (`load_sibling`) | hwlib | `hw-history --help` |
 | hw-employee | `bin/hw-employee`, `bin/lib/hwemployee.py` | a hat session's skills, `finish` and a build's `handover` | hwlib, hwrunner | `hw-employee --help` |
 | hw-deny | `bin/hw-deny`, `bin/lib/hwdeny.py` | a hat's deny policy as a PreToolUse hook or OpenCode plugin | hwgates, hwlib, hwshell | hook |
 | hw-pretool | `bin/hw-pretool` | keeps the coordinator from doing the work itself | hwdeny, hwlib, hwshell | hook |
@@ -40,7 +40,7 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
 | git hooks | `hooks/` | commit format, budget and public-push checks | `bin/hw-guard` | git |
 
 ## Run and test
-`cd tests && python3 -B run_parallel.py` (docs/reference.md "Tests"): each test class in its own process, 4 at a time (`--jobs N`
+`cd tests && python3 -B run_parallel.py` (docs/reference.md "Tests"): each test class in its own process, 5 at a time (`--jobs N`
 for more), slowest first by the seconds kept in `tests/.timings.json` (gitignored). One run at a time per machine: a second
 run waits on an flock on the temp folder's `herdwright-test-run.slot` (`HW_TEST_RUN_SLOT` overrides; `RunnerTests`
 sets it so nested runs don't wait on the outer one). Unit tests load scripts with
@@ -48,9 +48,9 @@ sets it so nested runs don't wait on the outer one). Unit tests load scripts wit
 a test repo AI-DLC.
 End-to-end tests start the real `bin/hw` through `tests/fakes/run_hw.py`, which keeps `bin/hw` and `bin/lib` compiled in
 a per-run folder outside the repo (`_e2e.PYCACHE`) and makes the long-lived watcher look every 0.1 s instead of the
-user's 3 s (`bin/hw: WATCH_SECONDS`); a test needing 3 s sets `World.watch_seconds`. It also makes `spawn` give up on a
-busy pane shell after 2 s instead of 30 s (`bin/hw: PANE_SHELL_SECONDS`) and skips the 1.5 s pause before an OpenCode
-start (`bin/hw: SPAWN_SHELL_SECONDS`) and replaces `board_line`, so `start` starts no board server (a real one holds a port
+user's 3 s (`bin/lib/hw/doctor.py: WATCH_SECONDS`); a test needing 3 s sets `World.watch_seconds`. It also makes `spawn` give up on a
+busy pane shell after 2 s instead of 30 s (`bin/lib/hw/spawn.py: PANE_SHELL_SECONDS`) and skips the 1.5 s pause before an OpenCode
+start (`bin/lib/hw/spawn.py: SPAWN_SHELL_SECONDS`) and replaces `board_line`, so `start` starts no board server (a real one holds a port
 and outlives the world; `tests/test_hw.py: HwTests` and `tests/test_hw_assign.py: AssignCase` stub it the same way,
 `tests/test_hw_board.py` starts and stops its own; a throwaway copy of the checkout runs through it too, named by
 `FAKE_HW_PROGRAM`, as `tests/test_hw_rename.py: OldNamesInACheckout` does); a world file `herdr-busy` makes new panes busy and `herdr-slow`

@@ -675,10 +675,10 @@ start with ("On Claude Code"). Replace the template's list with your own connect
 herdr, the runtimes and `gh` (`tests/fakes/`) and a throwaway profile: they need no account and start no model.
 <!-- test: test_e2e_fakes.py::Herdr.test_a_started_agent_is_listed_with_its_pane_session_and_launch_flags; test_e2e_fakes.py::Gh.test_only_a_listed_pull_request_can_be_read -->
 
-It runs each test class in its own process, 4 at a time, slowest first, and exits non-zero, with each failing class's
-output in full, when any test fails or a module does not import. `--jobs 8` is faster when the suite has the machine to
-itself (about 2.5 min instead of 4); it is not the default because two runs at once at 6 or 8 jobs starve the tests that
-wait on a real shell or a background process, and they time out. To run one module or class, or the whole suite in one
+It runs each test class in its own process, 5 at a time, slowest first, and exits non-zero, with each failing class's
+output in full, when any test fails or a module does not import. Only one run at a time uses the machine; another
+waits its turn. 5 takes about 4.75 min; at 6 the tests that wait on a real shell or a background process are starved
+and time out. To run one module or class, or the whole suite in one
 process, use `python3 -B -m unittest -v <module[.Class]>` or `python3 -B -m unittest discover -v`.
 <!-- test: test_run_parallel.py::RunnerTests.test_a_failing_class_fails_the_run_and_its_failure_is_printed; test_run_parallel.py::RunnerTests.test_a_module_that_fails_to_import_fails_the_run -->
 

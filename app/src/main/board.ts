@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const DEFAULT_PORT = 8378; // bin/hw: BOARD_PORT
+const DEFAULT_PORT = 8378; // bin/lib/hw/board.py: BOARD_PORT
 
 /** The board's address: the port its server recorded, else `board_port` in the profile's settings, else the default. */
 export function boardUrl(profile: string): string {

@@ -4,7 +4,7 @@ import type { BoardCard, BoardColumn } from "./activity.ts";
 import type { NeedsItem } from "../shared/types.ts";
 import type { Worker } from "../shared/types.ts";
 
-/** The stages counted as in progress on the Board row (T427 Q2a); keep in step with `bin/hw: BOARD_COLUMNS`. */
+/** The stages counted as in progress on the Board row (T427 Q2a); keep in step with `bin/lib/hw/status.py: BOARD_COLUMNS`. */
 export const IN_PROGRESS_STAGES = ["Planning", "Building", "Verifying", "Reviewing"];
 const CARDS_SHOWN = 5; // as board/index.html's CARD_LIMIT
 
