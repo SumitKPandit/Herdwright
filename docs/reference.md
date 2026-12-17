@@ -342,13 +342,15 @@ Herdwright ships no model, no effort and no variant, and never picks one for you
   step's choice; what a step lacks is what holds for every session, and with nothing set anywhere it is as above.
   <!-- test: test_hw_configure.py::OnClaudeCode.test_each_step_runs_on_its_own_model_and_effort_and_what_it_lacks_is_what_holds_for_every_session; test_hw_configure.py::OnOpenCode.test_each_step_runs_on_its_own_model_and_variant_and_what_it_lacks_is_what_holds_for_every_session; test_hw_configure.py::OnClaudeCode.test_a_step_with_nothing_set_anywhere_starts_without_model_or_effort; test_hw_configure.py::OnClaudeCode.test_clearing_a_steps_choice_goes_back_to_what_holds_for_every_session; test_hw_repo_instructions.py::ToolInsideItselfTests.test_the_manual_and_the_skills_run_a_task_in_four_steps_and_say_when_it_is_small -->
 - **Sessions at once.** The limit counts Herdwright's own sessions of your runtime: the coordinator and the workers it
-  started that are still running. Your own sessions in herdr are not counted. A worker beyond the limit is not
-  started and its task stays queued, with the spawn's arguments. When the watcher closes a finished session, it starts
-  the queued spawns itself, as many as there are free slots: those of tasks with a ticket first, then the rest, oldest
+  started that are still running. Your own sessions in herdr are not counted, nor is a worker waiting on your answer:
+  it does nothing while it waits, unless it asked and carried on, and then it counts while it works. A worker beyond the
+  limit is not started and its task stays queued, with the spawn's arguments. Your answer to a waiting worker while
+  every slot is taken is recorded and held; the watcher gives it when a slot frees, before any queued spawn. When the
+  watcher closes a finished session, or a worker starts waiting on you, it starts the queued spawns itself, as many as there are free slots: those of tasks with a ticket first, then the rest, oldest
   first within each, each exactly as it was asked for and through
   every check a spawn passes. One whose brief or branch changed since, or that a check now refuses, is not started: the
   coordinator is told why, once. The template sets 3 for Claude Code. Not set: no limit.
-  <!-- test: test_hw.py::HwTests.test_max_running_counts_only_herdwrights_own_sessions_and_queues_the_rest; test_hw_conductor.py::FreedSlotTests.test_a_ticketed_wait_starts_before_an_unticketed_one_queued_earlier; test_hw_conductor.py::FreedSlotTests.test_queue_order_holds_within_ticketed_and_unticketed_work; test_hw_configure.py::TemplateTests.test_the_template_ships_no_model_effort_or_variant; test_hw_conductor.py::FreedSlotTests.test_waiting_spawns_start_in_start_order_until_no_slot_is_left; test_hw_conductor.py::FreedSlotTests.test_a_changed_brief_or_branch_is_not_started; test_hw_conductor.py::FreedSlotTests.test_a_refused_spawn_is_reported_once_and_the_next_one_is_tried -->
+  <!-- test: test_hw.py::HwTests.test_max_running_counts_only_herdwrights_own_sessions_and_queues_the_rest; test_hw_conductor.py::FreedSlotTests.test_a_ticketed_wait_starts_before_an_unticketed_one_queued_earlier; test_hw_conductor.py::FreedSlotTests.test_queue_order_holds_within_ticketed_and_unticketed_work; test_hw_configure.py::TemplateTests.test_the_template_ships_no_model_effort_or_variant; test_hw_conductor.py::FreedSlotTests.test_waiting_spawns_start_in_start_order_until_no_slot_is_left; test_hw_conductor.py::FreedSlotTests.test_a_changed_brief_or_branch_is_not_started; test_hw_conductor.py::FreedSlotTests.test_a_refused_spawn_is_reported_once_and_the_next_one_is_tried; test_hw.py::HwTests.test_a_worker_waiting_on_the_user_holds_no_slot_unless_it_carried_on_working; test_hw_conductor.py::FreedSlotTests.test_a_worker_that_asks_frees_its_slot_for_a_waiting_spawn; test_hw_conductor.py::FreedSlotTests.test_an_answered_session_takes_a_freed_slot_before_a_waiting_spawn; test_hw_coordinator.py::RelayTests.test_with_every_slot_taken_an_answer_is_held_and_given_when_a_slot_frees -->
 - **The queue.** `bin/hw queue list` shows the queued spawns in the order they will start. When you ask for something
   to go first, `bin/hw queue first <T>` puts that task's queued spawns at the head, ahead of ticketed work, until they
   start; the latest one moved starts first. `bin/hw queue drop <T> [hat=]` drops one so it never starts.
@@ -749,6 +751,9 @@ migrated or refused, never silently used. `profile/employees/`, the `employees`,
   its running workers; your other sessions in herdr no longer hold a task back. A limit you set to make room for them
   can come down.
   <!-- test: test_hw.py::HwTests.test_max_running_counts_only_herdwrights_own_sessions_and_queues_the_rest -->
+- **Waiting sessions (December 2026).** A worker waiting on your answer no longer holds one of the `max_running`
+  slots, so queued work starts while you have not answered. An answer you give while every slot is taken waits for one.
+  <!-- test: test_hw.py::HwTests.test_a_worker_waiting_on_the_user_holds_no_slot_unless_it_carried_on_working; test_hw_coordinator.py::RelayTests.test_with_every_slot_taken_an_answer_is_held_and_given_when_a_slot_frees -->
 - **The rename from Zed.** Herdwright was called Zed until November 2026: the command was `bin/zed` with helpers
   `bin/zed-*`, workers reported with `ZED:` markers, and settings were `ZED_*` environment variables. All of these are
   now `bin/hw`, `bin/hw-*`, `HW:` and `HW_*`. Before you upgrade, let your worker sessions finish and close them, and

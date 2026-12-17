@@ -156,7 +156,7 @@
         <ul class="rows">
           <li data-feature="two-runtimes">Claude Code or OpenCode: one is enough<!-- test: test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run --></li>
           <li data-feature="model-per-step">No model shipped: each step runs the model and effort you give it<!-- test: test_hw_configure.py::OnClaudeCode.test_each_step_runs_on_its_own_model_and_effort_and_what_it_lacks_is_what_holds_for_every_session --></li>
-          <li data-feature="session-limit-queue">Run multiple Claude Code agents at once, up to your limit; the rest queue<!-- test: test_hw.py::HwTests.test_max_running_counts_only_herdwrights_own_sessions_and_queues_the_rest --></li>
+          <li data-feature="session-limit-queue">Run multiple Claude Code agents at once, up to your limit; the rest queue, and one waiting on your answer frees its place<!-- test: test_hw.py::HwTests.test_max_running_counts_only_herdwrights_own_sessions_and_queues_the_rest; test_hw.py::HwTests.test_a_worker_waiting_on_the_user_holds_no_slot_unless_it_carried_on_working --></li>
         </ul>
       </div>
       <div class="visual ladder" aria-hidden="true">

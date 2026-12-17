@@ -976,6 +976,43 @@ class RelayTests(CoordinatorCase):
         self.mock_prompt_worker.assert_called_once()
         self.assertIsNotNone(self.question(self.q2)["delivered_at"])
 
+    def test_an_answer_left_for_a_working_worker_is_prompted_by_the_watcher_once_it_is_idle(self):
+        self.state.stop()
+        with patch.object(self.z, "session_agent_state", return_value="working"):
+            self.z.cmd_relay([f"Q{self.q1}", "use port 9196"])
+        self.state.start()
+        self.mock_prompt_worker.assert_not_called()
+        self.assertIsNone(self.z.deliver_answers(self.conn, self.session(self.sid), 1, {}))
+        (agent, text), = [c.args for c in self.mock_prompt_worker.call_args_list]
+        self.assertEqual(agent, "build-t20")
+        self.assertIn("use port 9196", text)
+        self.assertIsNotNone(self.question(self.q1)["delivered_at"])
+
+    def test_with_every_slot_taken_an_answer_is_held_and_given_when_a_slot_frees(self):
+        with patch.object(self.z, "slot_free", return_value=False):
+            self.z.cmd_relay([f"Q{self.q1}", "use port 9196", f"Q{self.q2}", "No."])
+            self.mock_prompt_worker.assert_not_called()
+            self.assertEqual(self.session(self.sid)["status"], "waiting_user")  # still not working: holds no slot
+            self.assertEqual([(self.question(q)["status"], self.question(q)["delivered_at"]) for q in (self.q1, self.q2)],
+                             [("answered", None), ("answered", None)])
+            self.assertIn(f"S{self.sid}: every slot is taken, so the answers to Q{self.q1}, Q{self.q2} are held; the watcher gives them when a slot frees",
+                          self.output.getvalue())
+            self.assertIsNone(self.z.deliver_answers(self.conn, self.session(self.sid), 1, {}))  # the watcher holds them too
+            self.mock_prompt_worker.assert_not_called()
+        with patch.object(self.z, "slot_free", return_value=True):
+            self.assertIsNone(self.z.deliver_answers(self.conn, self.session(self.sid), 2, {}))
+        (agent, text), = [c.args for c in self.mock_prompt_worker.call_args_list]
+        self.assertIn("use port 9196", text)
+        self.assertEqual(self.session(self.sid)["status"], "running")
+
+    def test_an_answer_recorded_by_q_answer_leaves_the_worker_waiting_until_the_watcher_gives_it(self):
+        self.z.answer_question(self.conn, self.question(self.q1), "9196")
+        self.z.answer_question(self.conn, self.question(self.q2), "No.")
+        self.assertEqual(self.session(self.sid)["status"], "waiting_user")
+        with patch.object(self.z, "slot_free", return_value=True):
+            self.z.deliver_answers(self.conn, self.session(self.sid), 1, {})
+        self.assertEqual(self.session(self.sid)["status"], "running")
+
     def test_an_answer_prompted_to_an_idle_worker_counts_as_given(self):
         self.z.cmd_relay([f"Q{self.q1}", "use port 9196"])
         self.assertIsNotNone(self.question(self.q1)["delivered_at"])
