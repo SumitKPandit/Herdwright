@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { BoardColumn } from "../src/renderer/activity.ts";
 import { BoardModel } from "../src/renderer/board.ts";
-import { InboxModel, LIST_HIDDEN_KEY, EarlyEvents, notSentNotice, waitingHeading } from "../src/renderer/inbox.ts";
+import { InboxModel, LIST_HIDDEN_KEY, EarlyEvents, needsLabel, notSentNotice, waitingHeading } from "../src/renderer/inbox.ts";
+import { NEXT_ITEM } from "../src/shared/messages.ts";
 import { NeedsModel, type Store } from "../src/renderer/needs.ts";
 import type { NeedsItem, Worker } from "../src/shared/types.ts";
 
@@ -297,4 +298,15 @@ test("a task that leaves the board closes its detail (T427)", () => {
   model.boardRead();
   assert.equal(board.task, null);
   assert.equal(model.selected, "board");
+});
+
+// T434 Story 1: a count of what waits on the user replaces the Needs you section; a click asks for the next item.
+test("the count reads 'N need you', and nothing at 0", () => {
+  assert.equal(needsLabel(3), "3 need you");
+  assert.equal(needsLabel(1), "1 needs you");
+  assert.equal(needsLabel(0), null);
+});
+
+test("clicking the count asks the coordinator for the next item", () => {
+  assert.equal(NEXT_ITEM, "Bring me the next thing that needs me, from the app.");
 });

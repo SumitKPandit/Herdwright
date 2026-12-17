@@ -1,10 +1,11 @@
-// Story 1: the coordinator's permission requests are cards with Allow and Deny only, on either runtime.
+// Story 1: the coordinator's permission requests are answered with Allow or Deny, on either runtime; T434 Story 4:
+// they show in the conversation, held by `Permissions`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Coordinator } from "../src/main/coordinator/coordinator.ts";
 import { ClaudeCodeDriver } from "../src/main/coordinator/claude-code.ts";
 import { OpenCodeDriver } from "../src/main/coordinator/opencode.ts";
-import { NeedsModel } from "../src/renderer/needs.ts";
+import { Permissions } from "../src/renderer/permissions.ts";
 import { OPENING } from "../src/shared/messages.ts";
 import type { CoordinatorEvent, PermissionRequest } from "../src/shared/types.ts";
 import { FakeOpenCodeServer, fakeQuery, fakeServe, sdk, settle, turnEnds, until } from "./fakes.ts";
@@ -91,18 +92,18 @@ test("a permission request waits for the card's answer, on OpenCode", async (t) 
 });
 
 for (const [name, open] of [["Claude Code", claudeCode], ["OpenCode", openCode]] as const) {
-  test(`a permission card has no Later and a message typed meanwhile is queued, on ${name}`, async (t) => {
+  test(`a permission request is held until answered and a message typed meanwhile is queued, on ${name}`, async (t) => {
     const run = await open(t as never);
     await run.ask();
     const card = request(run.events);
-    const model = new NeedsModel(null);
-    model.addPermission(card);
-    assert.deepEqual(model.actions(card.id), ["Allow", "Deny"]);
+    const model = new Permissions();
+    model.add(card);
+    assert.deepEqual(model.open, [card]);
     await run.coordinator.send("while you wait");
     assert.deepEqual(run.events.filter((e) => e.type === "user"), [{ type: "user", id: 1, text: "while you wait", queued: true }]);
     await run.coordinator.answerPermission(card.id, true);
-    model.closePermission(card.id);
-    assert.deepEqual(model.permissions, []);
+    model.close(card.id);
+    assert.deepEqual(model.open, []);
     assert.deepEqual(run.sent(), [OPENING]);
     await run.endTurn();
     await until(() => run.sent().length === 2, "the queued message");

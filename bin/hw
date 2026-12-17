@@ -3339,6 +3339,8 @@ def parse_block(screen):
                 block["fields"][field] = m.group(2)
             elif field and l:
                 block["fields"][field] += "\n" + l
+    elif not re.match(r"\d+[.)]\s", next((l for l in body if l), "")):
+        block["items"] = [block["text"]] if block["text"] else []  # numbered lines after prose are its steps (Q1227)
     else:
         for l in body:
             m = re.match(r"(\d+)[.)]\s+(.*)$", l)

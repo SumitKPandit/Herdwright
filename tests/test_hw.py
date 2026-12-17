@@ -466,6 +466,11 @@ class HwTests(unittest.TestCase):
         last = self.z.parse_block("HW:QUESTION\n1. old\n\nHW:DONE\nSummary: s\nQA: q")
         self.assertEqual(last["kind"], "DONE")
 
+    def test_parse_block_keeps_a_block_that_starts_unnumbered_as_one_question(self):
+        # Q1227 (T433): a plan to approve whose numbered steps were recorded as five more questions
+        text = "(Engineering) Please approve the T432 plan.\n\nProblem. A message changed.\nSteps:\n1. Write tests.\n2. Fix chat.ts."
+        self.assertEqual(self.z.parse_block(f"HW:QUESTION\n{text}\n```\n")["items"], [text])
+
     def test_record_block_done_sets_pr_status_and_flags_missing_qa(self):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
@@ -655,6 +660,43 @@ class HwTests(unittest.TestCase):
         conn.commit()
         self.z.cmd_q(["show", "1"])
         self.assertIn("Yes, post it", self.output.getvalue())
+
+    # T434 Story 2: `bin/hw next` brings the oldest item, ready to paste into the conversation
+
+    def next_item(self):
+        self.output.truncate(0)
+        self.output.seek(0)
+        self.z.cmd_next([])
+        return self.output.getvalue()
+
+    def test_next_brings_the_oldest_question_as_a_block(self):
+        conn = self.session()
+        self.z.add_question(conn, 1, 1, "Which log entry keeps one?\n* Keep it: a shown message never changes\n- Merge it: the old way")
+        self.z.add_question(conn, 1, 1, "A later question")
+        conn.commit()
+        self.assertEqual(self.next_item(), "1 of 2 · T1 · question\n\n```question Q1\nWhich log entry keeps one?\n"
+                                           "* Keep it: a shown message never changes\n- Merge it: the old way\n```\n")
+
+    def test_next_brings_a_plan_with_its_open_questions_and_an_approve_block(self):
+        conn = self.session()
+        self.z.add_question(conn, 1, 1, "Keep or merge?")
+        conn.commit()
+        with patch.object(self.z, "plan_awaits_approval", lambda conn, tid: tid == 1):
+            out = self.next_item()
+        self.assertEqual(out, "1 of 1 · T1 · plan to approve: QA\n\n```plan T1\n```\n\n```question Q1\nKeep or merge?\n```\n\n"
+                              "```approve T1\n```\n")
+        self.assertNotIn("bin/hw", out)
+
+    def test_next_brings_a_pr_with_its_link(self):
+        conn = self.session()
+        conn.execute("UPDATE tasks SET status='pr_open'")
+        conn.execute("UPDATE sessions SET pr_url='https://github.com/o/r/pull/7'")
+        conn.commit()
+        self.assertEqual(self.next_item(), "1 of 1 · T1 · ready for review: QA\n\nhttps://github.com/o/r/pull/7\n")
+
+    def test_next_says_when_nothing_needs_you(self):
+        self.session()
+        self.assertEqual(self.next_item(), "Nothing needs you.\n")
 
     def test_task_show_prints_no_json(self):
         conn = self.session()
