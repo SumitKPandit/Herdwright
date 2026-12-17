@@ -1,5 +1,5 @@
 // T422 round 2: the built window in Electron with a stubbed bridge (test/electron/window.mjs), checked as a reader
-// sees it: line length, contrast, what the list and the header say, and what a question or a plan card does.
+// sees it: line length, contrast, what the list and the header say, and what a brought question or plan does (T434).
 // Imported by built-renderer.test.ts after its build: two test files building dist at once would clobber it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -71,7 +71,7 @@ test("a new reply marks the conversation row in bold ink", () => {
 
 // Design F12 (Q1203): an empty conversation shows one plain line.
 test("an empty conversation shows one plain line", () => {
-  assert.deepEqual(seen.empty, ["Ask Zed anything, or answer what needs you in the list."]);
+  assert.deepEqual(seen.empty, ["Ask Zed anything."]);
 });
 
 // Design F11 (Q1177): the name shows once, at the list's top.
@@ -79,9 +79,9 @@ test("the assistant's name shows once", () => {
   assert.deepEqual(seen.names, { outside: ["assistant"] });
 });
 
-// Design F13: with the list hidden there is one bar, with the logo and the name, and its Needs you button is quiet.
-test("with the list hidden one bar holds the name and a quiet Needs you", () => {
-  assert.deepEqual(seen.hidden, { bars: 1, needsPrimary: false, name: true });
+// Design F13: with the list hidden there is one bar, with the logo and the name, and the count beside it is quiet (T434 D2).
+test("with the list hidden one bar holds the name and a quiet count", () => {
+  assert.deepEqual(seen.hidden, { bars: 1, count: "1 needs you", needsPrimary: false, name: true });
 });
 
 // T430 D2, D2a (Q1234): no state words at the top, only the logo and the name, whatever the state or what is open.
@@ -101,57 +101,6 @@ for (const theme of ["contrastLight", "contrastDark"]) {
   });
 }
 
-// Design F5: a question's number and owner move out of its title.
-test("a question card's row leads with the question", () => {
-  assert.equal(seen.questionCard.title, "Should the CSV export include deleted mentions?");
-  assert.match(seen.questionCard.meta, /Engineering/);
-  assert.match(seen.questionCard.head, /Q1170/);
-});
-
-// Design F4 (brief round 2): a plan card shows the plan, formatted, before Approve.
-test("a plan card shows the plan to approve", () => {
-  assert.match(seen.planCard.card, /Retry three times\./);
-});
-
-// T423 Story 2: a worker's question with options draws them like the chat's question block, in light and dark.
-for (const theme of ["optionCardLight", "optionCardDark"]) {
-  test(`a question card with options draws them like the chat (${theme === "optionCardLight" ? "light" : "dark"})`, () => {
-    const card = seen[theme];
-    assert.equal(card.ask, "Engineering: Which cache?", JSON.stringify(card));
-    assert.deepEqual(card.options, [
-      { label: "Redis", primary: true, tag: "Recommended", why: "already deployed" },
-      { label: "Memcached", primary: false, tag: null, why: "lighter" }]);
-    assert.deepEqual(card.own, { box: true, send: "Send to Zed" });
-    const low = Object.entries(card.contrast as Record<string, number>).filter(([, r]) => r < 4.5);
-    assert.deepEqual(low, [], JSON.stringify(card.contrast));
-    assert.equal(card.withinMeasure, true);
-    assert.deepEqual(card.sent, ["Answer to Q1210, from its card, relay verbatim: Redis"], "an option sends the typed answer's message");
-  });
-}
-
-// QA S1611 6: after a send the next card's option sits under the pointer; a double-click answers only the first.
-test("a double-click on an option answers only its own question", () => {
-  assert.deepEqual(seen.optionDoubleClick, ["Answer to Q1210, from its card, relay verbatim: Redis"]);
-});
-
-// Design N3: the plan's own title is not shown a third time; the plan starts at its body.
-test("a plan card does not repeat the plan's title", () => {
-  assert.deepEqual(seen.planCard.headings, ["Steps"], JSON.stringify(seen.planCard));
-});
-
-// Design N7 (Zed): Later is a quiet button beside the card's main action, not in the header.
-test("Later sits beside the card's main action", () => {
-  assert.deepEqual(seen.questionCard.later, ["actions"]);
-  assert.deepEqual(seen.planCard.later, ["actions"]);
-});
-
-// Review S1575 nit: a card's answer that was not sent stays on the card, in its box, and says why.
-test("a card's answer that was not sent stays on the card", () => {
-  assert.deepEqual({ ...seen.cardNotSent, sent: undefined },
-    { selected: "Should the CSV export include deleted mentions?", value: "my words", problem: NOT_SENT, disabled: false, sent: undefined });
-  assert.equal(seen.cardSent.selected, "Which branch?", "a sent answer moves on to the next card (Q1180)");
-});
-
 // QA S1576 4, design N2 (F10): an activity entry is one row, its time on the left; unfolding shows the entries.
 test("an activity entry is one row, and unfolding shows it", () => {
   assert.deepEqual(seen.activityLog, { entries: 2, oneRow: true, inView: true });
@@ -169,7 +118,7 @@ test("the conversation row is spaced evenly", () => {
 
 // QA S1576 5: while the first turn has no text yet, the empty conversation still shows its line.
 test("the empty line shows until the first words arrive", () => {
-  assert.deepEqual(seen.launching, ["Ask Zed anything, or answer what needs you in the list."]);
+  assert.deepEqual(seen.launching, ["Ask Zed anything."]);
 });
 
 // T428 Story 3: the model line sits under the message box on one line, its context part in the accent past 40%.
@@ -275,7 +224,7 @@ test("a card opens its task's detail", () => {
   assert.deepEqual(d.sessions, [["S40 build, working", "true"]]);
   assert.deepEqual(d.questions, ["Which base branch should the widget start from?"]);
   assert.equal(d.screen, "screen of S40");
-  assert.equal(d.answerBoxes, 0, "answered on its card only");
+  assert.equal(d.answerBoxes, 0, "answered in the conversation only (T434)");
   assert.deepEqual(d.back, { name: "Back to the board" });
 });
 
@@ -301,15 +250,9 @@ test("the list's foot has no link to the browser board; the theme switch stays",
   assert.deepEqual(seen.noBoardLink, { link: false, words: 0, boardAddress: 0, theme: true, bridge: [] });
 });
 
-// QA S1586 2: a card that opens again shows Zed's reply formatted, as the card text is: a list is a list, bold is bold.
-// Design round 3 R4: the reply is plain text under a quiet label, with no fill and no coloured side rule.
-test("a reopened card shows its reply formatted, under a quiet label", () => {
-  assert.deepEqual(seen.cardReply, { list: 2, bold: "Repos for T2:", border: "none", filled: false, label: "Zed" });
-});
-
 // Design round 3 R1 (user: the side stripe "looks like cheap ai slop"): the selected row is a solid ink fill with
-// inverted text, no stripe; its text reads at 4.5:1, a permission row's too.
-for (const name of ["selectedCardLight", "selectedCardDark", "selectedPermissionLight", "selectedPermissionDark"]) {
+// inverted text, no stripe; its text reads at 4.5:1.
+for (const name of ["selectedRowLight", "selectedRowDark"]) {
   test(`the selected row is an ink fill with inverted text (${name})`, () => {
     assert.deepEqual(seen[name], { shadow: "none", fillIsInk: true, title: true, meta: true });
   });
@@ -470,6 +413,35 @@ test("after 90 seconds the start screen says it is taking longer than usual, and
 test("a failure after the taking-longer line replaces it", () => {
   assert.equal(seen.startLateFailed.before.late, "This is taking longer than usual.");
   assert.deepEqual(seen.startLateFailed.after, { ...COULD_NOT, problem: FAILURE });
+});
+
+// T434 Story 1 (D2): no Needs you section; a count beside the name, hidden at 0, asks for the next item when clicked.
+test("a count beside the name replaces the Needs you section", () => {
+  assert.deepEqual(seen.needsCount, { count: "3 need you", sections: ["Workers"], needsList: false, besideName: true,
+    sent: ["Bring me the next thing that needs me, from the app."] });
+  assert.deepEqual(seen.needsNone, { count: null, sections: ["Workers"], needsList: false, besideName: false, sent: [] });
+});
+
+// T434 Story 3 (D3, T433): a brought plan reads in full, formatted; its decision and its approval are answered in the chat.
+test("a brought plan is drawn in full, and its decision and approval are clicks", () => {
+  const plan = seen.planInChat;
+  assert.match(plan.plan, /Steps[\s\S]*Retry three times\./);
+  assert.deepEqual([plan.headings, plan.code, plan.id, plan.approve, plan.commands], [["Steps"], 0, "Q1240", ["Approve", "Send"], false],
+    "the plan's title is not repeated (design N3); nothing asks the user to run a command");
+  assert.deepEqual(plan.sent, ["Answer to Q1240, from the conversation, relay verbatim: Only timeouts",
+    "Approve T423's plan (bin/hw plan approve), from the conversation."]);
+  assert.equal(seen.planGone.plan, "T423's plan is no longer waiting for approval.");
+});
+
+test("a brought question's answer that was not sent stays in its box", () => {
+  assert.deepEqual({ ...seen.broughtNotSent, sent: undefined }, { disabled: false, value: "my words", problem: NOT_SENT, answered: null, sent: undefined });
+});
+
+// T434 Story 4 (D4): a permission request shows at once in the chat; a click answers it and the buttons go.
+test("a permission request is answered in the conversation", () => {
+  const p = seen.permissionInChat;
+  assert.deepEqual([p.text, p.buttons, p.line], ["ZedAsks to use Bashgit pushAllowDeny", ["Allow", "Deny"], "Waiting on your permission: Bash"]);
+  assert.deepEqual([p.answered, p.after, p.buttonsAfter], [[["p1", true]], "ZedAsks to use Bashgit pushYou allowed it.", 0]);
 });
 
 // T453: the window reports what newly needs the user, as a count; the main process words and shows it.

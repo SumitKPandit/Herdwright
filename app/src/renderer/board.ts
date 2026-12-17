@@ -1,7 +1,7 @@
 // The board in the window and a task's detail, without the DOM (T427): the stages as `/board.json` gives them, the
 // tasks in progress, the stages opened past their first cards, and the task whose detail is open.
 import type { BoardCard, BoardColumn } from "./activity.ts";
-import type { Card } from "./needs.ts";
+import type { NeedsItem } from "../shared/types.ts";
 import type { Worker } from "../shared/types.ts";
 
 /** The stages counted as in progress on the Board row (T427 Q2a); keep in step with `bin/hw: BOARD_COLUMNS`. */
@@ -9,7 +9,7 @@ export const IN_PROGRESS_STAGES = ["Planning", "Building", "Verifying", "Reviewi
 const CARDS_SHOWN = 5; // as board/index.html's CARD_LIMIT
 
 export type StageView = { cards: BoardCard[]; button: string | null; older: string | null };
-export type TaskDetail = { task: string; title: string; stage: string; sessions: Worker[]; shown: Worker | null; questions: Card[] };
+export type TaskDetail = { task: string; title: string; stage: string; sessions: Worker[]; shown: Worker | null; questions: NeedsItem[] };
 
 export class BoardModel {
   stages: BoardColumn[] = [];
@@ -57,13 +57,13 @@ export class BoardModel {
   }
 
   /** The open task's detail: its stage, its running and waiting sessions, its questions; null when none is open. */
-  detail(workers: Worker[], cards: Card[]): TaskDetail | null {
+  detail(workers: Worker[], needs: NeedsItem[]): TaskDetail | null {
     const found = this.task ? this.find(this.task) : null;
     if (!found) return null;
     const sessions = workers.filter((w) => w.task === found.card.task);
     return { task: found.card.task, title: found.card.title, stage: found.stage, sessions,
       shown: sessions.find((w) => w.session === this.session) ?? sessions[0] ?? null,
-      questions: cards.filter((c) => c.task === found.card.task && c.kind === "question") };
+      questions: needs.filter((c) => c.task === found.card.task && c.kind === "question") };
   }
 
   private find(task: string): { card: BoardCard; stage: string } | null {
@@ -73,4 +73,9 @@ export class BoardModel {
     }
     return null;
   }
+}
+
+/** An open question's words, its "Q<n> (<owner>):" lead taken off (design F5). */
+export function questionWords(item: NeedsItem): string {
+  return item.text.replace(/^Q\d+\s+(?:\([^)]+\):?\s*)?/, "");
 }

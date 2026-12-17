@@ -4,7 +4,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { BoardColumn } from "../src/renderer/activity.ts";
 import { BoardModel } from "../src/renderer/board.ts";
-import { NeedsModel } from "../src/renderer/needs.ts";
 import type { NeedsItem, Worker } from "../src/shared/types.ts";
 
 const card = (n: number, title = `Task ${n}`, extra = {}) =>
@@ -20,9 +19,7 @@ const BOARD = [
   column("Done", [card(9, "Landing page"), card(8)], 3),
 ];
 
-function cardsOf(needs: NeedsModel) {
-  return [...needs.open, ...needs.later];
-}
+
 
 test("a stage shows five cards, then +N more, which opens to Show fewer", () => {
   const board = new BoardModel();
@@ -38,16 +35,15 @@ test("a stage shows five cards, then +N more, which opens to Show fewer", () => 
 
 test("a card opens its task's detail: stage, sessions, questions, the first session's screen", () => {
   const board = new BoardModel();
-  const needs = new NeedsModel(null);
-  needs.update([question(7, "T12"), question(5, "T30")]);
+  const needs = [question(7, "T12"), question(5, "T30")];
   board.update(BOARD);
   board.open("T12");
-  const detail = board.detail([worker("S40", "T12", "build"), worker("S50", "T30", "plan")], cardsOf(needs));
+  const detail = board.detail([worker("S40", "T12", "build"), worker("S50", "T30", "plan")], needs);
   assert.ok(detail);
   assert.deepEqual([detail.task, detail.title, detail.stage], ["T12", "Widget", "Building"]);
   assert.deepEqual(detail.sessions.map((s) => s.session), ["S40"]);
   assert.equal(detail.shown?.session, "S40");
-  assert.deepEqual(detail.questions.map((q) => q.key), ["Q7"]);
+  assert.deepEqual(detail.questions.map((q) => q.text.split(" ")[0]), ["Q7"]);
 });
 
 test("with several sessions the first one's screen shows, then the one clicked (Q4b)", () => {
@@ -71,14 +67,13 @@ test("a task with no running session shows its stage and no screen (Q4a)", () =>
 
 test("the detail stays current: stage, questions and sessions follow the polls", () => {
   const board = new BoardModel();
-  const needs = new NeedsModel(null);
-  needs.update([question(7, "T12")]);
+  let needs = [question(7, "T12")];
   board.update(BOARD);
   board.open("T12");
-  assert.equal(board.detail([worker("S40", "T12", "build")], cardsOf(needs))?.shown?.session, "S40");
+  assert.equal(board.detail([worker("S40", "T12", "build")], needs)?.shown?.session, "S40");
   board.update([column("Building", []), column("Reviewing", [card(12, "Widget")])]);
-  needs.update([]);
-  const detail = board.detail([], cardsOf(needs));
+  needs = [];
+  const detail = board.detail([], needs);
   assert.deepEqual([detail?.stage, detail?.questions, detail?.sessions, detail?.shown], ["Reviewing", [], [], null]);
 });
 

@@ -76,7 +76,7 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 
 /* the list: who, then Needs you, Later, Conversation and Board, Workers; the theme at its foot */
 .list { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; min-width: 0; background: var(--color-paper-3); border-right: var(--rule-hair) solid var(--color-rule); }
-.who-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: minmax(52px, auto); column-gap: var(--space-xs); align-items: center; padding: 0 var(--space-xs) 0 var(--window-buttons); -webkit-app-region: drag; }
+.who-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-rows: minmax(52px, auto); column-gap: var(--space-xs); align-items: center; padding: 0 var(--space-xs) 0 var(--window-buttons); -webkit-app-region: drag; }
 .who-bar button { -webkit-app-region: no-drag; }
 .logo { width: 22px; height: 22px; fill: var(--color-mark); }
 .who-bar h1, .who-strip h1 { font-size: var(--text-lg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -84,26 +84,21 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .who h1 { min-width: 0; }
 .sections { overflow-y: auto; min-height: 0; padding: var(--space-xs) var(--space-xs) var(--space-md); display: grid; gap: var(--space-md); align-content: start; }
 .sections h2 { padding: 0 var(--space-xs) var(--space-2xs); font-family: var(--font-body); font-size: var(--text-sm); font-weight: 600; letter-spacing: 0; color: var(--color-muted); }
-.sections .conversation-section { display: grid; gap: 2px; margin-top: calc(-1 * var(--space-xs)); } /* no heading above it: the row's own padding is its top space, so it sits as far from the rows above as from Workers below (design N8) */
+.sections .conversation-section { display: grid; gap: 2px; margin-top: var(--space-xs); } /* first in the list since T434: as far below the name as Workers is below it (design N8) */
 .sections .state-note { padding: var(--space-2xs) var(--space-xs); }
 .rows { display: grid; gap: 2px; }
 .row { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--space-xs); padding: var(--space-xs); text-align: left; font-weight: 400; border: 0; border-radius: var(--radius-control); }
 .row .title { color: var(--color-ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .meta { grid-column: 1; display: flex; gap: var(--space-xs); min-width: 0; font-size: var(--text-xs); color: var(--color-muted); overflow: hidden; white-space: nowrap; }
 .row .meta > :last-child { overflow: hidden; text-overflow: ellipsis; }
-.row .age { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: var(--text-xs); color: var(--color-muted); }
 .row .waiting { color: var(--color-focus); font-weight: 600; }
 .row.new .meta { color: var(--color-ink); font-weight: 700; }
 .row.new .title { font-weight: 700; } /* the new-reply mark: weight and colour only (Q1181, design F15) */
-.row.permission { background: var(--color-accent-soft); }
-.row.permission .title { color: var(--color-ink); font-weight: 600; }
 /* the selected row: a solid ink fill, text inverted (user, round 2: the side stripe read as "cheap ai slop"; Hallmark
- * gate 3; design round 3 R1). After .row.permission and .row.new, which it must outrank. */
+ * gate 3; design round 3 R1). After .row.new, which it must outrank. */
 .row[aria-current="true"], .row[aria-current="true"]:hover { background: var(--color-ink); box-shadow: none; }
 .row[aria-current="true"] .title { color: var(--color-paper-2); font-weight: 600; }
-.row[aria-current="true"] :is(.meta, .age, .waiting) { color: var(--color-rule); }
-@starting-style { .rows.cards-rows .row { opacity: 0; transform: translateY(6px); } }
-.rows.cards-rows .row { transition: opacity var(--dur-short) var(--ease-out), transform var(--dur-short) var(--ease-out), background-color var(--dur-micro) ease-out; }
+.row[aria-current="true"] :is(.meta, .waiting) { color: var(--color-rule); }
 .list-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-xs); padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); font-size: var(--text-sm); }
 [data-theme="dark"] .to-dark, :root:not([data-theme="dark"]) .to-light { display: none; }
 
@@ -225,19 +220,16 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .activity ol time { font-size: var(--text-xs); color: var(--color-muted); }
 
 /* a card, at the content's full height: its text at the reading measure, the answer below */
-.card-view { overflow-y: auto; padding: var(--space-lg); }
-.card-view .measure { max-width: 30.5rem; display: grid; gap: var(--space-sm); } /* Q1198's width, not the chat's: these screens go with T434 (user, 2026-12-16) */
-.card-view .lead, .card-view .text > :first-child { font-family: var(--font-display); font-size: var(--text-lg); font-weight: 600; color: var(--color-ink); }
-.card-view .reply { display: grid; gap: var(--space-2xs); font-size: var(--text-sm); } /* plain text under a quiet label, as a turn is: no fill, no side rule (design round 3 R4) */
-.card-view .reply .who { color: var(--color-muted); font-weight: 600; }
-.card-view .reply .prose { color: var(--color-ink-2); }
-.card-view .input { margin: 0; font-family: var(--font-mono); font-size: var(--text-sm); color: var(--color-ink); white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--space-sm); background: var(--color-paper-3); border-radius: var(--radius-control); max-height: 50vh; overflow-y: auto; }
-.card-view .plan .prose > h1:first-child { display: none; } /* the row and the header name it already (design N3) */
-.card-view .plan .prose > h1:first-child + * { margin-top: 0; }
-.card-view .plan { padding: var(--space-md); background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); }
-.card-view .actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: center; }
-.card-view .sent { font-size: var(--text-sm); color: var(--color-muted); }
-.card-view.permission .lead { color: var(--color-ink); }
+/* a plan brought in the conversation (T434), and a permission request, shown in the chat until answered (T434 D4) */
+.prose .plan { padding: var(--space-md); background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); }
+.prose .plan .prose > h1:first-child { display: none; } /* the item's first line names it already (design N3) */
+.prose .plan .prose > h1:first-child + * { margin-top: 0; }
+.question .question-id { font-size: var(--text-xs); color: var(--color-muted); font-weight: 600; }
+.turn.permission { display: grid; gap: var(--space-xs); }
+.turn.permission .lead { font-weight: 600; color: var(--color-ink); }
+.turn.permission .input { margin: 0; font-family: var(--font-mono); font-size: var(--text-sm); color: var(--color-ink); white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--space-sm); background: var(--color-paper-3); border-radius: var(--radius-control); max-height: 50vh; overflow-y: auto; }
+.turn.permission .actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: center; }
+.turn.permission .answered { font-size: var(--text-sm); color: var(--color-muted); }
 
 /* a worker's screen, the whole content area */
 .worker-view { display: grid; padding: var(--space-md) var(--space-lg) var(--space-lg); min-height: 0; }

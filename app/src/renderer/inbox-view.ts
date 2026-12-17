@@ -1,25 +1,24 @@
-// The window (layout C): the list on the left, the selected item in the content area. The rules live in InboxModel
-// and NeedsModel; this polls the board, draws the rows and shows the conversation, a card or a worker's screen.
+// The window (layout C): the list on the left, the selected item in the content area. The rules live in InboxModel;
+// this polls the board, draws the rows and the count of what waits on the user, and shows the conversation, the board
+// or a worker's screen.
 import type { BoardColumn } from "./activity.ts";
 import { api, byId, element, type ShownEvent } from "./api.ts";
 import { BoardModel } from "./board.ts";
 import { BoardView } from "./board-view.ts";
 import { ChatView } from "./chat.ts";
-import { BOARD, CONVERSATION, InboxModel, type Row } from "./inbox.ts";
-import { NeedsModel, type Store } from "./needs.ts";
-import { CardView } from "./needs-view.ts";
+import { BOARD, CONVERSATION, InboxModel, type Row, type Store } from "./inbox.ts";
 import { WorkerScreen } from "./workers-view.ts";
 import { WorkersModel } from "./workers.ts";
+import { NEXT_ITEM } from "../shared/messages.ts";
 import type { NeedsItem, Worker } from "../shared/types.ts";
 
 const POLL_MS = 5000;
 
 export class InboxView {
   private readonly assistant: string;
-  private readonly needs: NeedsModel;
   private readonly model: InboxModel;
   private readonly chat: ChatView;
-  private readonly cards: CardView;
+  private needs: NeedsItem[] = []; // the board's items, for a task's open questions (T427)
   private readonly board = new BoardModel();
   private readonly boardView: BoardView;
   private readonly screen = new WorkerScreen();
@@ -36,26 +35,17 @@ export class InboxView {
     try {
       store = localStorage;
     } catch {
-      // no storage: the Later pile and the hidden list live for this window only
+      // no storage: the hidden list lives for this window only
     }
-    this.needs = new NeedsModel(store);
-    this.model = new InboxModel(this.needs, store, assistant, this.board);
+    this.model = new InboxModel(store, this.board);
     this.chat = new ChatView(assistant, {
       reply: (text, wake) => { this.model.reply(text, wake); this.draw(); },
-      showPermission: () => this.select(this.needs.permissions[0] ? `permission:${this.needs.permissions[0].id}` : CONVERSATION),
     });
-    this.cards = new CardView(assistant, this.needs, {
-      acted: (key) => { this.model.acted(key); this.draw(); },
-      select: (key) => this.select(key),
-    });
-    this.boardView = new BoardView(this.board, {
-      changed: () => this.draw(),
-      selectCard: (key) => { this.model.selectCard(key); this.draw(); },
-    });
+    this.boardView = new BoardView(this.board, { changed: () => this.draw() });
     for (const id of ["assistant", "strip-assistant"]) byId(id).textContent = assistant;
     byId("hide-list").addEventListener("click", () => this.toggleList());
     byId("show-list").addEventListener("click", () => this.toggleList());
-    byId("strip-needs").addEventListener("click", () => this.toggleList());
+    for (const id of ["needs-count", "strip-count"]) byId(id).addEventListener("click", () => void this.bringNext());
     api.onToggleList(() => this.toggleList());
     void this.pollBoard();
     void this.pollWorkers();
@@ -64,37 +54,34 @@ export class InboxView {
     this.draw();
   }
 
-  /** The coordinator's events: the chat's turns, its state, its permission requests and its turn's end. */
+  /** The coordinator's events: the chat shows them all; a turn's end reads the board, so an answered item leaves the count. */
   async coordinatorEvent(event: ShownEvent): Promise<void> {
     this.chat.show(event);
-    if (event.type === "permission") {
-      this.needs.addPermission(event.request);
-      api.needsYou(1);
+    if (event.type === "permission") api.needsYou(1);
+    if (event.type === "permission" || event.type === "permission-closed") {
+      this.model.permissionsOpen(this.chat.openPermissions);
+      api.waiting(this.model.waiting);
     }
-    else if (event.type === "permission-closed") this.needs.closePermission(event.id);
-    else if (event.type === "state") {
-      if (event.state === "idle") {
-        await this.pollBoard(); // a card the turn answered leaves first, so it does not flash open again
-        this.needs.turnEnded(this.chat.lastReply);
-      }
-    } else return;
-    api.waiting(this.needs.waiting);
-    this.chat.permissions(this.needs.permissions.length > 0);
-    this.model.changed();
-    this.draw();
+    if (event.type === "state" && event.state === "idle") await this.pollBoard();
+  }
+
+  /** The count was clicked: ask for the next item, in the conversation (T434 D2). */
+  private async bringNext(): Promise<void> {
+    this.select(CONVERSATION);
+    await api.send(NEXT_ITEM);
   }
 
   private async pollBoard(): Promise<void> {
     const answer = await api.board("/board.json");
     this.problems.board = answer.ok ? null : answer.problem;
     if (!answer.ok) return this.draw();
-    const board = JSON.parse(answer.body) as { updated?: string; needs_input: NeedsItem[]; columns?: BoardColumn[] };
-    const arrivals = this.needs.update(board.needs_input);
+    const board = JSON.parse(answer.body) as { updated?: string; needs_input: NeedsItem[]; needs_count: number; columns?: BoardColumn[] };
+    this.needs = board.needs_input;
+    const arrivals = this.model.boardRead(board.needs_count, board.needs_input);
     if (arrivals) api.needsYou(arrivals);
-    api.waiting(this.needs.waiting);
+    api.waiting(this.model.waiting);
     this.board.update(board.columns ?? [], board.updated);
     this.chat.boardRead(board.columns ?? []);
-    this.model.boardRead();
     this.draw();
   }
 
@@ -121,14 +108,16 @@ export class InboxView {
   }
 
   private draw(): void {
-    const sections = this.model.sections(new Date());
+    const sections = this.model.sections();
     const hidden = this.model.listHidden;
     byId("main").classList.toggle("list-hidden", hidden);
     byId("strip").hidden = !hidden; // with the list hidden, the content header holds the logo and the name
     byId("show-list").hidden = !hidden;
-    const strip = byId<HTMLButtonElement>("strip-needs");
-    strip.hidden = !hidden || sections.waiting === 0;
-    strip.textContent = `Needs you (${sections.waiting})`;
+    for (const id of ["needs-count", "strip-count"]) { // beside the name, wherever the name is (T434 D2)
+      const count = byId<HTMLButtonElement>(id);
+      count.hidden = sections.count === null || (id === "strip-count") !== hidden;
+      count.textContent = sections.count ?? "";
+    }
     if (this.menuSays !== !hidden) api.listShown((this.menuSays = !hidden));
 
     const list = JSON.stringify([sections, this.model.selected, this.problems, this.workersRead]);
@@ -140,11 +129,7 @@ export class InboxView {
   }
 
   private drawList(sections: ReturnType<InboxModel["sections"]>): void {
-    this.note("needs-note", this.problems.board, sections.needsNote);
     this.note("workers-note", this.problems.workers, !this.workersRead ? "Reading workers…" : this.workers.rows.length ? null : "No worker is running.");
-    byId("needs-rows").replaceChildren(...sections.needs.map((r) => this.row(r)));
-    byId("later").hidden = sections.later.length === 0;
-    byId("later-rows").replaceChildren(...sections.later.map((r) => this.row(r, true)));
     byId("conversation-rows").replaceChildren(this.row(sections.conversation));
     byId("board-rows").replaceChildren(this.row(sections.board));
     byId("worker-rows").replaceChildren(...sections.workers.map((r) => this.row(r)));
@@ -158,21 +143,16 @@ export class InboxView {
     note.hidden = !problem && text === null;
   }
 
-  private row(row: Row, later = false): HTMLLIElement {
+  private row(row: Row): HTMLLIElement {
     const item = element("li");
-    const button = element("button", ["row", row.accent ? "permission" : "", row.new ? "new" : ""].filter(Boolean).join(" "));
+    const button = element("button", row.new ? "row new" : "row");
     button.type = "button";
     button.title = row.title;
     if (row.key === this.model.selected) button.setAttribute("aria-current", "true");
     const meta = element("span", "meta");
     row.meta.forEach((part, i) => meta.append(element("span", row.waiting && i === row.meta.length - 1 ? "waiting" : undefined, part)));
     button.append(element("span", "title", row.title), meta);
-    if (row.age) button.append(element("span", "age", row.age));
-    button.addEventListener("click", () => {
-      if (later) this.model.selectCard(row.key.slice("card:".length)); // back to Needs you, then selected
-      else this.model.select(row.key);
-      this.draw();
-    });
+    button.addEventListener("click", () => this.select(row.key));
     item.append(button);
     return item;
   }
@@ -180,9 +160,8 @@ export class InboxView {
   /** The selected item in the content area; redrawn only when what it shows changed (keeps the answer box as typed). */
   private drawContent(): void {
     const key = this.model.selected;
-    const kind = key === CONVERSATION ? "conversation" : key === BOARD ? "board" : key.startsWith("worker:") ? "worker" : "card";
+    const kind = key === CONVERSATION ? "conversation" : key === BOARD ? "board" : "worker";
     byId("conversation").hidden = kind !== "conversation";
-    byId("card-view").hidden = kind !== "card";
     byId("worker-view").hidden = kind !== "worker";
     byId("board-view").hidden = kind !== "board";
     const worker = this.workers.rows.find((w) => `worker:${w.session}` === key) ?? null;
@@ -198,18 +177,12 @@ export class InboxView {
       byId("content-title").textContent = `${worker.session} ${worker.task} ${worker.title}`;
       byId("content-meta").textContent = `${worker.hat}, read-only`;
       this.drawnContent = key;
-      return;
     }
-    const card = this.needs.open.concat(this.needs.later).find((c) => `card:${c.key}` === key);
-    const shown = JSON.stringify([key, card?.text, card?.sent, card?.reply, this.needs.permissions, this.model.workerFor(key)]);
-    if (shown === this.drawnContent) return this.cards.refreshAge(key);
-    this.drawnContent = shown;
-    this.cards.show(key, this.model.workerFor(key));
   }
 
   /** The board or a task's detail; redrawn only when what it shows changed (keeps hover and focus, T427). */
   private drawBoard(): void {
-    const detail = this.board.detail(this.workers.rows, this.needs.open.concat(this.needs.later));
+    const detail = this.board.detail(this.workers.rows, this.needs);
     byId("content-title").textContent = detail ? `${detail.task} ${detail.title}` : "Board";
     byId("content-meta").textContent = !detail && this.board.updated ? `Updated ${this.board.updated}` : "";
     this.note("board-note", this.problems.board, this.board.stages.length ? null : "Reading the board…");

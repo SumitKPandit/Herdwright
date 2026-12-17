@@ -2,13 +2,11 @@
 // this draws them and keeps the focused control across redraws.
 import { byId, element } from "./api.ts";
 import type { BoardCard, BoardColumn } from "./activity.ts";
-import type { BoardModel, TaskDetail } from "./board.ts";
+import { questionWords, type BoardModel, type TaskDetail } from "./board.ts";
 import { firstLine, WORKER_STATES } from "./inbox.ts";
-import { questionParts } from "./needs.ts";
 
 export type BoardEvents = {
   changed(): void; // a list was opened, a task or a session chosen, or Back: redraw
-  selectCard(key: string): void; // an open question in a task's detail
 };
 
 const NO_WORKER = "No worker is running on this task.";
@@ -98,16 +96,15 @@ export class BoardView {
     } else parts.push(element("p", "no-worker", NO_WORKER));
     if (detail.questions.length) {
       parts.push(this.list("Open questions", "questions", detail.questions.map((q) => {
-        const text = questionParts(q).text;
-        const button = this.button([], firstLine(text), `question:${q.key}`, () => this.events.selectCard(q.key));
-        button.title = text;
-        return button;
+        const text = element("span", undefined, firstLine(questionWords(q))); // answered in the conversation (T434)
+        text.title = questionWords(q);
+        return text;
       })));
     }
     byId("task-detail").replaceChildren(...parts);
   }
 
-  private list(heading: string, className: string, buttons: HTMLButtonElement[]): HTMLElement {
+  private list(heading: string, className: string, buttons: HTMLElement[]): HTMLElement {
     const section = element("section");
     const title = element("h3", undefined, heading);
     title.id = `detail-${className}`;
