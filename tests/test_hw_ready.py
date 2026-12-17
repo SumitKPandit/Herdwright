@@ -180,6 +180,26 @@ class ReadyMessageTests(unittest.TestCase):
         self.assertEqual(self.eyes(out), ["  - review: [nit] greet.py:1 name the greeting constant"])
         self.assertLessEqual(len(out.splitlines()), 12, out)
 
+    def test_the_ready_message_says_in_one_line_what_went_without_the_user(self):
+        self.normal()
+        self.event("plan-approve", "plan.md approved by rule: no product, design or business decision open")
+        self.event("conductor", f"merged {BRANCH} into main without the user")
+        self.event("conductor", "core sync after merge: 2 core commits carried to main")
+        self.conn.commit()
+        out, _ = self.ready()
+        lines = [l for l in out.splitlines() if l.startswith("Without you:")]
+        self.assertEqual(lines, [f"Without you: plan approved by rule; merged {BRANCH} into main; 2 core commits carried to main"])
+        self.event("plan-approve", 'plan.md approved: "go"')  # the user approved a later plan: only what still holds is said
+        self.conn.commit()
+        self.assertIn(f"Without you: merged {BRANCH} into main; 2 core commits carried to main", self.ready()[0])
+
+    def test_a_task_the_user_approved_and_merged_has_no_without_you_line(self):
+        self.normal()
+        self.event("plan-approve", 'plan.md approved: "Yes."')
+        self.event("merge", f"{BRANCH} 0000000000 into main; gate passed")
+        self.conn.commit()
+        self.assertNotIn("Without you", self.ready()[0])
+
     def test_files_come_from_the_merge_once_the_branch_is_gone(self):
         self.normal()
         sha = hwlib.git(self.repo, "rev-parse", BRANCH).stdout.strip()

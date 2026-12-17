@@ -5140,6 +5140,10 @@ def cmd_runtime(args):
 CONFIGURE_KEYS = ("model", "effort", "variant", "max-sessions")
 PLAN_APPROVAL = {"on": True, "off": None}
 TOKEN_CAPS = {"on": None, "off": False}  # settings.json `token_caps`: off lifts every task's cap; on holds each again
+# the standing go-aheads: option -> (settings.json key, what configure calls it); each on unless the key holds false
+GO_AHEADS = {"auto-merge": ("auto_merge", "automatic merge"),
+             "auto-plan-approval": ("auto_plan_approval", "plan approval by rule"),
+             "core-sync-after-merge": ("core_sync_after_merge", "core sync after merge")}
 COORDINATOR_NOTE = ("the coordinator's own choice holds from its next start: a session that is running keeps its model, "
                     "which only you can change there (Claude Code: /model; OpenCode: its model picker)")
 
@@ -5163,7 +5167,14 @@ def configure_report(runtime):
         lines.append("plan approval on: a build starts only after you approved its plan")
     if not token_caps_on():
         lines.append("token caps    lifted for every task (`--token-cap on` holds each task's own cap again)")
+    lines.append(go_aheads_line())
     return lines + [f"stored in     {path}"]
+
+
+def go_aheads_line():
+    """configure's line on the standing go-aheads: each by name, on or off."""
+    return "standing go-aheads  " + " · ".join(
+        f"{name} {'on' if getattr(hwlib, key + '_on')() else 'off'}" for key, name in GO_AHEADS.values())
 
 
 def store_step(runtime, step, values):
@@ -5180,7 +5191,8 @@ def store_step(runtime, step, values):
 
 def cmd_configure(args):
     """configure [--model <model>] [--effort <effort> | --variant <variant>] [--max-sessions <n>] [--step <step>]
-    [--plan-approval on|off] [--token-cap on|off] [--clear <key>]…
+    [--plan-approval on|off] [--token-cap on|off] [--auto-merge on|off] [--auto-plan-approval on|off]
+    [--core-sync-after-merge on|off] [--clear <key>]…
     — show, set or clear what the user chose for the sessions Herdwright starts: the model, its effort (Claude Code)
     or variant (OpenCode), and how many sessions may be open at once. Herdwright ships no model, effort or variant:
     what is not set is not passed, so Claude Code's own default applies; OpenCode needs a model, which `coordinator`
@@ -5191,16 +5203,18 @@ def cmd_configure(args):
     Herdwright's home, which `claude` reads; without one it runs the model you start it with). --plan-approval on
     makes every build wait for the user's approval of its plan (`plan approve`); off, the default, for Herdwright's
     check alone. --token-cap off lifts every task's token cap (`task set T<id> token_cap=`) at once; on, the default,
-    holds each task's own cap again. --clear <key> (model, effort, variant, max-sessions) removes a choice. Prints
+    holds each task's own cap again. The standing go-aheads, each on by default: --auto-merge off stops the conductor
+    merging a task whose review and QA are clean; --auto-plan-approval off makes every plan wait for the user when plan
+    approval is on; --core-sync-after-merge off stops it carrying the merged core commits to the local main. --clear <key> (model, effort, variant, max-sessions) removes a choice. Prints
     what now holds."""
     runtime = install_runtime()
     path, keys = MODEL_CONFIG[runtime]
-    values, step, approval, caps = {}, None, None, None
+    values, step, approval, caps, go_aheads = {}, None, None, None, {}
     while args:
         flag = args.pop(0)
         value = args.pop(0) if args else None
         key = flag[2:] if flag.startswith("--") else None
-        if value is None or key not in (*CONFIGURE_KEYS, "clear", "step", "plan-approval", "token-cap"):
+        if value is None or key not in (*CONFIGURE_KEYS, "clear", "step", "plan-approval", "token-cap", *GO_AHEADS):
             die(cmd_configure.__doc__.split(" — ")[0].replace("configure", "usage: hw configure", 1))
         if key == "step":
             if value not in STEPS:
@@ -5218,6 +5232,11 @@ def cmd_configure(args):
             if value not in TOKEN_CAPS:
                 die(f"--token-cap takes on or off, not '{value}'")
             caps = value
+            continue
+        if key in GO_AHEADS:
+            if value not in ("on", "off"):
+                die(f"--{key} takes on or off, not '{value}'")
+            go_aheads[GO_AHEADS[key][0]] = None if value == "on" else False
             continue
         if key == "clear" and value not in CONFIGURE_KEYS:
             die(f"--clear takes one of {', '.join(CONFIGURE_KEYS)}, not '{value}'")
@@ -5240,6 +5259,8 @@ def cmd_configure(args):
         die("--max-sessions counts every session: it is not a step's (leave --step out)")
     if step and not values and approval:
         die("--plan-approval holds for every build: it is not a step's (leave --step out)")
+    if step and go_aheads:
+        die(f"--{next(o for o, (k, _) in GO_AHEADS.items() if k in go_aheads)} holds for every task: it is not a step's (leave --step out)")
     if step and caps:
         die("--token-cap holds for every task: it is not a step's (leave --step out)")
     if step and not values:
@@ -5247,8 +5268,10 @@ def cmd_configure(args):
     if runtime == "claude" and step == COORDINATOR and values.get("effort") == SESSION_ONLY_EFFORT:
         die(f"Claude Code keeps the effort '{SESSION_ONLY_EFFORT}' for one session only, never as a setting: "
             f"start the coordinator with `claude --effort {SESSION_ONLY_EFFORT}`, or set a lower one here")
-    if values or approval or caps:
+    if values or approval or caps or go_aheads:
         require_profile()
+    if go_aheads:
+        store_config(PROFILE_DIR / "config" / "settings.json", go_aheads)
     if approval:
         store_config(PROFILE_DIR / "config" / "settings.json", {"plan_approval": PLAN_APPROVAL[approval]})
     if caps:
