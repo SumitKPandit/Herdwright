@@ -1800,6 +1800,22 @@ def cmd_ready(args):
         conn.close()  # tests run many commands in one process: an open connection warns into their output
 
 
+def without_you(conn, tid):
+    """The ready message's one line on what the standing go-aheads did for task tid, or None: the latest plan approval
+    when it was by rule, the conductor's merge and its core sync (hwconductor: merge_clean)."""
+    def latest(kind, like):
+        row = conn.execute("SELECT text FROM events WHERE task_id=? AND kind=? AND text LIKE ? ORDER BY id DESC",
+                           (tid, kind, like)).fetchone()
+        return row["text"] if row else None
+    approval = conn.execute("SELECT text FROM events WHERE task_id=? AND kind='plan-approve' ORDER BY id DESC", (tid,)).fetchone()
+    merged = latest("conductor", "merged % without the user")
+    synced = latest("conductor", "core sync after merge: % carried to main")
+    parts = (["plan approved by rule"] if approval and APPROVED_BY_RULE in approval["text"] else []) + (
+        [merged.removesuffix(" without the user")] if merged else []) + (
+        [synced.removeprefix("core sync after merge: ")] if synced else [])
+    return "Without you: " + "; ".join(parts) if parts else None
+
+
 def ready_message(conn, tid, t):
     """The text of `ready` for task t."""
     rounds = {hat: conn.execute("SELECT * FROM sessions WHERE task_id=? AND hat=? ORDER BY id", (tid, hat)).fetchall()
@@ -1845,6 +1861,7 @@ def ready_message(conn, tid, t):
         sid, _, text = e["text"].partition(": ")
         if sid in ids and f"follow-up: {one_line(text)}" not in eyes:
             eyes.append(f"follow-up: {one_line(text)}")
+    lines += [line] if (line := without_you(conn, tid)) else []
     lines.append("Worth your eyes:")
     lines += [f"  - {e}" for e in eyes[:READY_EYES]] or ["  - nothing flagged"]
     if len(eyes) > READY_EYES:
