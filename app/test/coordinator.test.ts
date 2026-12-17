@@ -398,6 +398,127 @@ test("the model is read again at each turn's end, on OpenCode", async (t) => {
   await until(() => told(events).some((e) => (e as { model?: string }).model === "GPT-5"), "the new model");
 });
 
+// --- the model picker (T455)
+
+const A = { value: "claude-a", displayName: "Model A", description: "Deep work", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high"] };
+const B = { value: "claude-b", displayName: "Model B", description: "Fast", supportsEffort: false };
+const CHOICE_A = { value: "claude-a", name: "Model A", description: "Deep work", efforts: ["low", "medium", "high"] };
+const CHOICE_B = { value: "claude-b", name: "Model B", description: "Fast", efforts: [] };
+const notices = (events: CoordinatorEvent[]) => events.flatMap((e) => (e.type === "notice" ? [e.text] : []));
+const waits = (events: CoordinatorEvent[]) => events.flatMap((e) => (e.type === "model-waiting" ? [e.waiting] : []));
+
+/** The coordinator on a FakeDriver, idle after its opening turn, saving into `saved`. */
+async function idleOnFake(save: (model: string, effort?: string) => Promise<string | null> = async () => null) {
+  const driver = new FakeDriver();
+  const events: CoordinatorEvent[] = [];
+  const saved: string[] = [];
+  const coordinator = new Coordinator(driver, (e) => events.push(e), 0, async (model, effort) => {
+    saved.push(`${model} ${effort ?? "-"}`);
+    driver.log.push(`save ${model} ${effort ?? "-"}`);
+    return save(model, effort);
+  });
+  await coordinator.start();
+  driver.startTurn();
+  driver.endTurn();
+  return { coordinator, driver, events, saved };
+}
+
+test("the driver tells the window Claude Code's models and their efforts", async () => {
+  const at = await onClaudeCode();
+  at.fake.models = [A, B];
+  assert.deepEqual(await at.coordinator.choices(), [CHOICE_A, CHOICE_B]);
+  at.fake.end();
+});
+
+test("a failed model list gives no choices, on Claude Code", async () => {
+  const at = await onClaudeCode();
+  at.fake.models = new Error("not available");
+  assert.deepEqual(await at.coordinator.choices(), []);
+  at.fake.end();
+});
+
+test("the OpenCode driver gives no choices", async (t) => {
+  const { coordinator } = await onOpenCode(t);
+  assert.deepEqual(await coordinator.choices(), []);
+});
+
+test("a pick reaches the running Claude Code session and the line shows it", async () => {
+  const at = await onClaudeCode();
+  at.fake.models = [A, B];
+  await turnOnClaudeCode(at, { effort: { level: "low" } });
+  await at.coordinator.pick(CHOICE_A, "high");
+  assert.deepEqual(at.fake.switches, [["setModel", "claude-a"], ["applyFlagSettings", { effortLevel: "high" }]]);
+  await until(() => (told(at.events).at(-1) as { model?: string }).model === "Model A", "the line after the switch");
+  assert.deepEqual(told(at.events).at(-1), { type: "model", model: "Model A", effort: "high", context: 38 });
+  await at.coordinator.pick(CHOICE_B);
+  assert.deepEqual(at.fake.switches.at(-1), ["setModel", "claude-b"], "a model with no effort sets no effort");
+  await until(() => (told(at.events).at(-1) as { model?: string }).model === "Model B", "the line after the second switch");
+  assert.deepEqual(told(at.events).at(-1), { type: "model", model: "Model B", context: 38 });
+  at.fake.end();
+});
+
+test("a failed switch is said, and the line keeps the model that still holds", async () => {
+  const at = await onClaudeCode();
+  at.fake.models = [A, B];
+  await turnOnClaudeCode(at, { effort: { level: "low" } });
+  const before = told(at.events).length;
+  at.fake.setModelError = new Error("model not available");
+  await at.coordinator.pick(CHOICE_B);
+  assert.equal(told(at.events).length, before);
+  assert.deepEqual(notices(at.events), ["The model could not be switched: model not available"]);
+  at.fake.end();
+});
+
+test("a pick is saved for the next start once it switched", async () => {
+  const { coordinator, saved } = await idleOnFake();
+  await coordinator.pick(CHOICE_A, "high");
+  await coordinator.pick(CHOICE_B);
+  assert.deepEqual(saved, ["claude-a high", "claude-b -"]);
+});
+
+test("a failed switch is not saved", async () => {
+  const { coordinator, driver, saved, events } = await idleOnFake();
+  driver.switchError = "model not available";
+  await coordinator.pick(CHOICE_A, "high");
+  assert.deepEqual(saved, []);
+  assert.deepEqual(notices(events), ["The model could not be switched: model not available"]);
+});
+
+test("a failed save is said; the running session keeps the pick", async () => {
+  const { coordinator, driver, events } = await idleOnFake(async () => "hw: no profile");
+  await coordinator.pick(CHOICE_A, "high");
+  assert.deepEqual(driver.log.filter((l) => l.startsWith("switch")), ["switch claude-a high"]);
+  assert.deepEqual(notices(events), ["The choice was not saved for the next start: hw: no profile"]);
+});
+
+test("a pick mid-reply waits for the reply to end, then goes before a queued message (Q1328)", async () => {
+  const { coordinator, driver, events } = await idleOnFake();
+  await coordinator.send("Count.");
+  driver.startTurn();
+  await coordinator.pick(CHOICE_A, "high");
+  assert.deepEqual(driver.log, ["send " + OPENING, "send Count."], "nothing switched or saved mid-reply");
+  assert.deepEqual(waits(events), ["Model A · high"]);
+  await coordinator.send("And then stop.");
+  driver.endTurn();
+  await until(() => driver.log.length === 5, "the switch, the save and the queued message");
+  assert.deepEqual(driver.log.slice(2), ["switch claude-a high", "save claude-a high", "send And then stop."]);
+  assert.deepEqual(waits(events), ["Model A · high", null]);
+});
+
+test("a second pick mid-reply replaces the first", async () => {
+  const { coordinator, driver, events, saved } = await idleOnFake();
+  await coordinator.send("Count.");
+  driver.startTurn();
+  await coordinator.pick(CHOICE_A, "high");
+  await coordinator.pick(CHOICE_B);
+  assert.deepEqual(waits(events), ["Model A · high", "Model B"]);
+  driver.endTurn();
+  await until(() => saved.length > 0, "the save at the turn's end");
+  await settle();
+  assert.deepEqual(saved, ["claude-b -"]);
+  assert.deepEqual(driver.log.filter((l) => l.startsWith("switch")), ["switch claude-b -"]);
+});
+
 // T448, Story C: the app compacts the coordinator's conversation at a turn's end past the size.
 const SIZE = 100_000;
 const working = (events: CoordinatorEvent[]) => events.filter((e) => e.type === "state").at(-1)?.state === "working";

@@ -18,6 +18,8 @@ export type PermissionRequest = { id: string; tool: string; input: string };
 
 /** What the assistant runs on, as its runtime gives it: a part it does not give is absent (T428). Context is 0-100. */
 export type AssistantModel = { model?: string; effort?: string; context?: number };
+/** T455: one model the assistant can switch to, as its runtime lists it; `efforts` empty when it takes none. */
+export type ModelChoice = { value: string; name: string; description: string; efforts: string[] };
 
 /** What the coordinator module tells the window. */
 /** One step of the coordinator's turn, as the runtime reports it (T430): the model asked, compacting, or a tool used. */
@@ -34,4 +36,5 @@ export type CoordinatorEvent =
   | { type: "notice"; text: string; takeOver: boolean }
   | { type: "step"; step: Step }
   | { type: "start-up-check" } // Herdwright's start-up check began, before the opening turn (T436)
-  | ({ type: "model" } & AssistantModel);
+  | ({ type: "model" } & AssistantModel)
+  | { type: "model-waiting"; waiting: string | null }; // T455: a pick made mid-reply ("Opus 5.5 · high"), null once applied

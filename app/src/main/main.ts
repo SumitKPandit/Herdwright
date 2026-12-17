@@ -10,16 +10,15 @@ import { Coordinator, driverFor, type Runtime } from "./coordinator/coordinator.
 import { CoordinatorStart, openMainView } from "./main-view.ts";
 import { dropLauncherSession } from "./environment.ts";
 import { guardNavigation, isWebLink } from "./navigation.ts";
-import { announceArrivals, showWaiting } from "./arrival.ts";
 import { confirmQuit } from "./quit.ts";
 import { keepRunnerServer } from "./runner-server.ts";
 import { renderCardText, renderReply } from "./reply.ts";
 import {
-  checkTools, cloneFolder, findFolder, installTools, makeProfile, modelChoices, pickFolder, runtimeChoice, storeModel, type SetupDeps,
+  checkTools, cloneFolder, findFolder, installTools, makeProfile, modelChoices, pickFolder, runtimeChoice, saveAssistantChoice, storeModel, type SetupDeps,
   type SetupReport,
 } from "./setup.ts";
 import { useLoginShellPath } from "./shell-path.ts";
-import type { CoordinatorEvent } from "../shared/types.ts";
+import type { CoordinatorEvent, ModelChoice } from "../shared/types.ts";
 
 dropLauncherSession(process.env); // before anything runs bin/hw or the coordinator
 const run = promisify(execFile);
@@ -88,7 +87,8 @@ function tell(event: CoordinatorEvent): void {
   window?.webContents.send("coordinator", shown);
 }
 
-const started = new CoordinatorStart((runtime, heard, compactAt) => new Coordinator(driverFor(runtime, folder!), heard, compactAt), tell);
+const started = new CoordinatorStart((runtime, heard, compactAt) => new Coordinator(driverFor(runtime, folder!), heard, compactAt,
+  (model, effort) => saveAssistantChoice(folder!, model, effort, setupDeps())), tell);
 
 function openWindow(): void {
   window = new BrowserWindow({
@@ -119,6 +119,8 @@ ipcMain.handle("window:ready", async () => {
 ipcMain.handle("start:again", () => started.again(hw));
 ipcMain.handle("card:render", (_event, text: string) => renderCardText(text)); // a card's text, formatted as replies are (Q12)
 ipcMain.handle("chat:send", (_event, text: string) => started.coordinator?.send(text) ?? false);
+ipcMain.handle("model:choices", () => started.coordinator?.choices() ?? []);
+ipcMain.handle("model:pick", (_event, choice: ModelChoice, effort?: string) => started.coordinator?.pick(choice, effort));
 ipcMain.handle("permission:answer", (_event, id: string, allow: boolean) => started.coordinator?.answerPermission(id, allow));
 ipcMain.handle("board:get", (_event, path: string) => folder ? boardGet(join(folder, "profile"), path) : { ok: false, problem: "no Herdwright folder" });
 ipcMain.handle("open:external", (_event, url: string) => {
@@ -161,12 +163,6 @@ ipcMain.handle("setup:storeModel", (_event, model: string, variant: string | nul
 ipcMain.handle("setup:profile", () => existsSync(join(folder!, "profile", "profile.md")));
 ipcMain.handle("setup:makeProfile", (_event, user: string, assistant: string) => makeProfile(folder!, user, assistant, setupDeps()));
 ipcMain.handle("setup:finish", () => window?.reload());
-const GLASS = "/System/Library/Sounds/Glass.aiff";
-ipcMain.on("needs:arrived", (_event, count: unknown) => announceArrivals(count, {
-  chime: () => execFile("afplay", [GLASS], () => {}), // shortcut: no chime when the sound or afplay is missing; nothing else depends on it
-  bounce: () => app.dock?.bounce("informational"),
-}));
-ipcMain.on("needs:waiting", (_event, count: unknown) => showWaiting(count, { badge: (n) => app.setBadgeCount(n) }));
 
 app.whenReady().then(() => {
   useLoginShellPath();

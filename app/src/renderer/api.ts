@@ -1,5 +1,5 @@
 // What the preload bridge gives the window (src/preload/preload.cts).
-import type { CoordinatorEvent } from "../shared/types.ts";
+import type { CoordinatorEvent, ModelChoice } from "../shared/types.ts";
 import type { MainView } from "../main/main-view.ts";
 
 export type ShownEvent = CoordinatorEvent & { html?: string };
@@ -18,6 +18,8 @@ export type Api = {
   onSetupLine(listener: (line: string) => void): void;
   onToggleList(listener: () => void): void; // the View menu's Hide Sidebar / Show Sidebar
   listShown(shown: boolean): void; // keeps the menu item's words in step with the list
+  modelChoices(): Promise<ModelChoice[]>; // T455: none where the runtime has no picker
+  pickModel(choice: ModelChoice, effort?: string): Promise<void>;
   needsYou(count: number): void; // T453: this many new items need the user; the main process chimes and bounces the Dock
   waiting(count: number): void; // T453: how many items wait on the user, for the Dock badge
 };

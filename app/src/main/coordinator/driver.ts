@@ -1,5 +1,5 @@
 // The one small interface both runtimes' drivers implement (plan: "How the app drives each runtime").
-import type { AssistantModel, PermissionRequest, Step } from "../../shared/types.ts";
+import type { AssistantModel, ModelChoice, PermissionRequest, Step } from "../../shared/types.ts";
 
 export type DriverEvent =
   | { type: "turn-start" }
@@ -24,6 +24,10 @@ export interface Driver {
   start(listener: (event: DriverEvent) => void): Promise<void>;
   send(text: string): Promise<void>;
   answerPermission(id: string, allow: boolean): Promise<void>;
+  /** T455: the models the assistant can switch to; none where the runtime has no picker. */
+  choices(): Promise<ModelChoice[]>;
+  /** T455: switches the running session; rejects with the runtime's own words. */
+  switchTo(model: string, effort?: string): Promise<void>;
   /** Asks the runtime to compact the conversation. It does so as a turn of its own: a turn start, then a turn end. */
   compact(): Promise<void>;
   /** Ends the coordinator and nothing else: workers keep running. */

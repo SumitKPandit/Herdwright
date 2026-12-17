@@ -7,6 +7,7 @@ import { PassThrough } from "node:stream";
 import type { AddressInfo } from "node:net";
 import type { ChildProcess } from "node:child_process";
 import type { Driver, DriverEvent } from "../src/main/coordinator/driver.ts";
+import type { ModelChoice } from "../src/shared/types.ts";
 
 export const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -29,6 +30,10 @@ export class FakeDriver implements Driver {
   stopped = false;
   startError: string | null = null;
   sendError: string | null = null; // the next send rejects with it, once
+  choiceList: ModelChoice[] = [];
+  switchError: string | null = null; // the next switch rejects with it, once
+  /** What happened, in order: "switch <model> <effort>" and "send <text>" (T455: a waiting pick goes before a queued message). */
+  log: string[] = [];
   private listener: ((event: DriverEvent) => void) | null = null;
 
   async start(listener: (event: DriverEvent) => void) {
@@ -40,6 +45,14 @@ export class FakeDriver implements Driver {
     this.sendError = null;
     if (error) throw new Error(error);
     this.sent.push(text);
+    this.log.push(`send ${text}`);
+  }
+  async choices() { return this.choiceList; }
+  async switchTo(model: string, effort?: string) {
+    const error = this.switchError;
+    this.switchError = null;
+    if (error) throw new Error(error);
+    this.log.push(`switch ${model} ${effort ?? "-"}`);
   }
   async answerPermission(id: string, allow: boolean) { this.answers.push([id, allow]); }
   async compact() { this.sent.push("(compact)"); }
@@ -80,7 +93,11 @@ export function fakeQuery() {
     inputs: [] as string[],
     /** What getContextUsage() and supportedModels() answer; an Error makes the request fail. */
     usage: { percentage: 38 } as { percentage: number; totalTokens?: number } | Error,
-    models: [{ value: "claude-fable-5-2", displayName: "Fable 5.2", description: "" }] as { value: string; resolvedModel?: string; displayName: string }[] | Error,
+    models: [{ value: "claude-fable-5-2", displayName: "Fable 5.2", description: "" }] as
+      { value: string; resolvedModel?: string; displayName: string; description?: string; supportsEffort?: boolean; supportedEffortLevels?: string[] }[] | Error,
+    /** T455: the live switches asked for, as ["setModel", value] and ["applyFlagSettings", settings]. */
+    switches: [] as unknown[][],
+    setModelError: null as Error | null,
     usageAsked: [] as unknown[],
     /** Runs the session's Stop hooks with this input, as Claude Code does at a turn's end. */
     async stop(input: Record<string, unknown>) {
@@ -110,6 +127,8 @@ export function fakeQuery() {
       })(), {
         getContextUsage: (opts: unknown) => { fake.usageAsked.push(opts); return answer(fake.usage); },
         supportedModels: () => answer(fake.models),
+        setModel: (model: string) => { fake.switches.push(["setModel", model]); return answer(fake.setModelError ?? undefined); },
+        applyFlagSettings: (settings: unknown) => { fake.switches.push(["applyFlagSettings", settings]); return Promise.resolve(); },
       });
     }) as never,
   };
