@@ -1,7 +1,7 @@
 // OpenCode: `bin/hw coordinator --serve` opens the proven session; the app talks to it through its server's API
 // (plan: "How the app drives each runtime"; event shapes in the plan's Decisions, "OpenCode check").
 import { spawn as spawnProcess, type ChildProcess, type SpawnOptions } from "node:child_process";
-import type { AssistantModel } from "../../shared/types.ts";
+import type { AssistantModel, ModelChoice } from "../../shared/types.ts";
 import { modelEvent, type Driver, type DriverEvent } from "./driver.ts";
 
 export type Spawn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
@@ -76,6 +76,15 @@ export class OpenCodeDriver implements Driver {
   }
 
   /** Closes `--serve`'s stdin, which stops its server and removes its record; waits for it to exit. */
+  /** No picker on OpenCode for now (user, 2026-12-17, Q1327). */
+  async choices(): Promise<ModelChoice[]> {
+    return [];
+  }
+
+  async switchTo(): Promise<void> {
+    throw new Error("OpenCode has no model picker.");
+  }
+
   async stop(): Promise<void> {
     this.stopping = true;
     this.stream.abort();
