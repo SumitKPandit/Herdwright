@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 const APP = join(import.meta.dirname, "..");
 const output = execFileSync(join(APP, "node_modules", ".bin", "electron"), [join(import.meta.dirname, "electron", "window.mjs")],
-  { encoding: "utf8", timeout: 120_000 });
+  { encoding: "utf8", timeout: 180_000 });
 const seen = JSON.parse(/^RESULT (.*)$/m.exec(output)?.[1] ?? "null");
 const NOT_SENT = "Not sent: Zed has stopped. Your message is back in the box.";
 
@@ -405,4 +405,21 @@ test("after 90 seconds the start screen says it is taking longer than usual, and
 test("a failure after the taking-longer line replaces it", () => {
   assert.equal(seen.startLateFailed.before.late, "This is taking longer than usual.");
   assert.deepEqual(seen.startLateFailed.after, { ...COULD_NOT, problem: FAILURE });
+});
+
+// T453: the window reports what newly needs the user, as a count; the main process words and shows it.
+test("the window reports a board read's arrivals, once per read (1.10)", () => {
+  assert.deepEqual(seen.arrivalBoard, { first: [], after: [1] });
+});
+
+test("a permission request is reported (1.11)", () => {
+  assert.deepEqual(seen.arrivalPermission, [1]);
+});
+
+test("a reply of the assistant is not reported (1.12)", () => {
+  assert.deepEqual(seen.arrivalReply, []);
+});
+
+test("a failed board read reports nothing and loses nothing (1.13)", () => {
+  assert.deepEqual(seen.arrivalBoardDown, { first: [], failed: [], after: [1] });
 });
