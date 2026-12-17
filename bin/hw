@@ -2649,7 +2649,7 @@ def plan_handover(plan, steps):
     return text + f"Every step of it is done: add the steps of this assignment below them, numbered on from {steps[-1]['n'] + 1}. "
 
 
-PLAN_USAGE = 'plan check <T> [repo=<repo>] [ok] | plan approve <T> [repo=<repo>] "<the user\'s words>"'
+PLAN_USAGE = 'plan check <T> [repo=<repo>] [ok [open=<Product|Design|Business>]] | plan approve <T> [repo=<repo>] "<the user\'s words>"'
 
 
 def plan_to_judge(conn, tid, repo, doing):
@@ -2686,18 +2686,31 @@ def plan_shown(conn, tid, repo):
           f"plan session with what is missing.")
 
 
-def plan_recorded(conn, tid, plan, kind, said):
-    """Record Herdwright's check or the user's approval of `plan` and say what its build still waits for."""
+def plan_recorded(conn, tid, plan, kind, said, quiet=False):
+    """Record Herdwright's check or the user's approval of `plan` and say what its build still waits for (unless quiet)."""
     require_lock()
     log_event(conn, tid, kind, hwlib.plan_event_text(plan, said))
     conn.commit()
-    print(hwlib.build_wait_problem(conn, tid, plan) or f"recorded; a build may start on T{tid}")
+    if not quiet:
+        print(hwlib.build_wait_problem(conn, tid, plan) or f"recorded; a build may start on T{tid}")
 
 
-def plan_checked(conn, tid, repo):
+OPEN_OWNERS = ("Product", "Design", "Business")  # a plan that leaves their decision open waits for the user
+APPROVED_BY_RULE = "approved by rule: no product, design or business decision open"
+
+
+def plan_checked(conn, tid, repo, open_owner=None):
+    """Record the check; with plan approval on and its rule on, also approve the plan when nothing is open: no
+    `open=<owner>` from the coordinator and no open question of the task."""
     s, plan, _ = plan_to_judge(conn, tid, repo, "check")
+    questions = [f"Q{r[0]}" for r in conn.execute("SELECT id FROM questions WHERE task_id=? AND status='open' ORDER BY id", (tid,))]
+    by_rule = hwlib.plan_approval() and hwlib.auto_plan_approval_on() and not open_owner and not questions
     plan_recorded(conn, tid, plan, "plan-check", f"checked against {Path(s['brief']).name}: every requirement has a test, "
-                  "the behaviour to protect is listed")
+                  "the behaviour to protect is listed" + (f"; open={open_owner}" if open_owner else ""), quiet=by_rule)
+    if by_rule:
+        plan_recorded(conn, tid, plan, "plan-approve", APPROVED_BY_RULE)
+    elif questions and hwlib.plan_approval() and hwlib.auto_plan_approval_on():
+        print(f"{', '.join(questions)} {'is' if len(questions) == 1 else 'are'} open on T{tid}: the user approves this plan")
 
 
 def plan_approved(conn, tid, repo, words):
@@ -2712,7 +2725,9 @@ def cmd_plan(args):
     plan session and its build. `check` reads the task's plan file mechanically (as `hw-plan check` does: the
     behaviour to protect, a new test per requirement, well-formed steps that each name their tests) and prints its
     two test sections and the brief to read them against; `check <T> ok` records that Herdwright compared them and
-    found every requirement of the brief with a test and the behaviour to protect listed. `approve` records the
+    found every requirement of the brief with a test and the behaviour to protect listed; with plan approval on it
+    also approves the plan by rule (`configure --auto-plan-approval`) unless `open=<Product|Design|Business>` names
+    a decision the plan leaves open or the task has an open question. `approve` records the
     user's approval in their words; a build waits for it only when they switched plan approval on (`configure
     --plan-approval on`). A task with a brief per repository has a plan per repository: `repo=` says which one."""
     if len(args) < 2 or args[0] not in ("check", "approve"):
@@ -2723,8 +2738,11 @@ def cmd_plan(args):
     repo, said = plan_arguments(args)
     if args[0] == "approve" and len(said) == 1:
         plan_approved(conn, tid, repo, said[0])
-    elif args[0] == "check" and said == ["ok"]:
-        plan_checked(conn, tid, repo)
+    elif args[0] == "check" and said[:1] == ["ok"] and len(said) <= 2:
+        owner = said[1].removeprefix("open=") if len(said) == 2 and said[1].startswith("open=") else None
+        if len(said) == 2 and owner not in OPEN_OWNERS:
+            die(f"open= takes {', '.join(OPEN_OWNERS[:-1])} or {OPEN_OWNERS[-1]}, not '{owner or said[1]}'")
+        plan_checked(conn, tid, repo, owner)
     elif args[0] == "check" and not said:
         plan_shown(conn, tid, repo)
     else:
