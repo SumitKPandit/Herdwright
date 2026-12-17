@@ -36,8 +36,8 @@
         <div class="scroll" id="chat-scroll"><ol class="turns" id="turns"></ol><p class="empty-line" id="empty-line"></p></div>
         <form class="composer" id="composer">
           <label class="visually-hidden" for="message" id="message-label">Message</label>
-          <textarea id="message" rows="2" placeholder="Message"></textarea>
-          <button class="primary" type="submit">Send</button>
+          <div class="message-box"><textarea id="message" rows="2" placeholder="Message"></textarea><button class="send" type="submit">Send</button></div>
+          <p class="model-line" id="model-line" hidden></p>
         </form>
       </section>
       <section class="detail card-view" id="card-view" aria-labelledby="content-title" hidden></section>
