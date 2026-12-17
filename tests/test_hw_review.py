@@ -111,6 +111,16 @@ class PrepTests(unittest.TestCase):
         self.assertNotIn(KEY, json.dumps(self.facts))
         self.assertNotIn(KEY, "\n".join(review.render_facts(self.facts)))
 
+    def test_a_line_moved_to_another_file_is_not_new(self):
+        """T449: moving code out of bin/hw flagged its old password and print lines as new; a changed line still counts."""
+        moved = (f"diff --git a/bin/old.py b/bin/old.py\n--- a/bin/old.py\n+++ b/bin/old.py\n@@ -1,3 +1,0 @@\n"
+                 f'-    token = "{KEY}"\n-    print(x)\n-    keep = 1\n'
+                 f"diff --git a/bin/new.py b/bin/new.py\nnew file mode 100644\n--- /dev/null\n+++ b/bin/new.py\n@@ -0,0 +1,3 @@\n"
+                 f'+    token = "{KEY}"\n+    print(x)\n+    print(y)\n')
+        facts = review.analyze(moved)
+        self.assertEqual(facts["secrets"], [])
+        self.assertEqual([(d["line"], d["text"]) for d in facts["debug_leftovers"]], [(3, "print(y)")])
+
     def test_clean_diff_says_none(self):
         text = "\n".join(review.render_facts(review.analyze("")))
         for fact in ("Debug leftovers in added lines: none", "New dependencies: none", "Migrations: none", "Secret-looking added lines (values not shown): none"):
