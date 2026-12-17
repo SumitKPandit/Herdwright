@@ -308,6 +308,12 @@ updates Herdwright; rebuild the app only for a new version of the app itself.
   verbatim. The coordinator's own permission requests are cards too, with only Allow and Deny. A link in the chat
   opens in your browser.
   <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass -->
+- When something new needs you (a new card on Needs you, or a permission request of the coordinator) the app shows
+  one macOS notification, "Herdwright needs you" with how many new items, and plays the Glass chime, also while its
+  window is in front. Cards already waiting when the app opens, or seen before and put in Later, do not notify; a card
+  that left the board and comes back does. A click on it brings the app to the front. The app has no switch: mute it
+  in System Settings > Notifications > Herdwright, where a Focus also silences it.
+  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass -->
 - The app starts herdr itself: when its window opens and every 30 s after, `bin/hw runner start` starts herdr's
   server unless one runs, in a session of its own, so closing a terminal or quitting the app leaves it and the workers
   running. A server you started yourself is used as it is. A server that does not come up is said in the chat once;

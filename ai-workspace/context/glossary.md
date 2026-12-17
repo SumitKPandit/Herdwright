@@ -6,6 +6,7 @@
 | brief | what a worker is told about its task, with its Plan section | `brief`, `brief_plan_file` | `templates/brief.md`, `bin/lib/hwlib.py` |
 | runner | what workers run in (today herdr): starts, prompts, reads and closes them; only its module runs it | `hwrunner` | `bin/lib/hwrunner.py` |
 | runner's server | herdr's headless server (`herdr server`), which every runner command needs; the desktop app keeps it running | `start_server`, `runner start`, `keepRunnerServer` | `bin/lib/hwrunner.py`, `app/src/main/runner-server.ts` |
+| arrival | an item that needs the user (a Needs-you card or a permission request) and was not listed on the read before; the first read of a window has none. Each board read's arrivals give one notification with the Glass chime | `NeedsModel.update`, `needsYou`, `notifyArrivals` | `app/src/renderer/needs.ts`, `app/src/main/notification.ts` |
 | plan file | the checklist a build follows and ticks | `sessions.plan`, `session_plan` | `bin/lib/hwlib.py` |
 | AI-DLC repository | one where all five lifecycle skills are installed; its hats follow them | `aidlc_skills`, `AIDLC_HAT_SKILLS` | `bin/lib/hwlib.py`, `bin/lib/hwemployee.py` |
 | change folder plan | an AI-DLC change's plan, `ai-workspace/changes/<change>/plan.md` in the worktree | `CHANGE_FOLDER_PLAN`, `HW_PLAN` | `bin/lib/hwlib.py`, `bin/lib/hwdeny.py: own_plan` |
