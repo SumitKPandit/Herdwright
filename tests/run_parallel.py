@@ -25,7 +25,7 @@ import time
 import unittest
 from pathlib import Path
 
-DEFAULT_JOBS = 4  # two runs at once stay green at 4; at 6 or 8 load-sensitive tests time out (T357 plan, Decisions)
+DEFAULT_JOBS = 5  # one run at a time holds the machine (T395 slot): 5 stayed green three times, 6 timed out load-sensitive tests (T449 plan, Q1380)
 TIMINGS = Path(".timings.json")
 SUMMARY = re.compile(r"^Ran (\d+) tests? in ", re.M)
 

@@ -1,9 +1,9 @@
 // The quiet activity log without the DOM (plan T422, Story 3, Q2a and Q11): a wake turn's reply goes to the log, not
 // the chat; the log entries since the user last wrote fold into one line; a task newly in the board's Done column is
 // one line in the chat. Kept only while the window is open.
-/** A task's card as `/board.json` gives it (`bin/hw: board_card`). */
+/** A task's card as `/board.json` gives it (`bin/lib/hw/status.py: board_card`). */
 export type BoardCard = { task: string; title: string; ticket: string | null; marks: string[]; running: boolean; tokens: string | null; not_counted: string | null };
-/** A stage column as `/board.json` gives it (`bin/hw: board_data`); only Done is finished and has `more`. */
+/** A stage column as `/board.json` gives it (`bin/lib/hw/status.py: board_data`); only Done is finished and has `more`. */
 export type BoardColumn = { name: string; finished: boolean; more: number; cards: BoardCard[] };
 export type ActivityEntry = { text: string; time: Date };
 export type ActivityGroup = { entries: ActivityEntry[] };

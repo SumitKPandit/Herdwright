@@ -1,6 +1,6 @@
 // What the app reads from the board server and the coordinator.
 
-/** One item of `/board.json`'s `needs_input`, as `bin/hw: needs_input` writes it. */
+/** One item of `/board.json`'s `needs_input`, as `bin/lib/hw/status.py: needs_input` writes it. */
 export type NeedsItem = {
   task: string | null;
   kind: string;
