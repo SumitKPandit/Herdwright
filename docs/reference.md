@@ -312,10 +312,12 @@ updates Herdwright; rebuild the app only for a new version of the app itself.
   ask you to type `/compact`. On Claude Code the app's coordinator also starts without six tools Herdwright never
   calls (`Workflow`, `ScheduleWakeup`, `AskUserQuestion`, `ReportFindings`, `ShareOnboardingGuide`, `ListAgents`).
   <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_app.py::RealClaudeCode.test_the_apps_coordinator_compacts_its_conversation_past_the_size; test_app.py::RealOpenCode.test_the_opencode_driver_compacts_the_conversation_past_the_size; test_app.py::RealClaudeCode.test_the_apps_coordinator_starts_without_the_tools_it_never_called; test_hw_coordinator.py::CompactionLevelTests.test_the_level_is_100k_tokens_unless_the_profile_sets_it_and_0_switches_it_off; test_hw_coordinator.py::StartTests.test_the_start_after_a_compaction_names_every_open_thread; test_hw.py::HwTests.test_in_a_terminal_the_coordinator_is_told_once_when_its_context_reaches_the_compaction_level; test_hw.py::HwTests.test_the_app_a_session_without_the_lock_and_a_level_of_0_are_told_nothing -->
-- Needs you shows what the board's Needs input lists, as cards: answer a question, approve a plan, open a PR, or put
-  a card off with Later (the Later pile is kept across restarts). An answer goes to the coordinator, which relays it
-  verbatim. The coordinator's own permission requests are cards too, with only Allow and Deny. A link in the chat
-  opens in your browser.
+- Everything that needs you comes in the conversation. Beside the name a count ("3 need you", hidden at 0) says how
+  much waits: questions, plans to approve (with their task's open questions, counted once), PRs ready for review.
+  Clicking it, or asking in your own words, has the coordinator bring the oldest item (`bin/hw next`): a question to
+  answer with a click or your own words, a plan drawn in full with Approve and a box for changes, a PR with its link.
+  Your answer goes to the coordinator, which relays it verbatim. The coordinator's own permission requests show in the
+  chat at once, with Allow and Deny. A link in the chat opens in your browser.
   <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass -->
 - When something new needs you (a new card on Needs you, or a permission request of the coordinator) the app plays
   the Glass chime, also while its window is in front, and bounces its Dock icon while it is behind; several arriving
