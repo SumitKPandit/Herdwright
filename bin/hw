@@ -65,7 +65,7 @@ for _part in PARTS:
     exec(compile(_path.read_text(), str(_path), "exec"))
 
 
-COMMANDS = {"task": cmd_task, "ready": cmd_ready, "log": cmd_log, "q": cmd_q, "spawn": cmd_spawn, "session": cmd_session, "queue": cmd_queue,
+COMMANDS = {"task": cmd_task, "ready": cmd_ready, "log": cmd_log, "q": cmd_q, "next": cmd_next, "spawn": cmd_spawn, "session": cmd_session, "queue": cmd_queue,
             "prompt": cmd_prompt, "relay": cmd_relay, "relay-post": cmd_relay_post, "plan": cmd_plan, "gate": cmd_gate, "merge": cmd_merge, "close": cmd_close, "adopt": cmd_adopt, "watch": cmd_watch, "status": cmd_status,
             "brief": cmd_brief, "landed": cmd_landed, "doctor": cmd_doctor, "tidy": cmd_tidy, "ack": cmd_ack, "closed-work-check": cmd_closed_work_check, "hook": cmd_hook, "paths": cmd_paths, "start": cmd_start, "board": cmd_board, "first-run": cmd_first_run, "repo": cmd_repo, "setup-done": cmd_setup_done, "coordinator": cmd_coordinator, "runtime": cmd_runtime, "compaction-level": cmd_compaction_level, "memory": cmd_memory, "configure": cmd_configure, "name": cmd_name, "runner": cmd_runner, "lock": cmd_lock, "help": cmd_help}
 
