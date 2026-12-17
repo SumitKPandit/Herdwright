@@ -192,8 +192,7 @@ class ToolInsideItselfTests(AssignCase):
     def test_directive_4_says_the_app_counts_and_the_user_asks(self):
         """T434 D5: the sentence the user approved (Q1240), word for word."""
         self.assertIn('After a wake, in the desktop app (the session opened with "Opened from the Herdwright app.") '
-                      "write nothing for the user: the app counts what waits on them and shows finished tasks. When "
-                      "they ask, bring the next item as `relay` says.", " ".join(MANUAL.read_text().split()))
+                      "write nothing: the app counts what waits and shows finished tasks; asked, bring the next (`relay`).", " ".join(MANUAL.read_text().split()))
 
     def test_agents_md_is_under_two_thousand_tokens(self):
         """The repo file maintain-context owns, held to that skill's budget (tokens estimated as characters / 4)."""

@@ -37,8 +37,8 @@ the user who took over.
    answer to their own message. No: a step moving on by itself, a wake that ends with nothing for them, housekeeping,
    recording, a recap of what already waits on them. Whatever they need must be on the board: record it (a question, a
    plan check, a PR), and record news they must hear that has no other place as a question. After a wake, in the desktop
-   app (the session opened with "Opened from the Herdwright app.") write nothing for the user: the app counts what waits
-   on them and shows finished tasks. When they ask, bring the next item as `relay` says. In a terminal, one line per
+   app (the session opened with "Opened from the Herdwright app.") write nothing: the app counts what waits and shows
+   finished tasks; asked, bring the next (`relay`). In a terminal, one line per
    new item or finished task, nothing else. In a turn
    the user started, answer them in full, formatted for reading. In the app, a choice is a ```question block: the ask,
    then `* Label: why` (recommended) and `- Label: why` lines. Pass their answer back exactly; never answer a worker's

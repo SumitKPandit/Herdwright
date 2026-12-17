@@ -2,7 +2,7 @@
 // count of what waits on the user (T434: items come in the conversation, the count says how many) and whether the list
 // is hidden. Workers come from /workers.json.
 import type { BoardModel } from "./board.ts";
-import type { Worker } from "../shared/types.ts";
+import type { NeedsItem, Worker } from "../shared/types.ts";
 
 export type Store = { getItem(key: string): string | null; setItem(key: string, value: string): void };
 
@@ -24,6 +24,12 @@ export function needsLabel(count: number): string | null {
   return count ? `${count} ${count === 1 ? "needs" : "need"} you` : null;
 }
 
+/** An item's identity across board reads: a question by its Q-id, anything else by its task and kind. */
+function itemKey(item: NeedsItem): string {
+  const question = item.kind === "question" ? /^(Q\d+)\b/.exec(item.text) : null;
+  return question ? question[1] : `${item.task} ${item.kind}`;
+}
+
 export class InboxModel {
   private readonly board: BoardModel;
   private readonly store: Store | null;
@@ -32,6 +38,8 @@ export class InboxModel {
   private preview = "";
   private unread = false;
   private count = 0;
+  private seen: Set<string> | null = null; // the items' keys at the last board read; null before the first
+  private asks = 0;
   selected: RowKey = CONVERSATION;
   listHidden: boolean;
 
@@ -45,10 +53,25 @@ export class InboxModel {
     }
   }
 
-  /** The board was read: how many items wait on the user (`/board.json` `needs_count`). */
-  boardRead(count: number): void {
+  /** The board was read: how many items wait on the user (`/board.json` `needs_count`), and its items.
+   *  Returns the arrivals: items the read before did not list (none on the first read, T453 Q1320). */
+  boardRead(count: number, items: NeedsItem[]): number {
     this.opened = true;
     this.count = count;
+    const keys = new Set(items.map(itemKey));
+    const arrivals = this.seen ? [...keys].filter((key) => !this.seen!.has(key)).length : 0;
+    this.seen = keys;
+    return arrivals;
+  }
+
+  /** How many permission requests are open: the badge counts them too (T453 Q1367). */
+  permissionsOpen(count: number): void {
+    this.asks = count;
+  }
+
+  /** Everything waiting on the user: the Dock badge. */
+  get waiting(): number {
+    return this.count + this.asks;
   }
 
   workersRead(rows: Worker[]): void {
