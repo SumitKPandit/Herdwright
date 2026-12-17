@@ -31,7 +31,7 @@
 <script src="herd.js" defer></script>
 <noscript><style>.herd { display: none; }</style></noscript>
 <script type="application/ld+json">
-{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Herdwright", "description": "Hand off a task and get back work that is already tested and reviewed.", "url": "https://hw.sumitkpandit.com/", "applicationCategory": "DeveloperApplication", "license": "https://www.apache.org/licenses/LICENSE-2.0", "sameAs": "https://github.com/SumitKPandit/Herdwright"}
+{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Herdwright", "description": "Run a team of coding agents without babysitting them.", "url": "https://hw.sumitkpandit.com/", "applicationCategory": "DeveloperApplication", "license": "https://www.apache.org/licenses/LICENSE-2.0", "sameAs": "https://github.com/SumitKPandit/Herdwright"}
 </script>
 <!-- Every <p>, <li> and <h1> names the test behind it, as README.md does; tests/test_landing_page.py checks it. -->
 </head>
@@ -46,41 +46,32 @@
   <section class="hero" id="top">
     <div class="container hero__inner">
       <div class="hero__text">
-        <h1 data-feature="promise">Hand off a task and get back work that is already tested and reviewed.<!-- test: test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges --></h1>
-        <p class="lead" data-feature="one-coordinator">An open-source Claude Code orchestrator for people who lead engineering work. It hands your tasks to coding sessions on Claude Code or OpenCode.<!-- test: test_e2e_loop.py::Record.test_a_task_is_recorded; test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief; test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run; test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text --></p>
+        <h1 data-feature="promise">Run a team of coding agents without babysitting them.<!-- test: test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges --></h1>
+        <p class="lead" data-feature="one-coordinator">Stop babysitting one terminal per agent. You talk to one coordinator; it hands each task to its own Claude Code or OpenCode sessions.<!-- test: test_e2e_loop.py::Record.test_a_task_is_recorded; test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief; test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run --></p>
         <div class="actions">
           <a class="btn btn--primary" href="https://github.com/SumitKPandit/Herdwright">Get started on GitHub</a>
           <a class="btn" href="#start">Start in three steps</a>
         </div>
+        <p class="needs">Needs macOS, Claude Code or OpenCode, and <a href="https://herdr.dev">herdr</a>, the terminal workspace each agent session opens in.<!-- test: test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run; test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief --></p>
       </div>
-      <canvas class="herd herd--hero" data-herd="hero" aria-hidden="true"></canvas>
+      <picture class="shot">
+        <source srcset="board-dark.png" media="(prefers-color-scheme: dark)">
+        <img src="board-light.png" width="1440" height="560" alt="The Herdwright board: one question waiting for you above columns of tasks in backlog, planning, building, verifying, reviewing and done">
+      </picture>
     </div>
   </section>
 
-  <section class="part" id="hand-off">
-    <div class="container part__grid">
-      <div class="part__text">
-        <h2>One git worktree per agent</h2>
-        <ul class="rows">
-          <li data-feature="brief-and-worktree">No worker starts without a brief and a plan, and each gets its own git worktree<!-- test: test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief --></li>
-          <li data-feature="question-once">A question reaches you once; your answer reaches the worker in your words<!-- test: test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged; test_e2e_loop.py::Relay.test_an_answer_is_relayed_verbatim_and_recorded_and_a_working_worker_is_not_interrupted --></li>
-        </ul>
-      </div>
-      <div class="visual exchange" aria-hidden="true">
-        <div class="exchange__node">Worker</div>
-        <div class="exchange__wire"><span>asks once</span></div>
-        <div class="exchange__node exchange__node--you">You</div>
-        <div class="exchange__wire"><span>your words</span></div>
-        <div class="exchange__node">Worker</div>
-      </div>
+  <canvas class="herd herd--lane herd--hero" data-herd="hero" aria-hidden="true"></canvas>
+
+  <section class="part part--proof" id="tested">
+    <div class="container">
+      <p data-feature="every-claim-tested">Every claim on this page names the test behind it, and the <a href="https://github.com/SumitKPandit/Herdwright/blob/main/tests/test_landing_page.py">page’s own test</a> fails when one has none.<!-- test: test_readme_claims.py::ReadmeClaims.test_every_block_is_backed_by_a_test_or_says_what_else_it_is; test_landing_page.py::LandingPageTests.test_every_claim_is_backed_by_a_test_that_exists --></p>
     </div>
   </section>
-
-  <canvas class="herd herd--lane" data-herd="gather" aria-hidden="true"></canvas>
 
   <section class="part" id="four-steps">
     <div class="container">
-      <h2>A multi-agent coding workflow in four steps</h2>
+      <h2>Work comes back tested and reviewed</h2>
       <p class="lead" data-feature="four-steps">Plan, build, then QA and review side by side, each a session of its own.<!-- test: test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges --></p>
       <div class="board">
         <div class="board__col">
@@ -97,8 +88,32 @@
         </div>
         <div class="board__col board__col--merge">
           <h3>Merge</h3>
-          <ul class="cards"><li data-feature="merge-gate">Only after a clean QA and a clean review by sessions that did not write the code<!-- test: test_hooks.py::ReferenceTransaction.test_unreviewed_work_is_not_merged; test_hw_gates.py::MergeGateTests.test_refused_when_one_hat_is_missing_or_has_blockers; test_hw_gates.py::MergeGateTests.test_a_verdict_row_of_an_author_hat_never_counts --></li></ul>
+          <ul class="cards">
+            <li data-feature="merge-gate">Only after a clean QA and a clean review by sessions that did not write the code<!-- test: test_hooks.py::ReferenceTransaction.test_unreviewed_work_is_not_merged; test_hw_gates.py::MergeGateTests.test_refused_when_one_hat_is_missing_or_has_blockers; test_hw_gates.py::MergeGateTests.test_a_verdict_row_of_an_author_hat_never_counts --></li>
+            <li data-feature="go-aheads">Then a clean task merges without you, on by default; switch it off with one command, <code>bin/hw configure --auto-merge off</code><!-- test: test_hw_configure.py::OnClaudeCode.test_each_standing_go_ahead_switches_off_and_on_alone; test_hw_configure.py::OnClaudeCode.test_the_three_standing_go_aheads_are_on_until_switched_off --></li>
+          </ul>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <canvas class="herd herd--lane" data-herd="gather" aria-hidden="true"></canvas>
+
+  <section class="part" id="hand-off">
+    <div class="container part__grid">
+      <div class="part__text">
+        <h2>Agents work apart and ask you once</h2>
+        <ul class="rows">
+          <li data-feature="brief-and-worktree">No worker starts without a brief and a plan, and each gets its own git worktree<!-- test: test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief --></li>
+          <li data-feature="question-once">A question reaches you once; your answer reaches the worker in your words<!-- test: test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged; test_e2e_loop.py::Relay.test_an_answer_is_relayed_verbatim_and_recorded_and_a_working_worker_is_not_interrupted --></li>
+        </ul>
+      </div>
+      <div class="visual exchange" aria-hidden="true">
+        <div class="exchange__node">Worker</div>
+        <div class="exchange__wire"><span>asks once</span></div>
+        <div class="exchange__node exchange__node--you">You</div>
+        <div class="exchange__wire"><span>your words</span></div>
+        <div class="exchange__node">Worker</div>
       </div>
     </div>
   </section>
@@ -108,7 +123,7 @@
   <section class="part" id="guards">
     <div class="container part__grid part__grid--flip">
       <div class="part__text">
-        <h2>A guard on every session</h2>
+        <h2>Rules no session can talk its way past</h2>
         <ul class="rows">
           <li data-feature="coordinator-hands-off">The coordinator runs only git reads in your repositories<!-- test: test_hw_pretool.py::PretoolTests.test_only_git_reads_run_in_a_project_repo --></li>
           <li data-feature="no-outward-posting">Workers cannot post outward<!-- test: test_hw_deny.py::DecideTests.test_outward_commands_are_denied_by_prefix_whatever_the_program_path_or_env --></li>
@@ -128,11 +143,12 @@
   <section class="part part--band" id="see-it-all">
     <div class="container part__grid">
       <div class="part__text">
-        <h2>Every task at a glance</h2>
+        <h2>Every task and its cost at a glance</h2>
         <ul class="rows">
           <li data-feature="live-board"><code>bin/hw start</code> links a live board that stays on your machine<!-- test: test_hw_board.py::BoardStartTests.test_start_starts_the_board_and_prints_its_link; test_hw_board.py::BoardServerTests.test_the_board_follows_each_write --></li>
           <li data-feature="board-local">It only reads, and loads nothing from the network<!-- test: test_hw_board.py::BoardServerTests.test_the_board_listens_on_this_machine_only --></li>
           <li data-feature="tokens">Every task’s tokens, counted at no model call<!-- test: test_hw_tokens.py::TokenTests.test_status_reads_each_transcript_at_most_once --></li>
+          <li data-feature="token-cap">Give a task a token budget: at the cap its workers stop and you are asked once<!-- test: test_hw_tokens.py::TokenTests.test_reaching_the_cap_stops_the_workers_and_asks_once; test_hw_tokens.py::TokenTests.test_a_token_cap_can_be_set_and_is_shown --></li>
         </ul>
       </div>
       <div class="visual miniboard" aria-hidden="true">
@@ -152,7 +168,7 @@
   <section class="part" id="your-setup">
     <div class="container part__grid part__grid--flip">
       <div class="part__text">
-        <h2>A Claude Code and OpenCode orchestrator</h2>
+        <h2>Your tools, your models, your limits</h2>
         <ul class="rows">
           <li data-feature="two-runtimes">Claude Code or OpenCode: one is enough<!-- test: test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run --></li>
           <li data-feature="model-per-step">No model shipped: each step runs the model and effort you give it<!-- test: test_hw_configure.py::OnClaudeCode.test_each_step_runs_on_its_own_model_and_effort_and_what_it_lacks_is_what_holds_for_every_session --></li>
@@ -168,6 +184,26 @@
     </div>
   </section>
 
+  <section class="part" id="faq">
+    <div class="container">
+      <h2>Questions before you try it</h2>
+      <div class="faq">
+        <div>
+          <h3>Does it touch my main branch?</h3>
+          <p>Each worker builds in its own git worktree, and nothing merges without a clean QA and a clean review.<!-- test: test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief; test_hooks.py::ReferenceTransaction.test_unreviewed_work_is_not_merged --></p>
+        </div>
+        <div>
+          <h3>What does it cost?</h3>
+          <p>Free and open source. The agents’ tokens come from your own Claude Code or OpenCode plan.<!-- test: test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text; test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run --></p>
+        </div>
+        <div>
+          <h3>Which OS?</h3>
+          <p>macOS: setup installs what is missing there with one yes.<!-- test: test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool --></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <canvas class="herd herd--lane" data-herd="merge" aria-hidden="true"></canvas>
 
   <section class="part part--start" id="start">
@@ -178,15 +214,19 @@
         <li data-feature="setup-check">Answer <code>y</code> and it installs what is missing on macOS; do what it leaves for you, then run it again.<!-- test: test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_setup.py::SetupCase.test_in_a_terminal_a_missing_github_login_runs_gh_auth_login; test_hw_setup.py::SetupCase.test_each_missing_tool_is_named_with_its_install_line_and_fails_the_run; test_hw_setup.py::SetupCase.test_a_complete_machine_passes_and_gets_the_guard_hooks --></li>
         <li>Start <a href="https://herdr.dev">herdr</a>, then the coordinator in <code>~/herdwright</code>: <code>claude</code> on Claude Code, <code>bin/hw coordinator</code> on OpenCode. Ask for a small change.<!-- steps --></li>
       </ol>
+      <div class="app-path" data-feature="desktop-app">
+        <h3>Or use the desktop app</h3>
+        <p>One macOS window (Apple silicon) that runs the same <code>bin/</code> and walks you through setup. Build it with <code>npm --prefix app ci &amp;&amp; npm --prefix app run dist</code>; it is not notarised, so open it the first time with right-click &gt; Open.<!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_app.py::AppSuite.test_the_apps_types_check --></p>
+      </div>
     </div>
   </section>
 </main>
 <footer class="footer">
   <div class="container footer__inner">
     <a class="brand" href="#top"><img src="favicon.svg" alt="" width="28" height="28">Herdwright</a>
-    <p data-feature="every-claim-tested">Every statement here, in the README and in the reference names its test, and the tests fail when one has none.<!-- test: test_readme_claims.py::ReadmeClaims.test_every_block_is_backed_by_a_test_or_says_what_else_it_is; test_landing_page.py::LandingPageTests.test_every_claim_is_backed_by_a_test_that_exists --></p>
     <p>More features, and how each works, are in the <a href="https://github.com/SumitKPandit/Herdwright/blob/main/docs/reference.md">reference</a>.<!-- note: a link, not a claim --></p>
     <p data-feature="licence">Open source, Apache License 2.0.<!-- test: test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text --></p>
+    <p>Built by Sumit Kumar Pandit.<!-- note: the author, named by the user's decision (T467 D3b) --></p>
   </div>
 </footer>
 </body>

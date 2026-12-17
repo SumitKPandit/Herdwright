@@ -22,7 +22,7 @@ ITEM = re.compile(r"(- |\d+\. )")
 KINDS = {"test": "test_", "smoke": "smoke_"}  # the file name each kind of reference starts with
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 USER_DOCS = ["README.md", "docs/reference.md"]
-PROMISE = "Hand off a task and get back work that is already tested and reviewed."
+PROMISE = "Run a team of coding agents without babysitting them."
 FRONT_PAGE_WORDS = 300  # about one screen
 
 

@@ -2,7 +2,7 @@
 
 # Herdwright
 
-**Hand off a task and get back work that is already tested and reviewed.**
+**Run a team of coding agents without babysitting them.**
 <!-- test: test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges -->
 
 For someone who leads engineering work in git repositories and wants AI coding sessions on
