@@ -837,13 +837,24 @@ def pick_model(kind, step=None):
 
 
 def running_count(conn, runtime):
-    """How many of Herdwright's own sessions of `runtime` are open: the coordinator (it runs on the install's runtime)
-    and its workers that the DB holds as running or waiting on the user. The user's own sessions in herdr are not
-    counted. When herdr can be listed, a worker counts only while an agent of that runtime is live in its pane."""
-    rows = conn.execute("SELECT pane_id FROM sessions WHERE external=0 AND status IN ('running','waiting_user')").fetchall()
+    """How many of Herdwright's own sessions of `runtime` are working: the coordinator (it runs on the install's runtime)
+    and its workers that the DB holds as running. A worker waiting on the user does nothing, so it holds no slot (T456),
+    unless it asked and carried on: then it counts while herdr shows its pane working. The user's own sessions in herdr
+    are not counted. When herdr can be listed, a worker counts only while an agent of that runtime is live in its pane."""
+    rows = conn.execute("SELECT pane_id, status FROM sessions WHERE external=0 AND status IN ('running','waiting_user')").fetchall()
     live = live_agents()
-    workers = sum(1 for r in rows if (live.get(r["pane_id"]) or {}).get("agent") == runtime) if live else len(rows)
+    if not live:
+        return sum(r["status"] == "running" for r in rows) + (runtime == install_runtime())
+    agents = [(live.get(r["pane_id"]) or {}, r["status"]) for r in rows]
+    workers = sum(1 for a, status in agents if a.get("agent") == runtime and (status == "running" or a.get("agent_status") == "working"))
     return workers + (runtime == install_runtime())
+
+
+def slot_free(conn, runtime=None):
+    """Whether one more of Herdwright's sessions may work now, by max_running (require_capacity's rule)."""
+    runtime = runtime or install_runtime()
+    cap = runtime_config(runtime).get("max_running")
+    return cap is None or running_count(conn, runtime) < cap
 
 
 def branch_start(repo_path, base, start=None):
@@ -1881,11 +1892,12 @@ def question(conn, ref):
     return q
 
 
-def answer_question(conn, q, ans, delivered=False):
-    """Record the user's answer; the task and the session stop waiting once none of their questions is open.
-    `delivered`: the session that asked was just prompted with it. Otherwise it is left for that session to read
-    (`hw-employee answers`), and the watcher prompts it once it is idle (deliver_answers). A question no session asked
-    has nobody to deliver to."""
+def answer_question(conn, q, ans, delivered=False, resume=None):
+    """Record the user's answer; the task stops waiting once none of its questions is open, and so does the session
+    when `resume` (default: `delivered`) says it works again. `delivered`: the session that asked was just prompted
+    with it. Otherwise it is left for that session to read (`hw-employee answers`), and the watcher prompts it once it
+    is idle and a slot is free (deliver_answers), which sets it running. A question no session asked has nobody to
+    deliver to."""
     conn.execute("UPDATE questions SET answer=?, status='answered', answered_at=?, delivered_at=? WHERE id=?",
                  (ans, now(), now() if delivered or not q["session_id"] else None, q["id"]))
     if q["task_id"]:
@@ -1896,7 +1908,7 @@ def answer_question(conn, q, ans, delivered=False):
             conn.execute("UPDATE tasks SET status='active' WHERE id=? AND status='waiting_user'", (q["task_id"],))
     if q["session_id"]:
         still_open = conn.execute("SELECT COUNT(*) FROM questions WHERE session_id=? AND status='open'", (q["session_id"],)).fetchone()[0]
-        if not still_open:
+        if not still_open and (delivered if resume is None else resume):
             conn.execute("UPDATE sessions SET status='running', updated_at=? WHERE id=? AND status='waiting_user'", (now(), q["session_id"]))
 
 
@@ -2769,6 +2781,7 @@ def send_prompt(conn, s, text, redirect, what, check_open_questions=False):
     ok, err = prompt_worker(s["agent"], text)
     if not ok:
         die(f"prompt to S{s['id']} failed: {err.strip()}")
+    resume_session(conn, s["id"])
     log_event(conn, s["task_id"], "prompt", f"S{s['id']} {what}" + (" (redirect)" if redirect else ""))
     conn.commit()
     print(f"prompted S{s['id']} ({state}): {what}")
@@ -2843,7 +2856,8 @@ def cmd_relay(args):
         s = sessions.get(sid)
         ids = ", ".join(f"Q{q['id']}" for q, _ in pairs)
         busy = bool(s) and states[sid][0] == "working" and not redirect
-        if s and not busy:
+        held = bool(s) and not busy and not redirect and s["status"] == "waiting_user" and not slot_free(conn)
+        if s and not busy and not held:
             try:
                 send_prompt(conn, s, "\n".join(hwlib.answer_line(q, ans) for q, ans in pairs) + "\nContinue.", redirect, f"relay: {ids}")
             except SystemExit:
@@ -2851,7 +2865,7 @@ def cmd_relay(args):
                       + ", ".join(f"Q{q['id']}" for q, _ in answers if f"Q{q['id']}" not in recorded) + ".", file=sys.stderr)
                 raise
         for q, ans in pairs:
-            answer_question(conn, q, ans, delivered=not busy)
+            answer_question(conn, q, ans, delivered=not busy and not held, resume=not held)
             recorded.append(f"Q{q['id']}")
             if s and s["brief"] and Path(s["brief"]).is_file():
                 said = " ".join(ans.split())  # one list item, whatever line breaks the answer has
@@ -2859,6 +2873,8 @@ def cmd_relay(args):
         if busy:
             left.append(f"S{sid} is working, so it was not prompted with {ids}: it reads them with `hw-employee answers`, "
                         "or the watcher prompts it once it is idle")
+        if held:
+            left.append(f"S{sid}: every slot is taken, so the answers to {ids} are held; the watcher gives them when a slot frees")
         conn.commit()
         write_status(conn)
     for q, ans in answers:  # the cap question is the task's, not one session's: every session it stopped goes on
@@ -3691,6 +3707,12 @@ def lapse_tick(s, state, seq, alerts):
                     "(read its screen; it may be waiting on something or lost)")
 
 
+def resume_session(conn, sid):
+    """A worker waiting on the user that was just prompted works again, once none of its questions is open."""
+    conn.execute("UPDATE sessions SET status='running', updated_at=? WHERE id=? AND status='waiting_user' AND NOT EXISTS "
+                 "(SELECT 1 FROM questions WHERE session_id=? AND status='open')", (now(), sid, sid))
+
+
 def deliver_answers(conn, s, seq, alerts):
     """Prompt an idle worker with the user's answers it has not read (it asked and carried on, and `relay` left it
     alone; or the answer came by `q answer`). Each answer is claimed before the prompt is sent, so one the worker reads
@@ -3700,6 +3722,8 @@ def deliver_answers(conn, s, seq, alerts):
     seen = alerts.setdefault(s["id"], {})
     if seen.get("answers_failed") == seq or token_cap_hold(conn, s["task_id"]):
         return None
+    if s["status"] == "waiting_user" and not slot_free(conn):
+        return None  # held until a slot frees (T456): a waiting session holds none
     taken = hwlib.take_answers(conn, s["id"], now())
     if not taken:
         return None
@@ -3711,6 +3735,7 @@ def deliver_answers(conn, s, seq, alerts):
         ok, error = False, "herdr refused (its reason is in the watcher's output)" if isinstance(e, SystemExit) else f"{type(e).__name__}: {e}"
     if ok:
         seen.pop("answers_failed", None)
+        resume_session(conn, s["id"])
         log_event(conn, s["task_id"], "prompt", f"S{s['id']} answers it had not read, sent by the watcher: {ids}")
         return None
     seen["answers_failed"] = seq
@@ -4047,7 +4072,7 @@ def cmd_watch(args):
                     alerts.get(s["id"], {}).pop("look_error", None)
             for s in open_prs:
                 events.extend(pr_events(conn, s, alerts))
-            events += hwconductor.tick(conn, alerts, hw_cli, idle=idle)
+            events += hwconductor.tick(conn, alerts, hw_cli, idle=idle, free=lambda: slot_free(conn))
             first = False
             conn.commit()
             conn.close()
