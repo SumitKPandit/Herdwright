@@ -665,6 +665,23 @@ def plan_approval():
     return settings().get("plan_approval") is True
 
 
+# The standing go-aheads: what the user approved once for every task, each on unless settings.json holds false for it
+# (`bin/hw configure --auto-merge|--auto-plan-approval|--core-sync-after-merge on|off`).
+def auto_merge_on():
+    """Whether the conductor merges a task's branch into Herdwright's checkout once its review and QA are clean."""
+    return settings().get("auto_merge") is not False
+
+
+def auto_plan_approval_on():
+    """Whether `plan check <T> ok` also approves a plan that leaves no product, design or business decision open."""
+    return settings().get("auto_plan_approval") is not False
+
+
+def core_sync_after_merge_on():
+    """Whether the conductor carries the core commits of its merge to the local main (`hw-core-sync --apply`, no push)."""
+    return settings().get("core_sync_after_merge") is not False
+
+
 def task_size(conn, task_id):
     """The task's size (TASK_SIZES), or None for a task from before the four steps."""
     task = conn.execute("SELECT size FROM tasks WHERE id=?", (task_id,)).fetchone()

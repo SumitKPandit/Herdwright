@@ -845,7 +845,7 @@ class FourSteps(LoopCase):
         self.assertFalse(self.worktree.exists())
 
     def test_with_plan_approval_on_the_build_waits_for_the_users_approval(self):
-        self.w.hw("configure", "--plan-approval", "on")
+        self.w.hw("configure", "--plan-approval", "on", "--auto-plan-approval", "off")
         tid = self.w.task(size="normal")
         self.w.brief(tid, BRANCH)
         self.planned(tid)
