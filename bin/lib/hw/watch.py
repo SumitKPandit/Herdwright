@@ -376,12 +376,14 @@ def cmd_hook(args):
         if mode == "turn-start":
             if holds_lock():
                 queue_turn_started()
+                remember_prompt(data)
                 if notice := compaction_notice(data):
                     print(notice)
             return
         if not holds_lock():
             return
         if mode == "arm":
+            remember_reply(data)
             queue_end_turn()  # every turn of Herdwright counts, with work tracked or not, so the count keeps up
         if (mode == "stop-guard" and data.get("stop_hook_active")) or not has_tracked_work():  # the flag first: never loops
             return
@@ -442,7 +444,7 @@ def start_reading():
     """What every Herdwright session reads besides the manual: `start` names them (Claude Code), or they are loaded as
     instructions (OpenCode). playbook.md and failure-modes.md are not among them: the skills of the moments they apply
     to (new-task, check-workers) have them read."""
-    return [PROFILE_DIR / "profile.md", PROFILE_DIR / "lessons.md"]
+    return [PROFILE_DIR / "profile.md", PROFILE_DIR / "lessons.md", long_memory_dir() / "index.md"]
 
 
 HOOK_OUTPUT_CAP = 10_000  # characters of one hook's output Claude Code hands the model whole (its hooks reference)
