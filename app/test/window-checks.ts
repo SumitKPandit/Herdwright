@@ -203,6 +203,12 @@ test("a waiting pick is drawn beside the button", () => {
   assert.deepEqual(seen.pickerWaiting, { button: ["Fable 5.2", "high"], waits: "Opus 5.5 · high applies after this reply", context: "context 44%", bordered: true });
 });
 
+// T455 S1744#1: mid-reply the footer says the pick waits for the reply's end (plan, Q1328).
+test("the picker's footer says when a pick applies", () => {
+  assert.equal(seen.pickerFootReplying, "Applies after this reply, and at the next start.");
+  assert.equal(seen.pickerFootIdle, "Applies to the next reply, and at the next start.");
+});
+
 // T428 addendum 1 (the user, 2026-12-16): Send sits inside the message box, at its right edge, as plain bold text.
 test("Send sits inside the message box as plain bold text", () => {
   for (const name of ["send720", "send1360"]) {

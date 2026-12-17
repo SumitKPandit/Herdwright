@@ -26,7 +26,7 @@ export class ModelPickerView {
   private shown: AssistantModel = {};
   private waiting: string | null = null;
   private draft: { choice: ModelChoice | undefined; effort: string | undefined } | null = null; // set while open
-  replying = false;
+  private replying = false;
 
   constructor() {
     this.panel.addEventListener("keydown", (event) => this.key(event));
@@ -50,6 +50,17 @@ export class ModelPickerView {
   wait(waiting: string | null): void {
     this.waiting = waiting;
     this.draw();
+  }
+
+  /** Whether a reply runs: a pick then waits for its end (Q1328), and the open panel's footer says so. */
+  setReplying(replying: boolean): void {
+    this.replying = replying;
+    const foot = this.panel.querySelector(".foot");
+    if (foot) foot.textContent = this.footText();
+  }
+
+  private footText(): string {
+    return this.replying ? "Applies after this reply, and at the next start." : "Applies to the next reply, and at the next start.";
   }
 
   private draw(): void {
@@ -107,7 +118,7 @@ export class ModelPickerView {
     } else if (choice) {
       parts.push(element("hr"), element("h3", undefined, "Effort"), element("p", "none", "This model has no effort setting. Your saved effort is kept for later."));
     }
-    parts.push(element("p", "foot", this.replying ? "Applies after this reply, and at the next start." : "Applies to the next reply, and at the next start."));
+    parts.push(element("p", "foot", this.footText()));
     this.panel.replaceChildren(...parts);
     const target = focus === "effort" ? this.panel.querySelector<HTMLElement>(".efforts [aria-checked=true]")
       : this.panel.querySelector<HTMLElement>(".models [aria-checked=true]") ?? this.panel.querySelector<HTMLElement>(".models button");
