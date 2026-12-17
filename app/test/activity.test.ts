@@ -46,12 +46,12 @@ test("a task newly done on the board is one line in the chat", () => {
   assert.deepEqual(model.done(board(["T325", "Role analysis"], ["T300", "Old work"])), [], "once");
 });
 
-test("a new needs-you item adds no chat line", () => {
+test("a new item that needs the user adds no chat line: it changes the count only (T434 D1)", () => {
   const model = new ActivityModel();
   model.done(board());
   model.turnStarted(true, at(14, 10));
   assert.ok(model.reply("T422 asks which base branch to use."));
-  assert.deepEqual(model.done(board()), [], "a needs-you item is a row in the list, not a chat line");
+  assert.deepEqual(model.done(board()), [], "it is counted, and brought only when asked");
 });
 
 test("several entries fold into one line", () => {

@@ -17,12 +17,13 @@ const PROSE = "Both workers are started. The export is building and the retries 
   + "when either needs a decision from you. Nothing else is waiting on you right now, so this is a good moment to read "
   + "the plan for the board's new column and to say whether the order of its steps is the one you want.";
 const QUESTION = "```question\nInclude deleted mentions?\n* Exclude them: the ticket says active mentions\n- Include them: complete export\n```";
-const QUESTION_CARD = "Q1170 (Engineering): Should the CSV export include deleted mentions?\n\nThe ticket does not say.";
 const PLAN = "# Plan: add retries to the Slack sync\n\n## Steps\n\n1. Add the retry test.\n2. Retry three times.";
 const TABLE = "| Step | What it does, in a sentence long enough to need the room this column has | Time |\n|---|---|---|\n"
   + "| 1 | Add the retry test that fails until the sync retries a dropped request three times | 30 min |\n"
   + "| 2 | Retry three times with a growing wait, then report the failure on the card | 20 min |";
-const CARD_REPLY = "**Repos for T2:** which repos should I register?\n\n1. `acme/shop`\n2. `acme/shop-api`";
+const NEXT = "Bring me the next thing that needs me, from the app.";
+const BROUGHT = "1 of 2 · T423 · plan to approve: Add retries to the Slack sync\n\n```plan T423\n```\n\n"
+  + "```question Q1240\nRetry on every error?\n* Only timeouts: a 4xx will not pass on retry\n- Every error: simpler\n```\n\n```approve T423\n```";
 const idle = { type: "state", state: "idle" };
 const wakeReplies = [idle, { type: "turn", wake: true }, reply("Started S1590 on T423."), idle, { type: "turn", wake: true }, reply("T422 review is clean; QA is next."), idle];
 const permission = { type: "permission", request: { id: "p1", tool: "Bash", input: "git push" } };
@@ -32,9 +33,6 @@ const working = { type: "state", state: "working" };
 const step = (s) => ({ type: "step", step: s });
 const bash = (command) => ({ kind: "tool", tool: "Bash", detail: command });
 const LONG = "bin/hw status T428 && git -C ../mention log --oneline -20 -- app/src/renderer/chat.ts app/src/renderer/inbox-view.ts app/src/main/coordinator/claude-code.ts";
-const OPTION_CARD = { ...card("T423", "question", "Q1210 Engineering: Which cache?"), options: [
-  { label: "Redis", why: "already deployed", recommended: true }, { label: "Memcached", why: "lighter", recommended: false }] };
-const OPTION_CARD_NEXT = { ...OPTION_CARD, text: "Q1211 Engineering: Which queue?", since: "2026-12-16 00:30" };
 const task = (n, title, extra = {}) => ({ task: `T${n}`, title, ticket: null, marks: [], running: false, tokens: null, not_counted: null, ...extra });
 const LONG_TITLE = "A title long enough to need its full words on hover, as it does not fit on two lines of a narrow card in the pane";
 const COLUMNS = [
@@ -89,16 +87,16 @@ const SCENARIOS = {
     probe: "probe.header()",
   },
   newReply: {
-    board: [card("T422", "question", QUESTION_CARD)],
+    workers: [session("S40", "build")], select: "#worker-rows .row",
     events: [idle, { type: "turn", wake: false }, reply("The review found two small things."), idle],
     probe: "probe.newMark()",
   },
   empty: { events: [idle], probe: "probe.empty()" },
   names: { events: opener, probe: "probe.names()" },
-  hidden: { board: [card("T422", "question", QUESTION_CARD)], hidden: true, width: 720, events: opener, probe: "probe.bars()" },
+  hidden: { count: 1, hidden: true, width: 720, events: opener, probe: "probe.bars()" },
   hiddenConversation: { hidden: true, width: 720, events: opener, probe: "probe.top()" },
-  contrastLight: { board: [card("T422", "question", QUESTION_CARD)], events: [...opener, model, { type: "permission", request: { id: "p1", tool: "Bash", input: "ls" } }], probe: "probe.contrast()" },
-  contrastDark: { theme: "dark", board: [card("T422", "question", QUESTION_CARD)], events: [...opener, model, { type: "permission", request: { id: "p1", tool: "Bash", input: "ls" } }], probe: "probe.contrast()" },
+  contrastLight: { count: 2, events: [...opener, model, { type: "permission", request: { id: "p1", tool: "Bash", input: "ls" } }], probe: "probe.contrast()" },
+  contrastDark: { theme: "dark", count: 2, events: [...opener, model, { type: "permission", request: { id: "p1", tool: "Bash", input: "ls" } }], probe: "probe.contrast()" },
   send720: { width: 720, events: opener, probe: "probe.send()" },
   send1360: { events: opener, probe: "probe.send()" },
   modelLight720: { width: 720, events: [...opener, model], probe: "probe.modelLine()" },
@@ -113,19 +111,12 @@ const SCENARIOS = {
   pickerFootReplying: { choices: CHOICES, events: [...opener, model, working], probe: "probe.pickerFoot()" },
   pickerFootIdle: { choices: CHOICES, events: [...opener, model, working, idle], probe: "probe.pickerFoot()" },
   pickerNone: { events: [...opener, model], probe: "probe.pickerLine()" },
-  questionCard: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.selected()" },
-  optionCardLight: { board: [OPTION_CARD], events: [idle], probe: "probe.optionCard()" },
-  optionCardDark: { theme: "dark", board: [OPTION_CARD], events: [idle], probe: "probe.optionCard()" },
-  // QA S1611 6: a real double-click (the OS counts the second press) on the first card's recommended option
-  optionDoubleClick: { board: [OPTION_CARD, OPTION_CARD_NEXT], events: [idle], doubleClick: "#card-view .option.recommended button", probe: "window.sent" },
-  cardNotSent: { board: [card("T422", "question", QUESTION_CARD)], sends: false, events: [idle], probe: "probe.cardAnswer('my words')" },
-  cardSent: { board: [card("T422", "question", QUESTION_CARD), card("T424", "question", "Q1171 (Engineering): Which branch?", "2026-12-16 00:30")], events: [idle], probe: "probe.cardAnswer('my words')" },
   stateWaiting720: { assistant: "Juniper", width: 720, events: [idle, permission], probe: "probe.top()" },
   stateWaiting1360: { assistant: "Juniper", events: [idle, permission], probe: "probe.top()" },
   stateIdle720: { assistant: "Juniper", width: 720, events: [idle], probe: "probe.top()" },
   activityLog: { events: [...opener, ...opener.slice(1), ...opener.slice(1), ...wakeReplies], probe: "probe.activity()" }, // long enough to scroll
   table: { width: 720, events: [idle, said(1, "Plan?"), { type: "turn", wake: false }, reply(TABLE), idle], probe: "probe.table()" },
-  spacing: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.spacing()" },
+  spacing: { workers: [session("S40", "build")], events: [idle], probe: "probe.spacing()" },
   launching: { events: [idle, { type: "turn", wake: false }, { type: "state", state: "working" }], probe: "probe.empty()" },
   boardColumns: { columns: COLUMNS, events: [idle], probe: "probe.board()" }, // not "board": each scenario writes <name>.js beside board.js
   boardCurrent: { columns: COLUMNS, next: MOVED, events: [idle], probe: "probe.boardCurrent()" },
@@ -141,11 +132,6 @@ const SCENARIOS = {
   taskNoSession: { columns: COLUMNS, workers: [session("S40", "build")], events: [idle], probe: "probe.taskDetail('T9')" },
   taskFocus: { columns: COLUMNS, workers: [session("S40", "build")], events: [idle], probe: "probe.taskFocus('T12')" },
   noBoardLink: { events: [idle], probe: "probe.noBoardLink()" },
-  cardReply: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], then: [{ type: "turn", wake: false }, reply(CARD_REPLY), idle], probe: "probe.cardReply('my words')" },
-  selectedCardLight: { board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.selectedRow('.row:not(.permission)')" },
-  selectedCardDark: { theme: "dark", board: [card("T422", "question", QUESTION_CARD)], events: [idle], probe: "probe.selectedRow('.row:not(.permission)')" },
-  selectedPermissionLight: { board: [card("T422", "question", QUESTION_CARD)], events: [idle, permission], probe: "probe.selectedRow('.row.permission')" },
-  selectedPermissionDark: { theme: "dark", board: [card("T422", "question", QUESTION_CARD)], events: [idle, permission], probe: "probe.selectedRow('.row.permission')" },
   // T430: the status line under the sent message (plan, D1 A, D3 1, D4)
   lineAfterSend: { events: [idle, said(1, "hello"), working, { type: "turn", wake: false }, working], probe: "probe.line()" },
   lineSteps: { events: [idle, said(1, "hello"), working, { type: "turn", wake: false }, working, step({ kind: "thinking" }), step(bash("ls"))], probe: "probe.line()" },
@@ -184,13 +170,22 @@ const SCENARIOS = {
   startFirstAnswer: { events: firstAnswer, probe: "probe.turns()" },
   startTakeOver: { events: [starting, working, { type: "notice", text: TAKEN, takeOver: true }, ...firstAnswer.slice(2)], probe: "probe.turns()" },
   noProfile: { ready: { view: "setup" }, events: [], probe: "probe.screens()" },
+
+  // T434: the count beside the name (D2), a brought plan with its decision and approval (D3), a permission in the chat (D4)
+  needsCount: { count: 3, events: [idle], probe: "probe.needsCount()" },
+  needsNone: { count: 0, events: [idle], probe: "probe.needsCount()" },
+  planInChat: { plans: { "/plan/T423": PLAN }, events: [idle, said(1, NEXT), { type: "turn", wake: false }, reply(BROUGHT), idle], probe: "probe.planInChat()" },
+  planGone: { events: [idle, said(1, NEXT), { type: "turn", wake: false }, reply(BROUGHT), idle], probe: "probe.planInChat()" },
+  broughtNotSent: { events: [idle, said(1, NEXT), { type: "turn", wake: false }, reply(BROUGHT), idle], sends: false, probe: "probe.ownAnswer('my words')" },
+  permissionInChat: { events: [idle, said(1, "Push it."), working, { type: "turn", wake: false }, working, permission], probe: "probe.permissionInChat()" },
+  selectedRowLight: { events: [idle], probe: "probe.selectedRow('#board-rows .row')" },
+  selectedRowDark: { theme: "dark", events: [idle], probe: "probe.selectedRow('#board-rows .row')" },
   // T453: what the window reports to the main process when something new needs the user
-  arrivalBoard: { board: [card("T422", "question", QUESTION_CARD)], nextNeeds: [card("T422", "question", QUESTION_CARD), card("T423", "plan awaiting approval", "Add retries to the Slack sync")], events: [idle], probe: "probe.arrivals()" },
+  arrivalBoard: { board: [card("T422", "question", "Q1170 (Engineering): Should the CSV export include deleted mentions?")], nextNeeds: [card("T422", "question", "Q1170 (Engineering): Should the CSV export include deleted mentions?"), card("T423", "plan awaiting approval", "Add retries to the Slack sync")], events: [idle], probe: "probe.arrivals()" },
   arrivalPermission: { events: [...opener, permission], probe: "probe.reported()" },
   arrivalReply: { events: [...opener, { type: "turn", wake: false }, reply("Done."), idle], probe: "probe.reported()" },
-  waitingBadge: { board: [card("T422", "question", QUESTION_CARD)], events: [idle, permission], probe: "probe.waits()" },
-  arrivalBoardDown: { board: [card("T422", "question", QUESTION_CARD)], nextNeeds: [card("T422", "question", QUESTION_CARD), card("T424", "waiting on you", "Pick a name")], events: [idle], probe: "probe.arrivalsAfterFailure()" },
-  planCard: { board: [card("T423", "plan awaiting approval", "Add retries to the Slack sync")], plans: { "/plan/T423": PLAN }, events: [idle], probe: "probe.selected()" },
+  waitingBadge: { board: [card("T422", "question", "Q1170 (Engineering): Should the CSV export include deleted mentions?")], events: [idle, permission], probe: "probe.waits()" },
+  arrivalBoardDown: { board: [card("T422", "question", "Q1170 (Engineering): Should the CSV export include deleted mentions?")], nextNeeds: [card("T422", "question", "Q1170 (Engineering): Should the CSV export include deleted mentions?"), card("T424", "waiting on you", "Pick a name")], events: [idle], probe: "probe.arrivalsAfterFailure()" },
 };
 
 const STUB = `(() => {
@@ -212,20 +207,20 @@ const STUB = `(() => {
     ready: async () => ({ view: "main", assistant: S.assistant || "Zed", problem: null, stopped: false, ...S.ready }),
     board: async (path) => path === "/board.json"
         ? ((window.BOARD_NEXT && S.fails) || window.BOARD_FAILS ? { ok: false, problem: "connection refused" }
-          : { ok: true, body: JSON.stringify({ needs_input: (window.BOARD_NEXT && S.nextNeeds) || S.board || [], columns: (window.BOARD_NEXT && S.next) || S.columns || [] }) })
+          : { ok: true, body: JSON.stringify({ needs_input: (window.BOARD_NEXT && S.nextNeeds) || S.board || [], needs_count: S.count ?? ((window.BOARD_NEXT && S.nextNeeds) || S.board || []).length, columns: (window.BOARD_NEXT && S.next) || S.columns || [] }) })
       : path === "/workers.json" ? { ok: true, body: JSON.stringify(S.workers || []) }
       : path.startsWith("/screen/") ? { ok: true, body: "screen of " + path.slice("/screen/".length) }
       : path in (S.plans || {}) ? { ok: true, body: S.plans[path] } : { ok: false, problem: "the board answered 404" },
     renderCard: async (text) => window.CARD_HTML[text] ?? text,
     onCoordinator: (l) => { listener = l; },
     send: async (text) => { window.sent.push(text); return S.sends !== false; },
-    answerPermission: async () => {}, open: async () => {}, setup: async () => {},
+    answerPermission: async (id, allow) => { window.answered = [...(window.answered || []), [id, allow]]; }, open: async () => {}, setup: async () => {},
     modelChoices: async () => S.choices || [], pickModel: async (choice, effort) => { window.picked.push([choice.value, effort ?? null]); },
     startAgain: async () => { window.again++; (S.early || []).forEach(window.emit); return { view: "main", assistant: S.assistant || "Zed", problem: null, stopped: false, ready: false, ...S.again }; },
     onSetupLine() {}, onToggleList() {}, listShown() {},
   };
   window.emit = (e) => listener && listener(e);
-  setTimeout(() => (S.events || []).forEach(window.emit), 50);
+  setTimeout(() => { if (S.select) document.querySelector(S.select)?.click(); (S.events || []).forEach(window.emit); }, 50);
 })();`;
 
 const PROBE = `window.probe = (() => {
@@ -330,7 +325,7 @@ const PROBE = `window.probe = (() => {
       const screen = $("#board-screen");
       const seen = { title: $("#content-title").textContent, meta: $("#content-meta").textContent, selected: $(".row[aria-current='true'] .title")?.textContent,
         stage: $("#board-view .detail-stage")?.textContent ?? null, sessions: $$("#board-view .sessions button").map((b) => [[...b.children].map((c) => c.textContent).join(" "), b.getAttribute("aria-pressed")]),
-        noWorker: $("#board-view .no-worker")?.textContent ?? null, questions: $$("#board-view .questions button").map((b) => b.textContent),
+        noWorker: $("#board-view .no-worker")?.textContent ?? null, questions: $$("#board-view .questions li").map((b) => b.textContent),
         screen: shown(screen) ? screen.textContent : null, answerBoxes: $$("#board-view textarea").length,
         back: $("#board-view button.back") ? { name: $("#board-view button.back").textContent.trim() || $("#board-view button.back").getAttribute("aria-label") } : null };
       if (!then) return seen;
@@ -412,17 +407,9 @@ const PROBE = `window.probe = (() => {
       const outside = $$(".list *, .content-head *").filter((el) => shown(el) && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.includes("Zed")));
       return { outside: outside.map((el) => el.id || el.className) };
     },
-    bars: () => ({ bars: $$(".strip, .content-head").filter(shown).length, needsPrimary: $("#strip-needs").classList.contains("primary"),
+    bars: () => ({ bars: $$(".strip, .content-head").filter(shown).length, count: shown($("#strip-count")) ? $("#strip-count").textContent : null,
+      needsPrimary: $("#strip-count").classList.contains("primary"),
       name: shown($("#strip-assistant")) || $$(".content-head .logo").some(shown) }),
-    cardAnswer: async (words) => {
-      const box = $("#card-view textarea");
-      box.value = words;
-      box.dispatchEvent(new Event("input"));
-      $("#card-view .actions button.primary").click();
-      await new Promise((r) => setTimeout(r, 150));
-      return { selected: $(".row[aria-current='true'] .title")?.textContent ?? null, value: $("#card-view textarea")?.value ?? null,
-        problem: $("#card-view .problem")?.textContent ?? null, disabled: $$("#card-view button, #card-view textarea").some((c) => c.disabled), sent: window.sent };
-    },
     /** What the top says: the shown name, any shown state words beside it, and the conversation header's meta. */
     top: () => ({ assistant: window.SCENARIO.assistant || "Zed", top: { name: $$("#assistant, #strip-assistant").filter(shown).map((el) => el.textContent)[0],
       state: $$(".state").filter((el) => shown(el) && el.textContent.trim()).map((el) => el.textContent), meta: $("#content-meta").textContent } }),
@@ -486,22 +473,6 @@ const PROBE = `window.probe = (() => {
       await sleep(50);
       return { closed: !shown($("#picker")), picked: window.picked };
     },
-    cardReply: async (words) => {
-      const box = $("#card-view textarea");
-      box.value = words;
-      box.dispatchEvent(new Event("input"));
-      $("#card-view .actions button.primary").click();
-      await new Promise((r) => setTimeout(r, 150));
-      window.SCENARIO.then.forEach(window.emit);
-      await new Promise((r) => setTimeout(r, 150));
-      $$(".row").find((r) => r.querySelector(".title")?.textContent.startsWith("Should"))?.click();
-      await new Promise((r) => setTimeout(r, 300));
-      const reply = $("#card-view .reply");
-      if (!reply) return null;
-      const style = getComputedStyle(reply);
-      return { list: reply.querySelectorAll("ol > li").length, bold: reply.querySelector("strong")?.textContent ?? null,
-        border: style.borderLeftStyle, filled: rgb(style.backgroundColor)[3] !== 0, label: reply.querySelector(".who")?.textContent ?? null };
-    },
     selectedRow: async (selector) => {
       $(selector).click();
       await new Promise((r) => setTimeout(r, 150));
@@ -535,20 +506,21 @@ const PROBE = `window.probe = (() => {
       // as the eye reads it: from the text of one row to the text of the next (a row's padding is space too)
       const box = (s) => $(s).getBoundingClientRect();
       // T427: the Board row joins the conversation's group, so the group is what sits evenly between Needs you and Workers
-      return { above: Math.round(box("#conversation-rows .title").top - box("#needs-rows li:last-child .meta").bottom),
+      return { above: Math.round(box("#conversation-rows .title").top - box(".who-bar").bottom),
         below: Math.round(box("#workers-title").top - box("#board-rows .meta").bottom) };
     },
     contrast: () => {
       const primary = $$("button.primary").find(shown);
       const selected = $(".row[aria-current='true']");
       const shadow = getComputedStyle(selected).boxShadow;
-      const permission = $(".row.permission .meta");
+      const permission = $(".turn.permission .lead");
+      const count = $("#needs-count");
       const list = bg($(".sections"));
       const box = $$("textarea").find(shown);
       return {
         primaryLabel: ratio(getComputedStyle(primary).color, getComputedStyle(primary).backgroundColor),
-        rowMeta: text($$(".row:not(.permission) .meta").find(shown)), sectionHead: text($(".sections h2")),
-        permissionMeta: text(permission),
+        rowMeta: text($$(".row .meta").find(shown)), sectionHead: text($(".sections h2")),
+        permission: text(permission), count: text(count),
         logo: ratio(getComputedStyle($(".list .logo")).fill, list),
         selection: shadow === "none" ? ratio(bg(selected), list) : ratio(/rgba?\\([^)]*\\)|oklch\\([^)]*\\)|#\\w+/.exec(shadow)[0], list),
         inputBorder: ratio(getComputedStyle(box).borderTopColor, bg(box.parentElement)),
@@ -556,22 +528,34 @@ const PROBE = `window.probe = (() => {
         modelLine: $("#model-line") ? text($("#model-line")) : 0, modelContext: $("#model-line .marked") ? text($("#model-line .marked")) : 0,
       };
     },
-    optionCard: async () => {
-      const block = $("#card-view .question");
-      if (!block) return { card: $("#card-view").textContent };
-      const seen = { ask: block.querySelector(".ask").textContent,
-        options: $$("#card-view .option").map((li) => ({ label: li.querySelector("button").textContent, primary: li.querySelector("button").classList.contains("primary"),
-          tag: li.querySelector(".tag")?.textContent ?? null, why: li.querySelector(".why")?.textContent ?? null })),
-        own: { box: shown(block.querySelector(".own textarea")), send: block.querySelector(".own button")?.textContent ?? null },
-        contrast: { ask: text(block.querySelector(".ask")), tag: text(block.querySelector(".tag")), why: text(block.querySelector(".why")) },
-        withinMeasure: block.getBoundingClientRect().right <= $("#card-view .measure").getBoundingClientRect().right };
-      block.querySelector(".option button").click();
-      await new Promise((r) => setTimeout(r, 100));
+    needsCount: async () => {
+      const count = $("#needs-count");
+      const seen = { count: shown(count) ? count.textContent : null, sections: $$(".sections h2").map((h) => h.textContent),
+        needsList: Boolean($("#needs-rows, #later, #card-view")), besideName: shown(count) && Math.abs(count.getBoundingClientRect().top - $("#assistant").getBoundingClientRect().top) < 24 };
+      if (shown(count)) { count.click(); await sleep(100); }
       return { ...seen, sent: window.sent };
     },
-    selected: () => ({ title: $(".row[aria-current='true'] .title")?.textContent, meta: $(".row[aria-current='true'] .meta")?.textContent,
-      head: $("#content-title").textContent, card: $("#card-view").textContent, headings: $$("#card-view h1, #card-view h2").filter(shown).map((h) => h.textContent),
-      later: $$("button").filter((b) => shown(b) && b.textContent === "Later").map((b) => b.parentElement.className) }),
+    planInChat: async () => {
+      await sleep(200); // the plan is read from the board
+      const plan = $(".prose .plan");
+      const seen = { plan: plan?.textContent.trim() ?? null, headings: $$(".prose .plan h1, .prose .plan h2").filter(shown).map((h) => h.textContent),
+        code: $$(".prose .plan pre").length, id: $(".question[data-question-id] .question-id")?.textContent ?? null,
+        approve: $$(".question.approve button").filter(shown).map((b) => b.textContent), commands: /bin\\/hw/.test($("#turns").textContent) };
+      $(".question[data-question-id] .option.recommended button").click();
+      await sleep(100);
+      $(".question.approve .option button").click();
+      await sleep(100);
+      return { ...seen, sent: window.sent };
+    },
+    permissionInChat: async () => {
+      const item = $(".turn.permission");
+      const seen = { text: item?.textContent ?? null, buttons: $$(".turn.permission button").map((b) => b.textContent), line: $("#turns > .status-line")?.textContent.trim() ?? null };
+      $$(".turn.permission button").find((b) => b.textContent === "Allow").click();
+      await sleep(50);
+      window.emit({ type: "permission-closed", id: "p1" });
+      await sleep(50);
+      return { ...seen, answered: window.answered, after: $(".turn.permission")?.textContent ?? null, buttonsAfter: $$(".turn.permission button").length };
+    },
   };
 })();`;
 
@@ -582,13 +566,6 @@ async function click(page, { x, y }, clickCount) {
   page.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount });
   page.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount });
   await wait(120);
-}
-
-/** Two presses ~120 ms apart at the element's centre, counted as a double-click as the OS counts it. */
-async function doubleClick(page, selector) {
-  const at = await centre(page, selector);
-  for (const clickCount of [1, 2]) await click(page, at, clickCount);
-  await wait(300);
 }
 
 async function key(page, keyCode) {
@@ -616,7 +593,7 @@ app.whenReady().then(async () => {
   const site = join(dist, "renderer");
   writeFileSync(join(site, "stub.js"), STUB);
   writeFileSync(join(site, "probe.js"), PROBE);
-  writeFileSync(join(site, "card-html.js"), `window.CARD_HTML = ${JSON.stringify(Object.fromEntries([QUESTION_CARD, "Add retries to the Slack sync", PLAN, CARD_REPLY].map((t) => [t, renderCardText(t)])))};`);
+  writeFileSync(join(site, "card-html.js"), `window.CARD_HTML = ${JSON.stringify(Object.fromEntries([PLAN].map((t) => [t, renderCardText(t)])))};`);
   const index = readFileSync(join(RENDERER, "index.html"), "utf8");
   const results = {};
   const win = new BrowserWindow({ show: false, width: 1360, height: 860, webPreferences: { contextIsolation: true, sandbox: true, offscreen: Boolean(process.env.SHOTS) } }); // offscreen for SHOTS: a hidden window does not repaint what changed after its first frame
@@ -629,7 +606,6 @@ app.whenReady().then(async () => {
     win.setContentSize(scenario.width ?? 1360, 860);
     await win.loadFile(join(site, `${name}.html`));
     await wait(700);
-    if (scenario.doubleClick) await doubleClick(win.webContents, scenario.doubleClick);
     for (const [kind, what] of scenario.input ?? []) await INPUT[kind](win.webContents, what);
     if (scenario.input) await wait(300);
     try {

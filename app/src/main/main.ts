@@ -1,4 +1,4 @@
-// The app's main process: one window, one coordinator on the install's runtime, the board read for cards and workers.
+// The app's main process: one window, one coordinator on the install's runtime, the board read for the count, tasks and workers.
 import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem, shell } from "electron";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -118,7 +118,7 @@ ipcMain.handle("window:ready", async () => {
   return view;
 });
 ipcMain.handle("start:again", () => started.again(hw));
-ipcMain.handle("card:render", (_event, text: string) => renderCardText(text)); // a card's text, formatted as replies are (Q12)
+ipcMain.handle("card:render", (_event, text: string) => renderCardText(text)); // a brought plan, formatted as replies are, its blocks as code (Q12, T434)
 ipcMain.handle("chat:send", (_event, text: string) => started.coordinator?.send(text) ?? false);
 ipcMain.handle("model:choices", () => started.coordinator?.choices() ?? []);
 ipcMain.handle("model:pick", (_event, choice: ModelChoice, effort?: string) => started.coordinator?.pick(choice, effort));

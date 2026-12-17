@@ -17,7 +17,7 @@ function tablecell(this: Renderer, cell: Tokens.TableCell): string | false {
 
 const shared = { html: rawHtmlAsText, tablecell };
 const markdown = new Marked({ renderer: { ...shared, code: block } });
-const cardMarkdown = new Marked({ renderer: shared }); // a card's text: formatted, its blocks shown as code (Q12)
+const cardMarkdown = new Marked({ renderer: shared }); // a plan or a brought question: formatted, its blocks shown as code (Q12)
 
 export function renderReply(text: string): string {
   return markdown.parse(text) as string;
@@ -27,30 +27,51 @@ export function renderCardText(text: string): string {
   return cardMarkdown.parse(text) as string;
 }
 
-/** A fenced block the app draws, or false for marked's own code block. */
+/** A fenced block the app draws, or false for marked's own code block. `bin/hw next` (T434) names its item in the info
+ * string: `question Q<n>`, `plan T<n>`, `approve T<n>`. */
 function block({ lang, text }: Tokens.Code): string | false {
   if (lang === "question") return question(text);
-  return false;
+  const named = /^(question Q|plan T|approve T)(\d+)$/.exec(lang ?? "");
+  if (!named) return false;
+  const id = named[1].slice(-1) + named[2];
+  if (named[1] === "plan T") return `<section class="plan" data-plan="${id}" aria-label="${id}'s plan"><p class="state-note">Reading the plan…</p></section>\n`;
+  if (named[1] === "approve T") return approve(id);
+  return question(text, id);
 }
 
 type Option = { label: string; why: string; recommended: boolean };
+const OPTION = /^([*-])\s+(.+?)(?::\s+(.+))?$/;
 
-/** First line the question; then one option per line, `* ` the recommended one, `- ` the others, each `Label: why`. */
-function question(text: string): string | false {
-  const [ask, ...rest] = text.split("\n").map((line) => line.trim()).filter(Boolean);
+/** First line the question; then one option per line, `* ` the recommended one, `- ` the others, each `Label: why`.
+ * A brought question (`id`) may run over several lines before its options, and may have none: own words only. */
+function question(text: string, id?: string): string | false {
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  const askLines = id ? lines.findIndex((line) => OPTION.test(line)) : 1;
+  const [asked, rest] = askLines < 0 ? [lines, []] : [lines.slice(0, askLines), lines.slice(askLines)];
+  const ask = asked[0];
   const options = rest.map((line): Option | null => {
-    const option = /^([*-])\s+(.+?)(?::\s+(.+))?$/.exec(line);
+    const option = OPTION.exec(line);
     return option ? { label: option[2], why: option[3] ?? "", recommended: option[1] === "*" } : null;
   });
-  if (!ask || options.length === 0 || options.includes(null)) return false;
+  if (!ask || (!id && options.length === 0) || options.includes(null)) return false;
   const sorted = (options as Option[]).sort((a, b) => Number(b.recommended) - Number(a.recommended));
   const items = sorted.map((o) => `<li class="option${o.recommended ? " recommended" : ""}">`
     + `<button type="button"${o.recommended ? ' class="primary"' : ""} data-answer="${escapeHtml(o.label)}">${escapeHtml(o.label)}</button>`
     + (o.recommended ? '<span class="tag">Recommended</span>' : "")
     + (o.why ? `<span class="why">${escapeHtml(o.why)}</span>` : "") + "</li>");
-  return `<div class="question" data-question="${escapeHtml(ask)}"><p class="ask">${escapeHtml(ask)}</p>`
-    + `<ul class="options">${items.join("")}</ul>`
+  const askHtml = id ? `<div class="ask"><p class="question-id">${id}</p>${renderCardText(asked.join("\n"))}</div>`
+    : `<p class="ask">${escapeHtml(ask)}</p>`;
+  return `<div class="question" data-question="${escapeHtml(ask)}"${id ? ` data-question-id="${id}"` : ""}>${askHtml}`
+    + (items.length ? `<ul class="options">${items.join("")}</ul>` : "")
     + '<div class="own"><textarea rows="2" aria-label="Your own answer" placeholder="Your own answer"></textarea>'
+    + '<button type="button" data-own>Send</button><span class="problem" aria-live="polite"></span></div></div>\n';
+}
+
+/** A plan's approval: one click, or the changes the user wants in their own words. */
+function approve(task: string): string {
+  return `<div class="question approve" data-approve="${task}"><p class="ask">Approve ${task}'s plan?</p>`
+    + `<ul class="options"><li class="option"><button type="button" class="primary" data-answer="Approve">Approve</button></li></ul>`
+    + '<div class="own"><textarea rows="2" aria-label="Changes you want" placeholder="Or ask for changes"></textarea>'
     + '<button type="button" data-own>Send</button><span class="problem" aria-live="polite"></span></div></div>\n';
 }
 

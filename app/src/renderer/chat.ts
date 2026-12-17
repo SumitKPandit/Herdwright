@@ -1,16 +1,17 @@
 // The conversation: the user's messages and the coordinator's turns in a reading column, notices, the quiet activity
-// line (a wake turn's replies, folded) with the board's finished tasks, and the composer.
+// line (a wake turn's replies, folded) with the board's finished tasks, permission requests (T434 D4) and the composer.
 import { ActivityModel, clock, type ActivityGroup, type BoardColumn } from "./activity.ts";
 import { api, byId, element, type ShownEvent } from "./api.ts";
 import { notSentNotice, waitingHeading } from "./inbox.ts";
-import { ReplyQuestion } from "./reply-question.ts";
+import { Permissions } from "./permissions.ts";
+import { PlanApproval, ReplyQuestion } from "./reply-question.ts";
 import { stepWords, type LineStep } from "./step-words.ts";
 import { ModelPickerView } from "./model-picker-view.ts";
 import { TAKE_OVER } from "../shared/messages.ts";
+import type { PermissionRequest } from "../shared/types.ts";
 
 export type ChatEvents = {
   reply(text: string, wake: boolean): void; // a reply arrived: the inbox marks the conversation row
-  showPermission(): void; // "permission request" in a waiting message's heading selects that card
 };
 
 export class ChatView {
@@ -20,10 +21,10 @@ export class ChatView {
   private readonly assistant: string;
   private readonly events: ChatEvents;
   private wake = false;
-  private permissionOpen = false;
   private line: HTMLLIElement | null = null; // what the assistant does now, while a turn runs (T430)
   private step: LineStep = { kind: "working" };
-  private readonly asking = new Map<string, string>(); // open permission requests' tools, by id
+  private readonly permissions = new Permissions();
+  private readonly asked = new Map<string, HTMLLIElement>(); // each permission request's message, by id
   private readonly questions = new WeakMap<Element, ReplyQuestion>(); // a reply's question blocks, by element
   private readonly activity = new ActivityModel();
   private readonly logLines = new Map<ActivityGroup, HTMLLIElement>(); // each folded line, by its group
@@ -34,7 +35,7 @@ export class ChatView {
     this.assistant = assistant;
     this.events = events;
     const box = byId<HTMLTextAreaElement>("message");
-    byId("empty-line").textContent = `Ask ${assistant} anything, or answer what needs you in the list.`; // Q1203
+    byId("empty-line").textContent = `Ask ${assistant} anything.`; // Q1203; what needs the user comes here when they ask (T434)
     box.placeholder = `Message ${assistant}`;
     byId("message-label").textContent = `Message to ${assistant}`;
     byId<HTMLFormElement>("composer").addEventListener("submit", (event) => {
@@ -67,12 +68,17 @@ export class ChatView {
         this.drawLine();
         break;
       case "permission":
-        this.asking.set(event.request.id, event.request.tool);
-        this.drawLine();
+        this.permissions.add(event.request);
+        this.permissionMessage(event.request);
+        this.permissionsChanged();
         break;
       case "permission-closed":
-        this.asking.delete(event.id);
-        this.drawLine();
+        this.permissions.close(event.id);
+        const item = this.asked.get(event.id);
+        item?.querySelector(".actions")?.remove();
+        if (item && !item.querySelector(".answered")) item.append(element("p", "answered", "Closed."));
+        this.asked.delete(event.id);
+        this.permissionsChanged();
         break;
       case "turn":
         this.step = { kind: "working" }; // a turn after a queued message: no idle between, the line stays
@@ -86,6 +92,7 @@ export class ChatView {
         // each reply is a new message, below anything the user sent: a shown message never changes (T432)
         const body = group ? this.logEntry(group) : this.addTurn("coordinator", this.assistant);
         body.insertAdjacentHTML("beforeend", event.html ?? "");
+        body.querySelectorAll<HTMLElement>("[data-plan]").forEach((place) => this.readPlan(place));
         this.lastReply = event.text;
         this.events.reply(event.text, this.wake);
         break;
@@ -161,10 +168,46 @@ export class ChatView {
     return body;
   }
 
-  /** A permission request opened or closed: waiting messages say what they wait on (Q8). */
-  permissions(open: boolean): void {
-    this.permissionOpen = open;
+  /** How many permission requests wait on the user: the Dock badge counts them (T453 Q1367). */
+  get openPermissions(): number {
+    return this.permissions.open.length;
+  }
+
+  /** A permission request opened or closed: waiting messages say what they wait on (Q8), the status line too. */
+  private permissionsChanged(): void {
     for (const item of this.waiting.values()) this.heading(item);
+    this.drawLine();
+  }
+
+  /** The coordinator is stopped until the user answers: shown at once, unasked (T434 D4). */
+  private permissionMessage(request: PermissionRequest): void {
+    const item = this.addItem("turn permission", this.assistant);
+    item.append(element("p", "lead", `Asks to use ${request.tool}`), element("pre", "input", request.input));
+    const actions = element("div", "actions");
+    const answer = (allow: boolean) => {
+      actions.querySelectorAll("button").forEach((b) => (b.disabled = true));
+      item.append(element("p", "answered", allow ? "You allowed it." : "You denied it."));
+      void api.answerPermission(request.id, allow);
+    };
+    for (const [label, allow] of [["Allow", true], ["Deny", false]] as const) {
+      const button = element("button", allow ? "primary" : undefined, label);
+      button.type = "button";
+      button.addEventListener("click", () => answer(allow));
+      actions.append(button);
+    }
+    item.append(actions);
+    this.asked.set(request.id, item);
+  }
+
+  /** A `plan T<n>` block: the plan awaiting approval, read from the board and formatted (T434 Story 3). */
+  private readPlan(place: HTMLElement): void {
+    const task = place.dataset.plan!;
+    void api.board(`/plan/${task}`).then(async (answer) => {
+      if (!answer.ok) return void place.replaceChildren(element("p", "state-note", `${task}'s plan is no longer waiting for approval.`));
+      const plan = element("div", "prose");
+      plan.innerHTML = await api.renderCard(answer.body);
+      place.replaceChildren(plan);
+    }).catch(() => place.replaceChildren(element("p", "state-note", `${task}'s plan could not be read.`)));
   }
 
   /** A click in a reply's question block: an option, or Send under the free-text box (plan T422, Q1a). */
@@ -173,7 +216,11 @@ export class ChatView {
     const block = button?.closest(".question");
     if (!button || !block) return;
     let question = this.questions.get(block);
-    if (!question) this.questions.set(block, (question = new ReplyQuestion(block.getAttribute("data-question") ?? "")));
+    if (!question) {
+      const task = block.getAttribute("data-approve");
+      question = task ? new PlanApproval(task) : new ReplyQuestion(block.getAttribute("data-question") ?? "", block.getAttribute("data-question-id"));
+      this.questions.set(block, question);
+    }
     const box = block.querySelector("textarea")!;
     const result = button.hasAttribute("data-own") ? question.write(box.value) : question.pick(button.dataset.answer ?? "");
     if ("problem" in result) {
@@ -195,14 +242,14 @@ export class ChatView {
 
   private heading(item: HTMLLIElement): void {
     const who = item.querySelector(".who")!;
-    const text = waitingHeading(this.assistant, this.permissionOpen);
+    const text = waitingHeading(this.assistant, this.permissions.open.length > 0);
     const link = "permission request";
     if (!text.endsWith(link)) return void (who.textContent = text);
     const select = element("a", undefined, link);
     select.href = "#";
     select.addEventListener("click", (event) => {
       event.preventDefault();
-      this.events.showPermission();
+      this.asked.get(this.permissions.open[0]?.id ?? "")?.scrollIntoView({ block: "nearest" });
     });
     who.replaceChildren(text.slice(0, -link.length), select);
   }
@@ -253,7 +300,7 @@ export class ChatView {
       this.line.setAttribute("role", "status");
       this.line.append(element("span", "words"));
     }
-    const tool = [...this.asking.values()].at(-1);
+    const tool = this.permissions.open.at(-1)?.tool;
     const words = stepWords(tool ? { kind: "permission", tool } : this.step);
     const span = this.line.querySelector<HTMLElement>(".words")!;
     span.textContent = span.title = words;
