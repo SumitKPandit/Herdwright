@@ -557,9 +557,10 @@ class PromptTests(GateCase):
             self.z.cmd_prompt([f"S{self.sid}", "hello"])
         self.assertEqual(self.mock_prompt_worker.call_args.args, ("build-t20", "hello"))
 
-    def test_a_prompt_puts_a_finished_session_back_to_running_and_leaves_any_other_status(self):
-        """A session sent back after its DONE is working again (T457): its next DONE is read before it is closed."""
-        for before, after in (("finished", "running"), ("running", "running"), ("waiting_user", "waiting_user")):
+    def test_a_prompt_puts_a_finished_or_waiting_session_back_to_running(self):
+        """A session sent back after its DONE is working again (T457): its next DONE is read before it is closed. One
+        waiting on the user with no open question works again too (T456: it holds a slot again)."""
+        for before, after in (("finished", "running"), ("running", "running"), ("waiting_user", "running")):
             with self.subTest(before):
                 self.conn.execute("UPDATE sessions SET status=? WHERE id=?", (before, self.sid))
                 self.conn.commit()
