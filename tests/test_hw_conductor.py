@@ -1,6 +1,9 @@
 """The lifecycle conductor: a finished hat session is closed once it has run `finish`. The DB, the spawn path and the git
 worktree are real (throwaway profile); only the `bin/hw` child process is a recording fake."""
+import contextlib
+import io
 import json
+from pathlib import Path
 import sqlite3
 import unittest
 
@@ -478,6 +481,13 @@ class FreedSlotTests(ConductorCase):
         self.assertEqual(self.spawns(cli), [["spawn", *self.args(21, "qa")]])
         self.assertNotIn("T20 qa", wake[0])
 
+    def test_a_pass_runs_only_close_and_spawn_without_a_clean_task(self):
+        self.waits(21, "qa")
+        self.closable("build")
+        cli = self.cli()
+        self.tick(cli)
+        self.assertEqual(set(cli.words()), {"close", "spawn"})
+
     def test_a_close_with_nothing_waiting_wakes_nobody(self):
         self.waits(20, "plan")  # spawned since (the session below): no longer waiting
         self.conn.execute("INSERT INTO tasks(id,title,worktype,status,created_at,updated_at) VALUES (22,'Gone','story','done','x','x')")
@@ -584,12 +594,12 @@ class AutomaticMergeTests(ConductorCase):
         path = self.profile / "config" / "settings.json"
         path.write_text(json.dumps(json.loads(path.read_text()) | values if path.exists() else values))
 
-    def verdict(self, hat, verdict="clean"):
+    def verdict(self, hat, verdict="clean", base="main"):
         tree = hwlib.core_tree(self.worktree)
         cur = self.conn.execute(
             "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,verdict,verdict_tree,core_start,created_at,updated_at) "
-            "VALUES (20,'api','main',?,?,?,'finished',?,?,?,?,'x','x')",
-            (self.branch, str(self.worktree), f"{hat}-t20", hat, verdict, tree, tree))
+            "VALUES (20,'api',?,?,?,?,'finished',?,?,?,?,'x','x')",
+            (base, self.branch, str(self.worktree), f"{hat}-t20", hat, verdict, tree, tree))
         self.ran_finish(cur.lastrowid)
         return cur.lastrowid
 
@@ -688,6 +698,39 @@ class AutomaticMergeTests(ConductorCase):
             self.assertIn(stop.replies[next(iter(stop.replies))][1].splitlines()[-1], wake[0])
             self.verdict("qa")
             self.assertEqual(self.tick(cli, sync=stop), [])
+
+    def test_a_clean_task_is_merged_and_its_core_commit_reaches_main(self):
+        """The real effect: `bin/hw merge` and a copy of `hw-core-sync` in a throwaway checkout on a profile branch."""
+        (self.repo / "bin").mkdir()
+        (self.repo / "bin" / "hw-core-sync").write_text((Path(hwlib.HW_HOME) / "bin" / "hw-core-sync").read_text())
+        hwlib.git(self.repo, "checkout", "-qb", "profile/me")
+        remote = self.root / "origin.git"
+        hwlib.git(self.root, "init", "-q", "--bare", str(remote))
+        hwlib.git(self.repo, "remote", "add", "origin", str(remote))
+        hwlib.git(self.repo, "push", "-q", "origin", "main", "profile/me")
+        before = hwlib.git(self.repo, "ls-remote", "origin").stdout
+        self.verdict("review", base="profile/me")
+        self.verdict("qa", base="profile/me")
+        fake = self.cli()
+
+        def cli(args):
+            if args[0] != "merge":
+                return fake(args)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                try:
+                    self.z.cmd_merge([*args[1:], str(self.repo)])
+                except SystemExit as e:
+                    return e.code or 0, out.getvalue()
+            return 0, out.getvalue()
+
+        wake = hwconductor.tick(self.conn, self.alerts, cli, clock=lambda: self.clock[0], home=self.repo)
+        self.assertEqual(wake, [])
+        self.assertIn("gate passed", self.conn.execute("SELECT text FROM events WHERE kind='merge'").fetchone()[0])
+        self.assertEqual(hwlib.git(self.repo, "log", "-1", "--format=%s", "main").stdout.strip(), "guard")
+        self.assertEqual(hwlib.git(self.repo, "ls-remote", "origin").stdout, before)
+        said = [r[0] for r in self.conn.execute("SELECT text FROM events WHERE task_id=20 AND kind='conductor'")]
+        self.assertIn("core sync after merge: 1 core commits carried to main", said)
 
     def test_with_core_sync_after_merge_off_nothing_goes_to_main(self):
         self.setting(core_sync_after_merge=False)
