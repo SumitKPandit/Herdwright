@@ -69,3 +69,30 @@ test("short table cells are marked to stay whole", () => {
   assert.match(html, /<td>Add the retry test/);
   assert.match(renderCardText("| A | B |\n|---|:-:|\n| x | 20 min |"), /<td class="short" align="center">20 min<\/td>/);
 });
+
+// T434 Story 3: the blocks `bin/hw next` prints.
+test("a question block with a Q-id carries it, and needs no options", () => {
+  const html = renderReply(fence("question Q12", QUESTION));
+  assert.deepEqual(attr(html, "data-question-id"), ["Q12"]);
+  assert.deepEqual(attr(html, "data-answer"), ["Exclude them", "Include them", "Add a filter"]);
+  const open = renderReply(fence("question Q13", "Which log entry keeps one?\nThe old one changed."));
+  assert.deepEqual(attr(open, "data-question-id"), ["Q13"]);
+  assert.ok(open.includes("The old one changed.") && open.includes("<textarea"), open);
+  assert.ok(!open.includes("data-answer"), open);
+});
+
+test("a plan block is a place the window reads the plan into", () => {
+  const html = renderReply(fence("plan T9", ""));
+  assert.deepEqual(attr(html, "data-plan"), ["T9"]);
+  assert.ok(!html.includes("<pre"), html);
+});
+
+test("an approve block offers Approve and a box for changes", () => {
+  const html = renderReply(fence("approve T9", ""));
+  assert.deepEqual(attr(html, "data-approve"), ["T9"]);
+  assert.ok(html.includes(">Approve</button>") && html.includes("<textarea"), html);
+});
+
+test("a block with a malformed id shows as code", () => {
+  for (const kind of ["question Q", "plan 9", "approve T9 x"]) assert.ok(renderReply(fence(kind, "x\n* a")).includes("<pre"), kind);
+});
