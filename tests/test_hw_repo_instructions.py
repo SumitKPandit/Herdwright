@@ -236,7 +236,7 @@ class ToolInsideItselfTests(AssignCase):
                      "(verifying like a user from outside the system) and **review** together; both clean before a merge.",
                      "I read its plan against the brief (`bin/hw plan check <T>`: every requirement has a test, the behaviour "
                      "to protect is listed) and record it with `bin/hw plan check <T> ok`, or send it back; the build starts only then.",
-                     "If the user switched plan approval on, I show them the plan and record their words with `bin/hw plan approve`.",
+                     "Under plan approval, a plan I mark `open=<Product|Design|Business>` or whose task has an open question I show them, then record their words: `bin/hw plan approve`.",
                      "A **small** task (one repo, no decision left open in the brief, about an hour of work or less) skips the plan "
                      "session: I mark it at intake (`task add … size=small`), tell the user, and its build writes the plan itself; "
                      "they can overrule me (`task set <T> size=normal|small`).",

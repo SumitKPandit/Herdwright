@@ -12,7 +12,8 @@ the repository.
   session writes it and `ai-workspace/context/` only, leaves it at `Status: draft`, and ends every step with a rough
   time (`~<time>`, like `~40 min`).
 - **Approval.** The build writes `approved on <date>` in the plan's `Status:` line only after Herdwright recorded
-  `bin/hw plan check` and, when plan approval is on, the user's `bin/hw plan approve`, and cites both there. Never wait
+  `bin/hw plan check` and, when plan approval is on, the user's `bin/hw plan approve` or Herdwright's approval by
+  rule, and cites both there. Never wait
   for an approval in the conversation.
 - **Ticks and commits.** The build ticks each step with `hw-plan tick <plan> <n> --evidence "<test name or commit>"`,
   runs maintain-context before every commit, and commits on its own branch.
