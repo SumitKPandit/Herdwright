@@ -35,6 +35,7 @@ def team_list(as_json=False):
                 "status": m.status,
                 "model": m.model or None,
                 "effort": m.effort or None,
+                "skills": list(m.skills),
             }
             for m in team
         ]

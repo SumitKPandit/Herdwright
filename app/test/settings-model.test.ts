@@ -29,7 +29,7 @@ function stateWith(changes: Partial<SettingsState> = {}, steps: Record<string, {
   } as SettingsState;
 }
 const TEAM: TeamList = {
-  teammates: [{ slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build"], status: "active", model: null, effort: null }],
+  teammates: [{ slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build"], status: "active", model: null, effort: null, skills: [] }],
   problems: [],
 };
 const NOBODY: TeamList = { teammates: [], problems: [] };

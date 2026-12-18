@@ -218,7 +218,7 @@ test("Send sits inside the message box as plain bold text", () => {
 // T427 Story 1: the board in the window (Q1-Q3).
 test("the board is a row under Conversation and opens in the pane", () => {
   const b = seen.boardColumns;
-  assert.deepEqual(b.order, ["Conversation", "Board"], "the Board row sits directly under Conversation");
+  assert.deepEqual(b.order, ["Conversation", "Board", "Team"], "the Board row sits directly under Conversation, the Team row (T488) under it");
   assert.deepEqual([b.boardRow, b.selected, b.title, b.shown], ["8 in progress", "Board", "Board", true]);
 });
 
@@ -759,5 +759,144 @@ for (const theme of ["settingsLight", "settingsDark"]) {
 for (const width of ["settings720", "settings1360"]) {
   test(`the Settings page does not scroll sideways at ${width.slice(8)} wide`, () => {
     assert.deepEqual(seen[width], { sideways: false, shown: true });
+  });
+}
+
+// T488 Story 1: the Team entry and page (the entry is a row under Board, in the look of mock-up B, D2).
+test("the Team entry opens the page and the other rows bring theirs back", () => {
+  const open = seen.teamOpen;
+  assert.deepEqual(
+    { title: open.title, meta: open.meta, page: open.page, chat: open.chat, board: open.board, settings: open.settings },
+    { title: "Team", meta: "Who is on the team", page: true, chat: false, board: false, settings: false },
+  );
+  assert.deepEqual(open.selected, ["team-rows"], "only the Team entry is marked selected");
+  assert.deepEqual(seen.teamToConversation, { page: false, selected: ["conversation-rows"], entrySelected: false, chat: true, board: false, settings: false });
+  assert.deepEqual(seen.teamToBoard, { page: false, selected: ["board-rows"], entrySelected: false, chat: false, board: true, settings: false });
+  assert.deepEqual(seen.teamToSettings, { page: false, selected: [], entrySelected: true, chat: false, board: false, settings: true });
+});
+
+// T488 Story 2 and 5: the roster, and the profile of the selected one.
+type Pick = { name: string; meta: string; current: boolean; swatch: string; initial: string };
+test("teammates show as cards with no control, the coordinator first, and the first one is selected", () => {
+  const t = seen.teamOpen;
+  assert.deepEqual(
+    t.roster.map((p: Pick) => [p.name, p.meta, p.current, p.swatch, p.initial]),
+    [
+      ["Aria", "Coordinator", true, "", "A"], // the name the assistant has (the stub's), no colour of its own
+      ["Maya", "senior", false, "teal", "M"],
+      ["Ben", "mid", false, "orange", "B"],
+      ["Iris", "mid", false, "", "I"], // "notacolour": the browser cannot read it, so the face is neutral
+    ],
+  );
+  assert.equal(t.controls, 0, "read only: no input, select or text box");
+  assert.equal(t.reads, 1, "the coordinator comes from the same read as the teammates (no second call)");
+  assert.deepEqual([t.banner, t.nobody, t.refused], [null, null, []]);
+});
+
+test("the coordinator is on the team: its own model and effort, no seniority, skills or colour", () => {
+  assert.deepEqual(seen.teamOpen.profile, {
+    name: "Aria",
+    line: "Coordinator",
+    swatch: "",
+    facts: [
+      ["Model", "sonnet"],
+      ["Effort", "high"],
+    ],
+    skills: [],
+    noSkills: null,
+    skillsLine: false,
+  });
+});
+
+test("choosing a teammate shows her profile: colour, seniority, model, effort and skills as chips", () => {
+  assert.deepEqual(seen.teamPick.profile, {
+    name: "Maya",
+    line: "teal · senior",
+    swatch: "teal",
+    facts: [
+      ["Seniority", "senior"],
+      ["Model", "default"],
+      ["Effort", "default"],
+    ],
+    skills: ["plan-change", "implement-change"],
+    noSkills: null,
+    skillsLine: true,
+  });
+  assert.deepEqual(
+    seen.teamPick.roster.map((p: Pick) => p.current),
+    [false, true, false, false],
+  );
+  assert.deepEqual(seen.teamBen.profile.facts, [
+    ["Seniority", "mid"],
+    ["Model", "claude-opus-5-5"],
+    ["Effort", "high"],
+  ]);
+});
+
+test("a teammate with no skills says so in words, and a colour the browser cannot read shows as the word alone", () => {
+  const iris = seen.teamUnreadable.profile;
+  assert.deepEqual([iris.name, iris.line, iris.swatch, iris.skills, iris.noSkills], ["Iris", "notacolour · mid", "", [], "No skills listed"]);
+  const empty = seen.teamEmptyColour.profile;
+  assert.deepEqual([empty.line, empty.swatch], ["mid", ""], "an empty colour shows nothing");
+});
+
+// T488 Story 4
+test("team mode off: the teammates and the coordinator show with a plain line saying so", () => {
+  const t = seen.teamOff;
+  assert.equal(t.roster.length, 4);
+  assert.equal(t.banner, "Team mode is off. Herdwright’s workers run as always. These teammates take no step until you turn it on in Settings.");
+});
+
+test("no teammate file: the coordinator is there and the page says there is no teammate", () => {
+  const t = seen.teamNobody;
+  assert.deepEqual(
+    t.roster.map((p: Pick) => p.name),
+    ["Aria"],
+  );
+  assert.equal(t.nobody, "No teammate yet. A teammate is one file in profile/team/.");
+  assert.ok(t.banner, "team mode is off here too, and it says so");
+});
+
+test("a file bin/hw refuses is named with its problem beside the valid teammates", () => {
+  const t = seen.teamRefused;
+  assert.equal(t.roster.length, 4);
+  assert.deepEqual(t.refused, ["noname.md: the header has no `name:`"]);
+});
+
+test("the Team page says a failed read and offers Try again", () => {
+  const c = seen.teamCannotRead;
+  assert.deepEqual({ retry: c.retry, roster: c.roster, profile: c.profile }, { retry: true, roster: 0, profile: false });
+  assert.match(c.problem, /^The team could not be read\. no profile: run `bin\/hw first-run`$/, "in the command's words");
+  assert.equal(c.reads, 2, "Try again reads once more");
+});
+
+test("the Team page says it is reading, not an empty team, until the read answers", () => {
+  const r = seen.teamReading;
+  assert.deepEqual(r.reading, { note: "Reading the team…", roster: 0, nobody: false });
+  assert.deepEqual(r.after, { note: false, roster: 4 });
+});
+
+test("the Team page reads again when the window is focused, and keeps the teammate chosen", () => {
+  assert.deepEqual(seen.teamFocus, { before: "Maya", skills: ["review-change"], name: "Maya", reads: 2 });
+});
+
+for (const theme of ["teamLight", "teamDark"]) {
+  test(`the Team page's contrast holds in ${theme.endsWith("Light") ? "light" : "dark"}`, () => {
+    const ratios = seen[theme] as Record<string, number | null>;
+    assert.ok(
+      Object.values(ratios).every((r) => typeof r === "number"),
+      JSON.stringify(ratios),
+    );
+    assert.deepEqual(
+      Object.entries(ratios).filter(([, r]) => (r as number) < 4.5),
+      [],
+      JSON.stringify(ratios),
+    );
+  });
+}
+
+for (const width of ["team720", "team1360"]) {
+  test(`the Team page does not scroll sideways at ${width.slice(4)} wide`, () => {
+    assert.deepEqual(seen[width], { sideways: false, shown: true, roster: true, profile: true });
   });
 }

@@ -287,6 +287,7 @@ class TeamListAsJson(TeamCase):
                     "status": "paused",
                     "model": None,
                     "effort": None,
+                    "skills": [],
                 },
                 {
                     "slug": "maya",
@@ -297,10 +298,18 @@ class TeamListAsJson(TeamCase):
                     "status": "active",
                     "model": "claude-sonnet-5-5",
                     "effort": "high",
+                    "skills": [],
                 },
             ],
         )
         self.assertEqual(listed["problems"], [{"file": "noname.md", "problem": "the header has no `name:`"}])
+
+    def test_a_teammates_skills_are_listed_none_is_an_empty_list(self):
+        """T488 Story 3: the Team view shows skills, so the app reads them here and keeps no team rule."""
+        self.teammate("maya", skills="plan-change, implement-change")
+        self.teammate("ben")
+        skills = {m["slug"]: m["skills"] for m in self.listed()["teammates"]}
+        self.assertEqual(skills, {"ben": [], "maya": ["plan-change", "implement-change"]})
 
     def test_no_team_folder_is_an_empty_list(self):
         self.assertEqual(self.listed(), {"teammates": [], "problems": []})

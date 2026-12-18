@@ -67,6 +67,7 @@ export type Teammate = {
   status: string;
   model: string | null;
   effort: string | null;
+  skills: string[];
 };
 export type TeamList = { teammates: Teammate[]; problems: { file: string; problem: string }[] };
 export type SettingsRead = { state: SettingsState; team: TeamList } | { problem: string };

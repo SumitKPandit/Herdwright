@@ -21,7 +21,7 @@ const state: SettingsState = {
   notes: { coordinator: "holds from its next start", team_mode: "team mode on" },
 };
 const team: TeamList = {
-  teammates: [{ slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build"], status: "active", model: null, effort: null }],
+  teammates: [{ slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build"], status: "active", model: null, effort: null, skills: [] }],
   problems: [],
 };
 const ok = (value: unknown): RunResult => ({ code: 0, output: JSON.stringify(value) + "\n" });

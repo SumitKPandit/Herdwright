@@ -16,8 +16,8 @@
         <svg class="logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><circle cx="25.5" cy="16" r="5.25"/><circle cx="14.5" cy="8" r="4.25"/><circle cx="14.5" cy="24" r="4.25"/><circle cx="5" cy="16" r="3.75"/></svg><div class="who"><h1 id="assistant">Herdwright</h1></div><button class="outline needs-count" type="button" id="needs-count" hidden></button>
         <button class="quiet icon-only" type="button" id="hide-list" aria-label="Hide sidebar" title="Hide sidebar (Control-Command-S)"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" focusable="false"> <path d="M19 21L5 21C3.89543 21 3 20.1046 3 19L3 5C3 3.89543 3.89543 3 5 3L19 3C20.1046 3 21 3.89543 21 5L21 19C21 20.1046 20.1046 21 19 21Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M7.25 10L5.5 12L7.25 14" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M9.5 21V3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> </svg></button>
       </header>
-      <nav class="sections" aria-label="The conversation, the board and the workers">
-        <section class="conversation-section" aria-label="Conversation and board"><ul class="rows" id="conversation-rows"></ul><ul class="rows" id="board-rows"></ul></section>
+      <nav class="sections" aria-label="The conversation, the board, the team and the workers">
+        <section class="conversation-section" aria-label="Conversation and board"><ul class="rows" id="conversation-rows"></ul><ul class="rows" id="board-rows"></ul><ul class="rows" id="team-rows"></ul></section>
         <section aria-labelledby="workers-title"><h2 id="workers-title">Workers</h2><p class="state-note" id="workers-note">Reading workers…</p><ul class="rows" id="worker-rows"></ul></section>
       </nav>
       <footer class="list-foot">
@@ -52,6 +52,16 @@
         <p class="visually-hidden" id="settings-live" role="status"></p>
         <div class="settings-problem" id="settings-problem-box" hidden><p class="problem" id="settings-problem"></p><button type="button" id="settings-retry">Try again</button></div>
         <div class="settings-split" id="settings-split" hidden><nav class="group-nav" id="settings-groups" aria-label="Settings groups"></nav><div class="detail-scroll" id="settings-detail"></div></div>
+      </section>
+      <section class="detail team-view" id="team-view" aria-labelledby="content-title" hidden>
+        <p class="state-note" id="team-note" hidden></p>
+        <div class="settings-problem" id="team-problem-box" hidden><p class="problem" id="team-problem"></p><button type="button" id="team-retry">Try again</button></div>
+        <div class="team-page" id="team-page" hidden>
+          <p class="banner" id="team-banner" hidden></p>
+          <div class="roster"><ul class="picks" id="team-roster" aria-label="Team"></ul><div id="team-detail"></div></div>
+          <p class="note" id="team-nobody" hidden></p>
+          <div id="team-refused-box" hidden><h4 id="team-refused-title">Not listed</h4><ul id="team-refused" aria-labelledby="team-refused-title"></ul></div>
+        </div>
       </section>
       <section class="detail worker-view" id="worker-view" aria-labelledby="content-title" hidden><pre id="screen-text" tabindex="0"></pre></section>
     </main>
