@@ -80,7 +80,7 @@ def check_name(profile, name, slug=None, adding=False):
         raise RosterError("the name needs a letter, on one line")
     team, _ = hwteam.load_team(profile)
     for mate in team:
-        if mate.slug != slug and (mate.name.lower() == name.lower() or (adding and mate.slug == hwteam.slug_for(name))):
+        if mate.slug != slug and (mate.name.lower() == name.lower() or mate.slug == hwteam.slug_for(name)):
             raise RosterError(f"{mate.name} is already on the team")
     for mate in former_teammates(profile) if adding else []:
         if mate.name.lower() == name.lower() or mate.slug == hwteam.slug_for(name):
