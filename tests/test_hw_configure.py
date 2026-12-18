@@ -7,6 +7,8 @@ from unittest.mock import patch
 from _e2e import MODELS, LoopCase, per_runtime
 from test_hw_assign import HOME, AssignCase, FakeOpenCodeServer
 
+import hwlib
+
 TEMPLATE = HOME / "profile.template" / "config"
 MODEL_KEYS = {"model", "effort", "variant", "effort_by_kind"}
 
@@ -73,6 +75,54 @@ class ConfigureCase(AssignCase):
         """The arguments the runtime's CLI was started with for the last worker."""
         start = [c for c in self.herdr_calls if c[:3] == ["herdr", "agent", "start"]][-1]
         return start[start.index("--") + 1:]
+
+
+class TeamModeTests(ConfigureCase):
+    def test_the_report_and_the_digest_have_no_team_line_while_team_mode_is_off(self):
+        self.assertNotIn("team mode", " ".join(self.configure()).lower())
+        self.output.seek(0)
+        self.output.truncate(0)
+        with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "cmd_lock"), \
+                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
+                patch.object(self.z, "queue_pending", return_value=[]), patch.object(self.z, "script_findings", return_value=[]):
+            self.z.cmd_start([])
+        self.assertNotIn("team mode", self.output.getvalue().lower())
+
+    def test_team_mode_is_off_by_default_and_the_report_is_unchanged(self):
+        self.assertFalse(hwlib.team_mode_on())
+        self.assertEqual(self.configure(), ["runtime       claude (Claude Code)", "model         not set: Claude Code's own default applies",
+                                            "effort        not set: Claude Code's own default applies", "max sessions  not set: no limit",
+                                            ALL_GO_AHEADS_ON, f"stored in     {self.config}"])
+
+    def test_team_mode_switches_on_and_off_and_touches_nothing_else(self):
+        settings = self.profile / "config" / "settings.json"
+        self.assertTrue(any(line.startswith("team mode on:") for line in self.configure("--team-mode", "on")))
+        self.assertTrue(hwlib.team_mode_on())
+        self.assertEqual(json.loads(settings.read_text()), {"runtime": "claude", "team_mode": True})
+        self.assertFalse(any("team mode" in line for line in self.configure("--team-mode", "off")))
+        self.assertFalse(hwlib.team_mode_on())
+        self.assertEqual(json.loads(settings.read_text()), {"runtime": "claude"})
+
+    def test_a_value_other_than_on_or_off_is_refused(self):
+        settings = self.profile / "config" / "settings.json"
+        before = settings.read_text()
+        self.refused("--team-mode takes on or off, not 'maybe'", "--team-mode", "maybe")
+        self.assertEqual(settings.read_text(), before)
+
+    def test_the_digest_has_one_team_line_only_when_team_mode_is_on(self):
+        (self.profile / "team").mkdir()
+        (self.profile / "team" / "maya.md").write_text("---\nname: Maya\nroles: all\n---\nYou are brisk.\n")
+        self.configure("--team-mode", "on")
+        self.output.seek(0)
+        self.output.truncate(0)
+        with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "cmd_lock"), \
+                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
+                patch.object(self.z, "queue_pending", return_value=[]), patch.object(self.z, "script_findings", return_value=[]):
+            self.z.cmd_start([])
+        lines = [line for line in self.output.getvalue().splitlines() if "team mode" in line]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("Maya", lines[0])
+        self.assertIn("team pin", lines[0])
 
 
 class OnClaudeCode(ConfigureCase):
@@ -194,7 +244,6 @@ class OnClaudeCode(ConfigureCase):
         self.refused("Claude Code keeps the effort 'max' for one session only, never as a setting", "--step", "coordinator", "--effort", "max")
 
     def test_plan_approval_is_off_until_the_user_switches_it_on_and_off_again(self):
-        import hwlib
         self.assertFalse(hwlib.plan_approval())
         said = self.configure("--plan-approval", "on")
         self.assertIn("plan approval on: a build starts only after you approved its plan", said)

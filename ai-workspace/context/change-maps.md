@@ -397,3 +397,20 @@ machine path, an email or a term of the profile's public deny list.
 Find all: `ls tests/old_profiles; grep -n "READS\|ELSEWHERE" tests/test_hw_old_profiles.py`
 Add a release: `python3 tests/old_profiles/make.py <tag>`, add it to `TAGS` in the test. A new command of `bin/hw` is read in `READS` or named in `ELSEWHERE` with its reason (a test fails until it is).
 Checked by: `tests/test_hw_old_profiles.py` (`BreakingChangeIsCaughtTests` proves a renamed column or a dropped settings key fails it)
+
+## Teammates and the picking rule (T483)
+Rule: with team mode on, `spawn` gives each step to a free teammate whose roles include it, by `hwteam.pick_teammate`, with no
+model call; the builder of a task never takes its review or QA, a pin is kept unless that rule forbids it, and the team's size
+replaces `max_running`. A task keeps the mode it started in (`is_team_task`). Off: no teammate, no pick, `require_capacity` as
+before. The builder rule is the per-person twin of the author's-verdict refusals (`hwemployee.finish`, `hwgates.independent`),
+which are by hat and stay.
+Lives in: `bin/lib/hwteam.py` — the files, the rule, pins, memory text; `bin/lib/hw/team.py` — `team list|check|pick|pin|unpin`,
+`team_task`, `require_teammate` (a wait queues as a full house does: `hwconductor.TEAM_WAIT`, which `start_waiting` does not stop at),
+`teammate_model`, `tokens_this_month`; `bin/lib/hw/spawn.py: cmd_spawn, hat_kit` — the pick before `require_capacity`, her name
+(`<handle>-<hat>-t<id>`), model, effort, voice card and memory in the rules, the `sessions.teammate` column
+(`hwlib.SESSION_COLUMNS`); `bin/lib/hwconductor.py: fresh_session_args` — a replacement build is hers; `bin/lib/hw/reports.py:
+keep_notes` — her Learnings go into `team/<handle>/learnings.md`; `bin/lib/hw/configure.py` — `--team-mode`, the report and
+digest lines.
+Find all: `grep -rn "teammate\|team_mode\|hwteam" bin docs`
+Checked by: `tests/test_hw_team.py`, `tests/test_hw_team_spawn.py`, `tests/test_hw_configure.py: TeamModeTests`,
+`tests/test_hw_conductor.py: TeamSessionTests`, `tests/test_hw_old_profiles.py: TeamAddedTests`

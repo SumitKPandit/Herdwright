@@ -1,0 +1,274 @@
+"""The team engine (T483): a teammate is one file, team mode is a setting, and code gives each step to a free teammate who
+fits (`bin/lib/hwteam.py`, `bin/hw team`). The picking rule is tested pure, then through `bin/hw team` and `spawn`."""
+import json
+import unittest
+from unittest.mock import patch
+
+import _load  # noqa: F401  (puts bin/lib on sys.path)
+
+import hwteam
+from test_hw_assign import AssignCase
+
+HATS = {"plan", "build", "qa", "review", "analyst"}
+
+
+def mate(slug, roles="all", status="active", **header):
+    """A teammate as `read_team` returns one, without a file."""
+    return hwteam.Teammate(slug=slug, name=slug.capitalize(), roles=frozenset(HATS if roles == "all" else roles.split()),
+                           status=status, **header)
+
+
+def work(teammate, tid, hat, status="running", at="2026-12-01 10:00"):
+    """One session of a teammate, as the picking rule reads it from the sessions table."""
+    return {"teammate": teammate, "task_id": tid, "hat": hat, "status": status, "updated_at": at}
+
+
+class TeamCase(AssignCase):
+    """A profile that can hold a team, with team mode on."""
+
+    def setUp(self):
+        super().setUp()
+        self.settings(team_mode=True)
+
+    def settings(self, **values):
+        (self.profile / "config" / "settings.json").write_text(json.dumps({"runtime": "claude", **values}))
+
+    def teammate(self, slug, roles="all", voice="You are brisk.", **header):
+        """Write `team/<slug>.md` (and the folder beside it for her memory) the way the user would."""
+        header = {"name": slug.capitalize(), "colour": "teal", "seniority": "mid", "roles": roles, "skills": "", "status": "active"} | header
+        (self.profile / "team" / slug).mkdir(parents=True, exist_ok=True)
+        (self.profile / "team" / f"{slug}.md").write_text(
+            "---\n" + "".join(f"{k}: {v}\n" for k, v in header.items()) + "---\n" + voice + "\n")
+
+    def open_session(self, slug, tid=21, hat="build", status="running"):
+        """A session of `slug` on another task, as the sessions table holds one."""
+        self.conn.execute("INSERT INTO tasks(id,title,status,created_at,updated_at) SELECT ?,?, 'active','x','x' "
+                          "WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE id=?)", (tid, f"T{tid}", tid))
+        self.conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,teammate,created_at,updated_at) "
+                          "VALUES (?,'api','main','other','/w',?,?,?,?,'2026-12-01 10:00','2026-12-01 10:00')",
+                          (tid, f"{slug}-{hat}-t{tid}", status, hat, slug))
+        self.conn.commit()
+        return self.conn.execute("SELECT MAX(id) FROM sessions").fetchone()[0]
+
+    def close(self, sid):
+        self.conn.execute("UPDATE sessions SET status='closed' WHERE id=?", (sid,))
+        self.conn.commit()
+
+    def team_command(self, *args, code=0):
+        self.output.seek(0)
+        self.output.truncate(0)
+        if code:
+            with self.assertRaises(SystemExit) as e:
+                self.z.cmd_team(list(args))
+            self.assertEqual(e.exception.code, code)
+        else:
+            self.z.cmd_team(list(args))
+        return self.output.getvalue()
+
+
+class TeammateFileTests(TeamCase):
+    def test_a_file_is_read_into_a_teammate(self):
+        self.teammate("maya", model="claude-sonnet-5-5", effort="high", skills="plan-change, implement-change",
+                      voice="You are warm and precise.\nYou never pad a sentence.")
+        [maya] = hwteam.read_team(self.profile)
+        self.assertEqual((maya.slug, maya.name, maya.colour, maya.seniority, maya.model, maya.effort, maya.status),
+                         ("maya", "Maya", "teal", "mid", "claude-sonnet-5-5", "high", "active"))
+        self.assertEqual(maya.roles, HATS)
+        self.assertEqual(maya.skills, ("plan-change", "implement-change"))
+        self.assertEqual(maya.voice_card, "You are warm and precise.\nYou never pad a sentence.")
+
+    def test_each_bad_file_is_named_with_its_problem(self):
+        self.teammate("maya")
+        self.teammate("badrole", roles="build, juggler")
+        self.teammate("badlevel", seniority="guru")
+        self.teammate("badeffort", effort="extreme")
+        self.teammate("maya2", name="Maya")
+        (self.profile / "team" / "noname.md").write_text("---\ncolour: teal\nroles: all\n---\nHi\n")
+        (self.profile / "team" / "Bad_Slug.md").write_text("---\nname: Bad\nroles: all\n---\nHi\n")
+        (self.profile / "team" / "open.md").write_text("---\nname: Open\nroles: all\nYou never close.\n")
+        problems = dict(hwteam.check_team(self.profile, "claude"))
+        for name, words in (("badrole.md", "juggler"), ("badlevel.md", "guru"), ("badeffort.md", "extreme"),
+                            ("maya2.md", "Maya"), ("noname.md", "name"), ("Bad_Slug.md", "handle"), ("open.md", "---")):
+            self.assertIn(words, problems.get(name, ""), name)
+        self.assertNotIn("maya.md", problems)
+        said = self.team_command("check", code=1)
+        for name in problems:
+            self.assertIn(name, said)
+        listed = self.team_command("list")
+        self.assertIn("Maya", listed)
+        for name in problems:
+            self.assertIn(f"{name}: not valid", listed)  # nothing is skipped silently
+
+    def test_no_team_folder_is_an_empty_team_and_creates_nothing(self):
+        self.assertEqual(hwteam.read_team(self.profile), [])
+        self.assertEqual(hwteam.check_team(self.profile, "claude"), [])
+        self.assertIn("no team", self.team_command("list"))
+        self.team_command("check")
+        self.assertFalse((self.profile / "team").exists())
+
+    def test_an_edit_by_hand_is_read_at_once(self):
+        self.teammate("maya")
+        self.assertEqual(hwteam.read_team(self.profile)[0].status, "active")
+        self.teammate("maya", status="paused")
+        self.assertEqual(hwteam.read_team(self.profile)[0].status, "paused")
+
+
+class PickingRuleTests(unittest.TestCase):
+    def pick(self, team, history, hat, tid=9, pins=None):
+        return hwteam.pick_teammate(team, history, tid, hat, pins or {})
+
+    def test_a_step_goes_only_to_a_teammate_whose_roles_include_it(self):
+        team = [mate("maya", "build"), mate("ben", "review"), mate("cara")]
+        build, review = self.pick(team, [], "build"), self.pick(team, [], "review")
+        self.assertEqual((build.outcome, review.outcome), ("pick", "pick"))
+        self.assertIn(build.teammate, {"maya", "cara"})
+        self.assertIn(review.teammate, {"ben", "cara"})
+        self.assertIn("build", build.reason)
+        self.assertIn("review", review.reason)
+
+    def test_nobody_free_the_step_waits_and_no_teammate_is_invented(self):
+        team = [mate("ben", "review")]
+        for status in ("running", "waiting_user", "finished"):
+            answer = self.pick(team, [work("ben", 30, "build", status)], "review")
+            self.assertEqual((answer.outcome, answer.teammate), ("wait", None), status)
+        for status in ("closed", "failed"):
+            self.assertEqual(self.pick(team, [work("ben", 30, "build", status)], "review").teammate, "ben", status)
+
+    def test_nobody_picks_their_own_build_for_review_or_qa(self):
+        team = [mate("maya"), mate("ben"), mate("cara")]
+        built = [work("maya", 9, "build", "closed", "2026-11-01 10:00"), work("maya", 9, "build", "closed", "2026-11-02 10:00"),  # a handed-over build too
+                 work("ben", 30, "build", "closed", "2026-12-01 10:00"), work("cara", 31, "build", "closed", "2026-12-01 11:00")]
+        for hat in ("review", "qa"):
+            answer = self.pick(team, built, hat)
+            self.assertEqual(answer.outcome, "pick")
+            self.assertIn(answer.teammate, {"ben", "cara"}, hat)  # maya is the longest idle: the tie-break alone would say her
+
+    def test_a_team_of_one_builds_but_cannot_review_her_own_work(self):
+        team, built = [mate("maya")], [work("maya", 9, "build", "closed")]
+        refused = self.pick(team, built, "review")
+        self.assertEqual((refused.outcome, refused.teammate), ("refuse", None))
+        self.assertIn("built", refused.reason)
+        for hat in ("plan", "build", "analyst"):
+            self.assertEqual(self.pick(team, built, hat).teammate, "maya", hat)
+
+    def test_no_teammate_with_the_role_is_a_refusal_not_a_wait(self):
+        team = [mate("maya", "build"), mate("ben", "qa", status="paused")]
+        refused = self.pick(team, [work("maya", 30, "build")], "qa")
+        self.assertEqual(refused.outcome, "refuse")
+        self.assertIn("no active teammate has the qa role", refused.reason)
+
+    def test_a_paused_or_leaving_teammate_gets_no_new_step(self):
+        team = [mate("maya"), mate("ben", status="paused"), mate("cara", status="leaving")]
+        busy = [work("cara", 30, "build"), work("maya", 31, "build")]
+        self.assertEqual(self.pick(team, busy, "plan").outcome, "wait")  # only maya may take it, and she is busy
+        free = [work("cara", 30, "build", "closed")]
+        self.assertEqual(self.pick(team, free, "plan").teammate, "maya")  # cara is free and leaving; ben is free and paused
+
+    def test_among_equals_the_longest_idle_goes_first(self):
+        team, history, order = [mate("maya"), mate("ben"), mate("cara")], [
+            work("ben", 30, "build", "closed", "2026-12-01 10:00"), work("maya", 31, "build", "closed", "2026-12-02 10:00")], []
+        for tid in (40, 41, 42):
+            answer = self.pick(team, history, "build", tid)
+            order.append(answer.teammate)
+            history.append(work(answer.teammate, tid, "build"))  # made busy
+        self.assertEqual(order, ["cara", "ben", "maya"])
+
+
+class PinTests(TeamCase):
+    def test_a_pin_is_honoured_and_the_latest_wins(self):
+        team = [mate("maya"), mate("ben"), mate("cara")]
+        answer = hwteam.pick_teammate(team, [work("maya", 9, "build", "closed")], 9, "review", {"review": "ben"})
+        self.assertEqual((answer.outcome, answer.teammate), ("pick", "ben"))
+        self.assertIn("pinned", answer.reason)
+        self.assertEqual(hwteam.current_pins(["review: ben", "build: maya", "review: cara"]), {"review": "cara", "build": "maya"})
+        self.assertEqual(hwteam.current_pins(["review: ben", "review: -"]), {})
+
+    def test_a_pin_that_breaks_the_rule_is_refused_with_its_reason(self):
+        self.teammate("maya")
+        self.teammate("ben", roles="review", status="paused")
+        self.teammate("cara", roles="qa")
+        self.open_session("maya", 9, "build", "closed")  # maya built T9
+        for hat, slug, words in (("review", "maya", "built"), ("review", "cara", "role"), ("review", "ben", "paused"),
+                                 ("review", "zoe", "no teammate")):
+            said = self.team_command("pin", "T9", hat, slug, code=1)
+            self.assertIn(words, said, f"{hat} {slug}")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind='pin'").fetchone()[0], 0)  # a refused pin writes nothing
+        team = hwteam.read_team(self.profile)
+        history = [work("maya", 9, "build", "closed")]
+        answer = hwteam.pick_teammate(team, history, 9, "review", {"review": "maya"})  # pinned before she built it
+        self.assertEqual((answer.outcome, answer.teammate), ("refuse", None))
+        self.assertIn("built", answer.reason)
+
+    def test_a_pin_and_an_unpin_are_kept_as_events(self):
+        self.teammate("maya")
+        self.teammate("ben")
+        self.team_command("pin", "T20", "review", "ben")
+        self.assertIn("ben", self.team_command("pick", "T20", "review"))
+        self.team_command("unpin", "T20", "review")
+        self.assertEqual([r["text"] for r in self.conn.execute("SELECT text FROM events WHERE kind='pin' ORDER BY id")],
+                         ["review: ben", "review: -"])
+
+    def test_a_pinned_teammate_who_is_busy_is_waited_for(self):
+        team = [mate("ben", "review"), mate("cara")]
+        answer = hwteam.pick_teammate(team, [work("ben", 30, "build")], 9, "review", {"review": "ben"})  # cara is free and fits
+        self.assertEqual((answer.outcome, answer.teammate), ("wait", None))
+
+
+class TaskModeTests(TeamCase):
+    def test_a_running_task_finishes_the_way_it_started(self):
+        self.assertTrue(hwteam.is_team_task([], team_mode=True))
+        self.assertFalse(hwteam.is_team_task([], team_mode=False))
+        self.assertFalse(hwteam.is_team_task([{"teammate": None, "external": 0}], team_mode=True))
+        self.assertTrue(hwteam.is_team_task([{"teammate": "maya", "external": 0}], team_mode=False))
+        self.assertTrue(hwteam.is_team_task([{"teammate": None, "external": 1}, {"teammate": "maya", "external": 0}], team_mode=False))
+
+    def test_a_worker_task_stays_a_worker_task_when_team_mode_goes_on(self):
+        self.settings()  # team mode off
+        self.teammate("maya")
+        first = self.spawn("build")
+        self.finish(first)
+        self.settings(team_mode=True)
+        second = self.session(self.spawn("review"))
+        self.assertEqual((second["teammate"], second["agent"]), (None, "review-t20"))  # picked nobody, named as a worker
+
+    def test_a_team_task_stays_a_team_task_when_team_mode_goes_off(self):
+        self.teammate("maya")
+        self.teammate("ben")
+        first = self.spawn("build")
+        builder = self.session(first)["teammate"]
+        self.finish(first)
+        self.settings()  # team mode off
+        reviewer = self.session(self.spawn("review"))["teammate"]
+        self.assertIn(reviewer, {"maya", "ben"} - {builder})
+
+
+class TeamCommandTests(TeamCase):
+    def test_pick_shows_the_pick_and_changes_nothing(self):
+        self.teammate("maya")
+        self.teammate("ben")
+        before = [self.conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("sessions", "events", "tasks")]
+        files = sorted(p.name for p in (self.profile / "team").rglob("*"))
+        said = self.team_command("pick", "T20", "build")
+        self.assertRegex(said, r"T20 build: (ben|maya)")
+        self.assertIn("longest idle", said)
+        self.assertEqual([self.conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("sessions", "events", "tasks")], before)
+        self.assertEqual(sorted(p.name for p in (self.profile / "team").rglob("*")), files)
+        self.assertEqual(self.herdr_calls, [])
+
+    def test_list_shows_each_teammates_tokens_this_month(self):
+        self.teammate("maya")
+        this_month, last_month = self.z.now()[:7], "2020-01"
+        ids = [self.open_session("maya", 30 + n, "build", "closed") for n in range(3)]
+        for sid, month in zip(ids, (this_month, this_month, last_month)):
+            self.conn.execute("UPDATE sessions SET created_at=? WHERE id=?", (f"{month}-05 09:00", sid))
+        self.conn.commit()
+        figures = {ids[0]: {"input": 1000, "output": 200, "cache_read": 0, "cache_write": 0},
+                   ids[1]: {"input": 3000, "output": 300, "cache_read": 0, "cache_write": 0},
+                   ids[2]: {"input": 900000, "output": 9, "cache_read": 0, "cache_write": 0}}
+        with patch.object(self.z, "session_tokens", side_effect=lambda s: figures[s["id"]]):
+            line = next(l for l in self.team_command("list").splitlines() if "Maya" in l)
+        self.assertIn(self.z.fmt_usage({"input": 4000, "output": 500, "cache_read": 0, "cache_write": 0}), line)  # the two of this month
+
+
+if __name__ == "__main__":
+    unittest.main()

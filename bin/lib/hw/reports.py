@@ -254,14 +254,18 @@ def record_block(conn, s, block, again=()):
 
 def keep_notes(conn, s, block):
     """Log a DONE's Follow-ups and Learnings as events, once each: kept for `ready` (T375) and wrap-up (T448). Also
-    called for a screen block already recorded from the status file, whose `done:` line holds neither."""
+    called for a screen block already recorded from the status file, whose `done:` line holds neither. A teammate's
+    Learnings are also added to her memory (hwteam.remember)."""
     if block["kind"] != "DONE":
         return
     for kind, field in (("follow-ups", "Follow-ups"), ("learnings", "Learnings")):
         said = block["fields"].get(field, "").strip()
-        if said.rstrip(".").lower() not in ("", "none", "-", "n/a") and not conn.execute(
-                "SELECT 1 FROM events WHERE task_id=? AND kind=? AND text=?", (s["task_id"], kind, f"S{s['id']}: {said}")).fetchone():
+        if said.rstrip(".").lower() in ("", "none", "-", "n/a"):
+            continue
+        if not conn.execute("SELECT 1 FROM events WHERE task_id=? AND kind=? AND text=?", (s["task_id"], kind, f"S{s['id']}: {said}")).fetchone():
             log_event(conn, s["task_id"], kind, f"S{s['id']}: {said}")
+        if kind == "learnings" and s["teammate"]:  # her memory grows from her own reports (T483)
+            hwteam.remember(PROFILE_DIR, s["teammate"], s["task_id"], s["id"], said, now()[:10])
 
 
 def done_pr_url(fields):

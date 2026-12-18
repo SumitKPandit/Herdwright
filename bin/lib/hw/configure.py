@@ -1,11 +1,13 @@
 # bin/hw part: configure. It runs inside bin/hw's own namespace (see PARTS there), not as a module of its own.
 CONFIGURE_KEYS = ("model", "effort", "variant", "max-sessions")
 PLAN_APPROVAL = {"on": True, "off": None}
+TEAM_MODE = {"on": True, "off": None}  # settings.json `team_mode`; off removes the key, as for plan approval
 TOKEN_CAPS = {"on": None, "off": False}  # settings.json `token_caps`: off lifts every task's cap; on holds each again
 # the standing go-aheads: option -> (settings.json key, what configure calls it); each on unless the key holds false
 GO_AHEADS = {"auto-merge": ("auto_merge", "automatic merge"),
              "auto-plan-approval": ("auto_plan_approval", "plan approval by rule"),
              "core-sync-after-merge": ("core_sync_after_merge", "core sync after merge")}
+TEAM_MODE_LINE = "team mode on: each step goes to a free teammate who fits (`bin/hw team list`); the team's size is the limit, not max sessions"
 COORDINATOR_NOTE = ("the coordinator's own choice holds from its next start: a session that is running keeps its model, "
                     "which only you can change there (Claude Code: /model; OpenCode: its model picker)")
 
@@ -27,6 +29,8 @@ def configure_report(runtime):
     lines.append("max sessions  " + (f"{cap} open {RUNTIME_NAMES[runtime]} sessions at once, Herdwright's and yours included" if cap is not None else "not set: no limit"))
     if hwlib.plan_approval():
         lines.append("plan approval on: a build starts only after you approved its plan")
+    if hwlib.team_mode_on():
+        lines.append(TEAM_MODE_LINE)
     if not token_caps_on():
         lines.append("token caps    lifted for every task (`--token-cap on` holds each task's own cap again)")
     lines.append(go_aheads_line())
@@ -53,7 +57,7 @@ def store_step(runtime, step, values):
 
 def cmd_configure(args):
     """configure [--model <model>] [--effort <effort> | --variant <variant>] [--max-sessions <n>] [--step <step>]
-    [--plan-approval on|off] [--token-cap on|off] [--auto-merge on|off] [--auto-plan-approval on|off]
+    [--plan-approval on|off] [--team-mode on|off] [--token-cap on|off] [--auto-merge on|off] [--auto-plan-approval on|off]
     [--core-sync-after-merge on|off] [--clear <key>]…
     — show, set or clear what the user chose for the sessions Herdwright starts: the model, its effort (Claude Code)
     or variant (OpenCode), and how many sessions may be open at once. Herdwright ships no model, effort or variant:
@@ -64,19 +68,21 @@ def cmd_configure(args):
     coordinator's own choice holds from its next start (Claude Code: also written to .claude/settings.local.json in
     Herdwright's home, which `claude` reads; without one it runs the model you start it with). --plan-approval on
     makes every build wait for the user's approval of its plan (`plan approve`); off, the default, for Herdwright's
-    check alone. --token-cap off lifts every task's token cap (`task set T<id> token_cap=`) at once; on, the default,
+    check alone. --team-mode on gives each step of a new task to a free teammate whose roles include it
+    (profile/team/<name>.md, `team list`); off, the default, is Herdwright's workers as always: tasks already running
+    finish the way they started. --token-cap off lifts every task's token cap (`task set T<id> token_cap=`) at once; on, the default,
     holds each task's own cap again. The standing go-aheads, each on by default: --auto-merge off stops the conductor
     merging a task whose review and QA are clean; --auto-plan-approval off makes every plan wait for the user when plan
     approval is on; --core-sync-after-merge off stops it carrying the merged core commits to the local main.
     --clear <key> (model, effort, variant, max-sessions) removes a choice. Prints what now holds."""
     runtime = install_runtime()
     path, keys = MODEL_CONFIG[runtime]
-    values, step, approval, caps, go_aheads = {}, None, None, None, {}
+    values, step, approval, team, caps, go_aheads = {}, None, None, None, None, {}
     while args:
         flag = args.pop(0)
         value = args.pop(0) if args else None
         key = flag[2:] if flag.startswith("--") else None
-        if value is None or key not in (*CONFIGURE_KEYS, "clear", "step", "plan-approval", "token-cap", *GO_AHEADS):
+        if value is None or key not in (*CONFIGURE_KEYS, "clear", "step", "plan-approval", "team-mode", "token-cap", *GO_AHEADS):
             die(cmd_configure.__doc__.split(" — ")[0].replace("configure", "usage: hw configure", 1))
         if key == "step":
             if value not in STEPS:
@@ -89,6 +95,11 @@ def cmd_configure(args):
             if value not in PLAN_APPROVAL:
                 die(f"--plan-approval takes on or off, not '{value}'")
             approval = value
+            continue
+        if key == "team-mode":
+            if value not in TEAM_MODE:
+                die(f"--team-mode takes on or off, not '{value}'")
+            team = value
             continue
         if key == "token-cap":
             if value not in TOKEN_CAPS:
@@ -123,6 +134,8 @@ def cmd_configure(args):
         die("--plan-approval holds for every build: it is not a step's (leave --step out)")
     if step and go_aheads:
         die(f"--{next(o for o, (k, _) in GO_AHEADS.items() if k in go_aheads)} holds for every task: it is not a step's (leave --step out)")
+    if step and team:
+        die("--team-mode holds for every task: it is not a step's (leave --step out)")
     if step and caps:
         die("--token-cap holds for every task: it is not a step's (leave --step out)")
     if step and not values:
@@ -130,12 +143,14 @@ def cmd_configure(args):
     if runtime == "claude" and step == COORDINATOR and values.get("effort") == SESSION_ONLY_EFFORT:
         die(f"Claude Code keeps the effort '{SESSION_ONLY_EFFORT}' for one session only, never as a setting: "
             f"start the coordinator with `claude --effort {SESSION_ONLY_EFFORT}`, or set a lower one here")
-    if values or approval or caps or go_aheads:
+    if values or approval or team or caps or go_aheads:
         require_profile()
     if go_aheads:
         store_config(PROFILE_DIR / "config" / "settings.json", go_aheads)
     if approval:
         store_config(PROFILE_DIR / "config" / "settings.json", {"plan_approval": PLAN_APPROVAL[approval]})
+    if team:
+        store_config(PROFILE_DIR / "config" / "settings.json", {"team_mode": TEAM_MODE[team]})
     if caps:
         store_config(PROFILE_DIR / "config" / "settings.json", {"token_caps": TOKEN_CAPS[caps]})
     if step:
@@ -261,6 +276,8 @@ def cmd_start(args, from_hook=False):
         out.append("per step: " + " · ".join(f"{step} {choice}" for step, choice in per_step))
     if hwlib.plan_approval():
         out.append("plan approval: on (a build waits for the user's approval of its plan)")
+    if hwlib.team_mode_on():
+        out.append(team_digest_line())
     watcher = watcher_alive()
     running = conn.execute("SELECT COUNT(*) FROM sessions WHERE status IN ('running','waiting_user')").fetchone()[0]
     if record and holds_lock():  # OpenCode has no Stop hook to re-arm a watcher after each turn: one long-lived watcher
@@ -401,14 +418,18 @@ def cmd_help(args):
   compaction-level                   the context size, in tokens, at which the coordinator's session is compacted
                                      (`coordinator_compact_tokens` in config/settings.json; 100000 when absent, 0: never)
   configure [--step S] [--model M] [--effort E | --variant V] [--max-sessions N] [--plan-approval on|off]
-            [--token-cap on|off] [--clear <key>]…
+            [--team-mode on|off] [--token-cap on|off] [--clear <key>]…
                                      show, set or clear the model, its effort (Claude Code) or variant (OpenCode) and
                                      the number of sessions open at once. Nothing is shipped: what is not set is
                                      not passed (Claude Code's own default applies; OpenCode needs a model).
                                      --step plan|build|qa|review|coordinator: that step's own model and effort or
                                      variant (the coordinator's from its next start). --plan-approval on: a build
-                                     waits for the user's approval of its plan. --token-cap off: every task's
+                                     waits for the user's approval of its plan. --team-mode on: each step of a
+                                     new task goes to a free teammate (`team`). --token-cap off: every task's
                                      token cap lifted at once; on: each task's own cap holds again
+  team list | check | pick T<id> <hat> | pin T<id> <hat> <name> | unpin T<id> <hat>
+                                     the team (profile/team/<name>.md): who is in it and each file that is not valid;
+                                     who would take a step now and why (starts nothing); give a step to one teammate
   name [--set <name> | --ask]        what the assistant is called (`assistant_name` in config/settings.json;
                                      "Herdwright" when it is not set); --ask (hw-setup) asks for it in a terminal
   runner start                       start herdr's server unless one runs, detached (the desktop app runs it); exit

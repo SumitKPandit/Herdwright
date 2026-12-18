@@ -75,6 +75,7 @@ def settings():
     return read_json(PROFILE_DIR / "config" / "settings.json", {}) or {}
 
 
+EFFORTS = ["low", "medium", "high", "xhigh", "max"]  # the efforts of Claude Code
 DEFAULT_ASSISTANT_NAME = "Herdwright"
 
 
@@ -154,7 +155,7 @@ def live_agents():
 
 # a session wears a hat and may carry a verdict: `verdict_tree` is the core-tree hash it is about (core_tree), `core_start`
 # the same hash when the session began. Databases from older versions keep their unused columns and tables.
-SESSION_COLUMNS = [("hat", "TEXT"), ("verdict", "TEXT"), ("verdict_tree", "TEXT"), ("plan", "TEXT"), ("core_start", "TEXT")]
+SESSION_COLUMNS = [("hat", "TEXT"), ("verdict", "TEXT"), ("verdict_tree", "TEXT"), ("plan", "TEXT"), ("core_start", "TEXT"), ("teammate", "TEXT")]
 
 
 def ensure_session_schema(conn):
@@ -689,6 +690,11 @@ TASK_SIZES = ("normal", "small")
 def plan_approval():
     """Whether the user asked to approve each plan before its build starts (`bin/hw configure --plan-approval on`)."""
     return settings().get("plan_approval") is True
+
+
+def team_mode_on():
+    """Whether each step goes to a free teammate (`bin/hw configure --team-mode on`); off, the default, is how Herdwright always worked."""
+    return settings().get("team_mode") is True
 
 
 # The standing go-aheads: what the user approved once for every task, each on unless settings.json holds false for it

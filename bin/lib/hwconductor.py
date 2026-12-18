@@ -73,11 +73,11 @@ def replace_handed_over(conn, cli, s, mine):
 
 def fresh_session_args(s, hat):
     """`bin/hw spawn` arguments for a fresh `hat` session in closed session `s`'s place: its task, repo, base, branch,
-    brief and runtime."""
+    brief, runtime and, for a teammate's, the teammate (the build goes on in her hands)."""
     rid = s["claude_session_id"] or ""
     runtime = ["runtime=" + ("opencode" if rid.startswith("ses_") else "claude")] if rid else []  # unknown: the install's
     return [str(s["task_id"]), f"repo={s['repo']}", f"base={s['base']}", f"branch={s['branch']}", f"brief={s['brief']}",
-            f"hat={hat}", *runtime]
+            f"hat={hat}", *runtime, *([f"teammate={s['teammate']}"] if s["teammate"] else [])]
 
 
 def takes_done(conn, alerts, s, needs_judgment):
@@ -111,6 +111,7 @@ def start_review_and_qa(conn, cli, s):
 
 
 QUEUED_AS = "; queued as: spawn "
+TEAM_WAIT = "waits for a teammate"  # what `spawn` says when every teammate who could take the step is busy (not a full house)
 
 
 def queue_text(hat, args):
@@ -196,8 +197,11 @@ def start_waiting(conn, cli, closed):
         args, why = queued_spawn(text)
         if args:
             rc, out = _run(conn, cli, ["spawn", *args])
+            if rc == 75 and TEAM_WAIT in out:  # waits for her, not for a slot: the next may start
+                left.append(f"T{tid} {hat}")
+                continue
             if rc == 75:
-                left = [f"T{t} {h}" for t, h, _ in waiting[i:]]
+                left += [f"T{t} {h}" for t, h, _ in waiting[i:]]
                 break
             if rc == 0:
                 tokens = [line for line in out.splitlines() if line.startswith("expected tokens for T")]  # a first spawn's (T380)

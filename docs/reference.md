@@ -389,6 +389,72 @@ Claude Code or the model picker in OpenCode. That Claude Code picks up the two s
 `max` for one session only, is how Claude Code behaved when this was written, not something Herdwright's tests can show.
 <!-- note: how the runtimes behave; observed, not a tested mechanism -->
 
+## Your team
+
+A team is optional. Team mode is off until you switch it on (`bin/hw configure --team-mode on`, or tell the coordinator);
+off, Herdwright works as it always did, for a new profile and for one made by an older release: an upgrade writes no
+team file and no setting. A task keeps the mode it started in: one already running finishes with workers, and one that
+started with the team finishes with it, whichever way you switch.
+<!-- test: test_hw_configure.py::TeamModeTests.test_team_mode_is_off_by_default_and_the_report_is_unchanged; test_hw_configure.py::TeamModeTests.test_team_mode_switches_on_and_off_and_touches_nothing_else; test_hw_configure.py::TeamModeTests.test_a_value_other_than_on_or_off_is_refused; test_hw_team.py::TaskModeTests.test_a_running_task_finishes_the_way_it_started; test_hw_team.py::TaskModeTests.test_a_worker_task_stays_a_worker_task_when_team_mode_goes_on; test_hw_team.py::TaskModeTests.test_a_team_task_stays_a_team_task_when_team_mode_goes_off; test_hw_old_profiles.py::TeamAddedTests.test_an_old_profile_gains_only_the_empty_teammate_column_and_no_team_files_or_settings -->
+
+**A teammate is one file** you can edit by hand, `profile/team/<name>.md`, with her memory in the folder
+`profile/team/<name>/` beside it. The file's name is her handle: lowercase letters and digits, at most 16. Herdwright
+reads it afresh each time.
+```
+---
+name: Maya
+colour: teal
+seniority: mid
+model: claude-sonnet-5-5
+effort: high
+roles: plan, build, qa, review, analyst
+skills: plan-change, implement-change
+status: active
+---
+You are warm and precise. You say what you did and what you did not check.
+```
+<!-- test: test_hw_team.py::TeammateFileTests.test_a_file_is_read_into_a_teammate; test_hw_team.py::TeammateFileTests.test_an_edit_by_hand_is_read_at_once; test_hw_team.py::TeammateFileTests.test_no_team_folder_is_an_empty_team_and_creates_nothing -->
+
+The header's `roles` are hats (`plan`, `build`, `qa`, `review`, `analyst`, comma separated, or `all`); `status` is
+`active`, `paused` or `leaving` (a leaving teammate finishes the step she is on and takes no new one); `seniority`
+(`junior`, `mid`, `senior`) is a label, and her `model` and `effort` are the file's, empty meaning what the step is
+configured with. `skills` is only written down: nothing yet limits a session to them. The text after the header is
+her voice card. `bin/hw team check` exits 1 naming each file that cannot be used and why, and `bin/hw team list` shows
+the team with each bad file marked, nothing skipped silently.
+<!-- test: test_hw_team.py::TeammateFileTests.test_each_bad_file_is_named_with_its_problem -->
+
+**Each step goes to a free teammate who fits, chosen by code with no model call.** When a step is due (a plan, a
+build, a review, a QA, an analysis) it goes to an active teammate whose roles include it and who has no session open
+on any task (running, waiting for you, or finished and not yet closed). Among those, the one idle longest goes first,
+then the handle. Nothing is reserved ahead: each step is picked when it starts, through the same `bin/hw spawn` that
+starts every session. The builder of a task never reviews or tests it, a hand-over's replacement build counts as hers,
+and a team of one cannot review her own work: that step is refused with its reason, never given to someone else.
+When every teammate who could take the step is busy it waits as a full house does and starts when a teammate's
+session closes; with team mode on the team's size is the only limit and `max sessions` does not apply. `bin/hw team
+pick T<id> <hat>` shows who would take a step and why, and changes nothing.
+<!-- test: test_hw_team.py::PickingRuleTests.test_a_step_goes_only_to_a_teammate_whose_roles_include_it; test_hw_team.py::PickingRuleTests.test_nobody_free_the_step_waits_and_no_teammate_is_invented; test_hw_team.py::PickingRuleTests.test_nobody_picks_their_own_build_for_review_or_qa; test_hw_team.py::PickingRuleTests.test_a_team_of_one_builds_but_cannot_review_her_own_work; test_hw_team.py::PickingRuleTests.test_no_teammate_with_the_role_is_a_refusal_not_a_wait; test_hw_team.py::PickingRuleTests.test_a_paused_or_leaving_teammate_gets_no_new_step; test_hw_team.py::PickingRuleTests.test_among_equals_the_longest_idle_goes_first; test_hw_team_spawn.py::SpawnForATeammateTests.test_each_step_is_picked_when_it_is_spawned; test_hw_team_spawn.py::SpawnForATeammateTests.test_a_wait_queues_and_a_refusal_starts_nothing; test_hw_team_spawn.py::SpawnForATeammateTests.test_in_team_mode_the_team_size_is_the_only_limit; test_hw_conductor.py::TeamSessionTests.test_a_replacement_build_is_the_same_teammates_and_a_retry_picks_again; test_hw_conductor.py::TeamSessionTests.test_a_step_waiting_for_a_teammate_does_not_hold_back_the_next; test_hw_team.py::TeamCommandTests.test_pick_shows_the_pick_and_changes_nothing -->
+
+**Give a step to one teammate** by telling the coordinator ("give the review of T9 to Ben"), which runs `bin/hw team pin
+T<id> <hat> <name>` (`unpin` takes it back). The pin is kept unless it breaks the rule above (she built the task, lacks the
+role, is paused or leaving, or is not on the team): then it is refused with the reason and nobody else is picked in her place. A
+pinned teammate who is busy is waited for.
+<!-- test: test_hw_team.py::PinTests.test_a_pin_is_honoured_and_the_latest_wins; test_hw_team.py::PinTests.test_a_pin_that_breaks_the_rule_is_refused_with_its_reason; test_hw_team.py::PinTests.test_a_pin_and_an_unpin_are_kept_as_events; test_hw_team.py::PinTests.test_a_pinned_teammate_who_is_busy_is_waited_for -->
+
+**A session started for a teammate is hers.** Its handle is `<handle>-<hat>-t<id>` (`maya-review-t9`), it runs on her
+model and effort (what is given to `spawn` still wins), her voice card is the last block of its rules file on both
+runtimes, and the session records which teammate ran it. A teammate starts fresh on each step: her `Learnings:` from a
+finished step are added, by code, to `team/<handle>/learnings.md` as one dated line, once, and a new session starts with
+the newest 1,000 words of it; the file is never cut. `bin/hw team list` also shows what each teammate used this month,
+from the token counts Herdwright already keeps.
+<!-- test: test_hw_team_spawn.py::SpawnForATeammateTests.test_a_session_uses_her_name_model_and_effort_and_records_her; test_hw_team_spawn.py::SpawnForATeammateTests.test_the_voice_card_is_in_the_rules_file_for_both_runtimes; test_hw_team_spawn.py::TeammateMemoryTests.test_a_report_learnings_are_added_to_her_memory_once; test_hw_team_spawn.py::TeammateMemoryTests.test_her_rules_hold_the_newest_memory_within_its_word_limit; test_hw_team.py::TeamCommandTests.test_list_shows_each_teammates_tokens_this_month -->
+
+While team mode is on, `bin/hw start` adds one line naming the team and how to pin a step.
+<!-- test: test_hw_configure.py::TeamModeTests.test_the_digest_has_one_team_line_only_when_team_mode_is_on -->
+
+Not established: whether herdr refuses two agents with the same name (a teammate's handle never repeats while a session
+of that name is open), and whether a voice card changes how a session works; this only carries it.
+<!-- note: not established, said so; the effect of a voice card is for the user to judge on real tasks -->
+
 ## Tokens
 
 Every figure is in tokens, the four kinds kept apart because they cost differently:
