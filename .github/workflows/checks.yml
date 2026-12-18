@@ -71,8 +71,10 @@ jobs:
       - run: npm --prefix app ci
       - run: npm --prefix app run typecheck
 
-  # macOS: the suite does not pass on Linux (hw-setup's install lines need a `sh` with pipefail, and more): see
-  # ai-workspace/changes/t480-repo-ci/verification.md. Full history and tags: tests build old profiles from release tags.
+  # macOS: the suite does not pass on Linux. bin/hw-setup runs its install lines with `set -o pipefail` under /bin/sh, which is
+  # dash there and refuses it, so test_hw_setup fails and hangs on a prompt; other classes fail on Linux too (git's
+  # --remerge-diff on old git, the Electron window test with no display, timing). Full history and tags: tests build old
+  # profiles from release tags.
   tests:
     runs-on: macos-latest
     timeout-minutes: 30
