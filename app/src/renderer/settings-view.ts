@@ -1,14 +1,17 @@
 // T487: the Settings page: a list of groups, the selected group's settings beside it, a Save and Discard per group. The
 // rules are in SettingsModel; the values and every change come from the bridge, which runs `bin/hw configure`.
 import { api, byId, element } from "./api.ts";
+import { RosterView } from "./roster-view.ts";
 import { SettingsModel, type FieldShown, type GroupShown, type RowShown } from "./settings-model.ts";
 import { WORDS } from "./settings-words.ts";
 import type { ModelChoice } from "../shared/types.ts";
 
 const COLUMNS = ["session", "model", "effort"]; // the ids of the Models table's header cells, in WORDS.models.columns order
+const LEVEL_COLUMNS = ["level", "level-model", "level-effort"]; // the Levels table's, in WORDS.levels.columns order
 
 export class SettingsView {
   private readonly model = new SettingsModel();
+  private readonly roster = new RosterView(() => void this.read(false));
   private group = "team";
   private visible = false;
   private loaded = false; // the commands answered: until then, and after a failed read, no value is shown as current
@@ -56,6 +59,7 @@ export class SettingsView {
       const models = withModels || this.model.modelsUnread ? await api.settingsModels(answer.state.runtime) : this.lastModels;
       this.lastModels = models;
       this.model.load(answer.state, answer.team, models);
+      this.roster.load(answer.team, answer.state, models);
       this.loaded = true;
       this.problem = null;
     }
@@ -98,14 +102,21 @@ export class SettingsView {
     pane.dataset.group = group.id;
     pane.hidden = group.id !== this.group;
     pane.append(element("h3", undefined, group.title));
-    if (group.id === "models") pane.append(this.modelsIntro(), this.modelsTable(group));
+    if (group.id === "models")
+      pane.append(this.modelsIntro(), this.modelsTable(group, WORDS.models.columns, COLUMNS, "Model and effort for every session and for each step"));
+    else if (group.id === "levels")
+      pane.append(
+        element("p", "intro", WORDS.levels.intro),
+        this.modelsTable(group, WORDS.levels.columns, LEVEL_COLUMNS, "Model and effort for each level"),
+        element("p", "note", WORDS.levels.note),
+      );
     else for (const row of group.rows) pane.append(this.setting(row));
     pane.append(this.saveBar(group));
     return pane;
   }
 
   private setting(row: RowShown): HTMLElement {
-    if (row.teammates) return this.teammates(row);
+    if (row.teammates) return this.roster.list();
     const wrap = element("div", "setting");
     const what = element("div", "what");
     const text =
@@ -120,40 +131,6 @@ export class SettingsView {
     return wrap;
   }
 
-  private teammates(row: RowShown): HTMLElement {
-    const wrap = element("div", "teammates");
-    const head = element("h4", undefined, WORDS.teammates.title);
-    head.append(element("span", "tag", WORDS.teammates.readOnly));
-    wrap.append(head);
-    if (!row.teammates!.length) return (wrap.append(element("p", "note", WORDS.teammates.none)), wrap);
-    const table = element("table", "people");
-    const body = element("tbody");
-    table.append(element("caption", "visually-hidden", `${WORDS.teammates.title}, ${WORDS.teammates.readOnly}`));
-    const header = element("tr");
-    WORDS.teammates.columns.forEach((name) => header.append(Object.assign(element("th", undefined, name), { scope: "col" })));
-    const thead = element("thead");
-    thead.append(header);
-    table.append(thead);
-    for (const mate of row.teammates!) {
-      const tr = element("tr");
-      const colour = element("td", "colour");
-      if (CSS.supports("color", mate.colour)) {
-        const swatch = element("span", "swatch");
-        swatch.style.setProperty("--swatch", mate.colour); // the browser reads the word; the app keeps no list of colours (E9)
-        swatch.setAttribute("aria-hidden", "true");
-        colour.append(swatch);
-      }
-      colour.append(mate.colour);
-      tr.append(Object.assign(element("th", undefined, mate.name), { scope: "row" }), colour);
-      for (const value of [mate.seniority, mate.model ?? WORDS.teammates.notSet, mate.effort ?? WORDS.teammates.notSet])
-        tr.append(element("td", undefined, value));
-      body.append(tr);
-    }
-    table.append(body);
-    wrap.append(table);
-    return wrap;
-  }
-
   private modelsIntro(): HTMLElement {
     const intro = element("div");
     intro.append(element("p", "intro", WORDS.models.intro));
@@ -165,15 +142,13 @@ export class SettingsView {
     return intro;
   }
 
-  private modelsTable(group: GroupShown): HTMLElement {
+  private modelsTable(group: GroupShown, columns: string[], columnIds: string[], label: string): HTMLElement {
     const table = element("div", "models");
     table.setAttribute("role", "table");
-    table.setAttribute("aria-label", "Model and effort for every session and for each step");
+    table.setAttribute("aria-label", label);
     const head = element("div", "mt-head");
     head.setAttribute("role", "row");
-    WORDS.models.columns.forEach((name, i) =>
-      head.append(Object.assign(element("span", undefined, name), { role: "columnheader", id: `header-${COLUMNS[i]}` })),
-    );
+    columns.forEach((name, i) => head.append(Object.assign(element("span", undefined, name), { role: "columnheader", id: `header-${columnIds[i]}` })));
     table.append(head);
     for (const row of group.rows) {
       const line = element("div", row.id === "all" ? "mt-row every" : "mt-row");
@@ -231,7 +206,7 @@ export class SettingsView {
     }
     const select = element("select");
     select.dataset.field = field.id;
-    select.setAttribute("aria-labelledby", `${labelId} header-${field.id.split(":")[0]}`); // row, then column: "QA Model"
+    select.setAttribute("aria-labelledby", `${labelId} header-${field.id.split(":")[0]}`); // row, then column: "QA Model"; a level's ids read "level-model:junior"
     select.disabled = field.off;
     for (const option of field.options) {
       const choice = element("option", undefined, this.optionLabel(field, option.label, option.value, option.listed));
@@ -251,7 +226,7 @@ export class SettingsView {
   /** The words of the empty choice: a step's reads as using the every-session value, every session's as not set. */
   private optionLabel(field: FieldShown, label: string, value: string | null, listed: boolean): string {
     if (value === null && field.inherited) return `${WORDS.models.sameAsEverySession} (${field.inherited})`;
-    if (value === null && field.id.endsWith(":all")) return WORDS.models.notSet;
+    if (value === null && (field.id.endsWith(":all") || field.id.startsWith("level-"))) return WORDS.models.notSet;
     if (value === null) return WORDS.models.sameAsEverySession;
     return listed ? label : `${label} (${WORDS.models.notInList})`;
   }

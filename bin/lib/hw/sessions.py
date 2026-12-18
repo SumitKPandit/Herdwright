@@ -774,6 +774,7 @@ def cmd_close(args):
     print(f"closed S{s['id']}")
     for r in report:
         print(f"  {r}")
+    team_sweep(conn)
 
 
 def cmd_adopt(args):

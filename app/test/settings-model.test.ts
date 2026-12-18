@@ -20,6 +20,7 @@ function stateWith(changes: Partial<SettingsState> = {}, steps: Record<string, {
     efforts: ["low", "medium", "high", "xhigh", "max"],
     every_session: { model: "opus", effort: "high" },
     steps: Object.fromEntries(STEPS.map((s) => [s, { ...none, ...steps[s] }])),
+    levels: Object.fromEntries(["junior", "mid", "senior"].map((level) => [level, none])),
     max_sessions: 12,
     plan_approval: false,
     team_mode: true,
@@ -29,10 +30,17 @@ function stateWith(changes: Partial<SettingsState> = {}, steps: Record<string, {
   } as SettingsState;
 }
 const TEAM: TeamList = {
-  teammates: [{ slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build"], status: "active", model: null, effort: null, skills: [] }],
+  teammates: [
+    {
+      ...{ slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build"], status: "active", model: null, effort: null },
+      ...{ open_steps: [], last_active: true, level_model: null, level_effort: null, skills: [] },
+    },
+  ],
   problems: [],
+  former: [],
+  roles: ["plan", "build", "qa", "review", "analyst"],
 };
-const NOBODY: TeamList = { teammates: [], problems: [] };
+const NOBODY: TeamList = { teammates: [], problems: [], former: [], roles: TEAM.roles };
 
 function loaded(state = stateWith(), models: ModelChoice[] = MODELS, team = TEAM, groups = GROUPS) {
   const model = new SettingsModel(groups);
@@ -51,7 +59,7 @@ test("the groups and their settings, in order", () => {
   const model = loaded();
   assert.deepEqual(
     model.groups().map((g) => g.id),
-    ["team", "models", "go-aheads", "sessions"],
+    ["team", "levels", "models", "go-aheads", "sessions"],
   );
   const ids = (id: string) => group(model, id).rows.flatMap((r) => r.fields.map((f) => f.id));
   assert.deepEqual(ids("team"), ["team-mode"]);
@@ -68,8 +76,8 @@ test("the groups and their settings, in order", () => {
   assert.equal(field(model, "model:all").value, "opus");
   assert.equal(field(model, "effort:all").value, "high");
   const every = model.groups().flatMap((g) => g.rows.flatMap((r) => r.fields.map((f) => f.id)));
-  assert.equal(new Set(every).size, 1 + 14 + 4 + 1); // each setting once: team mode, 7 rows of model and effort, 4 go-aheads, the limit
-  assert.equal(every.length, 20);
+  assert.equal(new Set(every).size, 1 + 6 + 14 + 4 + 1); // each setting once: team mode, 3 levels of model and effort, 7 rows of model and effort, 4 go-aheads, the limit
+  assert.equal(every.length, 26);
 });
 
 test("a row for every session and each step; an unset step uses the every-session value", () => {
@@ -102,14 +110,14 @@ test("a group added to the list shows without touching the others", () => {
   const model = loaded(stateWith(), MODELS, TEAM, [...GROUPS, extra]);
   assert.deepEqual(
     model.groups().map((g) => g.id),
-    ["team", "models", "go-aheads", "sessions", "skills"],
+    ["team", "levels", "models", "go-aheads", "sessions", "skills"],
   );
   assert.equal(group(model, "skills").summary, "none yet");
   assert.deepEqual(
     loaded()
       .groups()
       .map((g) => g.id),
-    ["team", "models", "go-aheads", "sessions"],
+    ["team", "levels", "models", "go-aheads", "sessions"],
   );
   assert.match(group(model, "sessions").summary, /12/);
 });

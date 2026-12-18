@@ -56,6 +56,7 @@ import hwgates  # noqa: E402
 import hwlib  # noqa: E402
 import hwpr  # noqa: E402
 import hwrunner  # noqa: E402
+import hwroster  # noqa: E402
 import hwteam  # noqa: E402
 import hwtidy  # noqa: E402
 import hwuse  # noqa: E402

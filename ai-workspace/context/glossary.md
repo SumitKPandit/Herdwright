@@ -7,6 +7,11 @@
 | voice card | the text after a teammate file's header: how she speaks and works; the last block of her session's rules file | `Teammate.voice_card`, `rules_block` | `bin/lib/hwteam.py` |
 | picking rule | the code that gives a step to a free teammate whose roles include it, never a task's builder for review or QA | `pick_teammate`, `Pick` | `bin/lib/hwteam.py` |
 | pin | the user's choice of one teammate for one step of a task, kept as a `pin` event unless the picking rule forbids it | `current_pins`, `team pin` | `bin/lib/hwteam.py`, `bin/lib/hw/team.py` |
+| roster | the Team group's list of teammates in the Settings page, with Add, Edit, Remove and the former teammates | `RosterModel`, `RosterView` | `app/src/renderer/roster-model.ts`, `roster-view.ts` |
+| former teammate | a teammate who was removed: their file and memory kept in `team/.archive/<handle>/` until a re-hire | `former_teammates`, `team list --json` `former` | `bin/lib/hwroster.py` |
+| rehire | bringing a former teammate back `active` with the memory they had | `rehire`, `team rehire` | `bin/lib/hwroster.py`, `bin/lib/hw/team.py` |
+| leaving | the status of a removed teammate who still has an open session: nothing moves until the last one closes | `status: leaving`, `team_sweep`, `let_go` | `bin/lib/hwroster.py`, `bin/lib/hw/team.py` |
+| seniority level | junior, mid or senior: a teammate's label and the model and effort it sets for every teammate at that level who has none of their own | `SENIORITIES`, `levels` (config), `level_own_choice`, `configure --level` | `bin/lib/hwteam.py`, `bin/lib/hw/settings.py` |
 | hat | the role a worker session wears: plan, build, review, qa, analyst | `hat`, `HW_HAT` | `templates/hats/`, `bin/lib/hwemployee.py: hat_names` |
 | brief | what a worker is told about its task, with its Plan section | `brief`, `brief_plan_file` | `templates/brief.md`, `bin/lib/hwlib.py` |
 | runner | what workers run in (today herdr): starts, prompts, reads and closes them; only its module runs it | `hwrunner` | `bin/lib/hwrunner.py` |
