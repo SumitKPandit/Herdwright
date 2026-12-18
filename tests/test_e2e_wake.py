@@ -318,7 +318,7 @@ class SentBack(LoopCase):
         self.assertEqual(self.w.rows("SELECT hat FROM sessions WHERE hat IN ('review','qa')"), [])
 
     def test_its_second_done_that_needs_judgment_wakes_the_coordinator(self):
-        s = self.sent_back(done("Added the greeting", qa="none", pr="https://github.com/o/r/pull/7"))
+        self.sent_back(done("Added the greeting", qa="none", pr="https://github.com/o/r/pull/7"))
         out = self.w.watch_once().stdout
         self.assertIn("HW:DONE · Added the greeting", out)
         self.assertIn("PR with no real QA in its QA: line", out)

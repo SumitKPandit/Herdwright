@@ -4,7 +4,7 @@ import re
 import unittest
 from unittest.mock import patch
 
-import _load
+import _load  # noqa: F401  (puts bin/lib on the path for the imports below)
 import hwemployee as emp
 import hwlib
 from test_hw import throwaway_checkout

@@ -151,7 +151,7 @@ class ReportCheckTests(unittest.TestCase):
 
     def test_evidence_none_and_absolute_paths(self):
         absolute = str(self.dir / "trace.zip")
-        text = GOOD.replace("Evidence: shots/two.png", f"Evidence: none").replace("Evidence: shots/one.png, trace.zip", f"Evidence: `{absolute}`")
+        text = GOOD.replace("Evidence: shots/two.png", "Evidence: none").replace("Evidence: shots/one.png, trace.zip", f"Evidence: `{absolute}`")
         self.assertEqual(self.problems(text), [])
 
     def test_cli(self):

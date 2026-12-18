@@ -79,7 +79,7 @@ class DecideTests(unittest.TestCase):
 
     def test_a_cd_the_shell_expands_leaves_relative_targets_unchecked(self):
         emp_dir = self.profile / "briefs"
-        for command in (f"cd $D && touch x", f"D={emp_dir}/sub; cd $D && touch x", f'cd "$E" && touch x',
+        for command in ("cd $D && touch x", f"D={emp_dir}/sub; cd $D && touch x", 'cd "$E" && touch x',
                         f"cd -- {emp_dir} && touch sub/x", f"pushd {emp_dir} && touch sub/x", "cd - && touch x"):
             self.assertIn("denied" if "--" in command or "pushd" in command else "cannot be checked", self.bash("loose", command), command)
             self.assertIn("denied to a hat that does not edit", self.bash("review", command), command)  # only `cd <path>` is followed
@@ -415,7 +415,7 @@ class DecideTests(unittest.TestCase):
                 for write in writes:
                     line = f"cd {self.evidence}/{target} && {write}"
                     self.assertIn("cannot be checked", self.bash(hat, line), (hat, line))
-            for line in (f"cd /nope/..; touch src/a.py", f"cd {self.evidence}/l; cd ..; touch ../wt/src/a.py", f"cd {self.evidence}/l && cd .. && touch ../wt/src/a.py",
+            for line in ("cd /nope/..; touch src/a.py", f"cd {self.evidence}/l; cd ..; touch ../wt/src/a.py", f"cd {self.evidence}/l && cd .. && touch ../wt/src/a.py",
                          f"cd {self.evidence}/l/..; git -C ../wt tag evil", f"ls && cd {self.evidence} && touch x.txt", f"mkdir -p {self.evidence}/n; cd {self.evidence}/n && touch x",
                          f"cd {self.evidence} && ls; cd {self.evidence}/d && touch x", f"cd {self.evidence} && ls || touch x.txt", f"CDPATH={self.wt} && cd src && touch a.py", f"cd {self.evidence} && ls\ngit status"):
                 self.assertIn("cannot be checked", self.bash(hat, line), (hat, line))
@@ -501,7 +501,7 @@ class DecideTests(unittest.TestCase):
                             f"git clone -u 'touch x' {wt} {clone}", f"git clone -c core.fsmonitor=x {wt} {clone}", f"git clone --depth 1 {wt} {clone}",
                             f"git clone --template={wt} {wt} {clone}", f"git -C {clone} init --separate-git-dir={wt}/g", f"git -C {self.evidence} init -q -b main r"):
                 self.assertIn("is denied", self.bash(hat, command), (hat, command))
-            for command in ("X=--output=src/a.py; git diff $X HEAD", "ls | xargs git log", "xargs git tag", f"git -C $E log", f"git -C {clone} commit -m $M"):
+            for command in ("X=--output=src/a.py; git diff $X HEAD", "ls | xargs git log", "xargs git tag", "git -C $E log", f"git -C {clone} commit -m $M"):
                 self.assertIn("cannot be checked", self.bash(hat, command), (hat, command))
             for command in (f"cd {self.evidence} && GIT_DIR={wt}/.git git commit -q --allow-empty -m x", f"export GIT_DIR={wt}/.git; git -C {clone} tag evil",
                             f"env GIT_WORK_TREE={wt} git -C {clone} checkout .", f"GIT_INDEX_FILE=x true; git -C {clone} log"):
@@ -576,7 +576,7 @@ class DecideTests(unittest.TestCase):
         """A repo elsewhere on the disk (the user's other projects) is no scratch clone: git there only reads."""
         elsewhere = Path.home() / "some-project"
         for hat in ("review", "qa"):
-            for command in (f"git -C {elsewhere} commit -m x", f"git clone {self.wt} {elsewhere}", f"git init {elsewhere}", f"cd / && git init -q"):
+            for command in (f"git -C {elsewhere} commit -m x", f"git clone {self.wt} {elsewhere}", f"git init {elsewhere}", "cd / && git init -q"):
                 self.assertIn("outside the scratch folder", self.bash(hat, command), (hat, command))
             self.assertIsNone(self.bash(hat, f"git -C {elsewhere} log -1"), hat)
         self.assertTrue(all(hwdeny.hwshell.inside(self.evidence, hwdeny.scratch_roots(), "/") for _ in "x"))
@@ -780,7 +780,7 @@ class OpenCodePluginTests(unittest.TestCase):
                      if tool == "(server shell)" else
                      f'try {{ await hooks["execute.before"]({{ tool: {json.dumps(tool)}, sessionID: "ses_1", agent: "build", '
                      f'input: {json.dumps(tool_input)} }}); console.log(plugin.id + " allowed"); }}\n')
-                  + f'catch (e) {{ console.log("blocked: " + e.message); }}\n')
+                  + 'catch (e) { console.log("blocked: " + e.message); }\n')
         env = {k: v for k, v in os.environ.items() if not k.startswith("HW_")}  # the server's own environment names no hat
         r = subprocess.run(["node", "--input-type=module", "-e", script], env=env, capture_output=True, text=True)
         return r.stdout.strip() or r.stderr.strip()

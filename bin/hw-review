@@ -24,7 +24,6 @@ Usage
       exit 0 ok, 1 problems listed, 2 no such file
 """
 import argparse
-import json
 import re
 import sys
 from importlib.machinery import SourceFileLoader

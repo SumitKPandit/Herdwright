@@ -11,7 +11,6 @@ import re
 import struct
 import unittest
 from html.parser import HTMLParser
-from pathlib import Path
 
 from test_readme_claims import HOME, KINDS, MARKER, PROMISE, TESTS, tests_in
 

@@ -383,7 +383,7 @@ def choose_opencode_model():
                       + (f" [{last_model}]" if last_model else ""))
     model = answer or (last_model if answer is not None else None)
     if not model and answer == "":
-        die(f"a model is needed: OpenCode's server has no default that is yours. `opencode models` lists them; "
+        die("a model is needed: OpenCode's server has no default that is yours. `opencode models` lists them; "
             "run `bin/hw coordinator` again and type one (provider/model).")
     if not model:
         die(f"no model is set for OpenCode in {OPENCODE_CONFIG_PATH}, and OpenCode's server has no default that is yours. "

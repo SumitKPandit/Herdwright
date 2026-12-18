@@ -485,7 +485,7 @@ def cmd_merge(args):
         files = [l for l in trial.stdout.splitlines()[1:] if l.strip() and ("\t" not in l) and not l.startswith(("Auto-merging", "CONFLICT"))]
         die(f"refused: merging {args[0]} into {run(['git', '-C', repo_dir, 'branch', '--show-current']).stdout.strip() or 'HEAD'} would conflict"
             + (f" in {', '.join(files)}" if files else f": {trial.stderr.strip()}")
-            + f". Nothing was touched. Merge it into the branch first, resolve there, then merge again")
+            + ". Nothing was touched. Merge it into the branch first, resolve there, then merge again")
     into = run(['git', '-C', repo_dir, 'branch', '--show-current']).stdout.strip() or "HEAD"
     os.environ["HW_MERGE_GATE_DONE"] = sha  # the git hook (hooks/reference-transaction) skips only this vetted head
     try:
