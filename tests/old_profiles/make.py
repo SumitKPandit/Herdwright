@@ -50,7 +50,7 @@ SESSIONS = [
 COMMANDS = [
     ["first-run", NAME],
     ["lock", "acquire"],
-    ["repo", "add", "demo", f"path={{repo}}", "base=main"],
+    ["repo", "add", "demo", "path={repo}", "base=main"],
     ["task", "add", "title=Add the digest", "ticket=ABC-1", "worktype=story", "description=Summarise the day's work."],
     ["task", "add", "title=Tidy the settings", "status=parked", "size=small"],
     ["q", "add", "1", "Which day does the digest cover?"],
