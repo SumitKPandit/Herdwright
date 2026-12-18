@@ -158,6 +158,9 @@ class AddTeammateTests(HiringCase):
             ("#rrggbb", ("--name", "Kai", "--colour", "#fff")),
             ("#rrggbb", ("--name", "Kai", "--colour", "red")),
             ("guru", ("--name", "Kai", "--seniority", "guru")),
+            ("one line", ("--name", "Kai", "--seniority", "mid\nmodel: injected")),
+            ("one line", ("--name", "Kai", "--roles", "build\nname: Evil")),
+            ("one line", ("--name", "Kai", "--roles", "build\rname: Evil")),
         ):
             base = {"--name": "Kai", "--colour": "#2f9e8f", "--seniority": "mid", "--roles": "all"}
             given = dict(zip(args[::2], args[1::2]))
@@ -239,6 +242,8 @@ class EditTeammateTests(HiringCase):
             ("model", ("cara", "--model", "two words")),
             ("leaving", ("ben", "--name", "Benny")),
             ("roles", ("bad", "--name", "Badder")),
+            ("one line", ("cara", "--seniority", "senior\nmodel: injected")),
+            ("one line", ("cara", "--roles", "build\nname: Evil")),
         ):
             self.assertIn(words, self.refusal("edit", *args), args)
 
