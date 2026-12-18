@@ -185,6 +185,9 @@ const SCENARIOS = {
   arrivalPermission: { events: [...opener, permission], probe: "probe.reported()" },
   arrivalReply: { events: [...opener, { type: "turn", wake: false }, reply("Done."), idle], probe: "probe.reported()" },
   waitingBadge: { board: [card("T422", "question", "Q1170 (Engineering): Should the CSV export include deleted mentions?")], events: [idle, permission], probe: "probe.waits()" },
+  // T476: a new question is held 2 minutes; the stub's clock jumps past them (S.clock)
+  heldAnswered: { clock: true, nextNeeds: [card("T476", "question", "Q1428 (Engineering): Close S1840?")], events: [idle], probe: "probe.held(true)" },
+  heldKept: { clock: true, nextNeeds: [card("T476", "question", "Q1428 (Engineering): Close S1840?")], events: [idle], probe: "probe.held(false)" },
   arrivalBoardDown: { board: [card("T422", "question", "Q1170 (Engineering): Should the CSV export include deleted mentions?")], nextNeeds: [card("T422", "question", "Q1170 (Engineering): Should the CSV export include deleted mentions?"), card("T424", "waiting on you", "Pick a name")], events: [idle], probe: "probe.arrivalsAfterFailure()" },
   // T464: what attaching must keep (plan, "Existing behaviour to protect")
   composerKeys: { events: opener, input: [["press", "#message"], ["type", "one"], ["shiftEnter"], ["type", "two"], ["key", "Enter"]], probe: "probe.composer()" },
@@ -210,6 +213,7 @@ const STUB = `(() => {
   window.again = 0;
   // T436: the start screen's 90 seconds pass at once, so a scenario can see what comes after them
   if (S.soon) { const later = window.setTimeout; window.setTimeout = (run, ms, ...rest) => later(run, ms >= 60000 ? 100 : ms, ...rest); }
+  if (S.clock) { const real = Date.now; window.LATER = 0; Date.now = () => real() + window.LATER; }
   window.sent = [];
   window.sentFiles = [];
   window.saved = [];
@@ -283,6 +287,16 @@ const PROBE = `window.probe = (() => {
       window.BOARD_NEXT = true;
       await sleep(POLL);
       return { first, after: window.reports.slice(first.length) };
+    },
+    held: async (answered) => {
+      const count = () => $("#needs-count").hidden ? null : $("#needs-count").textContent;
+      window.BOARD_NEXT = true;
+      await sleep(POLL);
+      const during = { reports: [...window.reports], count: count() };
+      if (answered) window.BOARD_NEXT = false;
+      window.LATER = 2 * 60_000;
+      await sleep(POLL);
+      return { during, after: { reports: [...window.reports], count: count() } };
     },
     arrivalsAfterFailure: async () => {
       const first = [...window.reports];

@@ -205,3 +205,53 @@ test("the count follows the board's reads", () => {
 test("clicking the count asks the coordinator for the next item", () => {
   assert.equal(NEXT_ITEM, "Bring me the next thing that needs me, from the app.");
 });
+
+// T476 Story 2: a new worker question shows only once its 2-minute hold ends (D2 Q1431, D3 Q1432)
+const MINUTE = 60_000;
+const need = (task: string, kind: string, text = "words") => ({ task, kind, text, url: null, since: "2026-12-18 07:00" });
+const question = need("T7", "question", "Q7 (Engineering): which port?");
+const plan = need("T8", "plan awaiting approval");
+
+test("the count leaves a held question out until the hold ends (T476 2.1)", () => {
+  const { model } = inbox();
+  model.boardRead(1, [plan], 0);
+  model.boardRead(2, [plan, question], 0);
+  assert.equal(model.sections().count, "1 needs you");
+  model.boardRead(2, [plan, question], 2 * MINUTE);
+  assert.equal(model.sections().count, "2 need you");
+});
+
+test("a task's open questions leave a held question out until the hold ends (T476 2.3)", () => {
+  const { model } = inbox();
+  model.boardRead(1, [plan], 0);
+  model.boardRead(2, [plan, question], 0);
+  assert.deepEqual(model.shown, [plan]);
+  model.boardRead(2, [plan, question], 2 * MINUTE);
+  assert.deepEqual(model.shown, [plan, question]);
+});
+
+test("a question answered within the hold never shows (T476 2.4)", () => {
+  const { model } = inbox();
+  model.boardRead(0, [], 0);
+  const seen: unknown[] = [];
+  for (const [items, minutes] of [[[question], 0], [[question], 1], [[], 1.5], [[], 3]] as const) {
+    const arrivals = model.boardRead(items.length, [...items], minutes * MINUTE);
+    seen.push([arrivals, model.sections().count, model.waiting, model.shown.length]);
+  }
+  assert.deepEqual(seen, [[0, null, 0, 0], [0, null, 0, 0], [0, null, 0, 0], [0, null, 0, 0]]);
+});
+
+test("a held question under a plan awaiting approval does not lower the count (T476 2.5)", () => {
+  const { model } = inbox();
+  const ownPlan = need("T7", "plan awaiting approval");
+  model.boardRead(1, [ownPlan], 0);
+  model.boardRead(1, [ownPlan, question], 0); // needs_count counts the task once (status.py one_per_plan)
+  assert.equal(model.sections().count, "1 needs you");
+});
+
+test("questions open at the first read show at once, with no chime (T476 2.6)", () => {
+  const { model } = inbox();
+  assert.equal(model.boardRead(2, [plan, question], 0), 0);
+  assert.equal(model.sections().count, "2 need you");
+  assert.deepEqual(model.shown, [plan, question]);
+});
