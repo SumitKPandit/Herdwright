@@ -3,6 +3,7 @@ to a free teammate whose roles include it. Pure functions: callers pass in the f
 so nothing here reads the database or starts anything. docs/reference.md describes the file and the rule."""
 
 import re
+import unicodedata
 from collections import namedtuple
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,18 @@ HEADER_KEYS = ("name", "colour", "seniority", "model", "effort", "roles", "skill
 SLUG = re.compile(r"[a-z][a-z0-9]{0,15}")  # the file's name, and the front of her session's handle (`maya-review-t9`)
 SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 ALL_ROLES = "all"
+COLOUR = re.compile(r"#[0-9a-fA-F]{6}")  # what the colour picker sends; a hand-made file may hold any word (read_file does not check)
+ARCHIVE = ".archive"  # team/.archive/<slug>/ holds a removed teammate's file and memory; no slug can start with a dot
+PROPOSED_NAMES = (
+    "Ada",
+    "Grace",
+    "Linus",
+    "Margaret",
+    "Alan",
+    "Hedy",
+    "Dennis",
+    "Barbara",
+)  # the add dialog proposes the first one nobody holds (T489, chosen by Herdwright)
 
 
 @dataclass(frozen=True)
@@ -58,9 +71,21 @@ def split_file(text):
 
 def read_file(path):
     """The Teammate in `path` (the slug is the file's name); raises ValueError naming the problem."""
-    header, voice_card = split_file(path.read_text())
-    if not SLUG.fullmatch(path.stem):
-        raise ValueError(f"'{path.stem}' is not a valid handle: lowercase letters and digits, starting with a letter, at most 16")
+    return teammate_from_text(path.read_text(), path.stem)
+
+
+def slug_for(name):
+    """The handle a teammate called `name` gets: its letters and digits, lower case, from the first letter, at most 16;
+    "" when the name has no letter."""
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]", "", plain).lstrip("0123456789")[:16]
+
+
+def teammate_from_text(text, slug):
+    """The Teammate that `text` (a file's content) makes of handle `slug`; raises ValueError naming the problem."""
+    header, voice_card = split_file(text)
+    if not SLUG.fullmatch(slug):
+        raise ValueError(f"'{slug}' is not a valid handle: lowercase letters and digits, starting with a letter, at most 16")
     if not header.get("name"):
         raise ValueError("the header has no `name:`")
     words = [w.strip() for w in header.get("roles", "").split(",") if w.strip()]
@@ -78,7 +103,7 @@ def read_file(path):
     if bad := [s for s in skills if not SKILL_NAME.fullmatch(s)]:
         raise ValueError(f"skill {bad[0]} is not a skill name")
     return Teammate(
-        slug=path.stem,
+        slug=slug,
         name=header["name"],
         roles=roles,
         colour=header.get("colour", ""),
@@ -117,12 +142,17 @@ def check_team(profile, runtime):
     """[(file name, problem)] of every file that cannot be used on `runtime`: what `load_team` refuses, and an effort the
     runtime does not take (OpenCode has no effort: its variant is set in config/opencode.json)."""
     team, problems = load_team(profile)
-    for mate in team:
-        if mate.effort and runtime == "opencode":
-            problems.append((f"{mate.slug}.md", f"effort {mate.effort}: OpenCode takes no effort here, set \"variant\" in config/opencode.json"))
-        elif mate.effort and mate.effort not in hwlib.EFFORTS:
-            problems.append((f"{mate.slug}.md", f"effort {mate.effort} is not an effort of Claude Code: {', '.join(hwlib.EFFORTS)}"))
+    problems += [(f"{mate.slug}.md", problem) for mate in team if (problem := effort_problem(mate.effort, runtime))]
     return sorted(problems)
+
+
+def effort_problem(effort, runtime):
+    """Why `effort` cannot be a teammate's on `runtime`, or None."""
+    if effort and runtime == "opencode":
+        return f"effort {effort}: OpenCode takes no effort here, set \"variant\" in config/opencode.json"
+    if effort and effort not in hwlib.EFFORTS:
+        return f"effort {effort} is not an effort of Claude Code: {', '.join(hwlib.EFFORTS)}"
+    return None
 
 
 # ---------------------------------------------------------------- the picking rule

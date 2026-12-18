@@ -16,10 +16,14 @@ COORDINATOR_NOTE = (
 )
 
 
-def step_choices(runtime):
-    """(step, "model m, effort high") for each step the user set a choice of its own for."""
+def own_choices(runtime, names, own_choice):
+    """(name, "model m, effort high") for each of `names` the user set a choice of its own for."""
     keys = MODEL_CONFIG[runtime][1]
-    return [(step, ", ".join(f"{key} {own[key]}" for key in keys if key in own)) for step in STEPS if (own := step_own_choice(runtime, step))]
+    return [(name, ", ".join(f"{key} {own[key]}" for key in keys if key in own)) for name in names if (own := own_choice(runtime, name))]
+
+
+def step_choices(runtime):
+    return own_choices(runtime, STEPS, step_own_choice)
 
 
 def configure_report(runtime):
@@ -29,6 +33,7 @@ def configure_report(runtime):
     lines = [f"runtime       {runtime} ({RUNTIME_NAMES[runtime]})"]
     lines += [f"{key:<13} {chosen.get(key) or MODEL_UNSET[runtime][key]}" for key in keys]
     lines += [f"step {step:<8} {choice}" for step, choice in step_choices(runtime)]
+    lines += [f"level {level:<8} {choice}" for level, choice in own_choices(runtime, hwteam.SENIORITIES, level_own_choice)]
     lines.append(
         "max sessions  "
         + (f"{cap} open {RUNTIME_NAMES[runtime]} sessions at once, Herdwright's and yours included" if cap is not None else "not set: no limit")
@@ -54,6 +59,7 @@ def configure_state(runtime):
         "efforts": hwlib.EFFORTS if runtime == "claude" else None,
         "every_session": choice(model_choice(runtime)),
         "steps": {step: choice(step_own_choice(runtime, step)) for step in STEPS},
+        "levels": {level: choice(level_own_choice(runtime, level)) for level in hwteam.SENIORITIES},
         "max_sessions": runtime_config(runtime).get("max_running"),
         "plan_approval": hwlib.plan_approval(),
         "team_mode": hwlib.team_mode_on(),
@@ -67,14 +73,20 @@ def go_aheads_line():
     return "standing go-aheads  " + " · ".join(f"{name} {'on' if getattr(hwlib, key + '_on')() else 'off'}" for key, name in GO_AHEADS.values())
 
 
-def store_step(runtime, step, values):
-    """Set or clear (None) a step's own model, effort or variant under "steps" in the runtime's config file; a step
-    with nothing left is dropped. The coordinator's choice on Claude Code also goes where its `claude` reads it."""
+def store_own_choice(runtime, group, name, values):
+    """Set or clear (None) the own model, effort or variant of `name` under `group` ("steps" or "levels") in the runtime's
+    config file; a name with nothing left is dropped."""
     path = MODEL_CONFIG[runtime][0]
-    steps = dict(runtime_config(runtime).get("steps") or {})
-    own = {key: value for key, value in ((steps.get(step) or {}) | values).items() if value is not None}
-    steps = {name: choice for name, choice in (steps | {step: own}).items() if choice}
-    store_config(path, {"steps": steps or None})
+    named = dict(runtime_config(runtime).get(group) or {})
+    own = {key: value for key, value in ((named.get(name) or {}) | values).items() if value is not None}
+    named = {n: choice for n, choice in (named | {name: own}).items() if choice}
+    store_config(path, {group: named or None})
+
+
+def store_step(runtime, step, values):
+    """Set or clear a step's own model, effort or variant (store_own_choice). The coordinator's choice on Claude Code
+    also goes where its `claude` reads it."""
+    store_own_choice(runtime, "steps", step, values)
     if runtime == "claude" and step == COORDINATOR:
         store_config(COORDINATOR_CLAUDE_SETTINGS, {CLAUDE_SETTING[key]: value for key, value in values.items()})
 
@@ -88,7 +100,9 @@ def cmd_configure(args):
     what is not set is not passed, so Claude Code's own default applies; OpenCode needs a model, which `coordinator`
     asks for once, before a variant can be set. Stored in the profile's config for the
     install's runtime; every spawn after it uses it. --step plan|build|qa|review|coordinator makes the model and
-    effort or variant of this command that step's own; what a step lacks is what holds for every session. The
+    effort or variant of this command that step's own; what a step lacks is what holds for every session. --level
+    junior|mid|senior does the same for what a seniority level sets: a teammate of that level with no model or effort of
+    their own starts each step on the level's (`team list`), so changing a level moves them all. The
     coordinator's own choice holds from its next start (Claude Code: also written to .claude/settings.local.json in
     Herdwright's home, which `claude` reads; without one it runs the model you start it with). --plan-approval on
     makes every build wait for the user's approval of its plan (`plan approve`); off, the default, for Herdwright's
@@ -103,12 +117,12 @@ def cmd_configure(args):
     runtime = install_runtime()
     as_json, args = "--json" in args, [arg for arg in args if arg != "--json"]
     path, keys = MODEL_CONFIG[runtime]
-    values, step, approval, team, caps, go_aheads = {}, None, None, None, None, {}
+    values, step, level, approval, team, caps, go_aheads = {}, None, None, None, None, None, {}
     while args:
         flag = args.pop(0)
         value = args.pop(0) if args else None
         key = flag[2:] if flag.startswith("--") else None
-        if value is None or key not in (*CONFIGURE_KEYS, "clear", "step", "plan-approval", "team-mode", "token-cap", *GO_AHEADS):
+        if value is None or key not in (*CONFIGURE_KEYS, "clear", "step", "level", "plan-approval", "team-mode", "token-cap", *GO_AHEADS):
             die(cmd_configure.__doc__.split(" — ")[0].replace("configure", "usage: hw configure", 1))
         if key == "step":
             if value not in STEPS:
@@ -116,6 +130,13 @@ def cmd_configure(args):
             if step:
                 die("--step is given twice in one command: one step at a time")
             step = value
+            continue
+        if key == "level":
+            if value not in hwteam.SENIORITIES:
+                die(f"--level takes one of {', '.join(hwteam.SENIORITIES)}, not '{value}'")
+            if level:
+                die("--level is given twice in one command: one level at a time")
+            level = value
             continue
         if key == "plan-approval":
             if value not in PLAN_APPROVAL:
@@ -154,6 +175,14 @@ def cmd_configure(args):
             die(problem)
         else:
             values[key] = value
+    if level and step:
+        die("--level and --step cannot be given together: a level is not a step")
+    if level and "max-sessions" in values:
+        die("--max-sessions counts every session: it is not a level's (leave --level out)")
+    if level and (approval or team or caps or go_aheads):
+        die("--level holds a level's model and effort only: leave the other settings out")
+    if level and not values:
+        die(f"--level {level} needs what to set or clear for it: --{', --'.join(keys)} or --clear <key>")
     if step and "max-sessions" in values:
         die("--max-sessions counts every session: it is not a step's (leave --step out)")
     if step and not values and approval:
@@ -185,6 +214,8 @@ def cmd_configure(args):
         if runtime == "opencode" and "model" not in values and "variant" in values and not step_choice(runtime, step).get("model"):
             die(NO_OPENCODE_MODEL)
         store_step(runtime, step, values)
+    elif level:
+        store_own_choice(runtime, "levels", level, values)
     elif values:
         if "max-sessions" in values:
             values["max_running"] = values.pop("max-sessions")
@@ -481,19 +512,24 @@ def cmd_help(args):
                                      (hw-setup) stores it, asking in a terminal when both or neither are installed
   compaction-level                   the context size, in tokens, at which the coordinator's session is compacted
                                      (`coordinator_compact_tokens` in config/settings.json; 100000 when absent, 0: never)
-  configure [--step S] [--model M] [--effort E | --variant V] [--max-sessions N] [--plan-approval on|off]
+  configure [--step S | --level junior|mid|senior] [--model M] [--effort E | --variant V] [--max-sessions N] [--plan-approval on|off]
             [--team-mode on|off] [--token-cap on|off] [--clear <key>]…
                                      show, set or clear the model, its effort (Claude Code) or variant (OpenCode) and
                                      the number of sessions open at once. Nothing is shipped: what is not set is
                                      not passed (Claude Code's own default applies; OpenCode needs a model).
                                      --step plan|build|qa|review|coordinator: that step's own model and effort or
-                                     variant (the coordinator's from its next start). --plan-approval on: a build
+                                     variant (the coordinator's from its next start). --level: what a seniority
+                                     level sets, which a teammate with no choice of their own follows.
+                                     --plan-approval on: a build
                                      waits for the user's approval of its plan. --team-mode on: each step of a
                                      new task goes to a free teammate (`team`). --token-cap off: every task's
                                      token cap lifted at once; on: each task's own cap holds again
   team list | check | pick T<id> <hat> | pin T<id> <hat> <name> | unpin T<id> <hat>
                                      the team (profile/team/<name>.md): who is in it and each file that is not valid;
                                      who would take a step now and why (starts nothing); give a step to one teammate
+  team propose | add | edit <name> | remove <name> | rehire <name>
+                                     hire: a name and a colour to start from; add, change, remove (the memory is
+                                     archived) and bring back a teammate
   name [--set <name> | --ask]        what the assistant is called (`assistant_name` in config/settings.json;
                                      "Herdwright" when it is not set); --ask (hw-setup) asks for it in a terminal
   runner start                       start herdr's server unless one runs, detached (the desktop app runs it); exit

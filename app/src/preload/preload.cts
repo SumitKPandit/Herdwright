@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld("herdwright", {
   pickModel: (choice: unknown, effort?: string) => ipcRenderer.invoke("model:pick", choice, effort),
   readSettings: () => ipcRenderer.invoke("settings:read"),
   changeSetting: (change: unknown) => ipcRenderer.invoke("settings:change", change),
+  changeTeam: (change: unknown) => ipcRenderer.invoke("team:change", change),
+  proposeTeammate: (shown: string[]) => ipcRenderer.invoke("team:propose", shown),
   settingsModels: (runtime: string) => ipcRenderer.invoke("settings:models", runtime),
   needsYou: (count: number) => ipcRenderer.send("needs:arrived", count),
   waiting: (count: number) => ipcRenderer.send("needs:waiting", count),
