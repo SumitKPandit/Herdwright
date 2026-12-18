@@ -64,6 +64,18 @@ test("a command that fails or prints no JSON gives a problem", async () => {
   assert.deepEqual(await readSettings(FOLDER, teamFails.d), { problem: "boom" });
 });
 
+test("a command that fails with no words gives a sentence naming the command", async () => {
+  const silent = deps({
+    [`${HW} configure --json`]: { code: 1, output: "" },
+    [`${HW} team list --json`]: ok(team),
+    [`${HW} configure --team-mode on --json`]: { code: 1, output: "  \n" },
+  });
+  assert.deepEqual(await readSettings(FOLDER, silent.d), { problem: "bin/hw configure --json could not be run" });
+  assert.deepEqual(await changeSetting(FOLDER, { setting: "team-mode", on: true }, silent.d), {
+    problem: "bin/hw configure --team-mode on --json could not be run",
+  });
+});
+
 // every change the page can name, and the one command it becomes (E8: one command per changed setting)
 const CHANGES: [SettingChange, string[]][] = [
   [{ setting: "go-ahead", name: "auto_merge", on: false }, ["--auto-merge", "off"]],
