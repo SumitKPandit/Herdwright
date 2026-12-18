@@ -267,7 +267,7 @@ def open_coordinator(kit):
     if not problem:
         kit["record"].touch(mode=0o600)  # it holds the server's password: the watcher wakes the coordinator through it
         kit["record"].write_text(json.dumps({
-            "runtime": "opencode", "session": session, "server": {"url": server["url"], "password": server["password"]},
+            "runtime": "opencode", "session": session, "server": {key: server[key] for key in ("url", "password")},
             "server_pid": process.pid, "model": kit["model"], "variant": kit["variant"], "guard": "live", "started_at": now()}, indent=2) + "\n")
     return process, session, problem
 
