@@ -1,0 +1,5 @@
+{
+  "max_running": 3,
+  "model": "claude-test",
+  "effort": "high"
+}

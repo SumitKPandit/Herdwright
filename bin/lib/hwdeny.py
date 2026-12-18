@@ -322,7 +322,7 @@ def commands_problem(cmds, manifest, worktree, profile, cwd, read_only):
         if prefix := command_denied(words, deny["commands"]):
             return f"`{prefix}` is denied to this hat: anything outward goes to Herdwright as a draft"
         if prefix := command_denied(words, deny.get("gated", [])):
-            if reason := hwgates.gate_reason(worktree):
+            if reason := hwgates.gate_reason(worktree, pr=True):
                 return f"`{prefix}` waits for a clean review and qa of this branch: {reason}"
         if problem := write_problem(([] if read_only else hwshell.redirect_targets(words)) + hwshell.write_targets(words), cwd):
             return problem

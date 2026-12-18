@@ -4,6 +4,7 @@ Each returns the reason it refuses, or None / an empty list when the action is a
 every gate is unit-tested for both outcomes.
 """
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +17,7 @@ GATE_HATS = ("review", "qa")
 READER_HATS = (hwlib.PLAN_HAT, *GATE_HATS)  # they leave the code as they found it: spawn records where each began
 WRITER_HATS = (None, "build")      # a session with no hat is from before hats existed and may have edited source
 OPEN = ("running", "waiting_user")
+TASK_SUBJECT = re.compile(r"T(\d+) \| ")  # how a core commit names its task
 
 
 class Refused(Exception):
@@ -58,10 +60,24 @@ def independent(row):
     return row["hat"] in GATE_HATS and not (row["core_start"] and row["verdict_tree"] != row["core_start"])
 
 
-def merge_problems(conn, tree):
+def suite_stamp(tree):
+    """Where it is recorded that the full suite passed on the code `tree` (a core_tree hash), in the profile's cache."""
+    return hwlib.PROFILE_DIR / ".cache" / "suite-passed" / tree
+
+
+def suite_problem(tree):
+    """Why the code `tree` has no passing full-suite run on record, or None."""
+    if suite_stamp(tree).is_file():
+        return None
+    return (f"the full suite has not passed on this code ({tree[:10]}): run `bin/hw gate suite` in a clean checkout of it "
+            f"(a qa session runs it in its scratch clone), then ask again")
+
+
+def merge_problems(conn, tree, suite=False):
     """Why the code `tree` (a core_tree hash of a branch head) may not be merged into a working branch; empty when it may. It
     needs a clean review and a clean qa verdict recorded for exactly this tree (the latest verdict of each hat), each
-    independent evidence (see `independent`). A commit that changes only the profile has the same tree."""
+    independent evidence (see `independent`). A commit that changes only the profile has the same tree. `suite`: it also
+    needs a passing full-suite run on record (`suite_problem`); a merge into Herdwright's checkout does, a push does not."""
     problems = []
     for hat in GATE_HATS:
         rows = conn.execute("SELECT * FROM sessions WHERE hat=? AND verdict_tree=? ORDER BY id DESC", (hat, tree)).fetchall()
@@ -71,15 +87,58 @@ def merge_problems(conn, tree):
         last = rows[0]  # the latest verdict of the hat decides: a later blockers verdict (re-run, second reviewer) counts
         if not (last["verdict"] == "clean" and independent(last)):
             problems.append(f"{hat} of {tree[:10]} is not clean by a non-author (S{last['id']}, verdict {last['verdict'] or 'none'})")
+    if suite and (problem := suite_problem(tree)):
+        problems.append(problem)
     return problems
 
 
-def gate_reason(worktree, sha="HEAD"):
-    """Why `sha` of `worktree` may not leave it yet (`bin/hw gate check`: clean review and qa by non-authors), or None."""
+def carried_problems(conn, commits):
+    """Why the `commits` ((sha, subject) pairs) may not go out in a core PR: each names its task (`T<n> | ...`), and each
+    named task's latest review and latest qa verdict is clean and independent. The commits are what a PR from a branch
+    like `main` carries: its tree is one no verdict names, but each commit came from a task that was reviewed and qa'd."""
+    problems, tasks = [], []
+    for sha, subject in commits:
+        task = TASK_SUBJECT.match(subject)
+        if not task:
+            problems.append(f"commit {sha[:10]} ({subject!r}) names no task: a core commit starts `T<n> | `")
+        elif int(task[1]) not in tasks:
+            tasks.append(int(task[1]))
+    for tid in tasks:
+        for hat in GATE_HATS:
+            last = conn.execute("SELECT * FROM sessions WHERE task_id=? AND hat=? AND verdict_tree IS NOT NULL ORDER BY id DESC",
+                                (tid, hat)).fetchone()
+            if not last:
+                problems.append(f"T{tid}: no {hat} verdict recorded")
+            elif not (last["verdict"] == "clean" and independent(last)):
+                problems.append(f"{hat} of T{tid} is not clean by a non-author (S{last['id']}, verdict {last['verdict'] or 'none'})")
+    return problems
+
+
+def pr_problems(conn, tree, commits):
+    """Why a core PR whose head holds the code `tree` and carries `commits` may not be opened; empty when it may: the full
+    suite passed on this code (`suite_problem`) and every carried task is reviewed and qa'd (`carried_problems`)."""
+    return [p for p in [suite_problem(tree)] if p] + carried_problems(conn, commits)
+
+
+def _gate_check(sha, worktree, flags):
+    """The reason `bin/hw gate check <sha> <worktree> <flags>` refuses, or None. Run without HW_GATE_OVERRIDE: only the user's
+    own `gate check` may override."""
     hw = Path(__file__).resolve().parent.parent / "hw"
-    env = {k: v for k, v in os.environ.items() if k != "HW_GATE_OVERRIDE"}  # only the user's own `gate check` may override
-    r = subprocess.run([sys.executable, str(hw), "gate", "check", sha, str(worktree)], capture_output=True, text=True, env=env)
+    env = {k: v for k, v in os.environ.items() if k != "HW_GATE_OVERRIDE"}
+    r = subprocess.run([sys.executable, str(hw), "gate", "check", sha, str(worktree), *flags], capture_output=True, text=True, env=env)
     return None if r.returncode == 0 else (r.stderr.strip() or r.stdout.strip() or "the merge gate did not pass")
+
+
+def gate_reason(worktree, sha="HEAD", pr=False):
+    """Why `sha` of `worktree` may not leave it yet (`bin/hw gate check`: clean review and qa by non-authors), or None. `pr`:
+    it is for a PR, which in a Herdwright checkout also needs the full suite on that code (a push never does)."""
+    suite = ["--suite"] if pr and hwlib.is_herdwright_checkout(worktree) else []
+    return _gate_check(sha, worktree, suite)
+
+
+def pr_gate_reason(worktree, head, base):
+    """Why a core PR from `head` against `base` (refs of `worktree`) may not be opened (`pr_problems`), or None."""
+    return _gate_check(head, worktree, ["--pr", "--base", base])
 
 
 def prompt_refusal(agent_state, redirect):

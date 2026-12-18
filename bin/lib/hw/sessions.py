@@ -394,15 +394,46 @@ def cmd_relay_post(args):
     send_prompt(conn, s, text, redirect, f"relay-post: {args[3][:120]}")
 
 
+GATE_USAGE = ("gate check <sha|branch> [repo-dir] [--suite | --pr --base <ref>] | "
+              "gate suite [repo-dir] [--command <command>]")
+SUITE_COMMAND = "cd tests && python3 -B run_parallel.py"  # the full suite, run in the checkout it is asked about
+
+
+def option_value(args, flag):
+    """(the word after `flag`, `args` without both), or (None, args) when `flag` is not there."""
+    if flag not in args:
+        return None, args
+    at = args.index(flag)
+    if at + 1 >= len(args):
+        die(f"usage: hw {GATE_USAGE}")
+    return args[at + 1], args[:at] + args[at + 2:]
+
+
 def cmd_gate(args):
-    """gate check <sha|branch> [repo-dir] — exit 0 when the commit's code (everything outside profile/) has a clean review
-    and a clean qa verdict (both by sessions that did not author it); else print what is missing and exit 1. Read-only: usable by git hooks."""
-    if len(args) < 2 or args[0] != "check":
-        die("gate check <sha|branch> [repo-dir]")
+    """gate check <sha|branch> [repo-dir] [--suite | --pr --base <ref>] — exit 0 when the commit's code (everything outside
+    profile/) has a clean review and a clean qa verdict (both by sessions that did not author it); else print what is
+    missing and exit 1. --suite also needs a passing full-suite run on record for that code (a merge into Herdwright's
+    checkout does). --pr --base <ref>: a core PR from this commit against <ref> instead: the suite on this code, and
+    every task named in the commits <ref>..<sha> reviewed and qa'd. Read-only: usable by git hooks.
+    gate suite [repo-dir] [--command <command>] — run the full suite (default: `cd tests && python3 -B run_parallel.py`)
+    in the clean checkout repo-dir (default .), and on a pass record it for the code at its head: the stamp a merge or
+    a core PR needs. A checkout with uncommitted changes is refused without running anything."""
+    if args[:1] == ["suite"]:
+        return gate_suite(args[1:])
+    base, args = option_value(args, "--base")
+    pr, suite = "--pr" in args, "--suite" in args
+    args = [a for a in args if a not in ("--pr", "--suite")]
+    if len(args) < 2 or args[0] != "check" or pr and not base or (pr and suite):
+        die(f"usage: hw {GATE_USAGE}")
     repo_dir = args[2] if len(args) > 2 else "."
     sha = run(["git", "-C", repo_dir, "rev-parse", "--verify", args[1] + "^{commit}"]).stdout.strip()
     conn = db()
-    problems = hwgates.merge_problems(conn, hwlib.core_tree(repo_dir, sha))
+    tree = hwlib.core_tree(repo_dir, sha)
+    if pr:
+        listed = run(["git", "-C", repo_dir, "log", "--no-merges", "--format=%H%x09%s", f"{base}..{sha}"]).stdout.splitlines()
+        problems = hwgates.pr_problems(conn, tree, [tuple(line.split("\t", 1)) for line in listed])
+    else:
+        problems = hwgates.merge_problems(conn, tree, suite=suite)
     for p in problems:
         print(f"merge gate: {p}", file=sys.stderr)
     if problems and (override := os.environ.get("HW_GATE_OVERRIDE", "").strip()):
@@ -413,10 +444,30 @@ def cmd_gate(args):
     sys.exit(1 if problems else 0)
 
 
+def gate_suite(args):
+    command, args = option_value(args, "--command")
+    repo_dir = args[0] if args else "."
+    tree = hwlib.core_tree(repo_dir)
+    if tree is None:
+        die(f"{repo_dir} is not a git checkout")
+    exclude = [f":(exclude){hwlib.PROFILE_ENTRY}"] if hwlib.is_herdwright_checkout(repo_dir) else []
+    if changes := run(["git", "-C", repo_dir, "status", "--porcelain", "--", ".", *exclude]).stdout.rstrip():
+        die(f"{repo_dir} has uncommitted changes, so a passing run would say nothing about the commit; commit or discard "
+            f"them first (nothing was run):\n{changes}")
+    done = subprocess.run(command or SUITE_COMMAND, shell=True, cwd=repo_dir)
+    if done.returncode:
+        die(f"the suite failed (exit {done.returncode}) in {repo_dir}: no stamp recorded")
+    stamp = hwgates.suite_stamp(tree)
+    stamp.parent.mkdir(parents=True, exist_ok=True)
+    stamp.write_text(json.dumps({"tree": tree, "head": run(["git", "-C", repo_dir, "rev-parse", "HEAD"]).stdout.strip(),
+                                 "command": command or SUITE_COMMAND, "at": now()}, indent=2) + "\n")
+    print(f"the suite passed on {tree[:10]}: recorded in {stamp}")
+
+
 def cmd_merge(args):
     """merge <branch> [repo-dir] [--override "<reason>"] — merge a worker branch into the current branch of repo-dir
     (default: Herdwright's checkout) with `git merge --no-ff`, only when the merge gate passes (clean review + clean qa by
-    non-authors for the branch head's code, which ignores profile/). --override records the reason in the task log (the user's decision)."""
+    non-authors for the branch head's code, which ignores profile/; in a Herdwright checkout also a passing suite run, `gate suite`). --override records the reason in the task log (the user's decision)."""
     override = args[args.index("--override") + 1] if "--override" in args and args.index("--override") + 1 < len(args) else None
     args = [a for i, a in enumerate(args) if a != "--override" and (i == 0 or args[i - 1] != "--override")]
     if not args:
@@ -425,7 +476,7 @@ def cmd_merge(args):
     conn = db()
     require_lock()
     sha = run(["git", "-C", repo_dir, "rev-parse", "--verify", args[0] + "^{commit}"]).stdout.strip()
-    problems = hwgates.merge_problems(conn, hwlib.core_tree(repo_dir, sha))
+    problems = hwgates.merge_problems(conn, hwlib.core_tree(repo_dir, sha), suite=hwlib.is_herdwright_checkout(repo_dir))
     if problems and not override:
         die("refused: " + "; ".join(problems) + '. Get the review and qa done, or pass --override "<reason>" (the user\'s call)')
     trial = run(["git", "-C", repo_dir, "merge-tree", "--write-tree", "--name-only", "HEAD", sha], check=False)  # writes objects only, never the checkout

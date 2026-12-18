@@ -265,6 +265,12 @@ def core_tree(worktree, rev="HEAD"):
     return hashlib.sha256("\n".join(kept).encode()).hexdigest()
 
 
+def is_herdwright_checkout(folder):
+    """Whether `folder` is in a Herdwright checkout: it or a folder above it holds `profile.template/` (CORE_MARKER)."""
+    path = Path(folder).resolve()
+    return any((p / CORE_MARKER).is_dir() for p in (path, *path.parents))
+
+
 def session_scratch(conn, worktree):
     """The scratch folders of the sessions recorded on `worktree`: an in-place project holds them all in one
     checkout. A closed session's folder is among them while it is there (`close` keeps one that holds unique work,

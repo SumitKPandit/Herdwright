@@ -152,6 +152,11 @@ def commands_problem(toks, cwd, roots, protected, top=True):
             continue
         if name == "git" and (problem := git_problem(words, before, here, roots, protected, moved)):
             return problem
+        if name == "gh" and [str(w) for w in words[1:3]] == ["pr", "create"] and (
+                here is None or inside(here, roots[:1], "/") or hwlib.is_herdwright_checkout(here)):
+            return ("`gh pr create` in a Herdwright checkout skips the core PR gate (the full suite on the head's code, and "
+                    "review and qa of every task in its commits): open it with `bin/hw-pr create --head <ref> --base <ref> "
+                    "-- <gh pr create arguments>`")
         for w in write_targets(words):
             if why := doubt(w, here):
                 return f"`{name}`: {why}."

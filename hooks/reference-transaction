@@ -1,7 +1,8 @@
 #!/bin/sh
 # Herdwright merge gate (installed with the other hooks by bin/hw-setup). A merge commit written to `main` or a profile branch
-# needs a clean review and a clean qa verdict (by sessions that did not write the work) for the merged code (profile/ ignored):
-# `bin/hw gate check`. (pre-merge-commit cannot do this: git has not written MERGE_HEAD when it runs.)
+# needs a clean review and a clean qa verdict (by sessions that did not write the work) for the merged code (profile/ ignored)
+# and a passing full-suite run on record for it (`bin/hw gate suite`): `bin/hw gate check --suite`.
+# (pre-merge-commit cannot do this: git has not written MERGE_HEAD when it runs.)
 # Override: HW_GATE_OVERRIDE="<reason>" (logged), or `bin/hw merge <branch> --override "<reason>"`.
 # Skipped without asking: the head `bin/hw merge` just vetted (HW_MERGE_GATE_DONE=<sha>), and heads a remote-tracking
 # ref of the same branch already holds (a plain `git pull` of one's own branch), and an update that leaves the branch where
@@ -23,7 +24,7 @@ while read -r old new ref; do
     [ "$ref" != refs/heads/main ] && git merge-base --is-ancestor "$head" main 2>/dev/null && continue
     top=$(git rev-parse --show-toplevel 2>/dev/null) || continue
     [ -x "$top/bin/hw" ] || continue
-    "$top/bin/hw" gate check "$head" || {
+    "$top/bin/hw" gate check "$head" --suite || {
       echo "hw guard: merge into ${ref#refs/heads/} refused (needs clean review+qa by non-authors). Override: HW_GATE_OVERRIDE=\"<reason>\" or bin/hw merge --override. Undo the half-done merge: git reset --hard HEAD" >&2
       exit 1
     }

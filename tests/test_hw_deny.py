@@ -184,12 +184,25 @@ class DecideTests(unittest.TestCase):
         with mock.patch.object(hwdeny.hwgates, "gate_reason", return_value="no review verdict recorded") as gate:
             for command in commands:
                 self.assertIn("waits for a clean review and qa", self.bash("build", command), command)
-            gate.assert_called_with(self.wt)
+            gate.assert_called_with(self.wt, pr=True)  # a PR in a Herdwright checkout needs the suite; a push does not
             self.assertIsNone(self.bash("build", "gh pr view 3"))
             self.assertIsNone(self.bash("build", "echo gh pr create"))
         with mock.patch.object(hwdeny.hwgates, "gate_reason", return_value=None):
             for command in commands:
                 self.assertIsNone(self.bash("build", command), command)
+
+    def test_a_pr_in_a_herdwright_checkout_asks_the_gate_for_the_suite(self):
+        (self.wt / "profile.template").mkdir()
+        with mock.patch.object(hwdeny.hwgates.subprocess, "run") as run:
+            run.return_value = mock.Mock(returncode=1, stdout="", stderr="merge gate: the full suite has not passed on this code")
+            self.assertIn("the full suite has not passed on this code", self.bash("build", "gh pr create --draft --title x"))
+            self.assertEqual(run.call_args.args[0][2:], ["gate", "check", "HEAD", str(self.wt), "--suite"])
+
+    def test_a_pr_outside_a_herdwright_checkout_asks_no_suite(self):
+        with mock.patch.object(hwdeny.hwgates.subprocess, "run") as run:
+            run.return_value = mock.Mock(returncode=0, stdout="", stderr="")
+            self.assertIsNone(self.bash("build", "gh pr create --draft --title x"))
+            self.assertEqual(run.call_args.args[0][2:], ["gate", "check", "HEAD", str(self.wt)])  # review and qa only: no flag
 
     def test_the_gate_reason_comes_from_hw_gate_check(self):
         with mock.patch.object(hwdeny.hwgates.subprocess, "run") as run:

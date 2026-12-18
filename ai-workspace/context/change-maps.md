@@ -371,3 +371,29 @@ Rule: a build's first prompt cites its plan's recorded check and approval (or sa
 Lives in: `bin/lib/hwlib.py: plan_record, plan_recorded, plan_records_line`; `bin/lib/hw/sessions.py: hat_intro`.
 Find all: `grep -rn "plan_records_line\|plan_record(" bin`
 Checked by: `tests/test_hw_assign.py: FourStepTests`
+
+## Core PR gate and the suite stamp (T478)
+Rule: a core PR is opened only when the full suite passed on the head's code and every task in its commits has a clean
+review and QA by non-authors; a merge into a Herdwright checkout needs the suite record too, a push never does. A PR from
+`main` has a tree no verdict names (core reaches it by cherry-picks), so the check is the commits' tasks (`T<n> | `), not the tree.
+Lives in: `bin/lib/hwgates.py: suite_stamp, suite_problem, merge_problems(suite=), carried_problems, pr_problems, gate_reason(pr=),
+pr_gate_reason` — the rules; `bin/lib/hw/sessions.py: cmd_gate, gate_suite, cmd_merge` — `gate check --suite|--pr --base`, `gate
+suite` (runs the suite in a clean checkout, writes `<profile>/.cache/suite-passed/<core tree>`), `merge`; `hooks/reference-transaction`
+and `bin/lib/hwconductor.py: clean_unmerged` — merges ask for it; `bin/hw-pr: cmd_create` — opens the PR; `bin/lib/hwdeny.py` —
+a build's `gh pr create` passes `pr=True`; `bin/hw-pretool: commands_problem` — the coordinator's refusal;
+`templates/hats/qa/hat.md` — QA runs `gate suite` in its scratch clone (`bin/lib/hwlib.py: is_herdwright_checkout`).
+Find all: `grep -rn "suite_stamp\|suite_problem\|pr_problems\|--suite" bin hooks templates`
+Checked by: `tests/test_hw_gates.py: SuiteStampTests, PullRequestGateTests, MergeGateTests, HwCheckoutMergeTests, MergeHookTests,
+MergeHookEndToEndTests`, `tests/test_hw_pr.py: CreateTests`, `tests/test_hw_deny.py`, `tests/test_hw_pretool.py`,
+`tests/test_hooks.py: ReferenceTransaction`, `tests/test_hw_conductor.py: AutomaticMergeTests` (their stamp: `tests/_stamp.py`)
+
+## Saved profiles of older releases (T478)
+Rule: every change opens a profile and database made by an older release without losing or breaking anything.
+Lives in: `tests/old_profiles/<tag>/` — `profile/` (every file of a profile made by the tag's own `bin/hw`, but `.cache/` and
+the database) and `hw.sql` (its dump), paths as `/saved`, one fixed timestamp, nothing personal (the tags have no `app/`);
+`tests/old_profiles/make.py <tag>` — builds the tag (`git archive`), runs its `first-run`, `repo add`, `task add`, `q add`,
+`q answer`, `log`, `configure`, `name --set`, adds the closed sessions no command makes, and refuses to write a file holding a
+machine path, an email or a term of the profile's public deny list.
+Find all: `ls tests/old_profiles; grep -n "READS\|ELSEWHERE" tests/test_hw_old_profiles.py`
+Add a release: `python3 tests/old_profiles/make.py <tag>`, add it to `TAGS` in the test. A new command of `bin/hw` is read in `READS` or named in `ELSEWHERE` with its reason (a test fails until it is).
+Checked by: `tests/test_hw_old_profiles.py` (`BreakingChangeIsCaughtTests` proves a renamed column or a dropped settings key fails it)

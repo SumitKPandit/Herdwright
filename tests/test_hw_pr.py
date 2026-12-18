@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 import _load
+from _stamp import stamp_suite
 
 pr = _load.load("hw-pr")
 
@@ -227,3 +228,75 @@ class StateThroughFakeGhTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CreateTests(unittest.TestCase):
+    """`hw-pr create --head <ref> --base <ref> -- <gh pr create arguments>`: opens the PR (the fake `gh` records it) only when
+    the core PR gate is clean: the suite stamp for the head's code, and each task in `base..head` reviewed and qa'd."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.profile, self.repo = self.root / "profile", self.root / "core"
+        (self.profile / "config").mkdir(parents=True)
+        (self.profile / "profile.md").write_text("# test profile\n")
+        self.repo.mkdir()
+        for step in (["init", "-q", "-b", "main"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
+            self.git(*step)
+        self.commit("a.txt", "T1 | Start")
+        self.git("checkout", "-q", "-b", "topic")
+        self.commit("b.txt", "T7 | Add a thing")
+        self.tree = _load.hwlib.core_tree(self.repo, "topic")
+        self.env = {**{k: v for k, v in os.environ.items() if not k.startswith("HW_")}, "HW_PROFILE_DIR": str(self.profile),
+                    "FAKE_HERDR_DIR": str(self.root),
+                    "PATH": f"{_load.HOME / 'tests' / 'fakes' / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}"}
+        subprocess.run([sys.executable, str(_load.HOME / "bin" / "hw"), "task", "list"], env=self.env, check=True, capture_output=True)  # makes the DB
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True)
+
+    def commit(self, name, subject):
+        (self.repo / name).write_text(subject)
+        self.git("add", ".")
+        self.git("commit", "-qm", subject)
+
+    def reviewed(self, task, *hats):
+        conn = sqlite3.connect(self.profile / "db" / "hw.db")
+        with conn:
+            for hat in hats:
+                conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,verdict,verdict_tree,core_start,"
+                             "created_at,updated_at) VALUES (?,'hw','main','topic',?,?,'closed',?,'clean','t','t','2026-12-18 10:00','2026-12-18 10:00')",
+                             (task, str(self.repo), f"{hat}-t{task}", hat))
+        conn.close()
+
+    def create(self):
+        return subprocess.run([sys.executable, str(_load.HOME / "bin" / "hw-pr"), "create", "--head", "topic", "--base", "main",
+                               "--repo-dir", str(self.repo), "--", "--draft", "--title", "T7 | Add a thing"],
+                              capture_output=True, text=True, env=self.env)
+
+    def opened(self):
+        path = self.root / "gh-created.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_a_clean_gate_opens_the_pr_once_with_the_given_arguments(self):
+        self.reviewed(7, "review", "qa")
+        stamp_suite(self.tree, self.profile)
+        r = self.create()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.opened(), [["pr", "create", "--draft", "--title", "T7 | Add a thing"]])
+        self.assertIn("https://github.com/o/r/pull/99", r.stdout)
+
+    def test_a_gate_that_is_not_clean_opens_nothing_and_prints_every_problem(self):
+        self.reviewed(7, "review")
+        r = self.create()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.opened(), [])
+        self.assertIn("the full suite has not passed on this code", r.stderr)
+        self.assertIn("T7", r.stderr)
+        self.assertIn("no qa verdict", r.stderr)
+
+    def test_a_workers_override_variable_does_not_open_it(self):
+        self.env["HW_GATE_OVERRIDE"] = "a worker's own"
+        r = self.create()
+        self.assertEqual((r.returncode, self.opened()), (1, []), r.stderr)

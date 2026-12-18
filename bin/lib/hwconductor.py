@@ -257,10 +257,11 @@ def core_sync_in(home):
     return sync
 
 
-def clean_unmerged(conn, home, tid):
+def clean_unmerged(conn, home, tid, suite=True):
     """(branch, the checkout's branch) of task `tid` when the conductor may merge it, else None: its latest review or
     QA session's branch belongs to Herdwright's checkout `home`, is based on the branch `home` has checked out, is not
-    in it yet, and passes the merge gate (`bin/hw merge` checks the gate again)."""
+    in it yet, and passes the merge gate with the suite (`bin/hw merge` checks the gate again); `suite=False` leaves the suite
+    out, to find a branch that waits for nothing else."""
     s = conn.execute("SELECT * FROM sessions WHERE task_id=? AND hat IN ('review','qa') ORDER BY id DESC", (tid,)).fetchone()
     into = hwlib.git(home, "branch", "--show-current").stdout.strip()
     if not s or not into or s["base"] != into:
@@ -271,7 +272,7 @@ def clean_unmerged(conn, home, tid):
     head = hwlib.git(home, "rev-parse", "--verify", "--quiet", f"refs/heads/{s['branch']}")
     if not head.ok or hwlib.git(home, "merge-base", "--is-ancestor", head.stdout.strip(), "HEAD").ok:
         return None
-    if hwgates.merge_problems(conn, hwlib.core_tree(home, head.stdout.strip())):
+    if hwgates.merge_problems(conn, hwlib.core_tree(home, head.stdout.strip()), suite=suite):
         return None
     return s["branch"], into
 
@@ -283,7 +284,12 @@ def merge_clean(conn, cli, sync, home, tid, mine):
     once per reason."""
     found = hwlib.auto_merge_on() and clean_unmerged(conn, home, tid)
     if not found:
-        return []
+        waits = hwlib.auto_merge_on() and clean_unmerged(conn, home, tid, suite=False)
+        if not waits:
+            return []
+        line = _once(mine, "merge_needs_suite", tid, f"T{tid} is clean but not merged: the full suite has not passed on {waits[0]} "
+                     f"(`bin/hw gate suite <a clean checkout of it>`, which qa runs); then `bin/hw merge {waits[0]}`")
+        return [line] if line else []
     branch, into = found
     rc, out = _run(conn, cli, ["merge", branch])
     if rc != 0:
