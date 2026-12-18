@@ -72,9 +72,9 @@ then `cd tests && python3 -B run_parallel.py`) and `secrets` (`gitleaks` on the 
 guards its shape: pull_request only, no secret, read-only token, timeouts, actions pinned to full commits, tools to exact versions,
 `fetch-depth: 0` (tests build old profiles from release tags). Settings: `ruff.toml` (rules `F`, `E9`; `bin/hw` and `bin/lib/hw/*.py`
 share one namespace, so their cross-file names and imports are exempt: `PARTS` in `bin/hw`) and `.prettierrc.json`, both
-`160` wide, the width that changed the fewest lines. The suite runs on `macos-latest` only: on Linux `bin/hw-setup`'s install lines
+`160` wide, the width that changed the fewest lines; `target-version` is `py312`, the lowest the code runs on (a later one makes `ruff format` write `except A, B:`, which only 3.14 reads, and tests run the scripts with the system python). The whole repo was formatted once in one commit that `.git-blame-ignore-revs` lists (`git config blame.ignoreRevsFile .git-blame-ignore-revs`; GitHub reads it itself). The suite runs on `macos-latest` only: on Linux `bin/hw-setup`'s install lines
 fail under dash (`set -o pipefail`), which makes `test_hw_setup.SetupCase` hang, and more classes fail
-(`ai-workspace/changes/t480-repo-ci/verification.md`). Settings the repo owner makes in GitHub (not in the repo): the five checks
+(git's `--remerge-diff` on old git, the Electron window test with no display, timing; seen in Docker, T480). Settings the repo owner makes in GitHub (not in the repo): the five checks
 required to merge, set after the first run lists them, and approval of workflow runs from a fork's first pull request.
 
 ## Docs index
