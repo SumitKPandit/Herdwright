@@ -16,10 +16,15 @@ const TOOLS: Record<string, (detail: string) => string> = {
 
 export function stepWords(step: LineStep): string {
   switch (step.kind) {
-    case "working": return "Working";
-    case "thinking": return "Thinking";
-    case "compacting": return "Compacting the conversation";
-    case "permission": return `Waiting on your permission: ${step.tool}`;
-    case "tool": return TOOLS[step.tool]?.(step.detail) ?? `Using ${step.tool}: ${step.detail}`;
+    case "working":
+      return "Working";
+    case "thinking":
+      return "Thinking";
+    case "compacting":
+      return "Compacting the conversation";
+    case "permission":
+      return `Waiting on your permission: ${step.tool}`;
+    case "tool":
+      return TOOLS[step.tool]?.(step.detail) ?? `Using ${step.tool}: ${step.detail}`;
   }
 }

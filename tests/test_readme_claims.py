@@ -10,6 +10,7 @@ Each file's source carries one HTML comment per block (a paragraph, a list item,
 A block without a comment fails, and so does a comment that names a test that does not exist. A class that
 `per_runtime` turns into one class per runtime is named by its base name (`Watch` for `WatchOnClaude`). That the named
 tests pass is the test run's own business: this file checks that each one is there to be run."""
+
 import ast
 import re
 import unittest
@@ -55,8 +56,13 @@ def blocks(text):
 def tests_in(path):
     """{"Class.test_name"} for every test method written in a test file."""
     tree = ast.parse(path.read_text())
-    return {f"{node.name}.{item.name}" for node in tree.body if isinstance(node, ast.ClassDef)
-            for item in node.body if isinstance(item, ast.FunctionDef) and item.name.startswith("test_")}
+    return {
+        f"{node.name}.{item.name}"
+        for node in tree.body
+        if isinstance(node, ast.ClassDef)
+        for item in node.body
+        if isinstance(item, ast.FunctionDef) and item.name.startswith("test_")
+    }
 
 
 def anchor(heading):
@@ -74,8 +80,7 @@ def broken_links(path):
         file = (path.parent / name).resolve() if name else path
         if not file.exists():
             found.append(f"{path.name}: {target}: no such file")
-        elif fragment and file.suffix == ".md" and fragment not in {
-                anchor(line.lstrip("#")) for line in file.read_text().splitlines() if line.startswith("#")}:
+        elif fragment and file.suffix == ".md" and fragment not in {anchor(line.lstrip("#")) for line in file.read_text().splitlines() if line.startswith("#")}:
             found.append(f"{path.name}: {target}: no such heading")
     return found
 
@@ -114,12 +119,14 @@ class ReadmeClaims(unittest.TestCase):
         self.assertEqual(problems(backed), [])
         self.assertEqual(problems(backed + "\nIt also makes coffee.\n"), ["line 9: nothing backs this block: It also makes coffee."])
         self.assertEqual(problems(backed + "- A new bullet.\n"), ["line 8: nothing backs this block: - A new bullet."])
-        self.assertEqual(problems(f"It flies.\n<!-- test: {here}_not -->\n"),
-                         [f"line 1: `test: {here}_not`: test_readme_claims.py has no such test"])
-        self.assertEqual(problems("It flies.\n<!-- test: test_missing.py::A.test_b -->\n"),
-                         ["line 1: `test: test_missing.py::A.test_b` names no test_*.py file in tests/"])
-        self.assertEqual(problems(f"It flies.\n<!-- smoke: {here} -->\n"),  # a default-run test is not a smoke check
-                         [f"line 1: `smoke: {here}` names no smoke_*.py file in tests/"])
+        self.assertEqual(problems(f"It flies.\n<!-- test: {here}_not -->\n"), [f"line 1: `test: {here}_not`: test_readme_claims.py has no such test"])
+        self.assertEqual(
+            problems("It flies.\n<!-- test: test_missing.py::A.test_b -->\n"), ["line 1: `test: test_missing.py::A.test_b` names no test_*.py file in tests/"]
+        )
+        self.assertEqual(
+            problems(f"It flies.\n<!-- smoke: {here} -->\n"),  # a default-run test is not a smoke check
+            [f"line 1: `smoke: {here}` names no smoke_*.py file in tests/"],
+        )
         self.assertEqual(problems("It flies.\n<!-- test: -->\n"), ["line 1: an empty `test:` marker"])
         self.assertEqual(problems("One.\n<!-- note: a limit -->\n\nTwo.\n\n<!-- steps -->\n\n| a |\n|---|\n\n<!-- note: x -->\n"), [])
 
@@ -132,14 +139,17 @@ class ReadmeClaims(unittest.TestCase):
 
     def test_it_names_nobody_but_the_author_and_keeps_the_stated_limits(self):
         readme = " ".join(user_docs().split())
-        for said in ("**The guards are not a sandbox.** They stop ordinary commands and refuse what they cannot read; they are not proof against a "
-                     "session that deliberately works around them, for example by writing a program and running it.",
-                     "a write made by a program the guard does not know as a file writer (`python3 -c …`, `gzip`, `tar`, `uniq`, `awk`, "
-                     "`sort -o`, a script file), also behind a wrapper the guard does not list",
-                     "only the wrappers listed in `bin/lib/hwshell.py` are looked through",
-                     "During testing the free OpenCode models hit an account-wide usage limit (HTTP 429)",
-                     "**The mechanisms are tested; the model's obedience is not guaranteed.**",
-                     "followed a strict five-step order in 2 of 3 runs", "Copyright 2026 Sumit Kumar Pandit"):
+        for said in (
+            "**The guards are not a sandbox.** They stop ordinary commands and refuse what they cannot read; they are not proof against a "
+            "session that deliberately works around them, for example by writing a program and running it.",
+            "a write made by a program the guard does not know as a file writer (`python3 -c …`, `gzip`, `tar`, `uniq`, `awk`, "
+            "`sort -o`, a script file), also behind a wrapper the guard does not list",
+            "only the wrappers listed in `bin/lib/hwshell.py` are looked through",
+            "During testing the free OpenCode models hit an account-wide usage limit (HTTP 429)",
+            "**The mechanisms are tested; the model's obedience is not guaranteed.**",
+            "followed a strict five-step order in 2 of 3 runs",
+            "Copyright 2026 Sumit Kumar Pandit",
+        ):
             self.assertIn(said, readme)
         self.assertIsNone(re.search(r"\b[A-Z]{2,}-\d+\b|@[a-z0-9-]+\.[a-z]{2,}", readme))  # no ticket key, no address
 
@@ -156,11 +166,9 @@ class ReadmeClaims(unittest.TestCase):
         start = re.search(r"^## Start\b.*?(?=^## |\Z)", readme, re.M | re.S)
         self.assertIsNotNone(start, "a `## Start` section")
         self.assertEqual(len(re.findall(r"^\d+\. ", start.group(0), re.M)), 3)  # exactly three steps
-        recording = [block for _, block in blocks(readme)
-                     if "](docs/demo-script.md)" in block and re.search(r"<!--\s*note:[^>]*recording", block)]
+        recording = [block for _, block in blocks(readme) if "](docs/demo-script.md)" in block and re.search(r"<!--\s*note:[^>]*recording", block)]
         self.assertTrue(recording, "a recording slot: a block marked as a note about the recording, linking the script")
-        places = [readme.find(PROMISE), readme.find("\n## What you will see\n"), start.start(),
-                  readme.find(recording[0]), readme.find("](docs/reference.md")]
+        places = [readme.find(PROMISE), readme.find("\n## What you will see\n"), start.start(), readme.find(recording[0]), readme.find("](docs/reference.md")]
         self.assertNotIn(-1, places)
         self.assertEqual(places, sorted(places))  # in this order
 

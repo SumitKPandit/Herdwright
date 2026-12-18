@@ -72,10 +72,11 @@ def board_data_now():
 def running_workers():
     """The worker sessions that run or wait on the user, oldest first: the desktop app's Workers pane."""
     with contextlib.closing(db()) as conn:
-        rows = conn.execute("SELECT s.id, s.task_id, t.title, s.hat, s.status FROM sessions s JOIN tasks t ON t.id=s.task_id "
-                            "WHERE s.status IN ('running','waiting_user') ORDER BY s.id").fetchall()
-    return [{"session": f"S{r['id']}", "task": f"T{r['task_id']}", "title": r["title"], "hat": r["hat"], "state": r["status"]}
-            for r in rows]
+        rows = conn.execute(
+            "SELECT s.id, s.task_id, t.title, s.hat, s.status FROM sessions s JOIN tasks t ON t.id=s.task_id "
+            "WHERE s.status IN ('running','waiting_user') ORDER BY s.id"
+        ).fetchall()
+    return [{"session": f"S{r['id']}", "task": f"T{r['task_id']}", "title": r["title"], "hat": r["hat"], "state": r["status"]} for r in rows]
 
 
 def plan_to_approve(task):
@@ -137,8 +138,9 @@ def serve_board():
             time.sleep(0.25)
     port = board_port()
     server = board_server(port)
-    write_state(BOARD_PID_PATH, {"pid": os.getpid(), "port": port, "home": str(HW_HOME), "code": board_code(),
-                                 "started": now()})  # whole: `board_alive` never reads it half written
+    write_state(
+        BOARD_PID_PATH, {"pid": os.getpid(), "port": port, "home": str(HW_HOME), "code": board_code(), "started": now()}
+    )  # whole: `board_alive` never reads it half written
     atexit.register(lambda: BOARD_PID_PATH.unlink(missing_ok=True))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so the pid file goes too
     server.serve_forever()
@@ -159,8 +161,13 @@ def board_line():
     if port_taken(port):
         return f"board: not started: port {port} is taken by another program (choose another with board_port in config/settings.json)"
     with open(BOARD_LOG_PATH, "a") as log:
-        subprocess.Popen([sys.executable, str(HW_HOME / "bin" / "hw"), "board", "serve"], stdout=log, stderr=subprocess.STDOUT,
-                         start_new_session=True, env=os.environ | {"HW_PROFILE_DIR": str(PROFILE_DIR)})
+        subprocess.Popen(
+            [sys.executable, str(HW_HOME / "bin" / "hw"), "board", "serve"],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            env=os.environ | {"HW_PROFILE_DIR": str(PROFILE_DIR)},
+        )
     for _ in range(20):
         time.sleep(0.25)
         if (board_alive() or 0) > 0:
@@ -236,12 +243,26 @@ def coordinator_kit():
         die(NO_OPENCODE_MODEL)
     # the root model keeps no variant: the agent's model carries it
     chosen = {"model": model} | ({"agents": {"build": {"model": f"{model}#{variant}"}}} if variant else {})
-    (config_dir / "opencode.json").write_text(json.dumps({
-        "$schema": "https://opencode.ai/config.json", **chosen,
-        "permissions": coordinator_permissions(),
-        "instructions": [str(p) for p in [manual_file()] + start_reading()]}, indent=2) + "\n")
-    return {"config_dir": config_dir, "record": home / "coordinator.json", "model": model, "variant": variant,
-            "server": private_server(config_dir / "server.log"), "temporary": None if has_profile else home}
+    (config_dir / "opencode.json").write_text(
+        json.dumps(
+            {
+                "$schema": "https://opencode.ai/config.json",
+                **chosen,
+                "permissions": coordinator_permissions(),
+                "instructions": [str(p) for p in [manual_file()] + start_reading()],
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    return {
+        "config_dir": config_dir,
+        "record": home / "coordinator.json",
+        "model": model,
+        "variant": variant,
+        "server": private_server(config_dir / "server.log"),
+        "temporary": None if has_profile else home,
+    }
 
 
 def open_coordinator(kit):
@@ -250,11 +271,15 @@ def open_coordinator(kit):
     Returns (the server process, the session id or None, "" or why this session must not act as Herdwright). The record is
     written only for a session whose guard is proven."""
     server = kit["server"]
-    env = os.environ | {"OPENCODE_CONFIG_DIR": str(kit["config_dir"]), "OPENCODE_PASSWORD": server["password"],
-                        COORDINATOR_ENV: str(kit["record"])}
+    env = os.environ | {"OPENCODE_CONFIG_DIR": str(kit["config_dir"]), "OPENCODE_PASSWORD": server["password"], COORDINATOR_ENV: str(kit["record"])}
     with open(server["log"], "w") as log:  # the log names a plugin that failed to load
-        process = subprocess.Popen(["opencode", "serve", "--print-logs", "--log-level", "warn", "--hostname", "127.0.0.1",
-                                    "--port", server["url"].rsplit(":", 1)[1]], env=env, cwd=HW_HOME, stdout=log, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(
+            ["opencode", "serve", "--print-logs", "--log-level", "warn", "--hostname", "127.0.0.1", "--port", server["url"].rsplit(":", 1)[1]],
+            env=env,
+            cwd=HW_HOME,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
     session = None
     try:
         session, problem = opencode_session(server, HW_HOME, "hw", kit["model"], kit["variant"])
@@ -266,9 +291,22 @@ def open_coordinator(kit):
         raise
     if not problem:
         kit["record"].touch(mode=0o600)  # it holds the server's password: the watcher wakes the coordinator through it
-        kit["record"].write_text(json.dumps({
-            "runtime": "opencode", "session": session, "server": {key: server[key] for key in ("url", "password")},
-            "server_pid": process.pid, "model": kit["model"], "variant": kit["variant"], "guard": "live", "started_at": now()}, indent=2) + "\n")
+        kit["record"].write_text(
+            json.dumps(
+                {
+                    "runtime": "opencode",
+                    "session": session,
+                    "server": {key: server[key] for key in ("url", "password")},
+                    "server_pid": process.pid,
+                    "model": kit["model"],
+                    "variant": kit["variant"],
+                    "guard": "live",
+                    "started_at": now(),
+                },
+                indent=2,
+            )
+            + "\n"
+        )
     return process, session, problem
 
 
@@ -294,8 +332,10 @@ def cmd_coordinator(args):
     if os.environ.get("HW_SESSION"):
         die(f"this is worker session {os.environ['HW_SESSION']}, not Herdwright: `coordinator` is for the user's own terminal.")
     if install_runtime() != "opencode":
-        die(f"this install runs on Claude Code: start `claude` in {HW_HOME}. (To run on OpenCode instead, set "
-            f"\"runtime\": \"opencode\" in {PROFILE_DIR / 'config' / 'settings.json'}.)")
+        die(
+            f"this install runs on Claude Code: start `claude` in {HW_HOME}. (To run on OpenCode instead, set "
+            f"\"runtime\": \"opencode\" in {PROFILE_DIR / 'config' / 'settings.json'}.)"
+        )
     if not shutil.which("opencode"):
         die("`opencode` is not installed or not on PATH")
     if note := old_profile_variable_note():
@@ -307,13 +347,18 @@ def cmd_coordinator(args):
         print(note)
     open_already = read_json(coordinator_record_path(), None)
     if isinstance(open_already, dict) and server_alive(open_already):  # a second one would take over its record, then delete it
-        die(f"a coordinator is already open (session {open_already.get('session')}, server pid {open_already['server_pid']}, "
-            f"started {open_already.get('started_at')}): close it first. If it is gone, delete {coordinator_record_path()}.")
+        die(
+            f"a coordinator is already open (session {open_already.get('session')}, server pid {open_already['server_pid']}, "
+            f"started {open_already.get('started_at')}): close it first. If it is gone, delete {coordinator_record_path()}."
+        )
     kit = coordinator_kit()
     for sig in (signal.SIGHUP, signal.SIGTERM):  # a closed terminal must not leave the server behind
         signal.signal(sig, lambda number, frame: sys.exit(128 + number))
-    print(f"starting the coordinator on {kit['model']} ({kit['variant'] or 'its default variant'}) and proving its guard: one model turn …",
-          file=sys.stderr if serve else sys.stdout, flush=True)
+    print(
+        f"starting the coordinator on {kit['model']} ({kit['variant'] or 'its default variant'}) and proving its guard: one model turn …",
+        file=sys.stderr if serve else sys.stdout,
+        flush=True,
+    )
     process, session, problem = open_coordinator(kit)
     try:
         if problem:
@@ -379,23 +424,30 @@ def choose_opencode_model():
     if model_choice("opencode").get("model"):
         return
     last_model, last_variant = opencode_last_model()
-    answer = ask_user("Which model should Herdwright and its workers run on (provider/model, as `opencode models` lists them)?"
-                      + (f" [{last_model}]" if last_model else ""))
+    answer = ask_user(
+        "Which model should Herdwright and its workers run on (provider/model, as `opencode models` lists them)?" + (f" [{last_model}]" if last_model else "")
+    )
     model = answer or (last_model if answer is not None else None)
     if not model and answer == "":
-        die("a model is needed: OpenCode's server has no default that is yours. `opencode models` lists them; "
-            "run `bin/hw coordinator` again and type one (provider/model).")
+        die(
+            "a model is needed: OpenCode's server has no default that is yours. `opencode models` lists them; "
+            "run `bin/hw coordinator` again and type one (provider/model)."
+        )
     if not model:
-        die(f"no model is set for OpenCode in {OPENCODE_CONFIG_PATH}, and OpenCode's server has no default that is yours. "
-            "Run `bin/hw coordinator` in a terminal and answer its question, or `bin/hw configure --model <provider/model>`.")
+        die(
+            f"no model is set for OpenCode in {OPENCODE_CONFIG_PATH}, and OpenCode's server has no default that is yours. "
+            "Run `bin/hw coordinator` in a terminal and answer its question, or `bin/hw configure --model <provider/model>`."
+        )
     if problem := model_problem("opencode", "model", model):
         die(problem)
     offered = last_variant if model == last_model else None
-    variant = ask_user("Which variant of it (the model's own name for how hard it thinks; nothing: its default)?"
-                       + (f" [{offered}]" if offered else "")) or offered
+    variant = (
+        ask_user("Which variant of it (the model's own name for how hard it thinks; nothing: its default)?" + (f" [{offered}]" if offered else "")) or offered
+    )
     store_config(OPENCODE_CONFIG_PATH, {"model": model} | ({"variant": variant} if variant else {}))
-    print(f"stored: model {model}, variant {variant or 'the model default'} in {OPENCODE_CONFIG_PATH}. "
-          "To change it later, tell Herdwright which model you want.")
+    print(
+        f"stored: model {model}, variant {variant or 'the model default'} in {OPENCODE_CONFIG_PATH}. To change it later, tell Herdwright which model you want."
+    )
 
 
 def cmd_runtime(args):

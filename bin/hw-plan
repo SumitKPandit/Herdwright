@@ -33,6 +33,7 @@ Usage
       <id>-<slug>.md skeletons there, shaped like templates/brief.md with `<FILL: ...>` for what Herdwright adds.
       exit 0 ok (warnings allowed) · 1 problems, nothing written · 2 no such file
 """
+
 import argparse
 import os
 import re
@@ -44,6 +45,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import hwlib  # noqa: E402
+
 
 def find_plan(ref):
     if re.fullmatch(r"T\d+", ref):
@@ -72,8 +74,15 @@ def progress(steps, plan_mtime, now=None):
     awaiting = sum(not s["done"] and hwlib.step_exempt(s) for s in steps)
     cur = todo[0] if todo else None
     age = int((now - plan_mtime) // 60)
-    out = {"done": sum(s["done"] for s in steps), "total": len(steps) - awaiting, "awaiting": awaiting, "next": cur["text"][:120] if cur else None,
-           "remaining_est_min": sum(s["est_min"] or 0 for s in todo), "minutes_since_update": age, "overrun": False}
+    out = {
+        "done": sum(s["done"] for s in steps),
+        "total": len(steps) - awaiting,
+        "awaiting": awaiting,
+        "next": cur["text"][:120] if cur else None,
+        "remaining_est_min": sum(s["est_min"] or 0 for s in todo),
+        "minutes_since_update": age,
+        "overrun": False,
+    }
     if cur and cur["est_min"] and age > 2 * cur["est_min"]:
         out["overrun"] = f"step {cur['n']} estimated {cur['est_min']} min, {age} min since the plan last changed"
     return out
@@ -89,7 +98,7 @@ def parse_units(text):
     heads = list(UNIT_HEAD.finditer(text))
     units = []
     for h, nxt in zip(heads, heads[1:] + [None]):
-        body = text[h.end():nxt.start() if nxt else len(text)]
+        body = text[h.end() : nxt.start() if nxt else len(text)]
         body = re.split(r"\n#{1,4} (?!Unit\b)", body)[0]  # the next non-unit heading ends the unit
         fields, last = {}, None
         for line in body.splitlines():
@@ -100,10 +109,19 @@ def parse_units(text):
             elif last and line.strip() and line.startswith((" ", "\t")):
                 fields[last] += " " + line.strip()  # indented continuation of the previous field
         deps = [d.strip() for d in re.split(r"[,;]", fields.get("depends on", "")) if d.strip()]
-        units.append({"id": h.group(1), "title": h.group(2), "scope": fields.get("scope"), "done_when": fields.get("done when"),
-                      "files": [f.strip().strip("`") for f in fields.get("files", "").split(",") if f.strip()],
-                      "estimate": fields.get("estimate"), "est_min": hwlib.estimate_minutes(fields.get("estimate") or ""),
-                      "deps": [] if [d.lower() for d in deps] == ["none"] else deps, "_fields": fields})
+        units.append(
+            {
+                "id": h.group(1),
+                "title": h.group(2),
+                "scope": fields.get("scope"),
+                "done_when": fields.get("done when"),
+                "files": [f.strip().strip("`") for f in fields.get("files", "").split(",") if f.strip()],
+                "estimate": fields.get("estimate"),
+                "est_min": hwlib.estimate_minutes(fields.get("estimate") or ""),
+                "deps": [] if [d.lower() for d in deps] == ["none"] else deps,
+                "_fields": fields,
+            }
+        )
     return units
 
 
@@ -129,7 +147,7 @@ def check_units(units):
 
     def wave(uid, trail=()):
         if uid in trail:
-            raise ValueError(" -> ".join((*trail[trail.index(uid):], uid)))
+            raise ValueError(" -> ".join((*trail[trail.index(uid) :], uid)))
         if uid not in waves:
             waves[uid] = 1 + max((wave(d, (*trail, uid)) for d in deps[uid]), default=-1)
         return waves[uid]
@@ -148,8 +166,9 @@ def check_units(units):
                 seen.add(d)
                 todo += deps[d]
         return seen
+
     for i, a in enumerate(units):
-        for b in units[i + 1:]:
+        for b in units[i + 1 :]:
             shared = sorted(set(a["files"]) & set(b["files"]))
             if shared and a["id"] not in ancestors(b["id"]) and b["id"] not in ancestors(a["id"]):
                 warnings.append(f"units {a['id']} and {b['id']} can run at the same time but both touch {', '.join(shared)}")
@@ -218,9 +237,9 @@ def cmd_split(a):
             return [f"{path.name}: {len(d['problems'])} problem(s)"] + ["  - " + p for p in d["problems"]]
         lines = [f"{path.name}: {len(d['units'])} unit(s)"]
         for u in sorted(d["units"], key=lambda u: u["wave"]):
-            lines.append(f"  wave {u['wave']}  {u['id']}: {u['title']} (~{u['est_min']} min)"
-                         + (f"  after {', '.join(u['deps'])}" if u["deps"] else ""))
+            lines.append(f"  wave {u['wave']}  {u['id']}: {u['title']} (~{u['est_min']} min)" + (f"  after {', '.join(u['deps'])}" if u["deps"] else ""))
         return lines + ["  ! " + w for w in d["warnings"]] + [f"  wrote {w}" for w in d["written"]]
+
     hwlib.emit(data, a.json, render)
     return 1 if problems else 0
 
@@ -257,7 +276,7 @@ def ticked(text, steps, evidence):
     """The text with each step's box ticked and ` Evidence: <evidence>` at the end of its line (before a CR)."""
     for st in sorted(steps, key=lambda s: s["box"], reverse=True):
         end = st["end"] - (text[st["end"] - 1] == "\r")
-        text = text[:st["box"]] + "x" + text[st["box"] + 1:end].rstrip(" \t") + f" Evidence: {evidence}" + text[end:]
+        text = text[: st["box"]] + "x" + text[st["box"] + 1 : end].rstrip(" \t") + f" Evidence: {evidence}" + text[end:]
     return text
 
 
@@ -291,8 +310,12 @@ def cmd_tick(a):
     text = ticked(text, chosen, evidence)
     write_atomically(path, text.encode())
     lint = hwlib.plan_lint(parse(text), hwlib.is_aidlc_plan(text))
-    print("\n".join([f"{path.name}: ticked " + ", ".join(f"step {s['n']}" for s in chosen),
-                     f"{path.name}: " + (f"{len(lint)} problem(s)" if lint else "ok")] + ["  - " + p for p in hwlib.cap_lines(lint, 20)]))
+    print(
+        "\n".join(
+            [f"{path.name}: ticked " + ", ".join(f"step {s['n']}" for s in chosen), f"{path.name}: " + (f"{len(lint)} problem(s)" if lint else "ok")]
+            + ["  - " + p for p in hwlib.cap_lines(lint, 20)]
+        )
+    )
     return 1 if lint else 0
 
 
@@ -312,9 +335,11 @@ def main(argv=None):
         p.add_argument("plan")
         p.add_argument("--json", action="store_true")
         if n == "check":
-            p.add_argument("--hat", default=os.environ.get("HW_HAT") or "build",
-                           help="whose plan: an analyst's has questions, sources and evidence instead of tests "
-                                "(default: HW_HAT, else a build's)")
+            p.add_argument(
+                "--hat",
+                default=os.environ.get("HW_HAT") or "build",
+                help="whose plan: an analyst's has questions, sources and evidence instead of tests (default: HW_HAT, else a build's)",
+            )
     tick = sub.add_parser("tick")
     tick.add_argument("plan")
     tick.add_argument("steps", nargs="+")
@@ -335,13 +360,24 @@ def main(argv=None):
         check = hwlib.analysis_plan_problems if getattr(a, "hat", None) == hwlib.ANALYST_HAT else hwlib.plan_check_problems
         text = path.read_text()
         problems = check(text) if a.cmd == "check" else hwlib.plan_lint(steps, hwlib.is_aidlc_plan(text))
-        hwlib.emit({"plan": str(path), "problems": problems}, a.json,
-                    lambda d: [f"{path.name}: " + ("ok" if not problems else f"{len(problems)} problem(s)")] + ["  - " + p for p in hwlib.cap_lines(problems, 20)])
+        hwlib.emit(
+            {"plan": str(path), "problems": problems},
+            a.json,
+            lambda d: [f"{path.name}: " + ("ok" if not problems else f"{len(problems)} problem(s)")] + ["  - " + p for p in hwlib.cap_lines(problems, 20)],
+        )
         return 1 if problems else 0
     pr = progress(steps, path.stat().st_mtime)
-    hwlib.emit(pr, a.json, lambda d: [f"{path.name}: {d['done']}/{d['total']} done{f" (+{d['awaiting']} awaiting merge/PR)" if d["awaiting"] else ""}, ~{d['remaining_est_min']} min estimated left"
-                                       + (f"; next: {d['next']}" if d["next"] else "; complete")]
-                + ([f"  ! OVERRUN: {d['overrun']}"] if d["overrun"] else []))
+    hwlib.emit(
+        pr,
+        a.json,
+        lambda d: (
+            [
+                f"{path.name}: {d['done']}/{d['total']} done{f" (+{d['awaiting']} awaiting merge/PR)" if d["awaiting"] else ""}, ~{d['remaining_est_min']} min estimated left"
+                + (f"; next: {d['next']}" if d["next"] else "; complete")
+            ]
+            + ([f"  ! OVERRUN: {d['overrun']}"] if d["overrun"] else [])
+        ),
+    )
     return 1 if pr["overrun"] else 0
 
 

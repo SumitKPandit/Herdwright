@@ -18,6 +18,7 @@ mistakes; it is not a sandbox. `bin/hw-guard` still guards git.
 
 Test:  echo '{"tool_name":"Bash","tool_input":{"command":"gh pr comment 1"}}' | HW_HAT=review hw-deny --explain
 """
+
 import argparse
 import json
 import os

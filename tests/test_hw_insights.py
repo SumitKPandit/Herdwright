@@ -1,4 +1,5 @@
 """`hw-history insights`: where a task's tokens went, by category, and the fixes that would have saved most."""
+
 import json
 import sqlite3
 import tempfile
@@ -10,16 +11,14 @@ NOT_MEASURED = "tokens of single results (long output, re-reads): not measured"
 
 
 def usage(inp=0, cache_write=0, cache_read=0, out=0):
-    return {"input_tokens": inp, "cache_creation_input_tokens": cache_write, "cache_read_input_tokens": cache_read,
-            "output_tokens": out}
+    return {"input_tokens": inp, "cache_creation_input_tokens": cache_write, "cache_read_input_tokens": cache_read, "output_tokens": out}
 
 
 def result(tool_use_id, chars, as_blocks=False, ts="2026-11-01T09:00:30Z", fill="x"):
     """A user record carrying one tool's output of `chars` characters, as Claude Code writes it."""
     text = (fill * chars)[:chars]
     content = [{"type": "text", "text": text}] if as_blocks else text
-    return {"type": "user", "timestamp": ts,
-            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool_use_id, "content": content}]}}
+    return {"type": "user", "timestamp": ts, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool_use_id, "content": content}]}}
 
 
 def add_task(fx, task, status):
@@ -32,8 +31,10 @@ def add_task(fx, task, status):
 
 def opencode_session(fx, sid, rows):
     conn = sqlite3.connect(fx.opencode)
-    conn.execute("CREATE TABLE IF NOT EXISTS session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,"
-                 " time_created INTEGER, time_updated INTEGER, data TEXT)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,"
+        " time_created INTEGER, time_updated INTEGER, data TEXT)"
+    )
     for n, (typ, data) in enumerate(rows):
         ms = 1793500000000 + n * 60000
         conn.execute("INSERT INTO session_message VALUES (?,?,?,?,?,?,?)", (f"{sid}-{n}", sid, typ, n, ms, ms, json.dumps(data)))
@@ -81,8 +82,9 @@ class TokenRowTests(InsightsCase):
         firsts = {"aa-1": usage(1, 1000, 0), "bb-2": usage(2, 2000, 50), "cc-3": usage(3, 3000, 60)}
         for sid, (rid, hat) in enumerate((("aa-1", "plan"), ("bb-2", "build"), ("cc-3", "build")), 1):
             self.fx.session(sid, 7, hat, rid)
-            self.fx.claude_transcript(rid, assistant("m1", "2026-11-01T09:00:00Z", usage=firsts[rid])
-                                      + assistant("m2", "2026-11-01T09:05:00Z", usage=usage(9, 9, 9999)))
+            self.fx.claude_transcript(
+                rid, assistant("m1", "2026-11-01T09:00:00Z", usage=firsts[rid]) + assistant("m2", "2026-11-01T09:05:00Z", usage=usage(9, 9, 9999))
+            )
         starts = self.rows(self.run_json())["starts"]
         self.assertEqual(starts["tokens"], 1001 + 2052 + 3063)
         self.assertEqual((starts["sessions"], starts["by_hat"]), (3, {"build": 2, "plan": 1}))
@@ -90,10 +92,12 @@ class TokenRowTests(InsightsCase):
 
     def test_cache_reads_against_new_input(self):
         self.fx.session(1, 7, "build", "aa-1")
-        self.fx.claude_transcript("aa-1", assistant("m1", "2026-11-01T09:00:00Z", usage=usage(10, 990, 0),
-                                                    tools=[("Bash", {"command": "ls"}), ("Bash", {"command": "pwd"})])
-                                  + assistant("m2", "2026-11-01T09:01:00Z", usage=usage(5, 495, 2000))
-                                  + assistant("m3", "2026-11-01T09:02:00Z", usage=usage(0, 0, 3000)))
+        self.fx.claude_transcript(
+            "aa-1",
+            assistant("m1", "2026-11-01T09:00:00Z", usage=usage(10, 990, 0), tools=[("Bash", {"command": "ls"}), ("Bash", {"command": "pwd"})])
+            + assistant("m2", "2026-11-01T09:01:00Z", usage=usage(5, 495, 2000))
+            + assistant("m3", "2026-11-01T09:02:00Z", usage=usage(0, 0, 3000)),
+        )
         cache = self.rows(self.run_json())["cache reads"]
         self.assertEqual((cache["tokens"], cache["new_input"], cache["calls"]), (5000, 1500, 3))
         self.assertEqual(cache["ratio"], 3.3)
@@ -102,12 +106,21 @@ class TokenRowTests(InsightsCase):
     def test_rows_are_largest_first_within_their_unit(self):
         # T7: cache reads beat starts; re-reads' characters beat long output's
         self.fx.session(1, 7, "build", "aa-1")
-        self.fx.claude_transcript("aa-1", [
-            *assistant("m1", "2026-11-01T09:00:00Z", usage=usage(1, 100, 0),
-                       tools=[("Read", {"file_path": "/w/a.py"}), ("Read", {"file_path": "/w/a.py"}),
-                              ("Bash", {"command": "make build"})]),
-            result("m1-0", 30000), result("m1-1", 30000), result("m1-2", 12000),
-            *assistant("m2", "2026-11-01T09:01:00Z", usage=usage(0, 0, 50000))])
+        self.fx.claude_transcript(
+            "aa-1",
+            [
+                *assistant(
+                    "m1",
+                    "2026-11-01T09:00:00Z",
+                    usage=usage(1, 100, 0),
+                    tools=[("Read", {"file_path": "/w/a.py"}), ("Read", {"file_path": "/w/a.py"}), ("Bash", {"command": "make build"})],
+                ),
+                result("m1-0", 30000),
+                result("m1-1", 30000),
+                result("m1-2", 12000),
+                *assistant("m2", "2026-11-01T09:01:00Z", usage=usage(0, 0, 50000)),
+            ],
+        )
         data = self.run_json()
         self.assertEqual([r["category"] for r in data["rows"]], ["cache reads", "starts", "re-reads", "long output"])
         self.assertEqual([r["unit"] for r in data["rows"]], ["tokens", "tokens", "characters", "characters"])
@@ -124,13 +137,27 @@ class TokenRowTests(InsightsCase):
 class CharacterRowTests(InsightsCase):
     def test_long_output_is_counted_in_characters(self):
         self.fx.session(1, 7, "build", "aa-1")
-        self.fx.claude_transcript("aa-1", [
-            *assistant("m1", "2026-11-01T09:00:00Z", tools=[
-                ("Bash", {"command": "make a"}), ("Bash", {"command": "make b"}), ("Bash", {"command": "make c"}),
-                ("Bash", {"command": "make d"}), ("Read", {"file_path": "/w/big.txt"})]),
-            result("m1-0", 30000), result("m1-1", 12000, as_blocks=True), result("m1-2", 500),
-            result("m1-3", 10000),  # at the threshold, not over it
-            result("m1-4", 50000)])  # not a command's output
+        self.fx.claude_transcript(
+            "aa-1",
+            [
+                *assistant(
+                    "m1",
+                    "2026-11-01T09:00:00Z",
+                    tools=[
+                        ("Bash", {"command": "make a"}),
+                        ("Bash", {"command": "make b"}),
+                        ("Bash", {"command": "make c"}),
+                        ("Bash", {"command": "make d"}),
+                        ("Read", {"file_path": "/w/big.txt"}),
+                    ],
+                ),
+                result("m1-0", 30000),
+                result("m1-1", 12000, as_blocks=True),
+                result("m1-2", 500),
+                result("m1-3", 10000),  # at the threshold, not over it
+                result("m1-4", 50000),
+            ],
+        )  # not a command's output
         long = self.rows(self.run_json())["long output"]
         self.assertEqual((long["results"], long["characters"], long["largest"], long["over"]), (2, 42000, 30000, 10000))
         self.assertEqual(long["tokens"], "not measured")
@@ -140,12 +167,27 @@ class CharacterRowTests(InsightsCase):
 
     def test_rereads_count_read_and_shell_reads_of_one_path(self):
         self.fx.session(1, 7, "build", "aa-1")
-        self.fx.claude_transcript("aa-1", [
-            *assistant("m1", "2026-11-01T09:00:00Z", tools=[
-                ("Read", {"file_path": "/w/a.py"}), ("Read", {"file_path": "/w/a.py", "offset": 10}),
-                ("Bash", {"command": "sed -n '1,20p' /w/a.py"}), ("Read", {"file_path": "/w/b.py"}),
-                ("Bash", {"command": "git log | head -20"})]),
-            result("m1-0", 100), result("m1-1", 200), result("m1-2", 300), result("m1-3", 50), result("m1-4", 70)])
+        self.fx.claude_transcript(
+            "aa-1",
+            [
+                *assistant(
+                    "m1",
+                    "2026-11-01T09:00:00Z",
+                    tools=[
+                        ("Read", {"file_path": "/w/a.py"}),
+                        ("Read", {"file_path": "/w/a.py", "offset": 10}),
+                        ("Bash", {"command": "sed -n '1,20p' /w/a.py"}),
+                        ("Read", {"file_path": "/w/b.py"}),
+                        ("Bash", {"command": "git log | head -20"}),
+                    ],
+                ),
+                result("m1-0", 100),
+                result("m1-1", 200),
+                result("m1-2", 300),
+                result("m1-3", 50),
+                result("m1-4", 70),
+            ],
+        )
         rereads = self.rows(self.run_json())["re-reads"]
         self.assertEqual((rereads["files"], rereads["repeated"], rereads["characters"]), (1, 2, 500))
         self.assertEqual((rereads["tokens"], rereads["not_attributable"]), ("not measured", 0))
@@ -155,9 +197,14 @@ class CharacterRowTests(InsightsCase):
 
     def test_shell_reads_with_unknown_paths_are_named_not_counted(self):
         self.fx.session(1, 7, "build", "aa-1")
-        self.fx.claude_transcript("aa-1", [
-            *assistant("m1", "2026-11-01T09:00:00Z", tools=[("Bash", {"command": "cat $F"}), ("Bash", {"command": "cat $F"})]),
-            result("m1-0", 100), result("m1-1", 100)])
+        self.fx.claude_transcript(
+            "aa-1",
+            [
+                *assistant("m1", "2026-11-01T09:00:00Z", tools=[("Bash", {"command": "cat $F"}), ("Bash", {"command": "cat $F"})]),
+                result("m1-0", 100),
+                result("m1-1", 100),
+            ],
+        )
         rereads = self.rows(self.run_json())["re-reads"]
         self.assertEqual((rereads["files"], rereads["repeated"], rereads["not_attributable"]), (0, 0, 2))
         self.assertIn("2 shell reads not attributable", self.run_text())
@@ -165,9 +212,10 @@ class CharacterRowTests(InsightsCase):
     def test_subagent_transcripts_count(self):
         self.fx.session(1, 7, "build", "aa-1")
         self.fx.claude_transcript("aa-1", assistant("m1", "2026-11-01T09:00:00Z", usage=usage(1, 100, 0)))
-        write_jsonl(self.fx.claude / "-home-dev-widget" / "aa-1" / "subagents" / "agent-1.jsonl", [
-            *assistant("s1", "2026-11-01T09:01:00Z", usage=usage(2, 200, 700), tools=[("Bash", {"command": "make test"})]),
-            result("s1-0", 20000)])
+        write_jsonl(
+            self.fx.claude / "-home-dev-widget" / "aa-1" / "subagents" / "agent-1.jsonl",
+            [*assistant("s1", "2026-11-01T09:01:00Z", usage=usage(2, 200, 700), tools=[("Bash", {"command": "make test"})]), result("s1-0", 20000)],
+        )
         rows = self.rows(self.run_json())
         self.assertEqual((rows["cache reads"]["calls"], rows["cache reads"]["tokens"]), (2, 700))
         self.assertEqual((rows["starts"]["sessions"], rows["starts"]["tokens"]), (1, 101))
@@ -190,8 +238,7 @@ class NotMeasuredTests(InsightsCase):
         self.fx.session(3, 7, "qa", "gone-3333")
         data = self.run_json()
         self.assertEqual((data["sessions"]["counted"], data["sessions"]["not_counted"]), (1, 2))
-        self.assertEqual(data["sessions"]["not_counted_by_reason"],
-                         {"missing, older than every kept transcript": 1, "no runtime session id": 1})
+        self.assertEqual(data["sessions"]["not_counted_by_reason"], {"missing, older than every kept transcript": 1, "no runtime session id": 1})
         self.assertEqual(self.rows(data)["starts"]["sessions"], 1)
         text = self.run_text()
         self.assertIn("2 sessions not counted", text)
@@ -222,12 +269,22 @@ class NotMeasuredTests(InsightsCase):
             self.assertFalse(self.run_json(task)["open"])
 
     def test_opencode_sessions_give_token_rows_only(self):
-        opencode_session(self.fx, "ses_abc", [
-            ("user", {"text": "do it"}),
-            ("assistant", {"model": {"id": "model-c"}, "tokens": {"input": 4, "output": 6, "cache": {"read": 0, "write": 700}},
-                           "content": [{"type": "tool", "name": "shell", "state": {"input": {"command": "cat /w/a.py"}}}]}),
-            ("assistant", {"model": {"id": "model-c"}, "tokens": {"input": 1, "output": 1, "cache": {"read": 900, "write": 0}},
-                           "content": []})])
+        opencode_session(
+            self.fx,
+            "ses_abc",
+            [
+                ("user", {"text": "do it"}),
+                (
+                    "assistant",
+                    {
+                        "model": {"id": "model-c"},
+                        "tokens": {"input": 4, "output": 6, "cache": {"read": 0, "write": 700}},
+                        "content": [{"type": "tool", "name": "shell", "state": {"input": {"command": "cat /w/a.py"}}}],
+                    },
+                ),
+                ("assistant", {"model": {"id": "model-c"}, "tokens": {"input": 1, "output": 1, "cache": {"read": 900, "write": 0}}, "content": []}),
+            ],
+        )
         self.fx.session(1, 9, "review", "ses_abc")
         rows = self.rows(self.run_json(9))
         self.assertEqual((rows["starts"]["tokens"], rows["cache reads"]["tokens"], rows["cache reads"]["calls"]), (704, 900, 2))
@@ -245,15 +302,33 @@ class NotMeasuredTests(InsightsCase):
 class FixTests(InsightsCase):
     def busy_task(self):
         """T7: four sessions; one re-reads a file and prints two long outputs; most of its tokens are cache reads."""
-        extra = [*assistant("b1", "2026-11-01T09:02:00Z", usage=usage(1, 10, 90000), tools=[
-            ("Read", {"file_path": "/w/a.py"}), ("Read", {"file_path": "/w/a.py"}), ("Bash", {"command": "cat /w/a.py"}),
-            ("Bash", {"command": "make test"}), ("Bash", {"command": "make lint"})]),
-            result("b1-0", 9000), result("b1-1", 9000), result("b1-2", 9000), result("b1-3", 25000), result("b1-4", 15000)]
+        extra = [
+            *assistant(
+                "b1",
+                "2026-11-01T09:02:00Z",
+                usage=usage(1, 10, 90000),
+                tools=[
+                    ("Read", {"file_path": "/w/a.py"}),
+                    ("Read", {"file_path": "/w/a.py"}),
+                    ("Bash", {"command": "cat /w/a.py"}),
+                    ("Bash", {"command": "make test"}),
+                    ("Bash", {"command": "make lint"}),
+                ],
+            ),
+            result("b1-0", 9000),
+            result("b1-1", 9000),
+            result("b1-2", 9000),
+            result("b1-3", 25000),
+            result("b1-4", 15000),
+        ]
         for sid, hat in enumerate(("plan", "build", "build", "qa"), 1):
             self.fx.session(sid, 7, hat, f"rid-{sid}")
-            self.fx.claude_transcript(f"rid-{sid}", assistant("m1", "2026-11-01T09:00:00Z", usage=usage(1, 1000, 0))
-                                      + assistant("m2", "2026-11-01T09:01:00Z", usage=usage(1, 10, 90000))
-                                      + (extra if sid == 2 else []))
+            self.fx.claude_transcript(
+                f"rid-{sid}",
+                assistant("m1", "2026-11-01T09:00:00Z", usage=usage(1, 1000, 0))
+                + assistant("m2", "2026-11-01T09:01:00Z", usage=usage(1, 10, 90000))
+                + (extra if sid == 2 else []),
+            )
 
     def test_each_fix_names_its_figure(self):
         self.busy_task()
@@ -261,12 +336,9 @@ class FixTests(InsightsCase):
         self.assertEqual([f["category"] for f in data["fixes"]], [r["category"] for r in data["rows"]])
         fixes = {f["category"]: f["text"] for f in data["fixes"]}
         self.assertEqual(fixes["re-reads"], "2 repeated reads, 18,000 characters: read the file once, or the lines needed")
-        self.assertEqual(fixes["long output"],
-                         "2 results over 10,000 characters, 40,000 characters: limit the output (head, tail, quieter flags)")
-        self.assertEqual(fixes["starts"],
-                         "4 starts, 4,004 tokens: fewer sessions per step (re-plans, rounds) and a shorter starting context")
-        self.assertEqual(fixes["cache reads"], "450,000 cache-read tokens against 4,059 new input: "
-                                               "shorter sessions: every call re-reads the whole context")
+        self.assertEqual(fixes["long output"], "2 results over 10,000 characters, 40,000 characters: limit the output (head, tail, quieter flags)")
+        self.assertEqual(fixes["starts"], "4 starts, 4,004 tokens: fewer sessions per step (re-plans, rounds) and a shorter starting context")
+        self.assertEqual(fixes["cache reads"], "450,000 cache-read tokens against 4,059 new input: shorter sessions: every call re-reads the whole context")
         text = self.run_text()
         self.assertIn("fixes", text)
         for line in fixes.values():
@@ -274,10 +346,14 @@ class FixTests(InsightsCase):
 
     def test_no_fix_without_a_figure(self):
         self.fx.session(1, 7, "build", "aa-1")
-        self.fx.claude_transcript("aa-1", [*assistant("m1", "2026-11-01T09:00:00Z", usage=usage(1, 100, 0),
-                                                      tools=[("Bash", {"command": "ls"})]),
-                                           result("m1-0", 20),
-                                           *assistant("m2", "2026-11-01T09:01:00Z", usage=usage(1, 10, 500))])
+        self.fx.claude_transcript(
+            "aa-1",
+            [
+                *assistant("m1", "2026-11-01T09:00:00Z", usage=usage(1, 100, 0), tools=[("Bash", {"command": "ls"})]),
+                result("m1-0", 20),
+                *assistant("m2", "2026-11-01T09:01:00Z", usage=usage(1, 10, 500)),
+            ],
+        )
         categories = [f["category"] for f in self.run_json()["fixes"]]
         self.assertEqual(categories, ["cache reads", "starts"])
         text = self.run_text()
@@ -286,12 +362,23 @@ class FixTests(InsightsCase):
 
     def test_no_content_path_or_secret_in_the_output(self):
         standard_claude(self.fx)  # its commands, Read path and text hold SECRET
-        self.fx.claude_transcript("aaaa-1111", [
-            *assistant("p1", "2026-11-01T09:00:00Z", tools=[
-                ("Read", {"file_path": f"/w/{SECRET}.txt"}), ("Read", {"file_path": f"/w/{SECRET}.txt"}),
-                ("Bash", {"command": f"cat /private/notes-{SECRET}"})]),
-            result("p1-0", 20000, fill="leaked-text " + SECRET), result("p1-1", 20000, fill="leaked-text"),
-            result("p1-2", 50, fill="leaked-text")])
+        self.fx.claude_transcript(
+            "aaaa-1111",
+            [
+                *assistant(
+                    "p1",
+                    "2026-11-01T09:00:00Z",
+                    tools=[
+                        ("Read", {"file_path": f"/w/{SECRET}.txt"}),
+                        ("Read", {"file_path": f"/w/{SECRET}.txt"}),
+                        ("Bash", {"command": f"cat /private/notes-{SECRET}"}),
+                    ],
+                ),
+                result("p1-0", 20000, fill="leaked-text " + SECRET),
+                result("p1-1", 20000, fill="leaked-text"),
+                result("p1-2", 50, fill="leaked-text"),
+            ],
+        )
         outputs = [self.run_text(), json.dumps(self.run_json())]
         for text in outputs:
             for leaked in (SECRET, "leaked-text", "/w/", "/private", "notes-", ".txt", "Reply that quotes"):
@@ -312,16 +399,19 @@ class FixTests(InsightsCase):
 class ReviewFindingTests(InsightsCase):
     def rereads_of(self, *commands):
         self.fx.session(1, 7, "build", "aa-1")
-        self.fx.claude_transcript("aa-1", [
-            *assistant("m1", "2026-11-01T09:00:00Z", tools=[("Bash", {"command": c}) for c in commands]),
-            *(result(f"m1-{n}", 100) for n in range(len(commands)))])
+        self.fx.claude_transcript(
+            "aa-1",
+            [
+                *assistant("m1", "2026-11-01T09:00:00Z", tools=[("Bash", {"command": c}) for c in commands]),
+                *(result(f"m1-{n}", 100) for n in range(len(commands))),
+            ],
+        )
         r = self.rows(self.run_json())["re-reads"]
         return r["files"], r["repeated"], r["not_attributable"]
 
     def test_redirection_target_is_not_a_read(self):
         # two files written to one target: no file is read twice
-        self.assertEqual(self.rereads_of("cat /w/a.py > /w/out.txt", "cat /w/b.py >/w/out.txt",
-                                         "head -5 /w/c.py >> /w/out.txt"), (0, 0, 0))
+        self.assertEqual(self.rereads_of("cat /w/a.py > /w/out.txt", "cat /w/b.py >/w/out.txt", "head -5 /w/c.py >> /w/out.txt"), (0, 0, 0))
 
     def test_redirected_stream_keeps_the_read(self):
         self.assertEqual(self.rereads_of("cat /w/a.py 2>&1", "cat /w/a.py 2>/dev/null"), (1, 1, 0))

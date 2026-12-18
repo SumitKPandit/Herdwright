@@ -10,15 +10,19 @@ import { OpenCodeDriver } from "../../src/main/coordinator/opencode.ts";
 const [home, serve, compactAt] = process.argv.slice(2);
 let ends = 0;
 const driver = new OpenCodeDriver({ home, spawn: (_command, _args, options) => spawnProcess(serve, [], options) });
-const coordinator = new Coordinator(driver, (event) => {
-  console.log(JSON.stringify(event));
-  if (event.type === "permission") void coordinator.answerPermission(event.request.id, true);
-  if (event.type === "model" && ends === 4) void finish(); // read again after the last turn's idle
-  if (event.type !== "state" || event.state !== "idle") return;
-  ends++;
-  if (ends === 1) void coordinator.send("Read the whole file big.txt with your read tool, then reply with the single word READ.");
-  if (ends === 3) void coordinator.send("Reply with the single word AFTER."); // the compaction's turn has ended
-}, Number(compactAt));
+const coordinator = new Coordinator(
+  driver,
+  (event) => {
+    console.log(JSON.stringify(event));
+    if (event.type === "permission") void coordinator.answerPermission(event.request.id, true);
+    if (event.type === "model" && ends === 4) void finish(); // read again after the last turn's idle
+    if (event.type !== "state" || event.state !== "idle") return;
+    ends++;
+    if (ends === 1) void coordinator.send("Read the whole file big.txt with your read tool, then reply with the single word READ.");
+    if (ends === 3) void coordinator.send("Reply with the single word AFTER."); // the compaction's turn has ended
+  },
+  Number(compactAt),
+);
 const timer = setTimeout(() => void finish(), 240_000);
 
 async function finish() {

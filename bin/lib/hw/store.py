@@ -45,13 +45,17 @@ PROFILE_TEMPLATE = HW_HOME / "profile.template"
 # What applies to a choice the user has not made, per runtime: `configure` shows it per key, `start` in one line.
 MODEL_UNSET = {
     "claude": {"model": "not set: Claude Code's own default applies", "effort": "not set: Claude Code's own default applies"},
-    "opencode": {"model": "NOT SET: `bin/hw coordinator` asks for it, or --model <provider/model>",
-                 "variant": "not set: the model's default variant applies"}}
-NOTHING_SET = {"claude": "model and effort are Claude Code's own defaults",
-               "opencode": "model NOT SET: `bin/hw coordinator` asks for it, or `bin/hw configure --model <provider/model>`"}
-NO_OPENCODE_MODEL = ("no model is set for OpenCode (config/opencode.json), and a session created without one runs whatever "
-                     "OpenCode's server picks, not the user's choice. Ask the user which model to use, then "
-                     "`bin/hw configure --model <provider/model>` (`bin/hw coordinator` asks for it when none is set).")
+    "opencode": {"model": "NOT SET: `bin/hw coordinator` asks for it, or --model <provider/model>", "variant": "not set: the model's default variant applies"},
+}
+NOTHING_SET = {
+    "claude": "model and effort are Claude Code's own defaults",
+    "opencode": "model NOT SET: `bin/hw coordinator` asks for it, or `bin/hw configure --model <provider/model>`",
+}
+NO_OPENCODE_MODEL = (
+    "no model is set for OpenCode (config/opencode.json), and a session created without one runs whatever "
+    "OpenCode's server picks, not the user's choice. Ask the user which model to use, then "
+    "`bin/hw configure --model <provider/model>` (`bin/hw coordinator` asks for it when none is set)."
+)
 # Dialogs Claude Code can show before its first prompt, in the order it shows them.
 # Claude Code documents no flag or setting that answers either one in advance (code.claude.com/docs/en/memory and
 # /cli-reference, read 2026-11-11; dialogs observed on v2.1.322), so spawn answers them with key presses.
@@ -62,8 +66,9 @@ NO_OPENCODE_MODEL = ("no model is set for OpenCode (config/opencode.json), and a
 StartDialog = namedtuple("StartDialog", "name text keys note")  # text: what the screen shows; keys: the answer
 START_DIALOGS = [
     StartDialog("folder trust", "Yes, I trust this folder", ["down", "enter"], "accepted"),
-    StartDialog("external CLAUDE.md imports", "No, disable external imports", ["enter"],
-                "declined: instructions imported from outside the worktree are not loaded"),
+    StartDialog(
+        "external CLAUDE.md imports", "No, disable external imports", ["enter"], "declined: instructions imported from outside the worktree are not loaded"
+    ),
     # the one folder a worker is started with besides its worktree (claude_launch: --add-dir): a profile outside
     # Herdwright's home ($HW_PROFILE_DIR) is not covered by the trust of that home
     StartDialog("profile folder", "Yes, add it", ["down", "enter"], "accepted: the worker reads its brief and rules there"),
@@ -94,9 +99,7 @@ TASK_STATES = ["intake", "active", "waiting_user", "in_review", "pr_open", "park
 SESSION_STATES = ["running", "waiting_user", "finished", "failed", "closed"]  # failed: never briefed (start checks)
 OPEN_TASK_STATES = ["intake", "active", "waiting_user", "in_review", "pr_open", "parked"]
 # How STATUS.md groups the open tasks; finished ones (done, cancelled) follow separately.
-TASK_GROUPS = [("In progress", ["active", "waiting_user", "in_review"]),
-               ("PR open", ["pr_open"]),
-               ("Not started / parked", ["intake", "parked"])]
+TASK_GROUPS = [("In progress", ["active", "waiting_user", "in_review"]), ("PR open", ["pr_open"]), ("Not started / parked", ["intake", "parked"])]
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
   id INTEGER PRIMARY KEY,
@@ -160,8 +163,7 @@ def now():
 
 def require_profile():
     if not (PROFILE_DIR / "profile.md").exists():
-        die(f"no profile at {PROFILE_DIR}. Start `claude` in {HW_HOME} to run onboarding, "
-            "or set HW_PROFILE_DIR.")
+        die(f"no profile at {PROFILE_DIR}. Start `claude` in {HW_HOME} to run onboarding, or set HW_PROFILE_DIR.")
 
 
 PROFILE_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
@@ -181,12 +183,12 @@ skill). The `onboarding` skill fills it in full when the user asks to set up the
 
 def first_run_note(record, from_hook):
     """What `start` says when there is no profile: ask one thing, a name, and let `first-run` make the profile."""
-    then = ("tell the user to quit and run `bin/hw coordinator` again" if record
-            else "`bin/hw start` again, and ask them for a first task")
-    return (f"FIRST RUN: there is no profile at {PROFILE_DIR}. Ask the user one thing: a short name for their profile branch "
-            f"(lowercase letters, digits and hyphens, e.g. their first name). Then run `bin/hw first-run <name>`, then {then}. "
-            "Run the `onboarding` skill only if the user asks for it."
-            + (" Whatever the user's first message says, ask for the name first." if from_hook else ""))
+    then = "tell the user to quit and run `bin/hw coordinator` again" if record else "`bin/hw start` again, and ask them for a first task"
+    return (
+        f"FIRST RUN: there is no profile at {PROFILE_DIR}. Ask the user one thing: a short name for their profile branch "
+        f"(lowercase letters, digits and hyphens, e.g. their first name). Then run `bin/hw first-run <name>`, then {then}. "
+        "Run the `onboarding` skill only if the user asks for it." + (" Whatever the user's first message says, ask for the name first." if from_hook else "")
+    )
 
 
 def cmd_first_run(args):
@@ -203,11 +205,12 @@ def cmd_first_run(args):
     inside = PROFILE_DIR.is_relative_to(HW_HOME.resolve())
     outside_profile = [".", f":(exclude){PROFILE_DIR.relative_to(HW_HOME.resolve())}"] if inside else ["."]
     if changes := hwlib.git(HW_HOME, "status", "--porcelain", "--", *outside_profile).stdout.rstrip():
-        die(f"{HW_HOME} has changes outside the profile, which the switch to {branch} would carry along; commit or set "
-            f"them aside first:\n{changes}")
+        die(f"{HW_HOME} has changes outside the profile, which the switch to {branch} would carry along; commit or set them aside first:\n{changes}")
     if inside and any(hwlib.git(HW_HOME, "var", ident).returncode for ident in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")):
-        die('git has no user name or email: run `git config --global user.name "Your Name"` and '
-            f"`git config --global user.email you@example.com`, then `bin/hw first-run {name}` again")
+        die(
+            'git has no user name or email: run `git config --global user.name "Your Name"` and '
+            f"`git config --global user.email you@example.com`, then `bin/hw first-run {name}` again"
+        )
     rules = (HW_HOME / "templates" / "first-run-rules.md").read_text()
     for switch in (["switch", "-q", "main"], ["switch", "-q", "-c", branch]):
         if (r := hwlib.git(HW_HOME, *switch)).returncode:
@@ -227,8 +230,7 @@ def cmd_first_run(args):
         hwlib.git(HW_HOME, "add", "--", str(PROFILE_DIR))
         r = hwlib.git(HW_HOME, "commit", "-q", "-m", f"Start the profile of {name}")
         kept = "committed there and not pushed" if r.returncode == 0 else f"NOT COMMITTED ({r.stderr.strip()}): commit it by hand"
-    nxt = ("tell the user to quit and run `bin/hw coordinator` again" if install_runtime() == "opencode"
-           else "run `bin/hw start`")
+    nxt = "tell the user to quit and run `bin/hw coordinator` again" if install_runtime() == "opencode" else "run `bin/hw start`"
     print(f"profile made at {PROFILE_DIR} on branch {branch}, {kept}.\nNext: {nxt}, then ask the user for a first task.")
 
 
@@ -267,9 +269,11 @@ def old_profile_variable_note():
     old = os.environ.get(OLD_PROFILE_VARIABLE)
     if not old or (PROFILE_DIR / "profile.md").exists():
         return None
-    return (f"OLD VARIABLE, NO PROFILE: {OLD_PROFILE_VARIABLE}={old} is set and no longer read, and there is no profile at "
-            f"{PROFILE_DIR}. Do not onboard. Tell the user to set HW_PROFILE_DIR to that folder and start again; run the "
-            "`onboarding` skill only if they say there is no earlier profile.")
+    return (
+        f"OLD VARIABLE, NO PROFILE: {OLD_PROFILE_VARIABLE}={old} is set and no longer read, and there is no profile at "
+        f"{PROFILE_DIR}. Do not onboard. Tell the user to set HW_PROFILE_DIR to that folder and start again; run the "
+        "`onboarding` skill only if they say there is no earlier profile."
+    )
 
 
 def old_coordinator():
@@ -292,9 +296,11 @@ def old_lock_readable():
 
 
 def old_coordinator_note(holder):
-    return (f"OLD COORDINATOR STILL RUNNING: {OLD_LOCK_PATH} is held by a live session of the code from before the "
-            f"rename to Herdwright ({describe(holder)}). Nothing was renamed, so that session keeps working, and this one "
-            "does not act as Herdwright. Tell the user to close that session, then run this again.")
+    return (
+        f"OLD COORDINATOR STILL RUNNING: {OLD_LOCK_PATH} is held by a live session of the code from before the "
+        f"rename to Herdwright ({describe(holder)}). Nothing was renamed, so that session keeps working, and this one "
+        "does not act as Herdwright. Tell the user to close that session, then run this again."
+    )
 
 
 def tasks_in(database):
@@ -320,12 +326,16 @@ def migrate_old_sync_ref():
     if not sha:
         return []
     if hwlib.git(HW_HOME, "rev-parse", "--verify", "--quiet", new).returncode == 0:
-        return [f"OLD NAME LEFT ALONE: git refs {old} and {new} both exist; {new} is the one in use. "
-                f"Once the old one is not needed, drop it: `git update-ref -d {old}`."]
+        return [
+            f"OLD NAME LEFT ALONE: git refs {old} and {new} both exist; {new} is the one in use. "
+            f"Once the old one is not needed, drop it: `git update-ref -d {old}`."
+        ]
     if PROFILE_DIR != (HW_HOME / "profile").resolve():
-        return [f"OLD NAME LEFT ALONE: git ref {old} ({sha[:9]}): the profile in use is outside this checkout, so no ref "
-                f"of it is renamed. If this checkout's branch belongs to that profile, record its sync point under the "
-                f"new name: `bin/hw-core-sync --mark {sha[:9]}`."]
+        return [
+            f"OLD NAME LEFT ALONE: git ref {old} ({sha[:9]}): the profile in use is outside this checkout, so no ref "
+            f"of it is renamed. If this checkout's branch belongs to that profile, record its sync point under the "
+            f"new name: `bin/hw-core-sync --mark {sha[:9]}`."
+        ]
     hwlib.git(HW_HOME, "update-ref", new, sha)
     hwlib.git(HW_HOME, "update-ref", "-d", old)
     return [f"renamed git ref {old} to {new}"]
@@ -338,8 +348,10 @@ def migrate_old_database():
     if not old.exists():
         return []
     if new.exists():
-        return [f"OLD NAME LEFT ALONE: {old} and {new} both exist ({tasks_in(old)}; {tasks_in(new)} and is the one in use); "
-                "keep the one that is current and delete the other."]
+        return [
+            f"OLD NAME LEFT ALONE: {old} and {new} both exist ({tasks_in(old)}; {tasks_in(new)} and is the one in use); "
+            "keep the one that is current and delete the other."
+        ]
     old.rename(new)
     for suffix in OLD_DB_SIDE_FILES:
         if old.with_name(old.name + suffix).exists():
@@ -384,9 +396,16 @@ def db():
         conn.execute("ALTER TABLE tasks RENAME COLUMN jira TO ticket")
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)")]
     # migrate DBs created before these columns existed
-    for col, decl in [("external", "INTEGER NOT NULL DEFAULT 0"), ("model", "TEXT"), ("effort", "TEXT"), ("brief", "TEXT"), ("pr_state", "TEXT"),
-                      ("scratch", "TEXT"), ("pr_seen", "TEXT"),
-                      ("summary", "TEXT")]:
+    for col, decl in [
+        ("external", "INTEGER NOT NULL DEFAULT 0"),
+        ("model", "TEXT"),
+        ("effort", "TEXT"),
+        ("brief", "TEXT"),
+        ("pr_state", "TEXT"),
+        ("scratch", "TEXT"),
+        ("pr_seen", "TEXT"),
+        ("summary", "TEXT"),
+    ]:
         if col not in cols:
             conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {decl}")
     hwlib.ensure_session_schema(conn)
@@ -402,8 +421,11 @@ def database_failure(error):
     if "locked" in str(error):
         return f"the task database {DB_PATH} is locked by another process: wait for it to finish, then run the command again."
     copy = latest_copy()
-    fix = (f"restore the latest daily copy: `cp {shlex.quote(str(copy))} {shlex.quote(str(DB_PATH))}`" if copy
-           else "there is no daily copy yet (`bin/hw start` makes one each day)")
+    fix = (
+        f"restore the latest daily copy: `cp {shlex.quote(str(copy))} {shlex.quote(str(DB_PATH))}`"
+        if copy
+        else "there is no daily copy yet (`bin/hw start` makes one each day)"
+    )
     return f"the task database {DB_PATH} cannot be read: {error}. To recover, {fix}."
 
 
@@ -427,8 +449,10 @@ def keep_daily_copy():
     except sqlite3.DatabaseError as e:
         check = str(e)
     if check != "ok":
-        return [f"THE TASK DATABASE {DB_PATH} failed its check, so no copy was made today; the latest copy is "
-                f"{latest_copy() or 'none'}. Reason: {check}. Tell the user."]
+        return [
+            f"THE TASK DATABASE {DB_PATH} failed its check, so no copy was made today; the latest copy is "
+            f"{latest_copy() or 'none'}. Reason: {check}. Tell the user."
+        ]
     partial.replace(today)
     for old in DB_COPIES_PATH.glob("hw-*.db"):
         if old != today:

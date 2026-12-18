@@ -17,9 +17,19 @@ pr = _load.load("hw-pr")
 
 
 def make(**kw):
-    base = {"url": "https://github.com/o/r/pull/1", "state": "OPEN", "draft": True,
-            "title": "ABC-1 | Add thing", "base": "main", "head": "abc", "author": "me", "conflicts": False,
-            "changes_requested": False, "checks": {"passing": 2, "failing": [], "pending": []}, "reviewers": ["a", "b"]}
+    base = {
+        "url": "https://github.com/o/r/pull/1",
+        "state": "OPEN",
+        "draft": True,
+        "title": "ABC-1 | Add thing",
+        "base": "main",
+        "head": "abc",
+        "author": "me",
+        "conflicts": False,
+        "changes_requested": False,
+        "checks": {"passing": 2, "failing": [], "pending": []},
+        "reviewers": ["a", "b"],
+    }
     base.update(kw)
     return base
 
@@ -32,13 +42,16 @@ class PrTests(unittest.TestCase):
                 pr.require_github_pr_url(other)
 
     def test_github_check_summary(self):
-        s = pr.summarize_github_checks([
-            {"__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS"},
-            {"__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "FAILURE"},
-            {"__typename": "CheckRun", "name": "e2e", "status": "IN_PROGRESS", "conclusion": ""},
-            {"__typename": "CheckRun", "name": "skipme", "status": "COMPLETED", "conclusion": "SKIPPED"},
-            {"__typename": "StatusContext", "context": "ci/x", "state": "ERROR"},
-            {"__typename": "StatusContext", "context": "ci/y", "state": "PENDING"}])
+        s = pr.summarize_github_checks(
+            [
+                {"__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS"},
+                {"__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "FAILURE"},
+                {"__typename": "CheckRun", "name": "e2e", "status": "IN_PROGRESS", "conclusion": ""},
+                {"__typename": "CheckRun", "name": "skipme", "status": "COMPLETED", "conclusion": "SKIPPED"},
+                {"__typename": "StatusContext", "context": "ci/x", "state": "ERROR"},
+                {"__typename": "StatusContext", "context": "ci/y", "state": "PENDING"},
+            ]
+        )
         self.assertEqual(s, {"passing": 2, "failing": ["ci/x", "lint"], "pending": ["ci/y", "e2e"]})
 
     def test_verdict_order(self):
@@ -64,6 +77,7 @@ class PrTests(unittest.TestCase):
         def sleep(n):
             naps.append(n)
             clock[0] += n
+
         a = argparse.Namespace(url="u", timeout=timeout, interval=interval, json=False)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -95,9 +109,12 @@ class PrTests(unittest.TestCase):
 
     def test_ready_problems(self):
         self.assertEqual(pr.ready_problems(make(), pr.TITLE_PATTERN, "main", ["a", "b"]), [])
-        probs = pr.ready_problems(make(title="fix stuff", draft=False, base="dev", conflicts=True,
-                                       checks={"passing": 1, "failing": ["lint"], "pending": []}),
-                                  pr.TITLE_PATTERN, "main", ["a", "c", "me"])
+        probs = pr.ready_problems(
+            make(title="fix stuff", draft=False, base="dev", conflicts=True, checks={"passing": 1, "failing": ["lint"], "pending": []}),
+            pr.TITLE_PATTERN,
+            "main",
+            ["a", "c", "me"],
+        )
         text = "\n".join(probs)
         for needle in ("already out of draft", "CI failing: lint", "title does not match", "base is dev", "reviewers not requested: c"):
             self.assertIn(needle, text)
@@ -106,6 +123,7 @@ class PrTests(unittest.TestCase):
     def test_people_handles(self):
         import tempfile
         from pathlib import Path
+
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "people.md"
             p.write_text("## PR reviewers\nGitHub handles to request on every PR once ready:\n`octo-a`, `Octo-B`\n")
@@ -118,13 +136,26 @@ URL = "https://github.com/acme/web-app/pull/7"
 
 def gh_pr(**kw):
     """What `gh pr view --json` answers for one PR (the fields hw-pr asks for)."""
-    base = {"state": "OPEN", "isDraft": False, "title": "ABC-1 | Add thing", "baseRefName": "main",
-            "headRefOid": "0123456789abcdef0123456789abcdef01234567", "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
-            "reviewDecision": "APPROVED", "mergeCommit": None, "author": {"login": "me"}, "reviewRequests": [],
-            "reviews": [], "comments": [],
-            "statusCheckRollup": [{"__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS"}],
-            "latestReviews": [{"author": {"login": "alice"}, "state": "APPROVED", "submittedAt": "2026-12-01T10:00:00Z"},
-                              {"author": {"login": "bob"}, "state": "COMMENTED", "submittedAt": "2026-12-01T09:00:00Z"}]}
+    base = {
+        "state": "OPEN",
+        "isDraft": False,
+        "title": "ABC-1 | Add thing",
+        "baseRefName": "main",
+        "headRefOid": "0123456789abcdef0123456789abcdef01234567",
+        "mergeable": "MERGEABLE",
+        "mergeStateStatus": "CLEAN",
+        "reviewDecision": "APPROVED",
+        "mergeCommit": None,
+        "author": {"login": "me"},
+        "reviewRequests": [],
+        "reviews": [],
+        "comments": [],
+        "statusCheckRollup": [{"__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS"}],
+        "latestReviews": [
+            {"author": {"login": "alice"}, "state": "APPROVED", "submittedAt": "2026-12-01T10:00:00Z"},
+            {"author": {"login": "bob"}, "state": "COMMENTED", "submittedAt": "2026-12-01T09:00:00Z"},
+        ],
+    }
     base.update(kw)
     return base
 
@@ -141,10 +172,10 @@ class StateThroughFakeGhTests(unittest.TestCase):
     def run_state(self, *args):
         (self.root / "prs.json").write_text(json.dumps(self.prs))
         env = {k: v for k, v in os.environ.items() if not k.startswith("HW_")}
-        env.update(PATH=f"{_load.HOME / 'tests' / 'fakes' / 'bin'}{os.pathsep}{env.get('PATH', '')}",
-                   FAKE_HERDR_DIR=str(self.root), HW_PROFILE_DIR=str(self.root))
-        r = subprocess.run([sys.executable, str(_load.HOME / "bin" / "hw-pr"), "state", *args],
-                           capture_output=True, text=True, env=env)
+        env.update(
+            PATH=f"{_load.HOME / 'tests' / 'fakes' / 'bin'}{os.pathsep}{env.get('PATH', '')}", FAKE_HERDR_DIR=str(self.root), HW_PROFILE_DIR=str(self.root)
+        )
+        r = subprocess.run([sys.executable, str(_load.HOME / "bin" / "hw-pr"), "state", *args], capture_output=True, text=True, env=env)
         return r.returncode, r.stdout + r.stderr
 
     def test_state_through_fake_gh_prints_verdict_line(self):
@@ -176,10 +207,11 @@ class StateThroughFakeGhTests(unittest.TestCase):
         code, out = self.run_state(URL, "--json")
         self.assertEqual(code, 0)
         d = json.loads(out)
-        self.assertEqual(d["reviews"], [{"login": "alice", "verdict": "APPROVED", "at": "2026-12-01T10:00:00Z"},
-                                        {"login": "bob", "verdict": "COMMENTED", "at": "2026-12-01T09:00:00Z"}])
-        self.assertEqual((d["review_decision"], d["mergeable"], d["merge_state"], d["merge_commit"]),
-                         (None, "MERGEABLE", "CLEAN", "fedcba98"))
+        self.assertEqual(
+            d["reviews"],
+            [{"login": "alice", "verdict": "APPROVED", "at": "2026-12-01T10:00:00Z"}, {"login": "bob", "verdict": "COMMENTED", "at": "2026-12-01T09:00:00Z"}],
+        )
+        self.assertEqual((d["review_decision"], d["mergeable"], d["merge_state"], d["merge_commit"]), (None, "MERGEABLE", "CLEAN", "fedcba98"))
         self.assertEqual(d["head"], "0123456789abcdef0123456789abcdef01234567")
 
     def sessions(self):
@@ -226,7 +258,6 @@ class StateThroughFakeGhTests(unittest.TestCase):
         self.assertIn("review required · mergeable yes (clean)", out)
 
 
-
 class CreateTests(unittest.TestCase):
     """`hw-pr create --head <ref> --base <ref> -- <gh pr create arguments>`: opens the PR (the fake `gh` records it) only when
     the core PR gate is clean: the suite stamp for the head's code, and each task in `base..head` reviewed and qa'd."""
@@ -245,9 +276,12 @@ class CreateTests(unittest.TestCase):
         self.git("checkout", "-q", "-b", "topic")
         self.commit("b.txt", "T7 | Add a thing")
         self.tree = _load.hwlib.core_tree(self.repo, "topic")
-        self.env = {**{k: v for k, v in os.environ.items() if not k.startswith("HW_")}, "HW_PROFILE_DIR": str(self.profile),
-                    "FAKE_HERDR_DIR": str(self.root),
-                    "PATH": f"{_load.HOME / 'tests' / 'fakes' / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}"}
+        self.env = {
+            **{k: v for k, v in os.environ.items() if not k.startswith("HW_")},
+            "HW_PROFILE_DIR": str(self.profile),
+            "FAKE_HERDR_DIR": str(self.root),
+            "PATH": f"{_load.HOME / 'tests' / 'fakes' / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}",
+        }
         subprocess.run([sys.executable, str(_load.HOME / "bin" / "hw"), "task", "list"], env=self.env, check=True, capture_output=True)  # makes the DB
 
     def git(self, *args):
@@ -262,15 +296,32 @@ class CreateTests(unittest.TestCase):
         conn = sqlite3.connect(self.profile / "db" / "hw.db")
         with conn:
             for hat in hats:
-                conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,verdict,verdict_tree,core_start,"
-                             "created_at,updated_at) VALUES (?,'hw','main','topic',?,?,'closed',?,'clean','t','t','2026-12-18 10:00','2026-12-18 10:00')",
-                             (task, str(self.repo), f"{hat}-t{task}", hat))
+                conn.execute(
+                    "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,verdict,verdict_tree,core_start,"
+                    "created_at,updated_at) VALUES (?,'hw','main','topic',?,?,'closed',?,'clean','t','t','2026-12-18 10:00','2026-12-18 10:00')",
+                    (task, str(self.repo), f"{hat}-t{task}", hat),
+                )
         conn.close()
 
     def create(self, *gh_arguments):
-        return subprocess.run([sys.executable, str(_load.HOME / "bin" / "hw-pr"), "create", "--head", "topic", "--base", "main",
-                               "--repo-dir", str(self.repo), "--", *(gh_arguments or ("--draft", "--title", "T7 | Add a thing"))],
-                              capture_output=True, text=True, env=self.env)
+        return subprocess.run(
+            [
+                sys.executable,
+                str(_load.HOME / "bin" / "hw-pr"),
+                "create",
+                "--head",
+                "topic",
+                "--base",
+                "main",
+                "--repo-dir",
+                str(self.repo),
+                "--",
+                *(gh_arguments or ("--draft", "--title", "T7 | Add a thing")),
+            ],
+            capture_output=True,
+            text=True,
+            env=self.env,
+        )
 
     def assert_refused(self, r, text):
         self.assertEqual((r.returncode, self.opened()), (1, []), r.stdout + r.stderr)

@@ -20,7 +20,16 @@ export const BOARD = "board";
 
 export const WORKER_STATES: Record<string, string> = { running: "working", waiting_user: "waits on you" };
 
-export const firstLine = (text: string) => text.split("\n").map((l) => l.replace(/^\s*(#+|[*>-]|\d+\.)\s+/, "").replace(/[*_`]/g, "").trim()).find(Boolean) ?? "";
+export const firstLine = (text: string) =>
+  text
+    .split("\n")
+    .map((l) =>
+      l
+        .replace(/^\s*(#+|[*>-]|\d+\.)\s+/, "")
+        .replace(/[*_`]/g, "")
+        .trim(),
+    )
+    .find(Boolean) ?? "";
 
 /** The count's words, or null when nothing waits (T434 D2: hidden at 0). */
 export function needsLabel(count: number): string | null {
@@ -133,7 +142,9 @@ export class InboxModel {
       conversation: { key: CONVERSATION, title: "Conversation", meta: this.preview ? [this.preview] : [], new: this.unread }, // the name is at the list's top only (Q1205)
       board: { key: BOARD, title: "Board", meta: this.opened ? [this.inProgress()] : [] },
       workers: this.workers.map((w) => ({
-        key: `worker:${w.session}`, title: `${w.task} ${w.title}`, meta: [w.session, w.hat, WORKER_STATES[w.state] ?? w.state],
+        key: `worker:${w.session}`,
+        title: `${w.task} ${w.title}`,
+        meta: [w.session, w.hat, WORKER_STATES[w.state] ?? w.state],
         waiting: w.state === "waiting_user",
       })),
       count: needsLabel(this.count),

@@ -2,6 +2,7 @@
 
 Each test builds a throwaway repo with a bare remote `public` (its URL matches the profile's `guard.public_remotes`)
 and a bare remote `private` (it does not), and a profile with the deny-list. Terms are invented."""
+
 import json
 import subprocess
 import tempfile
@@ -87,8 +88,7 @@ class Check(Repo):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "Add placeholders")
         sha = self.git("rev-parse", "HEAD")[:9]
-        self.assert_refused(self.check(), f"{sha} path acme notes/.keep: matches 'acme'",
-                            f"{sha} path logo-acme.bin: matches 'acme'")
+        self.assert_refused(self.check(), f"{sha} path acme notes/.keep: matches 'acme'", f"{sha} path logo-acme.bin: matches 'acme'")
 
     def test_only_commits_the_remote_does_not_have_are_scanned(self):
         self.commit("Add notes", "notes.txt", "acme\n")

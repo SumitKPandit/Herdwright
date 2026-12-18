@@ -16,8 +16,13 @@ SCHEMA = re.search(r'SCHEMA = """(.*?)"""', (_load.HOME / "bin" / "lib" / "hw" /
 
 
 def sh(*cmd, cwd=None):
-    subprocess.run(cmd, cwd=cwd, check=True, capture_output=True,
-                   env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
+    subprocess.run(
+        cmd,
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"},
+    )
 
 
 class CrewTests(unittest.TestCase):
@@ -42,9 +47,23 @@ class CrewTests(unittest.TestCase):
         self.root = root
 
     def session(self, **kw):
-        s = {"id": 1, "task_id": 9, "agent": "t9-x", "repo": "r", "base": "main", "branch": "feat/x", "worktree": str(self.wt),
-             "pane_id": "p1", "pr_url": None, "hat": None, "plan": None, "status": "running", "external": 0, "runtime": "claude",
-             "created_at": time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 3600))}
+        s = {
+            "id": 1,
+            "task_id": 9,
+            "agent": "t9-x",
+            "repo": "r",
+            "base": "main",
+            "branch": "feat/x",
+            "worktree": str(self.wt),
+            "pane_id": "p1",
+            "pr_url": None,
+            "hat": None,
+            "plan": None,
+            "status": "running",
+            "external": 0,
+            "runtime": "claude",
+            "created_at": time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 3600)),
+        }
         s.update(kw)
         return s
 
@@ -96,7 +115,10 @@ class CrewTests(unittest.TestCase):
 
     def test_a_branch_cut_from_an_unpushed_base_counts_only_its_own_commits(self):
         commit = lambda name: (  # noqa: E731
-            (self.wt / name).write_text("x"), sh("git", "add", ".", cwd=self.wt), sh("git", "commit", "-q", "-m", name, cwd=self.wt))
+            (self.wt / name).write_text("x"),
+            sh("git", "add", ".", cwd=self.wt),
+            sh("git", "commit", "-q", "-m", name, cwd=self.wt),
+        )
         sh("git", "checkout", "-q", "-b", "base-local", cwd=self.wt)  # a local base holding history that is on no remote
         commit("b1.txt"), commit("b2.txt")
         sh("git", "checkout", "-q", "-b", "feat/y", cwd=self.wt)
@@ -115,8 +137,14 @@ class CrewTests(unittest.TestCase):
         rows = [self.session(id=n, status="closed") for n in (1, 2, 3)]
         calls, real = [], crew.git_facts
         old = (crew.load_sessions, hwlib.live_agents, crew.load_accepted, crew.git_facts)
-        self.addCleanup(lambda: setattr(crew, "load_sessions", old[0]) or setattr(hwlib, "live_agents", old[1])
-                        or setattr(crew, "load_accepted", old[2]) or setattr(crew, "git_facts", old[3]))
+        self.addCleanup(
+            lambda: (
+                setattr(crew, "load_sessions", old[0])
+                or setattr(hwlib, "live_agents", old[1])
+                or setattr(crew, "load_accepted", old[2])
+                or setattr(crew, "git_facts", old[3])
+            )
+        )
         crew.load_sessions, hwlib.live_agents, crew.load_accepted = (lambda **k: rows), (lambda: {}), (lambda: [])
         crew.git_facts = lambda wt, base: calls.append((wt, base)) or real(wt, base)
         out = __import__("io").StringIO()
@@ -133,8 +161,14 @@ class CrewTests(unittest.TestCase):
         facts it read)."""
         read, real = [], crew.git_facts
         old = (crew.load_sessions, hwlib.live_agents, crew.load_accepted, crew.git_facts)
-        self.addCleanup(lambda: setattr(crew, "load_sessions", old[0]) or setattr(hwlib, "live_agents", old[1])
-                        or setattr(crew, "load_accepted", old[2]) or setattr(crew, "git_facts", old[3]))
+        self.addCleanup(
+            lambda: (
+                setattr(crew, "load_sessions", old[0])
+                or setattr(hwlib, "live_agents", old[1])
+                or setattr(crew, "load_accepted", old[2])
+                or setattr(crew, "git_facts", old[3])
+            )
+        )
         crew.load_sessions = lambda ref=None, statuses=crew.LIVE_STATUSES: [r for r in rows if r["status"] in statuses]
         hwlib.live_agents, crew.load_accepted = (lambda: {}), (lambda: [])
         crew.git_facts = lambda wt, base: read.append(str(wt)) or real(wt, base)
@@ -186,9 +220,11 @@ class CrewTests(unittest.TestCase):
         conn.executescript(SCHEMA)
         conn.execute("INSERT INTO tasks (id,title,status,created_at,updated_at) VALUES (9,'t','active','x','x')")
         for s in sessions:
-            conn.execute("INSERT INTO sessions (task_id,repo,base,branch,worktree,agent,pane_id,status,created_at,updated_at) "
-                         "VALUES (9,'r','main',?,?,?,?,?,'2000-01-01 00:00','x')",
-                         (s["branch"], str(s["worktree"]), s["agent"], "zz:nope", s["status"]))
+            conn.execute(
+                "INSERT INTO sessions (task_id,repo,base,branch,worktree,agent,pane_id,status,created_at,updated_at) "
+                "VALUES (9,'r','main',?,?,?,?,?,'2000-01-01 00:00','x')",
+                (s["branch"], str(s["worktree"]), s["agent"], "zz:nope", s["status"]),
+            )
         conn.commit()
         conn.close()
         return prof, {**os.environ, "HW_PROFILE_DIR": str(prof)}
@@ -254,9 +290,12 @@ class CrewTests(unittest.TestCase):
         (wt2 / "c.txt").write_text("c\n")
         sh("git", "add", "c.txt", cwd=wt2)
         sh("git", "commit", "-q", "-m", "ABC-2 | Add c", cwd=wt2)
-        prof, env = self.temp_profile([
-            {"worktree": self.wt, "branch": "feat/x", "agent": "t9-x", "status": "closed"},
-            {"worktree": wt2, "branch": "feat/y", "agent": "t9-y", "status": "closed"}])
+        prof, env = self.temp_profile(
+            [
+                {"worktree": self.wt, "branch": "feat/x", "agent": "t9-x", "status": "closed"},
+                {"worktree": wt2, "branch": "feat/y", "agent": "t9-y", "status": "closed"},
+            ]
+        )
         self.assertEqual(self.crew_cli(env, "accept", "S1", "deliberate").returncode, 0)
         rec = self.crew_cli(env, "reconcile")
         self.assertEqual(rec.returncode, 1, rec.stdout)
@@ -266,8 +305,7 @@ class CrewTests(unittest.TestCase):
         self.assertNotIn("S1 T9", rec.stdout)
 
     def test_accept_refuses_unknown_and_findingless_sessions(self):
-        prof, env = self.temp_profile(
-            [{"worktree": self.wt, "branch": "feat/x", "agent": "t9-x", "status": "running"}])
+        prof, env = self.temp_profile([{"worktree": self.wt, "branch": "feat/x", "agent": "t9-x", "status": "running"}])
         unknown = self.crew_cli(env, "accept", "S999", "nope")
         self.assertEqual(unknown.returncode, 2)
         self.assertIn("no session S999", unknown.stderr)
@@ -355,8 +393,11 @@ class CrewTests(unittest.TestCase):
         conn = sqlite3.connect(prof / "db" / "hw.db")
         conn.executescript(SCHEMA)
         conn.execute("INSERT INTO tasks (id,title,status,created_at,updated_at) VALUES (9,'t','active','x','x')")
-        conn.execute("INSERT INTO sessions (task_id,repo,base,branch,worktree,agent,pane_id,status,created_at,updated_at) "
-                     "VALUES (9,'r','main','feat/x',?,'t9-x','zz:nope','running','2000-01-01 00:00','x')", (str(self.wt),))
+        conn.execute(
+            "INSERT INTO sessions (task_id,repo,base,branch,worktree,agent,pane_id,status,created_at,updated_at) "
+            "VALUES (9,'r','main','feat/x',?,'t9-x','zz:nope','running','2000-01-01 00:00','x')",
+            (str(self.wt),),
+        )
         conn.commit()
         env = {**os.environ, "HW_PROFILE_DIR": str(prof)}
         out = subprocess.run([str(_load.HOME / "bin" / "hw-crew"), "state", "--json"], env=env, capture_output=True, text=True)

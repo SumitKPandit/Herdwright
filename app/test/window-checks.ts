@@ -7,8 +7,10 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 const APP = join(import.meta.dirname, "..");
-const output = execFileSync(join(APP, "node_modules", ".bin", "electron"), [join(import.meta.dirname, "electron", "window.mjs")],
-  { encoding: "utf8", timeout: 180_000 });
+const output = execFileSync(join(APP, "node_modules", ".bin", "electron"), [join(import.meta.dirname, "electron", "window.mjs")], {
+  encoding: "utf8",
+  timeout: 180_000,
+});
 const seen = JSON.parse(/^RESULT (.*)$/m.exec(output)?.[1] ?? "null");
 const NOT_SENT = "Not sent: Zed has stopped. Your message is back in the box.";
 
@@ -22,18 +24,31 @@ test("a reply's prose holds about twice the old 68 characters a line", () => {
 
 // T432, the user (2026-12-16): "If user has sent another message then your next message should appear after it."
 test("text that arrives after a queued message appears below it", () => {
-  assert.deepEqual(seen.queued.map(([kind, text]: [string, string]) => [kind, text]), [
-    ["turn user", "YouCount to five."], ["turn user", "YouAnd then stop."], ["turn coordinator", "Zed1 2 3 4 5"]]);
+  assert.deepEqual(
+    seen.queued.map(([kind, text]: [string, string]) => [kind, text]),
+    [
+      ["turn user", "YouCount to five."],
+      ["turn user", "YouAnd then stop."],
+      ["turn coordinator", "Zed1 2 3 4 5"],
+    ],
+  );
 });
 
 // T432, the user (2026-12-16): "You shouldn't update your messages, send a new message if you've to say something else."
 test("later text in the same turn is a new message below; the first stays as it was", () => {
-  assert.deepEqual(seen.twoReplies, [["turn user", "YouCount."], ["turn coordinator", "ZedFirst."], ["turn coordinator", "ZedSecond."]]);
+  assert.deepEqual(seen.twoReplies, [
+    ["turn user", "YouCount."],
+    ["turn coordinator", "ZedFirst."],
+    ["turn coordinator", "ZedSecond."],
+  ]);
 });
 
 // T432: a wake turn's text after the user wrote starts a new folded line below their message; the first line keeps its entries.
 test("a wake turn's text after the user's message is a new line below it", () => {
-  assert.deepEqual(seen.wakeAfterUser.map(([kind]: [string]) => kind), ["turn activity", "turn user queued", "turn activity"]);
+  assert.deepEqual(
+    seen.wakeAfterUser.map(([kind]: [string]) => kind),
+    ["turn activity", "turn user queued", "turn activity"],
+  );
   assert.match(seen.wakeAfterUser[0][1], /2 updates.*one.*two/s);
   assert.match(seen.wakeAfterUser[2][1], /1 update(?!s).*three/s);
 });
@@ -108,7 +123,11 @@ test("an activity entry is one row, and unfolding shows it", () => {
 
 // Design N6: short table cells keep their words on one line.
 test("short table cells do not wrap", () => {
-  assert.deepEqual(seen.table.filter(([, n]: [string, number]) => n !== 1), [], JSON.stringify(seen.table));
+  assert.deepEqual(
+    seen.table.filter(([, n]: [string, number]) => n !== 1),
+    [],
+    JSON.stringify(seen.table),
+  );
 });
 
 // Design N8: the conversation row has as much space above it as below; with the Board row under it (T427 Q2), the two as a group.
@@ -124,7 +143,11 @@ test("the empty line shows until the first words arrive", () => {
 // T428 Story 3: the model line sits under the message box on one line, its context part in the accent past 40%.
 test("the model line sits under the message box on one line", () => {
   for (const name of ["modelLight720", "modelLight1360", "modelDark720", "modelDark1360"]) {
-    assert.deepEqual(seen[name], { text: "Fable 5.2 · high · context 44%", oneLine: true, under: true, inside: true, markedAccent: true, restMuted: true }, name);
+    assert.deepEqual(
+      seen[name],
+      { text: "Fable 5.2 · high · context 44%", oneLine: true, under: true, inside: true, markedAccent: true, restMuted: true },
+      name,
+    );
   }
 });
 
@@ -133,8 +156,22 @@ test("the model line's model and effort are a button that opens the picker", () 
   assert.deepEqual(seen.pickerNone, { plain: "Fable 5.2 · high · context 44%" }, "no choices (OpenCode): plain text as today");
   assert.deepEqual(seen.pickerApplied, { button: ["Fable 5.2", "high"], waits: null, context: "context 44%", bordered: true });
   const { open, arrowed, closed, picked, refocused } = seen.pickerOpen;
-  assert.deepEqual(open, { shown: true, expanded: "true", models: [["Fable 5.2", "true"], ["Opus 5.5", "false"], ["Haiku 5.5", "false"]],
-    efforts: [["low", "false"], ["medium", "false"], ["high", "true"], ["xhigh", "false"]], focused: open.focused });
+  assert.deepEqual(open, {
+    shown: true,
+    expanded: "true",
+    models: [
+      ["Fable 5.2", "true"],
+      ["Opus 5.5", "false"],
+      ["Haiku 5.5", "false"],
+    ],
+    efforts: [
+      ["low", "false"],
+      ["medium", "false"],
+      ["high", "true"],
+      ["xhigh", "false"],
+    ],
+    focused: open.focused,
+  });
   assert.match(open.focused, /^Fable 5\.2/, "the current model has focus");
   assert.equal(arrowed, "Opus 5.5", "arrow keys move within a row");
   assert.deepEqual([closed, picked, refocused], [true, [], true], "Esc closes unchanged");
@@ -142,14 +179,27 @@ test("the model line's model and effort are a button that opens the picker", () 
 
 // T455 Story 2: clicking a model moves to its efforts (the current one kept, else its highest); an effort picks.
 test("a model then an effort picks both; a model with no effort picks at once", () => {
-  assert.deepEqual(seen.pickerSwitch, { efforts: [["low", "false"], ["medium", "false"], ["high", "true"]], stillOpen: true, closed: true,
-    picked: [["claude-opus-5-5", "medium"]] });
+  assert.deepEqual(seen.pickerSwitch, {
+    efforts: [
+      ["low", "false"],
+      ["medium", "false"],
+      ["high", "true"],
+    ],
+    stillOpen: true,
+    closed: true,
+    picked: [["claude-opus-5-5", "medium"]],
+  });
   assert.deepEqual(seen.pickerNoEffort, { closed: true, picked: [["claude-haiku-5-5", null]] });
 });
 
 // T455 Q1328: a pick made mid-reply shows beside the button until it applies.
 test("a waiting pick is drawn beside the button", () => {
-  assert.deepEqual(seen.pickerWaiting, { button: ["Fable 5.2", "high"], waits: "Opus 5.5 · high applies after this reply", context: "context 44%", bordered: true });
+  assert.deepEqual(seen.pickerWaiting, {
+    button: ["Fable 5.2", "high"],
+    waits: "Opus 5.5 · high applies after this reply",
+    context: "context 44%",
+    bordered: true,
+  });
 });
 
 // T455 S1744#1: mid-reply the footer says the pick waits for the reply's end (plan, Q1328).
@@ -174,11 +224,25 @@ test("the board is a row under Conversation and opens in the pane", () => {
 
 test("the stages, as the board gives them", () => {
   const b = seen.boardColumns;
-  assert.deepEqual(b.stages.map((s: { name: string; count: string }) => [s.name, s.count]),
-    [["Backlog", "1"], ["Planning", "1"], ["Building", "6"], ["Verifying", "1"], ["Reviewing", "0"], ["Done", "5"]]);
+  assert.deepEqual(
+    b.stages.map((s: { name: string; count: string }) => [s.name, s.count]),
+    [
+      ["Backlog", "1"],
+      ["Planning", "1"],
+      ["Building", "6"],
+      ["Verifying", "1"],
+      ["Reviewing", "0"],
+      ["Done", "5"],
+    ],
+  );
   const building = b.stages[2];
-  assert.deepEqual(building.cards[0], { head: ["T12", "PROJ-12", "1.2M tokens"], live: true, title: "Widget", marks: ["analysis"],
-    hover: "Widget\nTokens of S3 are not counted." });
+  assert.deepEqual(building.cards[0], {
+    head: ["T12", "PROJ-12", "1.2M tokens"],
+    live: true,
+    title: "Widget",
+    marks: ["analysis"],
+    hover: "Widget\nTokens of S3 are not counted.",
+  });
   assert.deepEqual([building.cards.length, building.button], [5, "+1 more"]);
   assert.deepEqual([b.opened.cards.length, b.opened.button], [6, "Show fewer"]);
   assert.deepEqual([b.stages[5].finished, b.stages[5].older], [true, "+3 older"]);
@@ -211,7 +275,10 @@ test("wider panes hold more stages a row", () => {
 for (const theme of ["boardContrastLight", "boardContrastDark"]) {
   test(`the board's contrast holds in ${theme.endsWith("Light") ? "light" : "dark"}`, () => {
     const ratios = seen[theme] as Record<string, number>;
-    assert.ok(Object.values(ratios).every((r) => typeof r === "number"), JSON.stringify(ratios));
+    assert.ok(
+      Object.values(ratios).every((r) => typeof r === "number"),
+      JSON.stringify(ratios),
+    );
     const low = Object.entries(ratios).filter(([name, r]) => r < (name === "live" ? 3 : 4.5));
     assert.deepEqual(low, [], JSON.stringify(ratios));
   });
@@ -230,7 +297,10 @@ test("a card opens its task's detail", () => {
 
 test("with several sessions, all are listed and the one clicked shows", () => {
   const d = seen.taskTwoSessions;
-  assert.deepEqual(d.sessions, [["S40 review, working", "true"], ["S41 qa, waits on you", "false"]]);
+  assert.deepEqual(d.sessions, [
+    ["S40 review, working", "true"],
+    ["S41 qa, waits on you", "false"],
+  ]);
   assert.deepEqual([d.screen, d.then], ["screen of S40", "screen of S41"]);
 });
 
@@ -257,7 +327,6 @@ for (const name of ["selectedRowLight", "selectedRowDark"]) {
     assert.deepEqual(seen[name], { shadow: "none", fillIsInk: true, title: true, meta: true });
   });
 }
-
 
 // T430 (plan, D1 A, D3 1, D4): one status line says what the assistant does, under the sent message, then the turn's latest reply.
 const line = (name: string) => seen[name] as { text: string; title: string; before: string[] | null; last: boolean; oneLine: boolean; cut: boolean } | null;
@@ -329,8 +398,15 @@ test("without a profile the window shows the setup screens", () => {
 // T436, Story 1: a start screen until the assistant can take a message and answer it.
 const GETTING_READY = { screens: { setup: false, main: false, start: true }, title: "Getting ready…", late: "", problem: null, buttons: [] as string[] };
 const FAILURE = "bin/hw coordinator --serve ended before it opened a session.";
-const COULD_NOT = { screens: { setup: false, main: false, start: true }, name: "Zed", title: "Couldn't get ready.", doing: null, late: null,
-  buttons: ["Try again", "Open the app anyway"], focus: "start-again" };
+const COULD_NOT = {
+  screens: { setup: false, main: false, start: true },
+  name: "Zed",
+  title: "Couldn't get ready.",
+  doing: null,
+  late: null,
+  buttons: ["Try again", "Open the app anyway"],
+  focus: "start-again",
+};
 
 test("the app opens on the start screen, with the assistant's name and no conversation", () => {
   assert.deepEqual(seen.startOpen, { ...GETTING_READY, name: "Juniper", doing: "Starting up…", focus: seen.startOpen.focus });
@@ -346,8 +422,12 @@ test("the start screen says what the assistant is doing, each stage replacing th
 });
 
 test("the conversation opens once the assistant finished its first answer, with the cursor in the message box", () => {
-  assert.deepEqual(seen.startReady, { screens: { setup: false, main: true, start: false }, turns: [["turn coordinator", "ZedGood morning. Nothing needs you."]],
-    focus: "message", title: "Zed" });
+  assert.deepEqual(seen.startReady, {
+    screens: { setup: false, main: true, start: false },
+    turns: [["turn coordinator", "ZedGood morning. Nothing needs you."]],
+    focus: "message",
+    title: "Zed",
+  });
 });
 
 test("a permission asked while getting ready opens the conversation (Q1267)", () => {
@@ -406,7 +486,10 @@ test("Open the app anyway opens the conversation with the error in it, and a mes
 // T436, Story 3: getting ready takes very long.
 test("after 90 seconds the start screen says it is taking longer than usual, and keeps saying what it does", () => {
   const { before, after } = seen.startLate;
-  assert.deepEqual({ ...before, focus: undefined }, { ...GETTING_READY, name: "Zed", doing: "Starting up…", late: "This is taking longer than usual.", focus: undefined });
+  assert.deepEqual(
+    { ...before, focus: undefined },
+    { ...GETTING_READY, name: "Zed", doing: "Starting up…", late: "This is taking longer than usual.", focus: undefined },
+  );
   assert.deepEqual([after.doing, after.late, after.screens.start], ["Checking what's in progress…", "This is taking longer than usual.", true]);
 });
 
@@ -417,8 +500,13 @@ test("a failure after the taking-longer line replaces it", () => {
 
 // T434 Story 1 (D2): no Needs you section; a count beside the name, hidden at 0, asks for the next item when clicked.
 test("a count beside the name replaces the Needs you section", () => {
-  assert.deepEqual(seen.needsCount, { count: "3 need you", sections: ["Workers"], needsList: false, besideName: true,
-    sent: ["Bring me the next thing that needs me, from the app."] });
+  assert.deepEqual(seen.needsCount, {
+    count: "3 need you",
+    sections: ["Workers"],
+    needsList: false,
+    besideName: true,
+    sent: ["Bring me the next thing that needs me, from the app."],
+  });
   assert.deepEqual(seen.needsNone, { count: null, sections: ["Workers"], needsList: false, besideName: false, sent: [] });
 });
 
@@ -426,10 +514,15 @@ test("a count beside the name replaces the Needs you section", () => {
 test("a brought plan is drawn in full, and its decision and approval are clicks", () => {
   const plan = seen.planInChat;
   assert.match(plan.plan, /Steps[\s\S]*Retry three times\./);
-  assert.deepEqual([plan.headings, plan.code, plan.id, plan.approve, plan.commands], [["Steps"], 0, "Q1240", ["Approve", "Send"], false],
-    "the plan's title is not repeated (design N3); nothing asks the user to run a command");
-  assert.deepEqual(plan.sent, ["Answer to Q1240, from the conversation, relay verbatim: Only timeouts",
-    "Approve T423's plan (bin/hw plan approve), from the conversation."]);
+  assert.deepEqual(
+    [plan.headings, plan.code, plan.id, plan.approve, plan.commands],
+    [["Steps"], 0, "Q1240", ["Approve", "Send"], false],
+    "the plan's title is not repeated (design N3); nothing asks the user to run a command",
+  );
+  assert.deepEqual(plan.sent, [
+    "Answer to Q1240, from the conversation, relay verbatim: Only timeouts",
+    "Approve T423's plan (bin/hw plan approve), from the conversation.",
+  ]);
   assert.equal(seen.planGone.plan, "T423's plan is no longer waiting for approval.");
 });
 
@@ -486,15 +579,20 @@ test("pasted text goes into the message box as the page pastes it", () => {
 // T464 Story 1: attach with the button.
 test("two attached files and words are sent as one message; the chips show before sending and clear after", () => {
   const seenAttach = seen.attachSend;
-  assert.deepEqual(seenAttach.before, [["a.png", "image", true], ["b.txt", "file", false]]);
+  assert.deepEqual(seenAttach.before, [
+    ["a.png", "image", true],
+    ["b.txt", "file", false],
+  ]);
   assert.deepEqual(seenAttach.sent.at(-1), "look");
   assert.deepEqual(seenAttach.files.at(-1), ["/Users/me/a.png", "/Users/me/b.txt"]);
   assert.deepEqual({ after: seenAttach.after, box: seenAttach.box, label: seenAttach.label }, { after: [], box: "", label: "Attach files" });
 });
 
 test("a cancelled picker leaves the message box as it was", () => {
-  assert.deepEqual({ ...seen.attachCancelled, label: undefined, removeLabel: undefined },
-    { before: [], after: [], sent: [], files: [], box: "kept", label: undefined, removeLabel: undefined });
+  assert.deepEqual(
+    { ...seen.attachCancelled, label: undefined, removeLabel: undefined },
+    { before: [], after: [], sent: [], files: [], box: "kept", label: undefined, removeLabel: undefined },
+  );
 });
 
 test("a file removed before sending is not sent", () => {
@@ -508,8 +606,17 @@ test("files are sent with an empty message box", () => {
 
 // Story 2: drag and drop.
 test("dropped files become pending chips, nothing sent, and the window stays", () => {
-  assert.deepEqual(seen.dropTwo, { over: [true, true], showing: true, dropped: true, after: false,
-    pending: [["a.png", "image", true], ["b.txt", "file", false]], sent: [] });
+  assert.deepEqual(seen.dropTwo, {
+    over: [true, true],
+    showing: true,
+    dropped: true,
+    after: false,
+    pending: [
+      ["a.png", "image", true],
+      ["b.txt", "file", false],
+    ],
+    sent: [],
+  });
 });
 
 // Story 3: paste a screenshot (D1: saved by the main process).
@@ -519,6 +626,13 @@ test("a pasted image is saved and pending as a chip with its thumbnail", () => {
 
 // Story 4 (D4): the sent message shows its words and a chip per file, never the paths.
 test("a sent message shows its words and a chip per file, not the paths", () => {
-  assert.deepEqual(seen.sentChips, { bubble: "look", paths: false,
-    chips: [["a.png", "image", true], ["b.txt", "file", false], ["shots", "folder", false]] });
+  assert.deepEqual(seen.sentChips, {
+    bubble: "look",
+    paths: false,
+    chips: [
+      ["a.png", "image", true],
+      ["b.txt", "file", false],
+      ["shots", "folder", false],
+    ],
+  });
 });

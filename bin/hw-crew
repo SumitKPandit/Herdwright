@@ -32,6 +32,7 @@ lost), closed-with-unlanded-work (a closed session whose worktree still holds un
 remote and no other local branch; a clean or merged leftover worktree is not reported), no-plan (running >10 min), pr-merged, pr-closed.
 Accepted closed-with-unlanded-work findings are suppressed in reconcile/state and counted instead.
 """
+
 import argparse
 import hashlib
 import json
@@ -58,8 +59,12 @@ def plan_progress(s, now=None):
     if not path or not path.is_file():
         return None
     steps = hwlib.parse_plan_steps(path.read_text())
-    return {"hat": (s["hat"] if "hat" in s.keys() else None) or "build", "done": sum(x["done"] for x in steps), "total": len(steps),
-            "age_min": int((now - path.stat().st_mtime) // 60)}
+    return {
+        "hat": (s["hat"] if "hat" in s.keys() else None) or "build",
+        "done": sum(x["done"] for x in steps),
+        "total": len(steps),
+        "age_min": int((now - path.stat().st_mtime) // 60),
+    }
 
 
 def protected_branches(repo, base):
@@ -99,15 +104,22 @@ def git_facts(wt, base):
     # diff hash, untracked size/mtime) or a moved branch changes it, so an accepted finding re-reports
     tracked_dirty = any(ln.strip() and not ln.startswith("?? ") for ln in porcelain.splitlines())
     diff = g("diff", "HEAD").stdout if tracked_dirty else ""
-    fingerprint = hashlib.sha256("\n".join([
-        branch, g("rev-parse", "HEAD").stdout.strip(), up.stdout.strip(),
-        porcelain, hashlib.sha256(diff.encode()).hexdigest(), *untracked]).encode()).hexdigest()
-    return {"branch": branch, "dirty": dirty, "_unlanded_fingerprint": fingerprint,
-            "unpushed": len([ln for ln in up.stdout.splitlines() if ln.strip()]) if up.ok else None,
-            "merged_locally": any(b != branch for b in held_by),
-            "ahead_of_base": int(ahead) if ahead.isdigit() else None,
-            "last_commit": {"sha": last[0], "age_min": int((time.time() - int(last[1])) // 60), "subject": last[2]} if len(last) == 3 and last[1].isdigit() else None,
-            "diffstat": stat or None, "_nums": nums}
+    fingerprint = hashlib.sha256(
+        "\n".join([branch, g("rev-parse", "HEAD").stdout.strip(), up.stdout.strip(), porcelain, hashlib.sha256(diff.encode()).hexdigest(), *untracked]).encode()
+    ).hexdigest()
+    return {
+        "branch": branch,
+        "dirty": dirty,
+        "_unlanded_fingerprint": fingerprint,
+        "unpushed": len([ln for ln in up.stdout.splitlines() if ln.strip()]) if up.ok else None,
+        "merged_locally": any(b != branch for b in held_by),
+        "ahead_of_base": int(ahead) if ahead.isdigit() else None,
+        "last_commit": {"sha": last[0], "age_min": int((time.time() - int(last[1])) // 60), "subject": last[2]}
+        if len(last) == 3 and last[1].isdigit()
+        else None,
+        "diffstat": stat or None,
+        "_nums": nums,
+    }
 
 
 def accepted_path():
@@ -146,8 +158,7 @@ def accepted_match(s, g, accepted):
     if not g or not accepted:
         return None
     for r in accepted:
-        if r.get("session") == s["id"] and r.get("worktree") == str(s["worktree"]) \
-                and r.get("fingerprint") == g.get("_unlanded_fingerprint"):
+        if r.get("session") == s["id"] and r.get("worktree") == str(s["worktree"]) and r.get("fingerprint") == g.get("_unlanded_fingerprint"):
             return r
     return None
 
@@ -156,10 +167,22 @@ def facts(s, live, now=None, accepted=None, git_cache=None):
     """Everything about one session row (a dict), plus its mismatch flags."""
     now = now or time.time()
     agent = live.get(s["pane_id"]) if s["pane_id"] else None
-    out = {"session": s["id"], "task": s["task_id"], "agent": s["agent"], "repo": s["repo"],
-           "db_status": s["status"], "herdr": agent["agent_status"] if agent else "gone", "branch_expected": s["branch"],
-           "base": s["base"], "pr": s["pr_url"], "external": bool(s["external"]), "plan": plan_progress(s, now),
-           "git": None, "flags": [], "accepted": None}
+    out = {
+        "session": s["id"],
+        "task": s["task_id"],
+        "agent": s["agent"],
+        "repo": s["repo"],
+        "db_status": s["status"],
+        "herdr": agent["agent_status"] if agent else "gone",
+        "branch_expected": s["branch"],
+        "base": s["base"],
+        "pr": s["pr_url"],
+        "external": bool(s["external"]),
+        "plan": plan_progress(s, now),
+        "git": None,
+        "flags": [],
+        "accepted": None,
+    }
     flags = out["flags"]
     live_status = s["status"] in ("running", "waiting_user")
     if live_status and not agent and s["pane_id"]:
@@ -182,8 +205,13 @@ def facts(s, live, now=None, accepted=None, git_cache=None):
         flag = closed_unlanded(s, g, in_place)
         match = accepted_match(s, g, accepted) if flag else None
         if match:
-            out["accepted"] = {"session": match.get("session"), "task": s["task_id"], "agent": s["agent"],
-                               "reason": match.get("reason") or "", "accepted_at": match.get("accepted_at")}
+            out["accepted"] = {
+                "session": match.get("session"),
+                "task": s["task_id"],
+                "agent": s["agent"],
+                "reason": match.get("reason") or "",
+                "accepted_at": match.get("accepted_at"),
+            }
         elif flag:
             flags.append(flag)
         if live_status and not out["plan"]:
@@ -267,14 +295,21 @@ def accept_session(ref, reason_words):
     if not any(x.startswith("closed-with-unlanded-work") for x in f["flags"]):
         print(f"hw-crew: S{s['id']} has no closed-with-unlanded-work finding to accept", file=sys.stderr)
         return 2
-    record = {"session": s["id"], "task": s["task_id"], "agent": s["agent"], "worktree": str(s["worktree"]),
-              "branch": f["git"]["branch"], "fingerprint": f["git"]["_unlanded_fingerprint"],
-              "reason": " ".join(reason_words).strip(),
-              "accepted_at": time.strftime("%Y-%m-%d %H:%M:%S %z", time.localtime())}
+    record = {
+        "session": s["id"],
+        "task": s["task_id"],
+        "agent": s["agent"],
+        "worktree": str(s["worktree"]),
+        "branch": f["git"]["branch"],
+        "fingerprint": f["git"]["_unlanded_fingerprint"],
+        "reason": " ".join(reason_words).strip(),
+        "accepted_at": time.strftime("%Y-%m-%d %H:%M:%S %z", time.localtime()),
+    }
     records = [r for r in load_accepted() if r.get("session") != s["id"]] + [record]
     save_accepted(records)
-    print(f"S{s['id']} T{s['task_id']} {s['agent']}: accepted current closed-with-unlanded-work finding"
-          + (f": {record['reason']}" if record["reason"] else ""))
+    print(
+        f"S{s['id']} T{s['task_id']} {s['agent']}: accepted current closed-with-unlanded-work finding" + (f": {record['reason']}" if record["reason"] else "")
+    )
     return 0
 
 
@@ -310,8 +345,15 @@ def cmd_reconcile(a, verdict_of=None):
             continue
         f = facts(s, live, accepted=records, git_cache=git_cache)
         if f.get("accepted"):
-            accepted_out.append({"session": f["session"], "task": f["task"], "agent": f["agent"],
-                                 "reason": f["accepted"]["reason"], "accepted_at": f["accepted"]["accepted_at"]})
+            accepted_out.append(
+                {
+                    "session": f["session"],
+                    "task": f["task"],
+                    "agent": f["agent"],
+                    "reason": f["accepted"]["reason"],
+                    "accepted_at": f["accepted"]["accepted_at"],
+                }
+            )
         if a.prs and f["pr"] and s["status"] != "closed":
             if verdict_of is None:
                 hw_pr = SourceFileLoader("hw_pr", str(Path(__file__).resolve().parent / "hw-pr")).load_module()
@@ -344,7 +386,7 @@ def cmd_peek(a):
     lines = [ln.rstrip() for ln in r.stdout.splitlines()]
     while lines and not lines[-1]:
         lines.pop()
-    print("\n".join(lines[-a.lines:]))
+    print("\n".join(lines[-a.lines :]))
     return 0
 
 
@@ -358,8 +400,12 @@ def main(argv=None):
     rc.add_argument("--only", choices=("live", "closed"))
     rc.add_argument("--prs", action="store_true")
     rc.add_argument("--json", action="store_true")
-    rc.add_argument("--accept", nargs="+", metavar="REF",
-                    help="accept REF's current closed-with-unlanded-work finding (reason words may follow); same as the accept subcommand")
+    rc.add_argument(
+        "--accept",
+        nargs="+",
+        metavar="REF",
+        help="accept REF's current closed-with-unlanded-work finding (reason words may follow); same as the accept subcommand",
+    )
     ac = sub.add_parser("accept")
     ac.add_argument("session")
     ac.add_argument("reason", nargs="*")
@@ -369,8 +415,7 @@ def main(argv=None):
     pk.add_argument("session")
     pk.add_argument("lines", nargs="?", type=int, default=40)
     a = ap.parse_args(argv)
-    return {"state": cmd_state, "reconcile": cmd_reconcile, "accept": cmd_accept,
-            "unaccept": cmd_unaccept, "peek": cmd_peek}[a.cmd](a)
+    return {"state": cmd_state, "reconcile": cmd_reconcile, "accept": cmd_accept, "unaccept": cmd_unaccept, "peek": cmd_peek}[a.cmd](a)
 
 
 if __name__ == "__main__":

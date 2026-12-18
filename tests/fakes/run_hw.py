@@ -21,6 +21,7 @@ With FAKE_NO_WATCHER set, `start` and `spawn` on OpenCode start no long-lived wa
 watcher looks through one of its own, and a profile has one watcher at a time. Starting it and stopping it again
 would let it look first, and be stopped half-way through reporting what it saw.
 """
+
 import importlib.machinery
 import importlib.util
 import os

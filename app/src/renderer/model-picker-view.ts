@@ -41,7 +41,10 @@ export class ModelPickerView {
     this.shown = model;
     if (!this.asked) {
       this.asked = true;
-      void api.modelChoices().then((choices) => { this.choices = choices; this.draw(); });
+      void api.modelChoices().then((choices) => {
+        this.choices = choices;
+        this.draw();
+      });
     }
     this.draw();
   }
@@ -69,10 +72,9 @@ export class ModelPickerView {
     if (!line) return;
     if (!this.choices.length || !this.shown.model) {
       const last = line.words.length - 1;
-      this.line.replaceChildren(...line.words.flatMap((word, i) => [
-        ...(i ? [" · "] : []),
-        i === last && line.marked ? element("span", "marked", word) : word,
-      ]));
+      this.line.replaceChildren(
+        ...line.words.flatMap((word, i) => [...(i ? [" · "] : []), i === last && line.marked ? element("span", "marked", word) : word]),
+      );
       return;
     }
     const pick = element("button", "pick");
@@ -116,12 +118,18 @@ export class ModelPickerView {
       for (const effort of choice.efforts) efforts.append(this.radio(effort, effort === draft.effort, () => this.apply(choice, effort)));
       parts.push(element("hr"), element("h3", undefined, "Effort"), efforts);
     } else if (choice) {
-      parts.push(element("hr"), element("h3", undefined, "Effort"), element("p", "none", "This model has no effort setting. Your saved effort is kept for later."));
+      parts.push(
+        element("hr"),
+        element("h3", undefined, "Effort"),
+        element("p", "none", "This model has no effort setting. Your saved effort is kept for later."),
+      );
     }
     parts.push(element("p", "foot", this.footText()));
     this.panel.replaceChildren(...parts);
-    const target = focus === "effort" ? this.panel.querySelector<HTMLElement>(".efforts [aria-checked=true]")
-      : this.panel.querySelector<HTMLElement>(".models [aria-checked=true]") ?? this.panel.querySelector<HTMLElement>(".models button");
+    const target =
+      focus === "effort"
+        ? this.panel.querySelector<HTMLElement>(".efforts [aria-checked=true]")
+        : (this.panel.querySelector<HTMLElement>(".models [aria-checked=true]") ?? this.panel.querySelector<HTMLElement>(".models button"));
     target?.focus();
   }
 

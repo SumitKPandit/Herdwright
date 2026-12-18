@@ -7,7 +7,9 @@ export function quitQuestion(running: number): QuitQuestion | null {
   return {
     message: running === 1 ? "1 worker is still running." : `${running} workers are still running.`,
     detail: "They continue unwatched: no one answers their questions or starts review until you reopen Herdwright.",
-    buttons: ["Stay", "Quit anyway"], defaultId: 0, cancelId: 0,
+    buttons: ["Stay", "Quit anyway"],
+    defaultId: 0,
+    cancelId: 0,
   };
 }
 

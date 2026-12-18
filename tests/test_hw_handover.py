@@ -1,6 +1,7 @@
 """T392: a build whose context passes the hand-over level is asked to save its state; the fresh build is told where it is.
 The watcher's side (AskTests) and the fresh build's first prompt (PromptTests). The worker's command is in
 test_hw_employee, the replacement in test_hw_conductor."""
+
 import json
 import unittest
 from unittest.mock import patch

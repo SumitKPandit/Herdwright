@@ -4,6 +4,7 @@ firstmate: Copyright (c) 2026 Kun Chen, MIT licence, see THIRD_PARTY_LICENSES.md
 Each script puts this folder on sys.path itself and imports what it needs.
 Nothing here touches the task DB for writing; the scripts are read-only unless they say otherwise.
 """
+
 import hashlib
 import json
 import os
@@ -41,8 +42,12 @@ def run_bounded(cmd, timeout=DEFAULT_TIMEOUT, cwd=None, env=None):
         r = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env, timeout=timeout)
         return Result(r.returncode, r.stdout, r.stderr)
     except subprocess.TimeoutExpired as e:
-        return Result(124, (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or ""),
-                      (e.stderr or b"").decode() if isinstance(e.stderr, bytes) else (e.stderr or ""), timed_out=True)
+        return Result(
+            124,
+            (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or ""),
+            (e.stderr or b"").decode() if isinstance(e.stderr, bytes) else (e.stderr or ""),
+            timed_out=True,
+        )
     except FileNotFoundError:
         return Result(127, "", f"{cmd[0]}: command not found")
 
@@ -54,7 +59,7 @@ def git(path, *args, timeout=DEFAULT_TIMEOUT):
 def cap_lines(lines, limit=40, width=200):
     """At most `limit` lines of at most `width` chars each, then '... N more omitted'."""
     lines = list(lines)
-    out = [ln if len(ln) <= width else ln[:width - 1] + "…" for ln in lines[:limit]]
+    out = [ln if len(ln) <= width else ln[: width - 1] + "…" for ln in lines[:limit]]
     if len(lines) > limit:
         out.append(f"... {len(lines) - limit} more omitted")
     return out
@@ -108,8 +113,9 @@ def scratch_unique_work(scratch):
             dirs[:] = []  # a repo: don't look inside it
             continue
         plain.extend(os.path.relpath(os.path.join(root, name), scratch) for name in files)
-        plain.extend(os.path.relpath(os.path.join(root, name), scratch) for name in dirs
-                     if os.path.islink(os.path.join(root, name)))  # a symlinked folder is a file to its owner
+        plain.extend(
+            os.path.relpath(os.path.join(root, name), scratch) for name in dirs if os.path.islink(os.path.join(root, name))
+        )  # a symlinked folder is a file to its owner
     return reasons + [f"{rel}: file outside a git repo" for rel in sorted(plain)]
 
 
@@ -117,8 +123,10 @@ def refuse_old_database(program):
     """Stop a command that would create an empty database in front of the one a profile from before the rename
     still has under its old name: the tasks, sessions and questions in it would look gone."""
     if OLD_DB_PATH.exists() and not DB_PATH.exists():
-        sys.exit(f"{program}: this profile is from before the rename to Herdwright: its database is still {OLD_DB_PATH}. "
-                 "Run `bin/hw start` first: it renames the profile's old names once.")
+        sys.exit(
+            f"{program}: this profile is from before the rename to Herdwright: its database is still {OLD_DB_PATH}. "
+            "Run `bin/hw start` first: it renames the profile's old names once."
+        )
 
 
 def db_readonly():
@@ -144,6 +152,7 @@ def session_by_ref(conn, ref):
 def live_agents():
     """herdr agents by pane id; {} when herdr is unavailable."""
     import hwrunner  # here, not at the top: hwrunner imports this module
+
     r = hwrunner.list_agents_bounded()
     if not r.ok:
         return {}
@@ -183,18 +192,21 @@ def take_answers(conn, sid, stamp):
     """The user's answers to session `sid`'s questions that it has not been given yet, each claimed for the caller (the
     worker reading them, or the watcher about to prompt it) in the same step, so no answer is given twice: rows of
     (id, question, answer). The caller commits."""
-    rows = conn.execute("SELECT id, question, answer, answered_by FROM questions WHERE session_id=? AND status='answered' AND delivered_at IS NULL "
-                        "ORDER BY id", (sid,)).fetchall()
-    return [r for r in rows
-            if conn.execute("UPDATE questions SET delivered_at=? WHERE id=? AND delivered_at IS NULL", (stamp, r["id"])).rowcount]
+    rows = conn.execute(
+        "SELECT id, question, answer, answered_by FROM questions WHERE session_id=? AND status='answered' AND delivered_at IS NULL ORDER BY id", (sid,)
+    ).fetchall()
+    return [r for r in rows if conn.execute("UPDATE questions SET delivered_at=? WHERE id=? AND delivered_at IS NULL", (stamp, r["id"])).rowcount]
 
 
 def task_answers(conn, task_id, sid):
     """The user's answers to questions that sessions on task `task_id` before session `sid` asked (all of them when
     `sid` is None: a session not yet recorded), oldest first: rows of (id, session_id, question, answer). Read only:
     nothing is marked given."""
-    return conn.execute("SELECT id, session_id, question, answer, answered_by FROM questions WHERE task_id=? AND (? IS NULL OR session_id < ?) "
-                        "AND status='answered' ORDER BY id", (task_id, sid, sid)).fetchall()
+    return conn.execute(
+        "SELECT id, session_id, question, answer, answered_by FROM questions WHERE task_id=? AND (? IS NULL OR session_id < ?) "
+        "AND status='answered' ORDER BY id",
+        (task_id, sid, sid),
+    ).fetchall()
 
 
 def stop_guard_asked_path(profile=None):
@@ -215,8 +227,7 @@ def answerer(q, by=None):
 def answer_line(q, answer=None, by=None):
     """How an answer is handed to the worker that asked: who gave it, its question's id and first line, then the answer
     verbatim."""
-    return (f"Answer from {answerer(q, by)} to your question Q{q['id']} ({q['question'].splitlines()[0][:120]}): "
-            f"{q['answer'] if answer is None else answer}")
+    return f"Answer from {answerer(q, by)} to your question Q{q['id']} ({q['question'].splitlines()[0][:120]}): {q['answer'] if answer is None else answer}"
 
 
 # AI-DLC: a repository runs on the five lifecycle skills wherever all five are installed, at user level or in the
@@ -276,8 +287,7 @@ def session_scratch(conn, worktree):
     """The scratch folders of the sessions recorded on `worktree`: an in-place project holds them all in one
     checkout. A closed session's folder is among them while it is there (`close` keeps one that holds unique work,
     and no longer records one it removed)."""
-    return [r["scratch"] for r in conn.execute("SELECT scratch FROM sessions WHERE worktree=? AND scratch IS NOT NULL",
-                                               (str(worktree),))]
+    return [r["scratch"] for r in conn.execute("SELECT scratch FROM sessions WHERE worktree=? AND scratch IS NOT NULL", (str(worktree),))]
 
 
 # Folders a test run or a linter leaves behind. A project's `.gitignore` usually names them; one that does not must
@@ -321,8 +331,7 @@ def changes(worktree, left_out=()):
     """The paths of the worktree's uncommitted changes and untracked files that are work: the cache leftovers left
     out, and what lies under the top entries `left_out` (for a plan session: left_out_entries, as `worktree_state`
     compares; for a worktree about to be removed: nothing, all of it would be lost)."""
-    return [path for code, path in uncommitted(worktree)
-            if not is_cache_leftover(code, path) and Path(path).parts[0] not in left_out]
+    return [path for code, path in uncommitted(worktree) if not is_cache_leftover(code, path) and Path(path).parts[0] not in left_out]
 
 
 def worktree_state(worktree, scratch=(), without=()):
@@ -339,14 +348,28 @@ def worktree_state(worktree, scratch=(), without=()):
     if head is None or not (index.ok and objects.ok):
         return None
     with tempfile.TemporaryDirectory() as tmp:
-        env = os.environ | {"GIT_INDEX_FILE": str(Path(tmp) / "index"), "GIT_OBJECT_DIRECTORY": str(Path(tmp) / "objects"),
-                            "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects.stdout.strip()}
+        env = os.environ | {
+            "GIT_INDEX_FILE": str(Path(tmp) / "index"),
+            "GIT_OBJECT_DIRECTORY": str(Path(tmp) / "objects"),
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects.stdout.strip(),
+        }
         Path(env["GIT_OBJECT_DIRECTORY"]).mkdir()
         if Path(index.stdout.strip()).is_file():
             shutil.copy2(index.stdout.strip(), env["GIT_INDEX_FILE"])
-        added = run_bounded(["git", "-C", str(worktree), "add", "-A", "--", ".",
-                             *[f":(exclude){name}" for name in left_out_entries(worktree, scratch)],
-                             *[f":(exclude,literal){path.rstrip('/')}" for path in [*cache_leftovers(worktree), *without]]], env=env)
+        added = run_bounded(
+            [
+                "git",
+                "-C",
+                str(worktree),
+                "add",
+                "-A",
+                "--",
+                ".",
+                *[f":(exclude){name}" for name in left_out_entries(worktree, scratch)],
+                *[f":(exclude,literal){path.rstrip('/')}" for path in [*cache_leftovers(worktree), *without]],
+            ],
+            env=env,
+        )
         tree = run_bounded(["git", "-C", str(worktree), "write-tree"], env=env)
     if not (added.ok and tree.ok):
         return None
@@ -362,8 +385,14 @@ SECRET_PATTERNS = [
     ("API key", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}")),
     ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
     ("bearer token", re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{16,}", re.I)),
-    ("credential assignment", re.compile(r"\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)\b"
-                                         r"[\"']?\s*[:=]\s*[\"']?[^\s\"',;]{6,}", re.I)),
+    (
+        "credential assignment",
+        re.compile(
+            r"\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)\b"
+            r"[\"']?\s*[:=]\s*[\"']?[^\s\"',;]{6,}",
+            re.I,
+        ),
+    ),
 ]
 
 
@@ -391,8 +420,17 @@ def parse_plan_steps(text):
     for m in re.finditer(r"^\s*- \[([ xX])\]\s*(.*)$", text, re.M):
         body = m.group(2)
         n = re.match(r"(\d+)\.", body)
-        steps.append({"n": int(n.group(1)) if n else len(steps) + 1, "numbered": bool(n), "done": m.group(1) != " ",
-                      "text": body, "line": m.group(0), "box": m.start(1), "end": m.end()})
+        steps.append(
+            {
+                "n": int(n.group(1)) if n else len(steps) + 1,
+                "numbered": bool(n),
+                "done": m.group(1) != " ",
+                "text": body,
+                "line": m.group(0),
+                "box": m.start(1),
+                "end": m.end(),
+            }
+        )
     return steps
 
 
@@ -406,7 +444,9 @@ EXEMPT_STEP = re.compile(
     r"|push\s+`[^`]*`"
     r"|push\s+and\s+(?:raise|open|create)\s+(?:an?\s+|the\s+)?(?:draft\s+)?(?:prs?|pull\s+requests?)"
     r"|(?:rais(?:e|es)|open|creat(?:e|es)|fil(?:e|es)|submit)\s+(?:an?\s+|the\s+|my\s+)?(?:draft\s+|ready\s+)?(?:prs?|pull\s+requests?))"
-    r"(?=\s*$|\s*[.:;,(\u2014\u2013-]|\s+(?:against|to|for|on|with|from|once|after|then|vs|and)\b)", re.I)
+    r"(?=\s*$|\s*[.:;,(\u2014\u2013-]|\s+(?:against|to|for|on|with|from|once|after|then|vs|and)\b)",
+    re.I,
+)
 # A tick that covers several steps at once: "1-5 done", "steps 2 to 4", "all done".
 CATCH_ALL_STEP = re.compile(r"^(?:\d+\s*(?:-|\u2013|\u2014|to|\.\.)\s*\d+\b|steps?\s+\d+\s*(?:-|\u2013|\u2014|to|,|and|&)\s*\d+\b|all\b[^.]*\bdone\b)", re.I)
 # The step a worker can only tick by finishing: `hw-employee finish` ticks it itself. It is exactly the line the brief
@@ -545,7 +585,7 @@ def plan_scenarios(text):
     body = part.group(1) if part else ""
     found = list(SCENARIO.finditer(body))
     ends = [m.start() for m in found[1:]] + [len(body)]
-    return [(m.group(1).strip(), re.split(r"^#", body[m.start():end], maxsplit=1, flags=re.M)[0]) for m, end in zip(found, ends)]
+    return [(m.group(1).strip(), re.split(r"^#", body[m.start() : end], maxsplit=1, flags=re.M)[0]) for m, end in zip(found, ends)]
 
 
 def aidlc_plan_problems(text):
@@ -594,8 +634,11 @@ def section_problems(text, titles):
 
 def unevidenced_ticks(steps):
     """A problem for each ticked step (not the finish line) that does not say where its evidence is."""
-    return [f"step {st['n']}: ticked without 'Evidence: <test name or commit>'"
-            for st in steps if st["done"] and not is_finish_step(st) and not STEP_EVIDENCE.search(st["full"])]
+    return [
+        f"step {st['n']}: ticked without 'Evidence: <test name or commit>'"
+        for st in steps
+        if st["done"] and not is_finish_step(st) and not STEP_EVIDENCE.search(st["full"])
+    ]
 
 
 ANALYST_HAT = "analyst"  # answers questions by reading and ends in a report: changes no code, lands nothing
@@ -676,8 +719,7 @@ def handover_note(task_id, sid):
 
 def handed_over(conn, sid):
     """The text of session `sid`'s `handover` event (`hw-employee handover`), or None."""
-    row = conn.execute("SELECT text FROM events WHERE kind='handover' AND text LIKE ? ORDER BY id DESC",
-                       (f"S{sid} %",)).fetchone()
+    row = conn.execute("SELECT text FROM events WHERE kind='handover' AND text LIKE ? ORDER BY id DESC", (f"S{sid} %",)).fetchone()
     return row[0] if row else None
 
 
@@ -737,7 +779,7 @@ def findings_blockers(text):
     found = [(m.start(), m.group(1)) for m in BLOCKER_ITEM.finditer(text)]
     heads = list(QA_CASE.finditer(text))
     for head, nxt in zip(heads, heads[1:] + [None]):
-        body = re.split(r"^##\s", text[head.end():nxt.start() if nxt else len(text)], flags=re.M)[0]
+        body = re.split(r"^##\s", text[head.end() : nxt.start() if nxt else len(text)], flags=re.M)[0]
         if QA_CASE_OPEN.search(body):
             found.append((head.start(), head.group(1)))
     return [line.strip() for _, line in sorted(found)]
@@ -753,8 +795,9 @@ def written_plans(conn, task_id):
     latest plan session that wrote it, with `finished`, the id of its `finish` event. A task has one per brief."""
     latest = {}
     for s in conn.execute("SELECT * FROM sessions WHERE task_id=? AND hat=?", (task_id, PLAN_HAT)).fetchall():
-        done = conn.execute("SELECT MAX(id) FROM events WHERE task_id=? AND kind='finish' AND text=?",
-                            (task_id, finish_event_text(s["id"], PLAN_HAT))).fetchone()[0]
+        done = conn.execute(
+            "SELECT MAX(id) FROM events WHERE task_id=? AND kind='finish' AND text=?", (task_id, finish_event_text(s["id"], PLAN_HAT))
+        ).fetchone()[0]
         if done and (s["plan"] not in latest or done > latest[s["plan"]]["finished"]):
             latest[s["plan"]] = dict(s) | {"finished": done}
     return sorted(latest.values(), key=lambda s: -s["finished"])
@@ -773,9 +816,14 @@ def plan_recorded(conn, task_id, planned, kind):
 
 def plan_record(conn, task_id, planned, kind):
     """The latest `kind` event (ts, text) about the plan `planned` recorded after its plan session finished it, or None."""
-    return next((r for r in conn.execute("SELECT ts, text FROM events WHERE task_id=? AND kind=? AND id>? ORDER BY id DESC",
-                                         (task_id, kind, planned["finished"]))
-                 if r["text"].startswith(plan_event_text(planned["plan"], ""))), None)
+    return next(
+        (
+            r
+            for r in conn.execute("SELECT ts, text FROM events WHERE task_id=? AND kind=? AND id>? ORDER BY id DESC", (task_id, kind, planned["finished"]))
+            if r["text"].startswith(plan_event_text(planned["plan"], ""))
+        ),
+        None,
+    )
 
 
 def plan_records_line(conn, task_id, plan):
@@ -787,11 +835,15 @@ def plan_records_line(conn, task_id, plan):
         return ""
     checked = f'checked ({check["ts"]}: "{check["text"]}")'
     if approve := plan_record(conn, task_id, planned, "plan-approve"):
-        return (f'Its plan is on record as {checked} and approved ({approve["ts"]}: "{approve["text"]}"): an AI-DLC '
-                "plan's `Status: approved on <date>` cites both. ")
+        return (
+            f'Its plan is on record as {checked} and approved ({approve["ts"]}: "{approve["text"]}"): an AI-DLC '
+            "plan's `Status: approved on <date>` cites both. "
+        )
     if not plan_approval():
-        return (f"Its plan is on record as {checked}; plan approval is off, so it needs no approval: an AI-DLC plan's "
-                "`Status: approved on <date>` cites the check. ")
+        return (
+            f"Its plan is on record as {checked}; plan approval is off, so it needs no approval: an AI-DLC plan's "
+            "`Status: approved on <date>` cites the check. "
+        )
     return ""
 
 
@@ -805,17 +857,19 @@ def build_wait_problem(conn, task_id, plan):
     plans = written_plans(conn, task_id)
     planned = next((s for s in plans if session_plan(s) == Path(plan)), None)
     if not planned:
-        return (f"no plan session has finished on T{task_id} for {Path(plan).name}: spawn one with hat={PLAN_HAT} first. "
-                f"A small task skips it (`bin/hw task set T{task_id} size=small`): its build writes the plan itself")
+        return (
+            f"no plan session has finished on T{task_id} for {Path(plan).name}: spawn one with hat={PLAN_HAT} first. "
+            f"A small task skips it (`bin/hw task set T{task_id} size=small`): its build writes the plan itself"
+        )
     which = f"T{task_id}" + (f" repo={planned['repo']}" if len(plans) > 1 else "")
+
     def recorded(kind):
         return plan_recorded(conn, task_id, planned, kind)
+
     if not recorded("plan-check"):
-        return (f"the plan {Path(plan).name} of S{planned['id']} has not been checked against the brief: read both, then "
-                f"`bin/hw plan check {which} ok`")
+        return f"the plan {Path(plan).name} of S{planned['id']} has not been checked against the brief: read both, then `bin/hw plan check {which} ok`"
     if plan_approval() and not recorded("plan-approve"):
-        return (f"plan approval is on and the user has not approved this plan: show it to them, then "
-                f"`bin/hw plan approve {which} \"<their words>\"`")
+        return f"plan approval is on and the user has not approved this plan: show it to them, then `bin/hw plan approve {which} \"<their words>\"`"
     return None
 
 
@@ -872,8 +926,10 @@ def open_steps_problem(steps, what, skip=()):
         return None
     shown = "; ".join(f"step {s['n']}" + (" (catch-all tick)" if s["done"] else "") + ": " + step_label(s) for s in blocking[:4])
     more = f" (+{len(blocking) - 4} more)" if len(blocking) > 4 else ""
-    return (f"{what} has {len(blocking)} step(s) not ticked individually: {shown}{more}. "
-            f"Tick each as it is done; only merge/push/raise-PR steps ({AFTER_REVIEW_MARKER} or starting with that action) may stay open")
+    return (
+        f"{what} has {len(blocking)} step(s) not ticked individually: {shown}{more}. "
+        f"Tick each as it is done; only merge/push/raise-PR steps ({AFTER_REVIEW_MARKER} or starting with that action) may stay open"
+    )
 
 
 def plan_gate_problem(conn, task_id):
@@ -915,8 +971,6 @@ def finish_tick_only(worktree, path):
     head = git(worktree, "show", f"HEAD:{path}")
     step = finish_step(parse_plan_steps(head.stdout)) if head.ok else None
     try:
-        return bool(step) and (Path(worktree) / path).read_text() == \
-            head.stdout.replace(step["line"], step["line"].replace("[ ]", "[x]", 1), 1)
+        return bool(step) and (Path(worktree) / path).read_text() == head.stdout.replace(step["line"], step["line"].replace("[ ]", "[x]", 1), 1)
     except (OSError, UnicodeDecodeError):
         return False
-

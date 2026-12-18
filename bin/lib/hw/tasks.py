@@ -76,8 +76,7 @@ def cmd_compaction_level(args):
 
 def tokens_wanted(conn, sessions):
     """Whether the watcher needs fresh token figures: a task's cap holds, or a build runs while hand-over is on."""
-    return any(task_over_cap_possible(conn, s["task_id"]) or (s["hat"] == "build" and handover_level())
-               for s in sessions)
+    return any(task_over_cap_possible(conn, s["task_id"]) or (s["hat"] == "build" and handover_level()) for s in sessions)
 
 
 def handover_check(conn, s, state, alerts):
@@ -97,22 +96,30 @@ def handover_check(conn, s, state, alerts):
         seen["handover_asked"] = context
         note = hwlib.handover_note(s["task_id"], s["id"])
         try:
-            ok, error = prompt_worker(s["agent"], (
-                f"Your context is {history.compact(context)} tokens, past the hand-over level of {history.compact(level)}: "
-                "hand over to a fresh session now. Stop at a safe point in your current plan step and tick what is done; "
-                f"write your hand-over note at {note} (where you are, what is half done, what the next session must do "
-                f"first, anything it must not redo); run `{HW_HOME}/bin/hw-employee handover`; then end your turn with "
-                "HW:WAITING (hand-over). Herdwright then closes this session keeping the worktree, uncommitted files "
-                "included, and starts a fresh build there that reads your note."))
+            ok, error = prompt_worker(
+                s["agent"],
+                (
+                    f"Your context is {history.compact(context)} tokens, past the hand-over level of {history.compact(level)}: "
+                    "hand over to a fresh session now. Stop at a safe point in your current plan step and tick what is done; "
+                    f"write your hand-over note at {note} (where you are, what is half done, what the next session must do "
+                    f"first, anything it must not redo); run `{HW_HOME}/bin/hw-employee handover`; then end your turn with "
+                    "HW:WAITING (hand-over). Herdwright then closes this session keeping the worktree, uncommitted files "
+                    "included, and starts a fresh build there that reads your note."
+                ),
+            )
         except (Exception, SystemExit) as e:
             ok, error = False, f"{type(e).__name__}: {e}"
-        log_event(conn, s["task_id"], "handover-asked", f"S{s['id']} asked to hand over at {history.compact(context)} "
-                  f"context (level {history.compact(level)})" + ("" if ok else f" (the prompt failed: {error.strip()[:200]})"))
+        log_event(
+            conn,
+            s["task_id"],
+            "handover-asked",
+            f"S{s['id']} asked to hand over at {history.compact(context)} "
+            f"context (level {history.compact(level)})" + ("" if ok else f" (the prompt failed: {error.strip()[:200]})"),
+        )
         return None
     if context >= level + HANDOVER_IGNORED and not seen.get("handover_woken"):
         seen["handover_woken"] = True
-        return (f"asked to hand over at {history.compact(seen['handover_asked'])} context and has not: now at "
-                f"{history.compact(context)}; check its screen")
+        return f"asked to hand over at {history.compact(seen['handover_asked'])} context and has not: now at {history.compact(context)}; check its screen"
     return None
 
 
@@ -121,9 +128,11 @@ def token_cap_hold(conn, tid):
     if not (over := task_over_cap(conn, tid)):
         return None
     t, total = over
-    return (f"T{tid} is stopped at its token cap ({history.compact(sum(total.values()))} of {cap_text(t['token_cap'])}): "
-            f"nothing is started or prompted for it until the cap is lifted (`bin/hw task set T{tid} token_cap=off` or a "
-            "higher cap) or lifted for every task (`bin/hw configure --token-cap off`)")
+    return (
+        f"T{tid} is stopped at its token cap ({history.compact(sum(total.values()))} of {cap_text(t['token_cap'])}): "
+        f"nothing is started or prompted for it until the cap is lifted (`bin/hw task set T{tid} token_cap=off` or a "
+        "higher cap) or lifted for every task (`bin/hw configure --token-cap off`)"
+    )
 
 
 def token_cap_check(conn, s, state, alerts):
@@ -140,25 +149,34 @@ def token_cap_check(conn, s, state, alerts):
     cap_was, qid = asked.get(str(tid)) or [None, None]
     still_open = qid and conn.execute("SELECT 1 FROM questions WHERE id=? AND status='open'", (qid,)).fetchone()
     if cap_was != cap or not still_open:  # a new cap, or its question answered while the cap holds: a new crossing
-        qid = add_question(conn, tid, None, (
-            f"{CAP_QUESTION} T{tid}: the task has used {fmt_usage(total)}, at or over its token cap of {cap_text(cap)}. "
-            "Its working sessions were told to stop at the end of their current step, and nothing new is started or "
-            f"prompted for it. To go on, lift the cap for this task (`bin/hw task set T{tid} token_cap=off`, or a higher "
-            "cap) or for every task (`bin/hw configure --token-cap off`), then answer this question with `bin/hw relay`."))
+        qid = add_question(
+            conn,
+            tid,
+            None,
+            (
+                f"{CAP_QUESTION} T{tid}: the task has used {fmt_usage(total)}, at or over its token cap of {cap_text(cap)}. "
+                "Its working sessions were told to stop at the end of their current step, and nothing new is started or "
+                f"prompted for it. To go on, lift the cap for this task (`bin/hw task set T{tid} token_cap=off`, or a higher "
+                "cap) or for every task (`bin/hw configure --token-cap off`), then answer this question with `bin/hw relay`."
+            ),
+        )
         asked[str(tid)] = [cap, qid]  # the crossing: its cap and its question
         event = f"T{tid} · reached its token cap ({history.compact(sum(total.values()))} of {cap_text(cap)}): stopped, Q{qid} asks the user"
     seen = alerts.setdefault(s["id"], {})
     if state == "working" and seen.get("cap_stopped") != asked[str(tid)]:
         seen["cap_stopped"] = asked[str(tid)]
         try:
-            ok, error = prompt_worker(s["agent"], (
-                f"Your task T{tid} reached its token cap ({history.compact(sum(total.values()))} of {cap_text(cap)}). "
-                "Stop at the end of your current plan step: tick it, record where you are, and end your turn with "
-                "HW:WAITING (token cap). Do not start the next step: Herdwright tells you when to go on."))
+            ok, error = prompt_worker(
+                s["agent"],
+                (
+                    f"Your task T{tid} reached its token cap ({history.compact(sum(total.values()))} of {cap_text(cap)}). "
+                    "Stop at the end of your current plan step: tick it, record where you are, and end your turn with "
+                    "HW:WAITING (token cap). Do not start the next step: Herdwright tells you when to go on."
+                ),
+            )
         except (Exception, SystemExit) as e:
             ok, error = False, f"{type(e).__name__}: {e}"
-        log_event(conn, tid, "prompt", f"S{s['id']} told to stop at its step's end: token cap"
-                  + ("" if ok else f" (the prompt failed: {error.strip()[:200]})"))
+        log_event(conn, tid, "prompt", f"S{s['id']} told to stop at its step's end: token cap" + ("" if ok else f" (the prompt failed: {error.strip()[:200]})"))
     return event
 
 
@@ -176,11 +194,12 @@ def task_field_problem(key, value):
     if key == "status" and value not in TASK_STATES:
         return f"status must be one of {TASK_STATES}"
     if key == "token_cap" and value != "off" and not parse_token_cap(value):
-        return (f"token_cap is a number of tokens, all four kinds together: <n>, <n>k, <n>M or <n>G (e.g. 20M), "
-                f"or off for no cap; not '{value}'")
+        return f"token_cap is a number of tokens, all four kinds together: <n>, <n>k, <n>M or <n>G (e.g. 20M), or off for no cap; not '{value}'"
     if key == "size" and value not in hwlib.TASK_SIZES:
-        return (f"size is {' or '.join(hwlib.TASK_SIZES)}, not '{value}': a normal task runs plan, build, qa and review; "
-                "the build of a small one writes its own plan")
+        return (
+            f"size is {' or '.join(hwlib.TASK_SIZES)}, not '{value}': a normal task runs plan, build, qa and review; "
+            "the build of a small one writes its own plan"
+        )
     return None
 
 
@@ -201,8 +220,18 @@ def cmd_task(args):
         ts = now()
         cur = conn.execute(
             "INSERT INTO tasks(title,ticket,worktype,description,status,size,token_cap,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
-            (kv["title"], kv.get("ticket"), kv.get("worktype"), kv.get("description"), kv.get("status", "intake"),
-             kv.get("size", hwlib.TASK_SIZES[0]), parse_token_cap(kv.get("token_cap", "off")), ts, ts))
+            (
+                kv["title"],
+                kv.get("ticket"),
+                kv.get("worktype"),
+                kv.get("description"),
+                kv.get("status", "intake"),
+                kv.get("size", hwlib.TASK_SIZES[0]),
+                parse_token_cap(kv.get("token_cap", "off")),
+                ts,
+                ts,
+            ),
+        )
         log_event(conn, cur.lastrowid, "created", kv["title"])
         print(f"T{cur.lastrowid}")
     elif sub == "set":
@@ -218,21 +247,31 @@ def cmd_task(args):
         tid = task_number(rest[0])
         t = get_task(conn, tid)
         token_index(refresh=True)
-        print(f"T{t['id']} · {t['ticket'] or 'no-ticket'} · {t['title']}\n"
-              f"status {t['status']} · worktype {t['worktype'] or '-'} · size {t['size'] or '-'}"
-              + (f" · token cap {cap_note(t)}" if cap_note(t) else "") + f" · created {t['created_at']}"
-              f" · updated {t['updated_at']}" + (f"\n{t['description']}" if t["description"] else ""))
+        print(
+            f"T{t['id']} · {t['ticket'] or 'no-ticket'} · {t['title']}\n"
+            f"status {t['status']} · worktype {t['worktype'] or '-'} · size {t['size'] or '-'}"
+            + (f" · token cap {cap_note(t)}" if cap_note(t) else "")
+            + f" · created {t['created_at']}"
+            f" · updated {t['updated_at']}" + (f"\n{t['description']}" if t["description"] else "")
+        )
         sessions = conn.execute("SELECT * FROM sessions WHERE task_id=? ORDER BY id", (tid,)).fetchall()
         live = live_agents() if any(s["status"] in ("running", "waiting_user") for s in sessions) else {}
-        print("sessions:", *[session_line(s, live) + (f" · hat {s['hat']}" if s["hat"] else "")
-                             + (f" · verdict {s['verdict']}" if s["verdict"] else "") for s in sessions] or ["- none"], sep="\n")
+        print(
+            "sessions:",
+            *[session_line(s, live) + (f" · hat {s['hat']}" if s["hat"] else "") + (f" · verdict {s['verdict']}" if s["verdict"] else "") for s in sessions]
+            or ["- none"],
+            sep="\n",
+        )
         if sessions:
             tt = task_tokens(conn, tid)
             steps = sorted(tt["by_step"].items(), key=lambda kv: STEPS.index(kv[0]) if kv[0] in STEPS else len(STEPS))
             total = fmt_usage(tt["total"]) if tt["counted"] else "none counted"
-            print("tokens by step:", *[f"  {step:<8} {fmt_usage(u)}" for step, u in steps],
-                  f"  {'total':<8} {total}" + (f" ({not_counted_note(tt['not_counted'])})" if tt["not_counted"] else ""),
-                  sep="\n")
+            print(
+                "tokens by step:",
+                *[f"  {step:<8} {fmt_usage(u)}" for step, u in steps],
+                f"  {'total':<8} {total}" + (f" ({not_counted_note(tt['not_counted'])})" if tt["not_counted"] else ""),
+                sep="\n",
+            )
         print("questions (whole text: q show <Q>):")
         for q in conn.execute("SELECT * FROM questions WHERE task_id=?", (tid,)):
             print(f"  Q{q['id']} [{q['status']}] {question_line(q)}")
@@ -241,7 +280,7 @@ def cmd_task(args):
             print(f"  {e['ts']} [{e['kind']}] {e['text']}")
     elif sub == "list":
         allrows = "--all" in rest
-        q = "SELECT * FROM tasks" + ("" if allrows else f" WHERE status IN ({','.join('?'*len(OPEN_TASK_STATES))})") + " ORDER BY id"
+        q = "SELECT * FROM tasks" + ("" if allrows else f" WHERE status IN ({','.join('?' * len(OPEN_TASK_STATES))})") + " ORDER BY id"
         for t in conn.execute(q, () if allrows else OPEN_TASK_STATES):
             print(f"T{t['id']:<4} {t['status']:<13} {t['ticket'] or '-':<10} {t['title']}")
     else:
@@ -257,7 +296,7 @@ FINDING_LINE = re.compile(r"^\s*- (\[[^\]]+\] .+)$", re.M)  # a findings draft's
 
 def one_line(text, width=160):
     first = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
-    return first if len(first) <= width else first[:width - 1] + "…"
+    return first if len(first) <= width else first[: width - 1] + "…"
 
 
 def session_records(conn, tid, s):
@@ -294,8 +333,10 @@ def changed_files(conn, tid, s):
     if not s:
         return None
     where = s["worktree"] if Path(s["worktree"]).is_dir() else str(HW_HOME)
+
     def git(*a):
         return run(["git", "-C", where, *a], check=False)
+
     merged = conn.execute("SELECT text FROM events WHERE task_id=? AND kind='merge' ORDER BY id DESC", (tid,)).fetchone()
     m = merged and re.match(r"\S+ ([0-9a-f]{7,}) into ([^\s;]+)", merged["text"])
     h = m and merge_commit(git, m[1], m[2])
@@ -331,44 +372,60 @@ def cmd_ready(args):
 def without_you(conn, tid):
     """The ready message's one line on what the standing go-aheads did for task tid, or None: the latest plan approval
     when it was by rule, the conductor's merge and its core sync (hwconductor: merge_clean)."""
+
     def latest(kind, like):
-        row = conn.execute("SELECT text FROM events WHERE task_id=? AND kind=? AND text LIKE ? ORDER BY id DESC",
-                           (tid, kind, like)).fetchone()
+        row = conn.execute("SELECT text FROM events WHERE task_id=? AND kind=? AND text LIKE ? ORDER BY id DESC", (tid, kind, like)).fetchone()
         return row["text"] if row else None
+
     approval = conn.execute("SELECT text FROM events WHERE task_id=? AND kind='plan-approve' ORDER BY id DESC", (tid,)).fetchone()
     merged = latest("conductor", "merged % without the user")
     synced = latest("conductor", "core sync after merge: % carried to main")
-    parts = (["plan approved by rule"] if approval and APPROVED_BY_RULE in approval["text"] else []) + (
-        [merged.removesuffix(" without the user")] if merged else []) + (
-        [synced.removeprefix("core sync after merge: ")] if synced else [])
+    parts = (
+        (["plan approved by rule"] if approval and APPROVED_BY_RULE in approval["text"] else [])
+        + ([merged.removesuffix(" without the user")] if merged else [])
+        + ([synced.removeprefix("core sync after merge: ")] if synced else [])
+    )
     return "Without you: " + "; ".join(parts) if parts else None
 
 
 def ready_message(conn, tid, t):
     """The text of `ready` for task t."""
-    rounds = {hat: conn.execute("SELECT * FROM sessions WHERE task_id=? AND hat=? ORDER BY id", (tid, hat)).fetchall()
-              for hat in ("plan", "build", "review", "qa")}
+    rounds = {
+        hat: conn.execute("SELECT * FROM sessions WHERE task_id=? AND hat=? ORDER BY id", (tid, hat)).fetchall() for hat in ("plan", "build", "review", "qa")
+    }
     latest = {hat: rs[-1] for hat, rs in rounds.items() if rs}
+
     def rnd(hat):
         return f"round {len(rounds[hat])} of {len(rounds[hat])}"
+
     def records(hat):
         return session_records(conn, tid, latest[hat]) if hat in latest else (None, None)
+
     lines = [f"T{tid} ready for you: {t['title']}"]
     tt = task_tokens(conn, tid)
-    lines.append("Tokens: " + (fmt_usage(tt["total"]) if tt["counted"] else "none counted")
-                 + (f" ({not_counted_note(tt['not_counted'])})" if tt["not_counted"] else "")
-                 + " · expected" + (f" for a {t['size']} task" if t["size"] else "") + f": {expected_tokens(conn, t)}")
+    lines.append(
+        "Tokens: "
+        + (fmt_usage(tt["total"]) if tt["counted"] else "none counted")
+        + (f" ({not_counted_note(tt['not_counted'])})" if tt["not_counted"] else "")
+        + " · expected"
+        + (f" for a {t['size']} task" if t["size"] else "")
+        + f": {expected_tokens(conn, t)}"
+    )
     done, _ = records("build")
     lines.append("What changed: " + (f"{one_line(done) or 'none recorded'} (build {rnd('build')})" if "build" in latest else "none recorded"))
     last = conn.execute("SELECT * FROM sessions WHERE task_id=? ORDER BY id DESC", (tid,)).fetchone()
     files = changed_files(conn, tid, last)
-    lines.append(f"  Files ({len(files)}): " + ", ".join(files[:READY_FILES])
-                 + (f" and {len(files) - READY_FILES} more" if len(files) > READY_FILES else "")
-                 if files else "  Files: none recorded")
+    lines.append(
+        f"  Files ({len(files)}): " + ", ".join(files[:READY_FILES]) + (f" and {len(files) - READY_FILES} more" if len(files) > READY_FILES else "")
+        if files
+        else "  Files: none recorded"
+    )
     eyes = []
     qa_done, qa_file = records("qa")
-    lines.append("How QA proved it: " + (f"{latest['qa']['verdict'] or 'no verdict'} ({rnd('qa')}): {one_line(qa_done) or 'none recorded'}"
-                                         if "qa" in latest else "none recorded"))
+    lines.append(
+        "How QA proved it: "
+        + (f"{latest['qa']['verdict'] or 'no verdict'} ({rnd('qa')}): {one_line(qa_done) or 'none recorded'}" if "qa" in latest else "none recorded")
+    )
     _, review_file = records("review")
     if "review" not in latest:
         lines.append("What review found: none recorded")
@@ -419,8 +476,7 @@ def cmd_log(args):
 
 def add_question(conn, tid, sid, text):
     """Record an open question for the user; marks the task and session as waiting on them."""
-    cur = conn.execute("INSERT INTO questions(task_id,session_id,question,asked_at) VALUES (?,?,?,?)",
-                       (tid, sid, text, now()))
+    cur = conn.execute("INSERT INTO questions(task_id,session_id,question,asked_at) VALUES (?,?,?,?)", (tid, sid, text, now()))
     if tid:
         log_event(conn, tid, "question", f"Q{cur.lastrowid}: {text}")
         conn.execute("UPDATE tasks SET status='waiting_user' WHERE id=? AND status='active'", (tid,))
@@ -443,8 +499,10 @@ def answer_question(conn, q, ans, delivered=False, resume=None, by=None):
     with it. Otherwise it is left for that session to read (`hw-employee answers`), and the watcher prompts it once it
     is idle and a slot is free (deliver_answers), which sets it running. A question no session asked has nobody to
     deliver to. `by`: hwlib.HERDWRIGHT_ANSWER for Herdwright's own answer, None for the user's."""
-    conn.execute("UPDATE questions SET answer=?, status='answered', answered_at=?, delivered_at=?, answered_by=? WHERE id=?",
-                 (ans, now(), now() if delivered or not q["session_id"] else None, by, q["id"]))
+    conn.execute(
+        "UPDATE questions SET answer=?, status='answered', answered_at=?, delivered_at=?, answered_by=? WHERE id=?",
+        (ans, now(), now() if delivered or not q["session_id"] else None, by, q["id"]),
+    )
     if q["task_id"]:
         log_event(conn, q["task_id"], "answer", f"Q{q['id']}: {ans}")
         touch_task(conn, q["task_id"])
@@ -465,8 +523,11 @@ def fenced(kind, body=""):
 
 def question_block(q):
     parts = question_parts(q["question"])
-    body = "\n".join([parts[0], *(f"{'*' if o['recommended'] else '-'} {o['label']}" + (f": {o['why']}" if o["why"] else "")
-                                  for o in parts[1])]) if parts else q["question"]
+    body = (
+        "\n".join([parts[0], *(f"{'*' if o['recommended'] else '-'} {o['label']}" + (f": {o['why']}" if o["why"] else "") for o in parts[1])])
+        if parts
+        else q["question"]
+    )
     return fenced(f"question Q{q['id']}", body)
 
 
@@ -484,8 +545,7 @@ def cmd_next(args):
         q = question(conn, item["text"].split()[0])
         print(f"1 of {len(items)} · {item['task'] or 'no task'} · question\n\n{question_block(q)}", end="")
     elif item["kind"] == "plan awaiting approval":
-        qs = conn.execute("SELECT * FROM questions WHERE task_id=? AND status='open' ORDER BY id",
-                          (task_number(item["task"]),)).fetchall()
+        qs = conn.execute("SELECT * FROM questions WHERE task_id=? AND status='open' ORDER BY id", (task_number(item["task"]),)).fetchall()
         blocks = [fenced(f"plan {item['task']}"), *map(question_block, qs), fenced(f"approve {item['task']}")]
         print(f"1 of {len(items)} · {item['task']} · plan to approve: {title[item['task']]}\n\n" + "\n".join(blocks), end="")
     else:

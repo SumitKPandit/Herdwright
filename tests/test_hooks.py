@@ -5,6 +5,7 @@ branch needs a clean review and QA.
 The copy links to this checkout's hooks/ and bin/ and has a `main` with core files, a worker's branch `task/work` cut
 from it, and a profile branch `profile/me` (checked out) with a profile in profile/. So git runs the real hooks, and
 they call the real `bin/hw` on the copy's profile."""
+
 import json
 import shutil
 import sqlite3
@@ -34,6 +35,7 @@ def setUpModule():
 
     def git(*args):
         subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
+
     repo.mkdir()
     for shared in ("hooks", "bin"):  # links, not copies: the hooks and the `bin/hw` they call are this checkout's own files
         (repo / shared).symlink_to(HOME / shared)
@@ -178,8 +180,9 @@ class PrePush(HookCase):
         self.assertNotEqual(r.returncode, 0)
         hit = f"{self.head()[:9]} feature.txt:1: matches 'acme'"
         self.assertIn(hit, r.stderr)
-        manual = subprocess.run([str(self.repo / "bin" / "hw-public-push"), "check", "public", "topic"], cwd=self.repo,
-                                env=self.env, capture_output=True, text=True)
+        manual = subprocess.run(
+            [str(self.repo / "bin" / "hw-public-push"), "check", "public", "topic"], cwd=self.repo, env=self.env, capture_output=True, text=True
+        )
         self.assertEqual(manual.returncode, 1)
         self.assertIn(hit, manual.stderr)
         self.git("push", "-q", "origin", "topic")  # origin is not public: not scanned
@@ -207,7 +210,8 @@ class ReferenceTransaction(HookCase):
                 conn.execute(
                     "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,verdict,verdict_tree,core_start,"
                     "created_at,updated_at) VALUES (1,'hw','main','task/work',?,?,'closed',?,?,?,?,'2026-11-11 10:00','2026-11-11 10:00')",
-                    (str(self.repo), f"{hat}-t1", hat, verdict, tree, tree))
+                    (str(self.repo), f"{hat}-t1", hat, verdict, tree, tree),
+                )
         conn.close()
         if suite:
             stamp_suite(tree, self.repo / "profile")

@@ -1,6 +1,7 @@
 # bin/hw part: status. It runs inside bin/hw's own namespace (see PARTS there), not as a module of its own.
 # ---------------------------------------------------------------- status
 
+
 def herdr_agents():
     """{pane_id: agent} for every agent herdr knows, or None when herdr can't be reached."""
     try:
@@ -17,7 +18,7 @@ def herdr_agents():
 
 
 TOKEN_PARTS = (("in", "input"), ("out", "output"), ("cache-write", "cache_write"), ("cache-read", "cache_read"))
-STALL_MINUTES = 30          # running with no plan progress for this long → watch event
+STALL_MINUTES = 30  # running with no plan progress for this long → watch event
 
 
 def note_session_id(conn, s, a):
@@ -95,12 +96,13 @@ def expected_tokens(conn, t):
     tasks of its size whose every session is counted; or why there is no range (no size, too little history)."""
     if not t["size"]:
         return "no range, the task has no size"
-    totals = [sum(tt["total"].values()) for r in conn.execute(
-        "SELECT id FROM tasks WHERE status='done' AND size=? AND id!=?", (t["size"], t["id"]))
-        if (tt := task_tokens(conn, r["id"]))["counted"] and not tt["not_counted"]]
+    totals = [
+        sum(tt["total"].values())
+        for r in conn.execute("SELECT id FROM tasks WHERE status='done' AND size=? AND id!=?", (t["size"], t["id"]))
+        if (tt := task_tokens(conn, r["id"]))["counted"] and not tt["not_counted"]
+    ]
     if len(totals) < EXPECTED_MIN_TASKS:
-        return (f"no history yet ({len(totals)} past {t['size']} task{'' if len(totals) == 1 else 's'} with every "
-                f"session counted; {EXPECTED_MIN_TASKS} needed)")
+        return f"no history yet ({len(totals)} past {t['size']} task{'' if len(totals) == 1 else 's'} with every session counted; {EXPECTED_MIN_TASKS} needed)"
     low, _, high = statistics.quantiles(totals, n=4, method="inclusive")
     return f"{history.compact(low)}-{history.compact(high)}, the middle half of {len(totals)} past {t['size']} tasks"
 
@@ -116,26 +118,35 @@ def tokens_part(conn, t):
     if not tt["counted"] and not tt["not_counted"]:
         return f" · token cap {cap}" if cap else ""
     figure = f"tokens {fmt_usage(tt['total'])}" if tt["counted"] else "tokens"
-    return (f" · {figure}" + (f" of {cap}" if cap and tt["counted"] else "")
-            + (f" ({not_counted_note(tt['not_counted'])})" if tt["not_counted"] else "")
-            + (f" · token cap {cap}" if cap and not tt["counted"] else ""))
+    return (
+        f" · {figure}"
+        + (f" of {cap}" if cap and tt["counted"] else "")
+        + (f" ({not_counted_note(tt['not_counted'])})" if tt["not_counted"] else "")
+        + (f" · token cap {cap}" if cap and not tt["counted"] else "")
+    )
 
 
 def coordinator_line():
     """The coordinator's own use: reported apart, in no task's figure (it serves every task at once)."""
     c = history.coordinator_tokens(token_index(), datetime.now().strftime("%Y-%m-%d"))
     if not c["counted"]:
-        return ("Coordinator: " + (f"{not_counted_note(c['not_counted'])}" if c["not_counted"] else "no session recorded yet")
-                + " (recorded each time a session takes the lock; reported apart, in no task's figure)")
-    return (f"Coordinator: today {fmt_usage(c['day'])}; since records began {fmt_usage(c['all'])}"
-            + (f" ({not_counted_note(c['not_counted'])})" if c["not_counted"] else "")
-            + " (reported apart, in no task's figure)")
+        return (
+            "Coordinator: "
+            + (f"{not_counted_note(c['not_counted'])}" if c["not_counted"] else "no session recorded yet")
+            + " (recorded each time a session takes the lock; reported apart, in no task's figure)"
+        )
+    return (
+        f"Coordinator: today {fmt_usage(c['day'])}; since records began {fmt_usage(c['all'])}"
+        + (f" ({not_counted_note(c['not_counted'])})" if c["not_counted"] else "")
+        + " (reported apart, in no task's figure)"
+    )
 
 
 def fmt_usage(u):
     """A token figure: the four kinds kept apart (they cost differently), then their total."""
-    return " · ".join([*(f"{name} {history.compact(u.get(key, 0))}" for name, key in TOKEN_PARTS),
-                       f"total {history.compact(sum(u.get(key, 0) for _, key in TOKEN_PARTS))}"])
+    return " · ".join(
+        [*(f"{name} {history.compact(u.get(key, 0))}" for name, key in TOKEN_PARTS), f"total {history.compact(sum(u.get(key, 0) for _, key in TOKEN_PARTS))}"]
+    )
 
 
 def task_plan_progress(conn, task_id):
@@ -172,9 +183,18 @@ def record_spend(conn, s):
     usage = session_tokens(s)
     done, total = session_plan_progress(conn, s)
     started = datetime.strptime(s["created_at"], "%Y-%m-%d %H:%M")
-    row = {"ts": now(), "session": s["id"], "task": s["task_id"], "repo": s["repo"],
-           "model": s["model"], "effort": s["effort"], "minutes": int((datetime.now() - started).total_seconds() // 60),
-           "tokens": usage, "plan_done": done, "plan_total": total}
+    row = {
+        "ts": now(),
+        "session": s["id"],
+        "task": s["task_id"],
+        "repo": s["repo"],
+        "model": s["model"],
+        "effort": s["effort"],
+        "minutes": int((datetime.now() - started).total_seconds() // 60),
+        "tokens": usage,
+        "plan_done": done,
+        "plan_total": total,
+    }
     SPEND_LEDGER_PATH.parent.mkdir(parents=True, exist_ok=True)
     with SPEND_LEDGER_PATH.open("a") as f:
         f.write(json.dumps(row) + "\n")
@@ -188,8 +208,9 @@ def spend_line(conn, task_id, rows):
     out = sum((r["tokens"] or {}).get("output", 0) for r in mine)
     done, total = task_plan_progress(conn, task_id)
     spend = f"{out / 1e6:.2f}M output tokens" if out else "no usage recorded"
-    return (f"- spend (closed sessions): {spend}, {sum(r['minutes'] for r in mine)} min, plan {done}/{total} steps"
-            + (f" (~{out / done / 1e3:.0f}k output tokens per step done)" if out and done else ""))
+    return f"- spend (closed sessions): {spend}, {sum(r['minutes'] for r in mine)} min, plan {done}/{total} steps" + (
+        f" (~{out / done / 1e3:.0f}k output tokens per step done)" if out and done else ""
+    )
 
 
 def plan_files(conn, task_id):
@@ -216,8 +237,10 @@ def pr_line(s):
     seen = json.loads(s["pr_seen"]) if s["pr_seen"] else None
     if not seen:
         return f"{head} · " + ("not polled (external session)" if s["external"] else "not polled yet")
-    return (f"{head} · checks {seen.get('checks') or 'none'} · review {hwpr.decision_word(seen.get('review_decision'))}"
-            f" · mergeable {hwpr.mergeable_word(seen.get('mergeable'))} · polled {seen.get('at') or '?'}")
+    return (
+        f"{head} · checks {seen.get('checks') or 'none'} · review {hwpr.decision_word(seen.get('review_decision'))}"
+        f" · mergeable {hwpr.mergeable_word(seen.get('mergeable'))} · polled {seen.get('at') or '?'}"
+    )
 
 
 def session_line(s, live):
@@ -239,9 +262,7 @@ def render_status(conn, live=None):
     ledger = spend_rows()
     lines = ["# Herdwright status", "", f"_Generated {now()} from the task DB (`bin/hw status`). Do not edit by hand._", ""]
 
-    open_q = conn.execute(
-        "SELECT q.*, t.ticket, t.title FROM questions q LEFT JOIN tasks t ON t.id=q.task_id "
-        "WHERE q.status='open' ORDER BY q.id").fetchall()
+    open_q = conn.execute("SELECT q.*, t.ticket, t.title FROM questions q LEFT JOIN tasks t ON t.id=q.task_id WHERE q.status='open' ORDER BY q.id").fetchall()
     lines.append("## Waiting on you")
     lines.append("")
     if open_q:
@@ -253,8 +274,10 @@ def render_status(conn, live=None):
     lines.append("")
 
     def task_block(t):
-        out = [f"### T{t['id']} · {t['ticket'] or 'no-ticket'} · {t['title']}",
-               f"- status: **{t['status']}** · worktype: {t['worktype'] or '-'} · updated {t['updated_at']}"]
+        out = [
+            f"### T{t['id']} · {t['ticket'] or 'no-ticket'} · {t['title']}",
+            f"- status: **{t['status']}** · worktype: {t['worktype'] or '-'} · updated {t['updated_at']}",
+        ]
         if t["description"]:
             out.append(f"- {t['description']}")
         for s in conn.execute("SELECT * FROM sessions WHERE task_id=? ORDER BY id", (t["id"],)):
@@ -264,7 +287,9 @@ def render_status(conn, live=None):
         for plan in plan_files(conn, t["id"]):
             done, todo = plan_progress(plan)
             out.append(f"- plan `{plan.name}`: {done}/{done + todo} steps done{awaiting_note([plan])}")
-        for s in conn.execute(f"SELECT * FROM sessions WHERE task_id=? AND status IN ('running','waiting_user') AND NOT {hwlib.AUTHOR_SESSION} ORDER BY id", (t["id"],)):
+        for s in conn.execute(
+            f"SELECT * FROM sessions WHERE task_id=? AND status IN ('running','waiting_user') AND NOT {hwlib.AUTHOR_SESSION} ORDER BY id", (t["id"],)
+        ):
             if plan := next(iter(session_plan_files(s)), None):
                 done, todo = plan_progress(plan)
                 whose = s["hat"] if s["hat"] == hwlib.PLAN_HAT else f"{s['hat']} plan"  # a plan session's plan is the task's
@@ -278,8 +303,7 @@ def render_status(conn, live=None):
         return out
 
     for header, states in TASK_GROUPS:
-        rows = conn.execute(
-            f"SELECT * FROM tasks WHERE status IN ({','.join('?'*len(states))}) ORDER BY id", states).fetchall()
+        rows = conn.execute(f"SELECT * FROM tasks WHERE status IN ({','.join('?' * len(states))}) ORDER BY id", states).fetchall()
         lines.append(f"## {header}")
         lines.append("")
         if not rows:
@@ -289,16 +313,14 @@ def render_status(conn, live=None):
             lines.extend(task_block(t))
 
     lines += ["## Coordinator", "", coordinator_line(), ""]
-    done = conn.execute(
-        "SELECT * FROM tasks WHERE status IN ('done','cancelled') ORDER BY updated_at DESC LIMIT 20").fetchall()
+    done = conn.execute("SELECT * FROM tasks WHERE status IN ('done','cancelled') ORDER BY updated_at DESC LIMIT 20").fetchall()
     lines.append("## Recently finished")
     lines.append("")
     if not done:
         lines.append("- None.")
     for t in done:
         prs = [s["pr_url"] for s in conn.execute("SELECT pr_url FROM sessions WHERE task_id=? AND pr_url IS NOT NULL", (t["id"],))]
-        lines.append(f"- T{t['id']} {t['ticket'] or ''} {t['title']} — {t['status']} {t['updated_at']}"
-                     + (f" — {', '.join(prs)}" if prs else ""))
+        lines.append(f"- T{t['id']} {t['ticket'] or ''} {t['title']} — {t['status']} {t['updated_at']}" + (f" — {', '.join(prs)}" if prs else ""))
     lines.append("")
     return "\n".join(lines)
 
@@ -332,11 +354,15 @@ def render_digest(conn):
     asked = {q["task_id"] for q in qs}
     unasked = [t for t in conn.execute("SELECT * FROM tasks WHERE status='waiting_user' ORDER BY id") if t["id"] not in asked]
     shown = {t["id"] for t in unasked}
-    lines += ["Waiting on you:", *([f"  Q{q['id']} T{q['task_id'] or '-'} ({q['asked_at']}): {question_line(q)}" for q in qs]
-                                   + [f"  {task_line(conn, t, qs)}" for t in unasked] or ["  nothing"])]
+    lines += [
+        "Waiting on you:",
+        *(
+            [f"  Q{q['id']} T{q['task_id'] or '-'} ({q['asked_at']}): {question_line(q)}" for q in qs] + [f"  {task_line(conn, t, qs)}" for t in unasked]
+            or ["  nothing"]
+        ),
+    ]
     for header, states in TASK_GROUPS:
-        rows = [t for t in conn.execute(f"SELECT * FROM tasks WHERE status IN ({','.join('?' * len(states))}) ORDER BY id", states)
-                if t["id"] not in shown]
+        rows = [t for t in conn.execute(f"SELECT * FROM tasks WHERE status IN ({','.join('?' * len(states))}) ORDER BY id", states) if t["id"] not in shown]
         lines.append(f"{header}:")
         lines += [f"  {task_line(conn, t, qs)}" for t in rows] or ["  none"]
     lines.append(coordinator_line())
@@ -362,9 +388,13 @@ def task_line(conn, t, open_questions):
     else:
         waits = "its PR" if t["status"] == "pr_open" else "Herdwright"
     failed = [s for s in sessions if s["status"] == "failed"]  # never briefed: not work that ended
-    out = (f"T{t['id']} {t['status']} {t['ticket'] or '-'} {t['title']} · waits on {waits} · "
-           f"{len(running)} running/{len(finished)} finished/" + (f"{len(failed)} failed/" if failed else "")
-           + f"{len(sessions) - len(running) - len(finished) - len(failed)} closed sessions" + tokens_part(conn, t))
+    out = (
+        f"T{t['id']} {t['status']} {t['ticket'] or '-'} {t['title']} · waits on {waits} · "
+        f"{len(running)} running/{len(finished)} finished/"
+        + (f"{len(failed)} failed/" if failed else "")
+        + f"{len(sessions) - len(running) - len(finished) - len(failed)} closed sessions"
+        + tokens_part(conn, t)
+    )
     if e := conn.execute("SELECT * FROM events WHERE task_id=? ORDER BY id DESC LIMIT 1", (t["id"],)).fetchone():
         out += f" · last {e['ts']} [{e['kind']}] {(e['text'].splitlines() or [''])[0][:120]}"
     return out
@@ -379,8 +409,14 @@ def running_session_word(s):
 # The board (T378): a Needs input strip, then the tasks in these stage columns, in this order. Each display choice is
 # one constant so the user can change it (coordinator, Q1109).
 BOARD_COLUMNS = ("Backlog", "Planning", "Building", "Verifying", "Reviewing", "Done")
-HAT_COLUMNS = {"plan": "Planning", "build": "Building", None: "Building", "analyst": "Building", "qa": "Verifying",
-               "review": "Reviewing"}  # None: a session from before hats, a build (hwlib.AUTHOR_SESSION)
+HAT_COLUMNS = {
+    "plan": "Planning",
+    "build": "Building",
+    None: "Building",
+    "analyst": "Building",
+    "qa": "Verifying",
+    "review": "Reviewing",
+}  # None: a session from before hats, a build (hwlib.AUTHOR_SESSION)
 NOT_STARTED = ("intake", "parked")
 DONE_CARDS = 10  # the newest done tasks shown; the rest are counted
 
@@ -391,16 +427,25 @@ def board_data(conn):
     columns = {name: [] for name in BOARD_COLUMNS}
     tasks = conn.execute("SELECT * FROM tasks WHERE status NOT IN ('cancelled','done') ORDER BY id").fetchall()
     for t in tasks:
-        name, marks = board_column(t, conn.execute("SELECT * FROM sessions WHERE task_id=? AND status!='failed' ORDER BY id",
-                                                   (t["id"],)).fetchall())
+        name, marks = board_column(t, conn.execute("SELECT * FROM sessions WHERE task_id=? AND status!='failed' ORDER BY id", (t["id"],)).fetchall())
         columns[name].append(board_card(conn, t, marks))
     done = conn.execute("SELECT * FROM tasks WHERE status='done' ORDER BY updated_at DESC, id DESC").fetchall()
     columns["Done"] = [board_card(conn, t, []) for t in done[:DONE_CARDS]]
     needs = needs_input(conn, tasks)
-    return {"updated": now(), "needs_input": needs, "needs_count": len(one_per_plan(needs)),
-            "columns": [{"name": name, "cards": cards, "finished": name == "Done",  # the page sets finished work quieter
-                         "more": len(done) - DONE_CARDS if name == "Done" and len(done) > DONE_CARDS else 0}
-                        for name, cards in columns.items()]}
+    return {
+        "updated": now(),
+        "needs_input": needs,
+        "needs_count": len(one_per_plan(needs)),
+        "columns": [
+            {
+                "name": name,
+                "cards": cards,
+                "finished": name == "Done",  # the page sets finished work quieter
+                "more": len(done) - DONE_CARDS if name == "Done" and len(done) > DONE_CARDS else 0,
+            }
+            for name, cards in columns.items()
+        ],
+    }
 
 
 def board_column(t, sessions):
@@ -410,8 +455,7 @@ def board_column(t, sessions):
         return ("Reviewing", []) if t["status"] == "in_review" else ("Backlog", ["parked"] if t["status"] == "parked" else [])
     hats = {s["hat"] for s in sessions if s["status"] in ("running", "waiting_user")} or {sessions[-1]["hat"]}
     name = "Verifying" if "qa" in hats else max((HAT_COLUMNS[h] for h in hats), key=BOARD_COLUMNS.index)
-    marks = (["review also running"] if name == "Verifying" and "review" in hats else []) + \
-        (["analysis"] if name == "Building" and "analyst" in hats else [])
+    marks = (["review also running"] if name == "Verifying" and "review" in hats else []) + (["analysis"] if name == "Building" and "analyst" in hats else [])
     return name, marks
 
 
@@ -420,16 +464,23 @@ def board_card(conn, t, marks):
     summed)."""
     tt = task_tokens(conn, t["id"])
     running = conn.execute("SELECT 1 FROM sessions WHERE task_id=? AND status='running' LIMIT 1", (t["id"],)).fetchone()
-    return {"task": f"T{t['id']}", "title": t["title"], "ticket": t["ticket"], "marks": marks, "running": bool(running),
-            "tokens": history.compact(sum(tt["total"].values())) if tt["counted"] else None,
-            "not_counted": not_counted_note(tt["not_counted"])}
+    return {
+        "task": f"T{t['id']}",
+        "title": t["title"],
+        "ticket": t["ticket"],
+        "marks": marks,
+        "running": bool(running),
+        "tokens": history.compact(sum(tt["total"].values())) if tt["counted"] else None,
+        "not_counted": not_counted_note(tt["not_counted"]),
+    }
 
 
 def needs_input(conn, tasks):
     """What waits on the user, oldest first: open questions, tasks waiting on them with no question, plans awaiting
     their approval and PRs ready for their review (user, Q1094: "ready for review is also kind of needs input")."""
-    qs = conn.execute("SELECT q.* FROM questions q LEFT JOIN tasks t ON t.id=q.task_id WHERE q.status='open' "
-                      "AND t.status IS NOT 'cancelled' ORDER BY q.id").fetchall()  # cancelled work is hidden (Q1109)
+    qs = conn.execute(
+        "SELECT q.* FROM questions q LEFT JOIN tasks t ON t.id=q.task_id WHERE q.status='open' AND t.status IS NOT 'cancelled' ORDER BY q.id"
+    ).fetchall()  # cancelled work is hidden (Q1109)
     asked = {q["task_id"] for q in qs}
     items = [question_item(q) for q in qs]
     for t in tasks:
@@ -438,8 +489,7 @@ def needs_input(conn, tasks):
         if plan_awaits_approval(conn, t["id"]):
             items.append(needs_item(t, "plan awaiting approval"))
         if t["status"] == "pr_open":
-            pr = conn.execute("SELECT pr_url FROM sessions WHERE task_id=? AND pr_url IS NOT NULL ORDER BY id DESC LIMIT 1",
-                              (t["id"],)).fetchone()
+            pr = conn.execute("SELECT pr_url FROM sessions WHERE task_id=? AND pr_url IS NOT NULL ORDER BY id DESC LIMIT 1", (t["id"],)).fetchone()
             items.append(needs_item(t, "ready for review", pr and pr["pr_url"]))
     return sorted(items, key=lambda item: item["since"])
 
@@ -452,8 +502,7 @@ def one_per_plan(items):
 
 def question_item(q):
     """An open question on the board: with its options as parts when it is in the option form (T423, Q1207)."""
-    item = {"task": q["task_id"] and f"T{q['task_id']}", "kind": "question", "text": f"Q{q['id']} {question_line(q)}",
-            "url": None, "since": q["asked_at"]}
+    item = {"task": q["task_id"] and f"T{q['task_id']}", "kind": "question", "text": f"Q{q['id']} {question_line(q)}", "url": None, "since": q["asked_at"]}
     if parts := question_parts(q["question"]):
         item.update(text=f"Q{q['id']} {parts[0]}", options=parts[1])
     return item
@@ -468,9 +517,13 @@ def plan_awaits_approval(conn, tid):
     the wait `hwlib.build_wait_problem` reports. Not while a plan session writes that plan again: its new plan is
     checked afresh (T389), and a build spawn is refused meanwhile as one writer per worktree."""
     plans = hwlib.written_plans(conn, tid)
-    if not hwlib.plan_approval() or not plans or conn.execute(
-            "SELECT 1 FROM sessions WHERE task_id=? AND hat=? AND plan=? AND status IN ('running','waiting_user')",
-            (tid, hwlib.PLAN_HAT, plans[0]["plan"])).fetchone():
+    if (
+        not hwlib.plan_approval()
+        or not plans
+        or conn.execute(
+            "SELECT 1 FROM sessions WHERE task_id=? AND hat=? AND plan=? AND status IN ('running','waiting_user')", (tid, hwlib.PLAN_HAT, plans[0]["plan"])
+        ).fetchone()
+    ):
         return False
     return hwlib.plan_recorded(conn, tid, plans[0], "plan-check") and not hwlib.plan_recorded(conn, tid, plans[0], "plan-approve")
 

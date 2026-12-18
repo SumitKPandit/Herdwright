@@ -1,5 +1,6 @@
 """`bin/hw ready T<id>`: one short message on a finished task, built from its records (T375): what changed, how QA
 proved it, what review found and the lines worth the user's eyes. Every task, file and summary here is made up."""
+
 import contextlib
 import io
 import json
@@ -99,14 +100,14 @@ class ReadyMessageTests(unittest.TestCase):
         hwlib.git(self.repo, "checkout", "-q", "main")
 
     def task(self, size="normal"):
-        self.conn.execute("INSERT INTO tasks(id,title,status,size,created_at,updated_at) VALUES (20,'Greet users','done',?,?,?)",
-                          (size, TS, TS))
+        self.conn.execute("INSERT INTO tasks(id,title,status,size,created_at,updated_at) VALUES (20,'Greet users','done',?,?,?)", (size, TS, TS))
 
     def session(self, hat, verdict=None):
         cur = self.conn.execute(
             "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,hat,verdict,status,created_at,updated_at) "
             "VALUES (20,'repo','main',?,?,?,?,?,'closed',?,?)",
-            (BRANCH, str(self.repo), f"{hat}-t20", hat, verdict, TS, TS))
+            (BRANCH, str(self.repo), f"{hat}-t20", hat, verdict, TS, TS),
+        )
         return cur.lastrowid
 
     def event(self, kind, text):
@@ -132,8 +133,7 @@ class ReadyMessageTests(unittest.TestCase):
         if plan:
             self.finished("plan", "Planned the greeting")
         self.finished("build", "Added a greeting to the home page")
-        self.finished("review", "Review clean, 8/10, one nit", "clean",
-                      "# Review\n\n- [nit] greet.py:1 name the greeting constant\n\nVerdict: clean\n")
+        self.finished("review", "Review clean, 8/10, one nit", "clean", "# Review\n\n- [nit] greet.py:1 name the greeting constant\n\nVerdict: clean\n")
         self.finished("qa", "QA clean: the greeting shows for three users", "clean")
         self.conn.commit()
 
@@ -172,8 +172,7 @@ class ReadyMessageTests(unittest.TestCase):
         self.assertEqual(found, sorted(found), out)
         self.assertIn("Added a greeting to the home page", self.part(out, "What changed:"))
         self.assertIn("Files (2): README.md, greet.py", out)
-        self.assertEqual(self.part(out, "How QA proved it:"),
-                         "How QA proved it: clean (round 1 of 1): QA clean: the greeting shows for three users")
+        self.assertEqual(self.part(out, "How QA proved it:"), "How QA proved it: clean (round 1 of 1): QA clean: the greeting shows for three users")
         review = self.part(out, "What review found:")
         self.assertIn("clean, 1 finding (round 1 of 1)", review)
         self.assertIn(str(self.review_path()), review)
@@ -238,12 +237,14 @@ class ReadyMessageTests(unittest.TestCase):
     def test_review_findings_reach_the_message(self):
         self.task()
         self.finished("build", "Added a greeting to the home page")
-        self.finished("review", "Two findings", "blockers",
-                      "- [Blocker] greet.py:1 the greeting is not escaped\n- [nit] README.md:1 trailing comma\n")
+        self.finished("review", "Two findings", "blockers", "- [Blocker] greet.py:1 the greeting is not escaped\n- [nit] README.md:1 trailing comma\n")
         self.finished("build", "Escaped the greeting")
-        last = self.finished("review", "Round 2 clean", "clean",
-                             "- [should-fix] greet.py:1 test the escape\n- [nit] README.md:1 trailing comma\n"
-                             "- [nit] greet.py:1 name it\n- [Nit] greet.py:2 one more\n")
+        last = self.finished(
+            "review",
+            "Round 2 clean",
+            "clean",
+            "- [should-fix] greet.py:1 test the escape\n- [nit] README.md:1 trailing comma\n- [nit] greet.py:1 name it\n- [Nit] greet.py:2 one more\n",
+        )
         self.finished("qa", "QA clean", "clean", QA_REPORT)
         self.event("follow-ups", "S5: file a task for the escape helper")
         self.conn.commit()
@@ -253,9 +254,10 @@ class ReadyMessageTests(unittest.TestCase):
         self.assertIn("clean, 4 findings (round 2 of 2)", self.part(out, "What review found:"))
         self.assertIn(str(self.review_path(last)), self.part(out, "What review found:"))
         eyes = self.eyes(out)
-        self.assertEqual(eyes[:3], ["  - review: [should-fix] greet.py:1 test the escape",
-                                    "  - review: [nit] README.md:1 trailing comma",
-                                    "  - review: [nit] greet.py:1 name it"])
+        self.assertEqual(
+            eyes[:3],
+            ["  - review: [should-fix] greet.py:1 test the escape", "  - review: [nit] README.md:1 trailing comma", "  - review: [nit] greet.py:1 name it"],
+        )
         self.assertEqual(eyes[3:], ["  - and 4 more"], out)  # 1 review line, 2 QA could-not-check cases, 1 follow-up
         self.assertNotIn("not escaped", out)  # round 1's finding was dealt with in round 2 (E7)
 
@@ -268,9 +270,14 @@ class ReadyMessageTests(unittest.TestCase):
         self.conn.commit()
         out, _ = self.ready()
         self.assertIn("clean, no findings file (round 1 of 1)", self.part(out, "What review found:"))
-        self.assertEqual(self.eyes(out), ["  - QA could not check: 2. Empty state: a brand-new account (skipped)",
-                                          "  - QA could not check: 3. A very long name (blocked)",
-                                          "  - follow-up: file a task for the escape helper"])
+        self.assertEqual(
+            self.eyes(out),
+            [
+                "  - QA could not check: 2. Empty state: a brand-new account (skipped)",
+                "  - QA could not check: 3. A very long name (blocked)",
+                "  - follow-up: file a task for the escape helper",
+            ],
+        )
 
     def test_a_part_with_no_record_says_so(self):
         self.task()
@@ -294,8 +301,7 @@ class ReadyMessageTests(unittest.TestCase):
         self.conn.commit()
         out, code = self.ready()
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.part(out, "What review found:"),
-                         f"What review found: blockers (round 1 of 1), findings file missing: {self.review_path(sid)}")
+        self.assertEqual(self.part(out, "What review found:"), f"What review found: blockers (round 1 of 1), findings file missing: {self.review_path(sid)}")
 
     def test_an_unknown_task_is_refused(self):
         out, code = self.ready("T999")
@@ -325,8 +331,12 @@ class ReadyMessageTests(unittest.TestCase):
         self.task()
         sid = self.session("build")
         s = self.conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
-        done = {"kind": "DONE", "items": [], "text": "x", "fields": {
-            "Summary": "Added a greeting", "PR": "none", "QA": "ran it", "Follow-ups": "file a task for the escape helper"}}
+        done = {
+            "kind": "DONE",
+            "items": [],
+            "text": "x",
+            "fields": {"Summary": "Added a greeting", "PR": "none", "QA": "ran it", "Follow-ups": "file a task for the escape helper"},
+        }
         with patch.object(self.z, "done_tokens_line", return_value="Tokens: -"):
             self.z.record_block(self.conn, s, done)
             self.z.record_block(self.conn, s, done)  # the watcher may record the same block twice
@@ -344,8 +354,11 @@ class ReadyMessageTests(unittest.TestCase):
         rows = {sid: self.conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone() for sid in (build, qa)}
         with patch.object(self.z, "done_tokens_line", return_value="Tokens: -"):
             for sid, summary in ((qa, "QA clean: greeting shown"), (build, "Added a greeting")):  # reported out of order
-                self.z.record_block(self.conn, rows[sid], {"kind": "DONE", "items": [], "text": "x", "fields": {
-                    "Summary": summary, "PR": "none", "QA": "ran it", "Follow-ups": "none"}})
+                self.z.record_block(
+                    self.conn,
+                    rows[sid],
+                    {"kind": "DONE", "items": [], "text": "x", "fields": {"Summary": summary, "PR": "none", "QA": "ran it", "Follow-ups": "none"}},
+                )
         self.conn.commit()
         out, _ = self.ready()
         self.assertIn("What changed: Added a greeting (build round 1 of 1)", out)
@@ -356,12 +369,20 @@ class ReadyMessageTests(unittest.TestCase):
         may come before its finish (T342's build) or after another session's finish."""
         self.task()
         build, review, qa = self.session("build"), self.session("review", "clean"), self.session("qa", "clean")
-        for kind, text in (("spawn", f"S{build} build-t20 on repo"), ("done", "Added a greeting"),
-                           ("finish", f"S{build} build"), ("close", f"S{build} build-t20 closed"),
-                           ("spawn", f"S{review} review-t20 on repo"), ("spawn", f"S{qa} qa-t20 on repo"),
-                           ("finish", f"S{review} review clean"), ("finish", f"S{qa} qa clean"),
-                           ("done", "Review clean, 8/10"), ("close", f"S{review} review-t20 closed"),
-                           ("done", "QA clean: greeting shown"), ("close", f"S{qa} qa-t20 closed")):
+        for kind, text in (
+            ("spawn", f"S{build} build-t20 on repo"),
+            ("done", "Added a greeting"),
+            ("finish", f"S{build} build"),
+            ("close", f"S{build} build-t20 closed"),
+            ("spawn", f"S{review} review-t20 on repo"),
+            ("spawn", f"S{qa} qa-t20 on repo"),
+            ("finish", f"S{review} review clean"),
+            ("finish", f"S{qa} qa clean"),
+            ("done", "Review clean, 8/10"),
+            ("close", f"S{review} review-t20 closed"),
+            ("done", "QA clean: greeting shown"),
+            ("close", f"S{qa} qa-t20 closed"),
+        ):
             self.event(kind, text)
         self.conn.commit()
         out, _ = self.ready()
@@ -385,8 +406,11 @@ class ReadyMessageTests(unittest.TestCase):
         s = self.conn.execute("SELECT * FROM sessions WHERE id=?", (self.session("build"),)).fetchone()
         with patch.object(self.z, "done_tokens_line", return_value="Tokens: -"):
             for i, nothing in enumerate(("None.", "none.", "N/A", "-", "None")):
-                self.z.record_block(self.conn, s, {"kind": "DONE", "items": [], "text": "x", "fields": {
-                    "Summary": f"Done {i}", "PR": "none", "QA": "ran it", "Follow-ups": nothing}})
+                self.z.record_block(
+                    self.conn,
+                    s,
+                    {"kind": "DONE", "items": [], "text": "x", "fields": {"Summary": f"Done {i}", "PR": "none", "QA": "ran it", "Follow-ups": nothing}},
+                )
         self.assertEqual(self.conn.execute("SELECT count(*) FROM events WHERE kind='follow-ups'").fetchone()[0], 0)
 
     # --- Story: the ready message says what the task cost (T380)
@@ -398,11 +422,26 @@ class ReadyMessageTests(unittest.TestCase):
         self.conn.commit()
         folder = self.root / "home" / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(self.repo))
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / f"{rid}.jsonl").write_text("".join(json.dumps({
-            "type": "assistant", "timestamp": "2026-12-11T10:00:00Z", "requestId": f"req-{rid}-{n}",
-            "message": {"id": f"{rid}-m{n}", "role": "assistant", "model": "model-a", "content": [],
-                        "usage": {"input_tokens": 0, "output_tokens": o, "cache_creation_input_tokens": 0,
-                                  "cache_read_input_tokens": 0}}}) + "\n" for n, o in enumerate(outputs)))
+        (folder / f"{rid}.jsonl").write_text(
+            "".join(
+                json.dumps(
+                    {
+                        "type": "assistant",
+                        "timestamp": "2026-12-11T10:00:00Z",
+                        "requestId": f"req-{rid}-{n}",
+                        "message": {
+                            "id": f"{rid}-m{n}",
+                            "role": "assistant",
+                            "model": "model-a",
+                            "content": [],
+                            "usage": {"input_tokens": 0, "output_tokens": o, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
+                        },
+                    }
+                )
+                + "\n"
+                for n, o in enumerate(outputs)
+            )
+        )
 
     def test_the_message_shows_the_tasks_token_total(self):
         self.normal()
@@ -410,18 +449,21 @@ class ReadyMessageTests(unittest.TestCase):
             self.counted(sid, 1_000_000)
         out, code = self.ready()
         self.assertEqual(code, 0, out)
-        self.assertEqual(out.splitlines()[1], f"Tokens: {self.z.fmt_usage({'output': 4_000_000})} · expected for a "
-                         "normal task: no history yet (0 past normal tasks with every session counted; 5 needed)")
+        self.assertEqual(
+            out.splitlines()[1],
+            f"Tokens: {self.z.fmt_usage({'output': 4_000_000})} · expected for a "
+            "normal task: no history yet (0 past normal tasks with every session counted; 5 needed)",
+        )
         for n in range(5):  # past normal tasks, each with one counted session; T20 itself is not one of them
             tid = 30 + n
-            self.conn.execute("INSERT INTO tasks(id,title,status,size,created_at,updated_at) VALUES (?,'past','done','normal',?,?)",
-                              (tid, TS, TS))
-            sid = self.conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) "
-                                    "VALUES (?,'repo','main','b',?,'a','closed',?,?)", (tid, str(self.repo), TS, TS)).lastrowid
+            self.conn.execute("INSERT INTO tasks(id,title,status,size,created_at,updated_at) VALUES (?,'past','done','normal',?,?)", (tid, TS, TS))
+            sid = self.conn.execute(
+                "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) VALUES (?,'repo','main','b',?,'a','closed',?,?)",
+                (tid, str(self.repo), TS, TS),
+            ).lastrowid
             self.counted(sid, (n + 1) * 10_000_000)
         out, _ = self.ready()
-        self.assertTrue(out.splitlines()[1].endswith(
-            " · expected for a normal task: 20.0M-40.0M, the middle half of 5 past normal tasks"), out)
+        self.assertTrue(out.splitlines()[1].endswith(" · expected for a normal task: 20.0M-40.0M, the middle half of 5 past normal tasks"), out)
         self.assertLessEqual(len(out.splitlines()), 12, out)
 
     def test_a_token_total_names_sessions_not_counted(self):
@@ -431,8 +473,7 @@ class ReadyMessageTests(unittest.TestCase):
         for sid in (1, 2, 3):
             self.counted(sid, 1_000_000)
         out, _ = self.ready()
-        self.assertTrue(out.splitlines()[1].startswith(
-            f"Tokens: {self.z.fmt_usage({'output': 3_000_000})} (1 session not counted) · expected"), out)
+        self.assertTrue(out.splitlines()[1].startswith(f"Tokens: {self.z.fmt_usage({'output': 3_000_000})} (1 session not counted) · expected"), out)
 
     def test_the_token_total_is_fresh(self):
         self.normal()

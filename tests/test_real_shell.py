@@ -1,5 +1,6 @@
 """The real-shell helper (real_shell.Scratch) the guard tests hold their answers against: each case starts from the
 same scratch folder, whatever the case before it did there."""
+
 import os
 import shutil
 import subprocess
@@ -16,8 +17,7 @@ def tree(folder):
     out = {}
     for path in sorted(Path(folder).rglob("*")):
         st = path.lstat()
-        out[str(path.relative_to(folder))] = (st.st_mode, None if path.is_dir() else st.st_size,
-                                              os.readlink(path) if path.is_symlink() else None)
+        out[str(path.relative_to(folder))] = (st.st_mode, None if path.is_dir() else st.st_size, os.readlink(path) if path.is_symlink() else None)
     return out
 
 
@@ -47,8 +47,7 @@ class ScratchTests(unittest.TestCase):
     def test_case_lines_run_git_maintenance_in_the_foreground(self):
         trace = self.s.top.parent / "trace"
         env = self.s.env | {"GIT_TRACE": str(trace)}  # unlike GIT_CONFIG_*, git passes it to the receiving side too
-        for line in ("git commit -q --allow-empty -m x", "git push -q ../repo HEAD:refs/heads/evil",
-                     "git push -q origin HEAD:refs/heads/evil2"):
+        for line in ("git commit -q --allow-empty -m x", "git push -q ../repo HEAD:refs/heads/evil", "git push -q origin HEAD:refs/heads/evil2"):
             subprocess.run(line, shell=True, cwd=self.s.top / "clone", env=env, check=True, capture_output=True)
         runs = [l for l in trace.read_text().splitlines() if "maintenance run" in l]
         self.assertTrue(runs)

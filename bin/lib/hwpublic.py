@@ -5,6 +5,7 @@ is `guard.public_remotes` in the profile's config/settings.json (globs matched a
 the terms are the profile's config/public-deny-list.txt. Core ships neither. Used by `bin/hw-public-push` (the manual
 check and the Herdwright checkout's pre-push hook) and by `bin/hw-guard` (the pre-push hook of guarded worktrees).
 """
+
 import fnmatch
 import re
 from dataclasses import dataclass
@@ -46,7 +47,7 @@ def parse_deny_list(text):
         label = line.strip()
         if not label or label.startswith(COMMENT_PREFIX):
             continue
-        source = label[len(REGEX_PREFIX):] if label.startswith(REGEX_PREFIX) else re.escape(label)
+        source = label[len(REGEX_PREFIX) :] if label.startswith(REGEX_PREFIX) else re.escape(label)
         try:
             terms.append(Term(label, re.compile(source, re.IGNORECASE)))
         except re.error as e:
@@ -79,9 +80,26 @@ def commit_log(repo, remote, local_sha, remote_sha):
     exclude = [f"--remotes={remote}"]
     if remote_sha != ZERO and hwlib.git(repo, "cat-file", "-e", f"{remote_sha}^{{commit}}").ok:
         exclude.append(remote_sha)
-    r = hwlib.git(repo, "-c", "core.quotePath=false", "log", f"--format={LOG_FORMAT}", "-p", "--cc", "-M", "-U0",
-                  "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--no-ext-diff", "--no-textconv",
-                  local_sha, "--not", *exclude, timeout=SCAN_TIMEOUT)
+    r = hwlib.git(
+        repo,
+        "-c",
+        "core.quotePath=false",
+        "log",
+        f"--format={LOG_FORMAT}",
+        "-p",
+        "--cc",
+        "-M",
+        "-U0",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        local_sha,
+        "--not",
+        *exclude,
+        timeout=SCAN_TIMEOUT,
+    )
     if not r.ok:
         raise ScanError(f"could not list the commits to scan ({'timed out' if r.timed_out else r.stderr.strip()})")
     return r.stdout
@@ -94,7 +112,7 @@ def header_path(line):
     if not line.startswith("diff --git "):
         return rest
     half = (len(rest) - 1) // 2  # in "a/<p> b/<p>", " b/" starts at 2 + len(p)
-    if rest.startswith("a/") and rest[half:half + 3] == " b/" and rest[2:half] == rest[half + 3:]:
+    if rest.startswith("a/") and rest[half : half + 3] == " b/" and rest[2:half] == rest[half + 3 :]:
         return rest[2:half]
     return rest
 
@@ -120,7 +138,7 @@ def patch_hits(sha, patch, terms):
         elif line.startswith("new file mode"):
             hits += text_hits(f"{where} path {header}", header, terms)
         elif line.startswith("+++ "):
-            path = None if line == "+++ /dev/null" else line[len("+++ b/"):]
+            path = None if line == "+++ /dev/null" else line[len("+++ b/") :]
         elif line.startswith(NEW_PATH):
             path = line.split(" ", 2)[2]
             hits += text_hits(f"{where} path {path}", path, terms)

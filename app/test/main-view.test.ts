@@ -5,14 +5,22 @@ import { CoordinatorStart, openMainView } from "../src/main/main-view.ts";
 import type { CoordinatorEvent } from "../src/shared/types.ts";
 
 /** A start that only notes the runtime it was asked for: nothing started yet, nothing ended. */
-const starts = (begin: (runtime: string) => void = () => {}) => ({ begin: async (runtime: string) => begin(runtime), ready: false, ended: false, problem: null });
+const starts = (begin: (runtime: string) => void = () => {}) => ({
+  begin: async (runtime: string) => begin(runtime),
+  ready: false,
+  ended: false,
+  problem: null,
+});
 
 const failing = (stderr: string) => Object.assign(new Error("Command failed: bin/hw"), { stderr: `${stderr}\n` });
 
 test("the main view names the assistant and starts the coordinator on the runtime bin/hw names", async () => {
   const started: string[] = [];
   const hw = async (command: string) => (command === "name" ? "Juniper" : "claude");
-  const view = await openMainView(hw, starts((runtime) => void started.push(runtime)));
+  const view = await openMainView(
+    hw,
+    starts((runtime) => void started.push(runtime)),
+  );
   assert.deepEqual(view, { view: "main", assistant: "Juniper", problem: null, stopped: false, ready: false });
   assert.deepEqual(started, ["claude"]);
 });
@@ -59,15 +67,26 @@ test("a failing bin/hw runtime is carried in the view, so the window shows it on
     if (command === "runtime") throw failing("hw: settings.json is not JSON");
     return "Juniper";
   };
-  const view = await openMainView(hw, starts((runtime) => void started.push(runtime)));
+  const view = await openMainView(
+    hw,
+    starts((runtime) => void started.push(runtime)),
+  );
   assert.deepEqual(started, []);
   assert.deepEqual(view, { view: "main", assistant: "Juniper", problem: "bin/hw runtime failed: hw: settings.json is not JSON", stopped: true, ready: false });
 });
 
 test("when both fail, the view carries both failures", async () => {
-  const hw = async (command: string) => { throw failing(`hw: ${command} broke`); };
+  const hw = async (command: string) => {
+    throw failing(`hw: ${command} broke`);
+  };
   const view = await openMainView(hw, starts());
-  assert.deepEqual(view, { view: "main", assistant: "Herdwright", problem: "bin/hw name failed: hw: name broke\nbin/hw runtime failed: hw: runtime broke\nbin/hw runner start failed: hw: runner broke", stopped: true, ready: false });
+  assert.deepEqual(view, {
+    view: "main",
+    assistant: "Herdwright",
+    problem: "bin/hw name failed: hw: name broke\nbin/hw runtime failed: hw: runtime broke\nbin/hw runner start failed: hw: runner broke",
+    stopped: true,
+    ready: false,
+  });
 });
 
 // T441 Story 1: the main view starts the runner's server (bin/hw runner start) before the coordinator.
@@ -81,7 +100,10 @@ test("the main view starts the runner's server, on Claude Code and on OpenCode",
       asked.push(args.join(" "));
       return args[0] === "name" ? "Juniper" : args[0] === "runtime" ? runtime : "the runner's server already runs";
     };
-    const view = await openMainView(hw, starts((chosen) => void started.push(chosen)));
+    const view = await openMainView(
+      hw,
+      starts((chosen) => void started.push(chosen)),
+    );
     assert.ok(asked.includes("runner start"), `asked: ${asked.join(", ")}`);
     assert.deepEqual(started, [runtime]);
     assert.deepEqual(view, { view: "main", assistant: "Juniper", problem: null, stopped: false, ready: false });
@@ -94,10 +116,17 @@ test("a runner's server that does not start is said in the view, and the coordin
     if (args[0] === "runner") throw exited(1, "hw: the runner's server did not come up: error: no socket");
     return args[0] === "name" ? "Juniper" : "claude";
   };
-  const view = await openMainView(hw, starts((runtime) => void started.push(runtime)));
+  const view = await openMainView(
+    hw,
+    starts((runtime) => void started.push(runtime)),
+  );
   assert.deepEqual(started, ["claude"]);
   assert.deepEqual(view, {
-    view: "main", assistant: "Juniper", problem: "bin/hw runner start failed: hw: the runner's server did not come up: error: no socket", stopped: false, ready: false,
+    view: "main",
+    assistant: "Juniper",
+    problem: "bin/hw runner start failed: hw: the runner's server did not come up: error: no socket",
+    stopped: false,
+    ready: false,
   });
 });
 
@@ -107,10 +136,12 @@ test("without herdr the window opens setup, not the main view", async () => {
     if (args[0] === "runner") throw exited(3, "hw: herdr is not installed");
     return args[0] === "name" ? "Juniper" : "claude";
   };
-  const view = await openMainView(hw, starts((runtime) => void started.push(runtime)));
+  const view = await openMainView(
+    hw,
+    starts((runtime) => void started.push(runtime)),
+  );
   assert.deepEqual(view, { view: "setup" });
   assert.deepEqual(started, []);
-
 });
 
 // T436: the one coordinator the app runs, and how far its start got, for a window that reloads or tries again.
@@ -118,10 +149,13 @@ test("without herdr the window opens setup, not the main view", async () => {
 function coordinators() {
   const made: { runtime: string; say: (event: CoordinatorEvent) => void }[] = [];
   const told: CoordinatorEvent[] = [];
-  const start = new CoordinatorStart((runtime, tell) => {
-    made.push({ runtime, say: tell });
-    return { start: async () => {} };
-  }, (event) => told.push(event));
+  const start = new CoordinatorStart(
+    (runtime, tell) => {
+      made.push({ runtime, say: tell });
+      return { start: async () => {} };
+    },
+    (event) => told.push(event),
+  );
   return { start, made, told };
 }
 const idle: CoordinatorEvent = { type: "state", state: "idle" };
@@ -169,7 +203,10 @@ test("Try again replaces an ended coordinator, on the runtime bin/hw names now",
   runtime = "opencode"; // the setting was fixed meanwhile
   const view = await start.again(hw);
   assert.deepEqual(view, { view: "main", assistant: "Juniper", problem: null, stopped: false, ready: false });
-  assert.deepEqual(made.map((m) => m.runtime), ["claude", "opencode"]);
+  assert.deepEqual(
+    made.map((m) => m.runtime),
+    ["claude", "opencode"],
+  );
   made[0].say(idle); // the replaced one is no longer heard
   assert.equal(start.ready, false);
 });
@@ -194,5 +231,8 @@ test("Try again after bin/hw runtime failed reads the runtime again", async () =
   assert.equal((await openMainView(hw, start)).stopped, true);
   broken = false;
   assert.equal((await start.again(hw)).stopped, false);
-  assert.deepEqual(made.map((m) => m.runtime), ["claude"]);
+  assert.deepEqual(
+    made.map((m) => m.runtime),
+    ["claude"],
+  );
 });

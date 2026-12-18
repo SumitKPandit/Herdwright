@@ -2,7 +2,15 @@
 // the chat; the log entries since the user last wrote fold into one line; a task newly in the board's Done column is
 // one line in the chat. Kept only while the window is open.
 /** A task's card as `/board.json` gives it (`bin/lib/hw/status.py: board_card`). */
-export type BoardCard = { task: string; title: string; ticket: string | null; marks: string[]; running: boolean; tokens: string | null; not_counted: string | null };
+export type BoardCard = {
+  task: string;
+  title: string;
+  ticket: string | null;
+  marks: string[];
+  running: boolean;
+  tokens: string | null;
+  not_counted: string | null;
+};
 /** A stage column as `/board.json` gives it (`bin/lib/hw/status.py: board_data`); only Done is finished and has `more`. */
 export type BoardColumn = { name: string; finished: boolean; more: number; cards: BoardCard[] };
 export type ActivityEntry = { text: string; time: Date };
@@ -46,8 +54,12 @@ export class ActivityModel {
 
   fold(group: ActivityGroup): { label: string; count: string; from: string; to: string } {
     const n = group.entries.length;
-    return { label: "While you were away", count: `${n} update${n === 1 ? "" : "s"}`,
-      from: clock(group.entries[0].time), to: clock(group.entries[n - 1].time) };
+    return {
+      label: "While you were away",
+      count: `${n} update${n === 1 ? "" : "s"}`,
+      from: clock(group.entries[0].time),
+      to: clock(group.entries[n - 1].time),
+    };
   }
 }
 

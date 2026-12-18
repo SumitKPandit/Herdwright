@@ -14,8 +14,12 @@ test("a path is described as an image with a thumbnail, a file, or a folder", as
   writeFileSync(join(dir, "Shot 1.PNG"), "x");
   writeFileSync(join(dir, "b.txt"), "x");
   mkdirSync(join(dir, "sub"));
-  assert.deepEqual(await describeFile(join(dir, "Shot 1.PNG"), thumbnail),
-    { path: join(dir, "Shot 1.PNG"), name: "Shot 1.PNG", kind: "image", thumbnail: `thumb:${join(dir, "Shot 1.PNG")}` });
+  assert.deepEqual(await describeFile(join(dir, "Shot 1.PNG"), thumbnail), {
+    path: join(dir, "Shot 1.PNG"),
+    name: "Shot 1.PNG",
+    kind: "image",
+    thumbnail: `thumb:${join(dir, "Shot 1.PNG")}`,
+  });
   assert.deepEqual(await describeFile(join(dir, "b.txt"), thumbnail), { path: join(dir, "b.txt"), name: "b.txt", kind: "file" });
   assert.deepEqual(await describeFile(join(dir, "sub"), thumbnail), { path: join(dir, "sub"), name: "sub", kind: "folder" });
 });
@@ -28,8 +32,12 @@ test("a missing file is described as a file, with no error", async () => {
 test("an image whose thumbnail fails is still an image, without one", async () => {
   const dir = folder();
   writeFileSync(join(dir, "a.png"), "x");
-  assert.deepEqual(await describeFile(join(dir, "a.png"), async () => { throw new Error("bad"); }),
-    { path: join(dir, "a.png"), name: "a.png", kind: "image" });
+  assert.deepEqual(
+    await describeFile(join(dir, "a.png"), async () => {
+      throw new Error("bad");
+    }),
+    { path: join(dir, "a.png"), name: "a.png", kind: "image" },
+  );
 });
 
 // D1: a pasted image is a PNG in the profile's .cache/attachments/.
@@ -44,7 +52,10 @@ test("a pasted image is saved as a PNG in the folder, made if missing", () => {
 test("pastes older than 7 days are removed; newer ones stay; a missing folder is no error", () => {
   const dir = folder();
   const now = new Date("2026-12-17T12:00:00Z");
-  for (const [name, days] of [["old.png", 8], ["new.png", 6]] as const) {
+  for (const [name, days] of [
+    ["old.png", 8],
+    ["new.png", 6],
+  ] as const) {
     writeFileSync(join(dir, name), "x");
     const when = new Date(now.getTime() - days * 86_400_000);
     utimesSync(join(dir, name), when, when);

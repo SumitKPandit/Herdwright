@@ -44,13 +44,11 @@ class RunnerTests(unittest.TestCase):
     def run_runner(self, folder, *args, slot=None):
         """Its own slot by default, so this nested run never waits on the full run that contains it."""
         env = {**os.environ, "HW_TEST_RUN_SLOT": str(slot or folder / ".slot")}
-        r = subprocess.run([sys.executable, "-B", str(RUNNER), *args], cwd=folder, capture_output=True, text=True,
-                           timeout=120, env=env)
+        r = subprocess.run([sys.executable, "-B", str(RUNNER), *args], cwd=folder, capture_output=True, text=True, timeout=120, env=env)
         return r.returncode, r.stdout + r.stderr
 
     def discover_count(self, folder):
-        r = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover"], cwd=folder, capture_output=True,
-                           text=True, timeout=120)
+        r = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover"], cwd=folder, capture_output=True, text=True, timeout=120)
         return ran_count(r.stderr)
 
     def total(self, output):
@@ -66,11 +64,16 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.total(out), self.discover_count(folder))
 
     def test_a_failing_class_fails_the_run_and_its_failure_is_printed(self):
-        folder = self.folder({**PASSING, "test_bad.py": """
+        folder = self.folder(
+            {
+                **PASSING,
+                "test_bad.py": """
             import unittest
             class Broken(unittest.TestCase):
                 def test_sums(self): self.assertEqual(1 + 1, 3, "arithmetic is off")
-            """})
+            """,
+            }
+        )
         code, out = self.run_runner(folder)
         self.assertEqual(code, 1, out)
         self.assertIn("FAILED test_bad.Broken", out)
@@ -86,11 +89,16 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("cannot load me", out)
 
     def test_a_class_that_crashes_without_a_summary_fails_the_run(self):
-        folder = self.folder({**PASSING, "test_crash.py": """
+        folder = self.folder(
+            {
+                **PASSING,
+                "test_crash.py": """
             import os, unittest
             class Crashes(unittest.TestCase):
                 def test_exit(self): os._exit(0)
-            """})
+            """,
+            }
+        )
         code, out = self.run_runner(folder)
         self.assertEqual(code, 1, out)
         self.assertIn("FAILED test_crash.Crashes", out)
@@ -106,6 +114,7 @@ class RunnerTests(unittest.TestCase):
         sys.path.insert(0, str(RUNNER.parent))
         self.addCleanup(sys.path.remove, str(RUNNER.parent))
         import run_parallel
+
         timings = {"m.Fast": 1.0, "m.Slow": 30.0, "m.Middle": 5.0}
         order = run_parallel.slowest_first(["m.Fast", "m.Middle", "m.New", "m.Slow"], timings)
         self.assertEqual(order, ["m.New", "m.Slow", "m.Middle", "m.Fast"])
@@ -125,6 +134,7 @@ WAITING = "waiting for the test run in "
 
 class QueueTests(unittest.TestCase):
     """One run at a time on the machine: a second run waits for the slot, which a dead run never keeps."""
+
     folder, run_runner, total = RunnerTests.folder, RunnerTests.run_runner, RunnerTests.total
 
     def setUp(self):
@@ -135,7 +145,9 @@ class QueueTests(unittest.TestCase):
 
     def holding_folder(self):
         """A folder whose one test marks that it started, then holds until the test writes `release`."""
-        return self.folder({"test_hold.py": f"""
+        return self.folder(
+            {
+                "test_hold.py": f"""
             import time, unittest
             from pathlib import Path
             MARKS = Path({str(self.marks)!r})
@@ -146,22 +158,35 @@ class QueueTests(unittest.TestCase):
                     while not (MARKS / "release").exists() and time.monotonic() < deadline:
                         time.sleep(0.05)
                     (MARKS / "first-ended").write_text(str(time.time()))
-            """})
+            """
+            }
+        )
 
     def marking_folder(self):
         """PASSING plus a test that records when it started."""
-        return self.folder({**PASSING, "test_mark.py": f"""
+        return self.folder(
+            {
+                **PASSING,
+                "test_mark.py": f"""
             import time, unittest
             from pathlib import Path
             class Marks(unittest.TestCase):
                 def test_marks(self): (Path({str(self.marks)!r}) / "second-started").write_text(str(time.time()))
-            """})
+            """,
+            }
+        )
 
     def start_holder(self):
         holder = self.holding_folder()
-        p = subprocess.Popen([sys.executable, "-B", str(RUNNER)], cwd=holder, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, text=True, start_new_session=True,
-                             env={**os.environ, "HW_TEST_RUN_SLOT": str(self.slot)})
+        p = subprocess.Popen(
+            [sys.executable, "-B", str(RUNNER)],
+            cwd=holder,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+            env={**os.environ, "HW_TEST_RUN_SLOT": str(self.slot)},
+        )
         self.addCleanup(lambda: p.poll() is None and os.killpg(p.pid, signal.SIGKILL))
         self.addCleanup(p.stdout.close)
         deadline = time.monotonic() + 60
@@ -188,9 +213,15 @@ class QueueTests(unittest.TestCase):
 
     def test_a_second_run_waits_for_the_first_then_runs(self):
         holder_folder, holder = self.start_holder()
-        second = subprocess.Popen([sys.executable, "-B", str(RUNNER)], cwd=self.marking_folder(), stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT, text=True, start_new_session=True,
-                                  env={**os.environ, "HW_TEST_RUN_SLOT": str(self.slot)})
+        second = subprocess.Popen(
+            [sys.executable, "-B", str(RUNNER)],
+            cwd=self.marking_folder(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+            env={**os.environ, "HW_TEST_RUN_SLOT": str(self.slot)},
+        )
         self.addCleanup(lambda: second.poll() is None and os.killpg(second.pid, signal.SIGKILL))
         first_line = second.stdout.readline()
         self.assertIn(f"{WAITING}{holder_folder.resolve()} (pid {holder.pid}, started ", first_line)

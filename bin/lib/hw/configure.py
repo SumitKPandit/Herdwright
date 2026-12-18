@@ -4,19 +4,22 @@ PLAN_APPROVAL = {"on": True, "off": None}
 TEAM_MODE = {"on": True, "off": None}  # settings.json `team_mode`; off removes the key, as for plan approval
 TOKEN_CAPS = {"on": None, "off": False}  # settings.json `token_caps`: off lifts every task's cap; on holds each again
 # the standing go-aheads: option -> (settings.json key, what configure calls it); each on unless the key holds false
-GO_AHEADS = {"auto-merge": ("auto_merge", "automatic merge"),
-             "auto-plan-approval": ("auto_plan_approval", "plan approval by rule"),
-             "core-sync-after-merge": ("core_sync_after_merge", "core sync after merge")}
+GO_AHEADS = {
+    "auto-merge": ("auto_merge", "automatic merge"),
+    "auto-plan-approval": ("auto_plan_approval", "plan approval by rule"),
+    "core-sync-after-merge": ("core_sync_after_merge", "core sync after merge"),
+}
 TEAM_MODE_LINE = "team mode on: each step goes to a free teammate who fits (`bin/hw team list`); the team's size is the limit, not max sessions"
-COORDINATOR_NOTE = ("the coordinator's own choice holds from its next start: a session that is running keeps its model, "
-                    "which only you can change there (Claude Code: /model; OpenCode: its model picker)")
+COORDINATOR_NOTE = (
+    "the coordinator's own choice holds from its next start: a session that is running keeps its model, "
+    "which only you can change there (Claude Code: /model; OpenCode: its model picker)"
+)
 
 
 def step_choices(runtime):
     """(step, "model m, effort high") for each step the user set a choice of its own for."""
     keys = MODEL_CONFIG[runtime][1]
-    return [(step, ", ".join(f"{key} {own[key]}" for key in keys if key in own))
-            for step in STEPS if (own := step_own_choice(runtime, step))]
+    return [(step, ", ".join(f"{key} {own[key]}" for key in keys if key in own)) for step in STEPS if (own := step_own_choice(runtime, step))]
 
 
 def configure_report(runtime):
@@ -26,7 +29,10 @@ def configure_report(runtime):
     lines = [f"runtime       {runtime} ({RUNTIME_NAMES[runtime]})"]
     lines += [f"{key:<13} {chosen.get(key) or MODEL_UNSET[runtime][key]}" for key in keys]
     lines += [f"step {step:<8} {choice}" for step, choice in step_choices(runtime)]
-    lines.append("max sessions  " + (f"{cap} open {RUNTIME_NAMES[runtime]} sessions at once, Herdwright's and yours included" if cap is not None else "not set: no limit"))
+    lines.append(
+        "max sessions  "
+        + (f"{cap} open {RUNTIME_NAMES[runtime]} sessions at once, Herdwright's and yours included" if cap is not None else "not set: no limit")
+    )
     if hwlib.plan_approval():
         lines.append("plan approval on: a build starts only after you approved its plan")
     if hwlib.team_mode_on():
@@ -39,8 +45,7 @@ def configure_report(runtime):
 
 def go_aheads_line():
     """configure's line on the standing go-aheads: each by name, on or off."""
-    return "standing go-aheads  " + " · ".join(
-        f"{name} {'on' if getattr(hwlib, key + '_on')() else 'off'}" for key, name in GO_AHEADS.values())
+    return "standing go-aheads  " + " · ".join(f"{name} {'on' if getattr(hwlib, key + '_on')() else 'off'}" for key, name in GO_AHEADS.values())
 
 
 def store_step(runtime, step, values):
@@ -141,8 +146,10 @@ def cmd_configure(args):
     if step and not values:
         die(f"--step {step} needs what to set or clear for it: --{', --'.join(keys)} or --clear <key>")
     if runtime == "claude" and step == COORDINATOR and values.get("effort") == SESSION_ONLY_EFFORT:
-        die(f"Claude Code keeps the effort '{SESSION_ONLY_EFFORT}' for one session only, never as a setting: "
-            f"start the coordinator with `claude --effort {SESSION_ONLY_EFFORT}`, or set a lower one here")
+        die(
+            f"Claude Code keeps the effort '{SESSION_ONLY_EFFORT}' for one session only, never as a setting: "
+            f"start the coordinator with `claude --effort {SESSION_ONLY_EFFORT}`, or set a lower one here"
+        )
     if values or approval or team or caps or go_aheads:
         require_profile()
     if go_aheads:
@@ -210,16 +217,22 @@ def cmd_start(args, from_hook=False):
     SessionStart hook runs it (`from_hook`: the start-of-session files the hook prints itself are not named to be
     read). A run nobody attends (non_interactive) takes no lock: it would hold it for nobody."""
     if os.environ.get("HW_SESSION"):  # set by spawn for every worker (hat_kit)
-        die(f"this is worker session {os.environ['HW_SESSION']}, not Herdwright: `start` is for the coordinator only. "
-            "Follow your worker rules and brief; the coordinator manual (manual.md) does not apply to you.")
+        die(
+            f"this is worker session {os.environ['HW_SESSION']}, not Herdwright: `start` is for the coordinator only. "
+            "Follow your worker rules and brief; the coordinator manual (manual.md) does not apply to you."
+        )
     runtime = install_runtime()
     record = coordinator_record() if runtime == "opencode" else None
     if runtime == "opencode" and not record:
-        die("this OpenCode session was not opened by `bin/hw coordinator`, so its guard (bin/hw-pretool) is not proven "
-            "live and Herdwright does not act from it. Tell the user to quit and run `bin/hw coordinator`.")
+        die(
+            "this OpenCode session was not opened by `bin/hw coordinator`, so its guard (bin/hw-pretool) is not proven "
+            "live and Herdwright does not act from it. Tell the user to quit and run `bin/hw coordinator`."
+        )
     if record and me()["agent_session"] != record["session"]:  # the guard knows the lock holder by this id
-        die(f"this session is {record['session']} to OpenCode but {me()['agent_session']} to herdr: the guard would not "
-            "recognise the lock holder, so Herdwright does not act from it.")
+        die(
+            f"this session is {record['session']} to OpenCode but {me()['agent_session']} to herdr: the guard would not "
+            "recognise the lock holder, so Herdwright does not act from it."
+        )
     if not (PROFILE_DIR / "profile.md").exists():
         print(old_profile_variable_note() or "\n".join(old_variables_note() + [first_run_note(record, from_hook)]))
         return
@@ -237,11 +250,16 @@ def cmd_start(args, from_hook=False):
         try:
             cmd_lock(["acquire", *(["--take-over"] if "--take-over" in args else [])])
         except LockGuardHeld as e:
-            notes.append(f"LOCK NOT RE-CHECKED: {e.msg}." if holds_lock() else
-                         f"NOT THE ACTIVE HERDWRIGHT: the lock could not be checked, {e.msg}. Read-only until then.")
+            notes.append(
+                f"LOCK NOT RE-CHECKED: {e.msg}."
+                if holds_lock()
+                else f"NOT THE ACTIVE HERDWRIGHT: the lock could not be checked, {e.msg}. Read-only until then."
+            )
         except SystemExit as e:
-            notes.append("NOT THE ACTIVE HERDWRIGHT: the lock is held by another live session. Read-only: no watcher, "
-                         "no prompting workers, no commits. Ask the user: stay read-only or `bin/hw start --take-over`.")
+            notes.append(
+                "NOT THE ACTIVE HERDWRIGHT: the lock is held by another live session. Read-only: no watcher, "
+                "no prompting workers, no commits. Ask the user: stay read-only or `bin/hw start --take-over`."
+            )
             if e.code not in (1, 2):
                 raise
     conn = db()
@@ -255,14 +273,20 @@ def cmd_start(args, from_hook=False):
         if long_memory_dir().exists():
             left_out, unused = write_index()
             if left_out:
-                notes.append(f"memory: {left_out} older topics are not in the start index (it holds the newest, at most {MEMORY_INDEX_LINES}, that fit the context budget): "
-                             "`bin/hw memory search <words>`")
+                notes.append(
+                    f"memory: {left_out} older topics are not in the start index (it holds the newest, at most {MEMORY_INDEX_LINES}, that fit the context budget): "
+                    "`bin/hw memory search <words>`"
+                )
             if unused:
-                notes.append(f"memory: {unused} topic(s) unused for {MEMORY_FORGET_AFTER_FOLDS} folds are not in the start index "
-                             "(still found with `bin/hw memory search <words>`)")
+                notes.append(
+                    f"memory: {unused} topic(s) unused for {MEMORY_FORGET_AFTER_FOLDS} folds are not in the start index "
+                    "(still found with `bin/hw memory search <words>`)"
+                )
         if (waiting := lessons_waiting_file()).exists():
-            notes.append(f"memory: {len(waiting.read_text().splitlines())} lesson(s) wait for room in the context budget in {waiting}; "
-                         "`bin/hw tidy` frees room, the next fold adds them")
+            notes.append(
+                f"memory: {len(waiting.read_text().splitlines())} lesson(s) wait for room in the context budget in {waiting}; "
+                "`bin/hw tidy` frees room, the next fold adds them"
+            )
     if (own := short_memory_file()) and own.exists():
         notes.append(f"this session's conversation so far (short-term memory): {own}. Read it when your context was compacted.")
     if hwlib.settings().get("setup_pending") and conn.execute("SELECT 1 FROM tasks LIMIT 1").fetchone():
@@ -270,13 +294,19 @@ def cmd_start(args, from_hook=False):
     if deny_note := deny_tools_line():
         notes.append(deny_note)
     lock = read_lock()
-    out = [f"assistant name: {hwlib.assistant_name()}",
-           f"Herdwright home {HW_HOME} · profile {PROFILE_DIR}",
-           f"runtime: {runtime}" + (f" · session {record['session']} · guard proven live at {record['started_at']}" if record else ""),
-           f"lock: {'held by this session' if holds_lock() else describe(lock) if lock else 'none'}"]
+    out = [
+        f"assistant name: {hwlib.assistant_name()}",
+        f"Herdwright home {HW_HOME} · profile {PROFILE_DIR}",
+        f"runtime: {runtime}" + (f" · session {record['session']} · guard proven live at {record['started_at']}" if record else ""),
+        f"lock: {'held by this session' if holds_lock() else describe(lock) if lock else 'none'}",
+    ]
     chosen, cap = model_choice(runtime), runtime_config(runtime).get("max_running")
-    out.append("workers: " + (", ".join(f"{key} {value}" for key, value in chosen.items()) or NOTHING_SET[runtime])
-               + (f" · at most {cap} sessions open" if cap is not None else " · no session limit") + " (change: bin/hw configure)")
+    out.append(
+        "workers: "
+        + (", ".join(f"{key} {value}" for key, value in chosen.items()) or NOTHING_SET[runtime])
+        + (f" · at most {cap} sessions open" if cap is not None else " · no session limit")
+        + " (change: bin/hw configure)"
+    )
     if per_step := step_choices(runtime):
         out.append("per step: " + " · ".join(f"{step} {choice}" for step, choice in per_step))
     if hwlib.plan_approval():
@@ -287,19 +317,24 @@ def cmd_start(args, from_hook=False):
     running = conn.execute("SELECT COUNT(*) FROM sessions WHERE status IN ('running','waiting_user')").fetchone()[0]
     if record and holds_lock():  # OpenCode has no Stop hook to re-arm a watcher after each turn: one long-lived watcher
         started = None if watcher else arm_watcher()
-        out.append(f"watcher: alive, pid {watcher}" if watcher else
-                   f"watcher: was NOT RUNNING; started now, pid {started}" if started else
-                   f"watcher: NOT RUNNING and it did not start: read {PROFILE_DIR / '.cache' / 'watch.log'}")
+        out.append(
+            f"watcher: alive, pid {watcher}"
+            if watcher
+            else f"watcher: was NOT RUNNING; started now, pid {started}"
+            if started
+            else f"watcher: NOT RUNNING and it did not start: read {PROFILE_DIR / '.cache' / 'watch.log'}"
+        )
     else:
-        out.append(f"watcher: {'alive, pid ' + str(watcher) if watcher else 'NOT RUNNING' + ('; the Stop hook arms it at the end of this turn' if running and runtime == 'claude' else '')}")
+        out.append(
+            f"watcher: {'alive, pid ' + str(watcher) if watcher else 'NOT RUNNING' + ('; the Stop hook arms it at the end of this turn' if running and runtime == 'claude' else '')}"
+        )
     if holds_lock():  # the active Herdwright starts the board, as it does the watcher
         out.append(board_line())
     out.append(context_line())
     files = [p for p in start_reading() if p.exists()]
     loaded = files if record else [p for p in files if from_hook and start_file_text(p)]
     if loaded:
-        out.append(("already in your instructions: " if record else "in your context from this session start: ")
-                   + ", ".join(map(str, loaded)))
+        out.append(("already in your instructions: " if record else "in your context from this session start: ") + ", ".join(map(str, loaded)))
     if len(loaded) < len(files):
         out.append("read now: " + ", ".join(str(p) for p in files if p not in loaded))
     out += notes + render_brief(conn)
@@ -309,8 +344,7 @@ def cmd_start(args, from_hook=False):
         out += script_findings("git guard (hw-guard)", "hw-guard", "audit")
     pending = [f"  [E{e['id']}] {e['ts']} {e['text'].splitlines()[0][:160]}" for e in queue_pending()]
     if pending:
-        retire = ("handle them; the Stop hook retires each once a turn that read it ends" if runtime == "claude"
-                  else "handle, then `bin/hw ack E<id>…`")
+        retire = "handle them; the Stop hook retires each once a turn that read it ends" if runtime == "claude" else "handle, then `bin/hw ack E<id>…`"
         out += [f"Un-acked wake events ({retire}):", *capped(pending)]
     conn.close()
     print("\n".join(out))
@@ -318,7 +352,8 @@ def cmd_start(args, from_hook=False):
 
 def cmd_help(args):
     print(__doc__)
-    print("""Commands
+    print(
+        """Commands
   task add title=... [ticket=] [worktype=] [description=] [status=] [size=normal|small] [token_cap=]
   task set <T> key=value...          (title ticket worktype description status size token_cap); size: a normal task
                                      runs plan, build, qa, review; the build of a small one writes its own plan.
@@ -444,5 +479,9 @@ def cmd_help(args):
   lock status | lock acquire [--take-over] | lock release
                                      one active Herdwright per profile; without the lock only
                                      status, list, show, paths and lock work
-Task states:    """ + ", ".join(TASK_STATES) + """
-Session states: """ + ", ".join(SESSION_STATES))
+Task states:    """
+        + ", ".join(TASK_STATES)
+        + """
+Session states: """
+        + ", ".join(SESSION_STATES)
+    )

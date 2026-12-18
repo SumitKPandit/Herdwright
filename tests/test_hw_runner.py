@@ -21,12 +21,13 @@ class RunnerLayerTests(unittest.TestCase):
     def test_only_the_runner_layer_runs_herdr(self):
         """Every herdr command is run by bin/lib/hwrunner.py, so a second runner is one new module and no caller changes."""
         bin_dir = _load.HOME / "bin"
-        callers = sorted(str(f.relative_to(_load.HOME)) for f in bin_dir.rglob("*")
-                         if f.is_file() and "__pycache__" not in f.parts and f.name != "hwrunner.py"
-                         and RUNS_HERDR.search(f.read_text(errors="ignore")))
+        callers = sorted(
+            str(f.relative_to(_load.HOME))
+            for f in bin_dir.rglob("*")
+            if f.is_file() and "__pycache__" not in f.parts and f.name != "hwrunner.py" and RUNS_HERDR.search(f.read_text(errors="ignore"))
+        )
         self.assertEqual(callers, [])
         self.assertRegex((bin_dir / "lib" / "hwrunner.py").read_text(), RUNS_HERDR)
-
 
 
 class RunnerServerTests(unittest.TestCase):
@@ -69,8 +70,7 @@ class RunnerServerTests(unittest.TestCase):
 
     def test_start_says_herdr_is_not_installed(self):
         path = os.pathsep.join(d for d in self.w.env()["PATH"].split(os.pathsep) if not (Path(d) / "herdr").exists())
-        r = subprocess.run([*RUN_HW, "runner", "start"], env=self.w.env() | {"PATH": path},
-                           capture_output=True, text=True, cwd=self.w.root, timeout=60)
+        r = subprocess.run([*RUN_HW, "runner", "start"], env=self.w.env() | {"PATH": path}, capture_output=True, text=True, cwd=self.w.root, timeout=60)
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertIn("herdr is not installed", r.stderr)
 
@@ -91,10 +91,19 @@ class RealRunnerServerTests(unittest.TestCase):
         self.addCleanup(subprocess.run, [*herdr, "server", "stop"], capture_output=True)
         log = Path(self.enterContext(tempfile.TemporaryDirectory())) / "server.log"
         starter = subprocess.Popen(
-            [sys.executable, "-c", "import sys, time; sys.path.insert(0, sys.argv[1]); import hwrunner; "
-             "print(hwrunner.start_server(sys.argv[2], herdr=sys.argv[3:]), flush=True); time.sleep(60)",
-             str(_load.HOME / "bin" / "lib"), str(log), *herdr],
-            stdout=subprocess.PIPE, text=True, start_new_session=True)
+            [
+                sys.executable,
+                "-c",
+                "import sys, time; sys.path.insert(0, sys.argv[1]); import hwrunner; "
+                "print(hwrunner.start_server(sys.argv[2], herdr=sys.argv[3:]), flush=True); time.sleep(60)",
+                str(_load.HOME / "bin" / "lib"),
+                str(log),
+                *herdr,
+            ],
+            stdout=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
         self.addCleanup(starter.wait)
         self.assertEqual(starter.stdout.readline().strip(), "started", log.read_text() if log.exists() else "")
         os.killpg(starter.pid, signal.SIGHUP)

@@ -22,13 +22,19 @@ async function claudeCode() {
   await until(() => events.some((e) => e.type === "turn"), "the turn");
   let decision: Promise<unknown> | null = null;
   return {
-    coordinator, events, sent: () => fake.inputs, done: () => fake.end(),
+    coordinator,
+    events,
+    sent: () => fake.inputs,
+    done: () => fake.end(),
     ask: async () => {
       decision = fake.options!.canUseTool!("Bash", { command: "git push origin feat/x" }, { signal: new AbortController().signal, toolUseID: "toolu_1" });
       await until(() => events.some((e) => e.type === "permission"), "the permission card");
     },
     decision: () => decision!,
-    endTurn: async () => { fake.push(sdk.result()); await until(() => turnEnds(events) > 0, "the turn's end"); },
+    endTurn: async () => {
+      fake.push(sdk.result());
+      await until(() => turnEnds(events) > 0, "the turn's end");
+    },
   };
 }
 
@@ -46,12 +52,19 @@ async function openCode(t: { after(fn: () => unknown): void }) {
   server.started();
   await until(() => events.some((e) => e.type === "turn"), "the turn");
   return {
-    coordinator, events, server, sent: () => server.prompts.map((p) => p.text), done: () => {},
+    coordinator,
+    events,
+    server,
+    sent: () => server.prompts.map((p) => p.text),
+    done: () => {},
     ask: async () => {
       server.asked("per_1", "edit", ["hello.txt"]);
       await until(() => events.some((e) => e.type === "permission"), "the permission card");
     },
-    endTurn: async () => { server.succeeded(); await until(() => turnEnds(events) > 0, "the turn's end"); },
+    endTurn: async () => {
+      server.succeeded();
+      await until(() => turnEnds(events) > 0, "the turn's end");
+    },
   };
 }
 
@@ -88,10 +101,16 @@ test("a permission request waits for the card's answer, on OpenCode", async (t) 
   run.server.asked("per_2", "shell", ["rm -rf build"]);
   await until(() => run.events.filter((e) => e.type === "permission").length === 2, "the second card");
   await run.coordinator.answerPermission("per_2", false);
-  assert.deepEqual(run.server.replies, [{ id: "per_1", decision: "once" }, { id: "per_2", decision: "reject" }]);
+  assert.deepEqual(run.server.replies, [
+    { id: "per_1", decision: "once" },
+    { id: "per_2", decision: "reject" },
+  ]);
 });
 
-for (const [name, open] of [["Claude Code", claudeCode], ["OpenCode", openCode]] as const) {
+for (const [name, open] of [
+  ["Claude Code", claudeCode],
+  ["OpenCode", openCode],
+] as const) {
   test(`a permission request is held until answered and a message typed meanwhile is queued, on ${name}`, async (t) => {
     const run = await open(t as never);
     await run.ask();
@@ -100,7 +119,10 @@ for (const [name, open] of [["Claude Code", claudeCode], ["OpenCode", openCode]]
     model.add(card);
     assert.deepEqual(model.open, [card]);
     await run.coordinator.send("while you wait");
-    assert.deepEqual(run.events.filter((e) => e.type === "user"), [{ type: "user", id: 1, text: "while you wait", files: [], queued: true }]);
+    assert.deepEqual(
+      run.events.filter((e) => e.type === "user"),
+      [{ type: "user", id: 1, text: "while you wait", files: [], queued: true }],
+    );
     await run.coordinator.answerPermission(card.id, true);
     model.close(card.id);
     assert.deepEqual(model.open, []);

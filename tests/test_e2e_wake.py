@@ -20,6 +20,7 @@ coordinator through Stop hooks instead (tests/test_hooks.py).
 |                                                                        | running                                                           |
 | A watcher that died is started again by `start` and by `spawn`         | Hold.test_a_watcher_that_died_is_started_again_by_start_and_spawn |
 """
+
 import re
 import signal
 import sys
@@ -37,6 +38,7 @@ HEADING = "Watcher events for Herdwright. Handle each one, then retire it with `
 
 class DaemonCase(LoopCase):
     """An OpenCode coordinator whose `start` has run: it holds the lock, its long-lived watcher runs, and it is idle."""
+
     RUNTIME = "opencode"
 
     def setUp(self):
@@ -51,8 +53,7 @@ class DaemonCase(LoopCase):
 
     def woken(self, count=1):
         """Wait until the watcher has kept `count` receipts in the wake queue; returns the queue's events."""
-        self.w.wait_for(f"{count} wake receipt(s)", lambda: sum("wake" in e for e in self.w.wakes()) >= count
-                        and len(self.prompts()) >= count)
+        self.w.wait_for(f"{count} wake receipt(s)", lambda: sum("wake" in e for e in self.w.wakes()) >= count and len(self.prompts()) >= count)
         return self.w.wakes()
 
     def log(self):
@@ -64,8 +65,8 @@ class Wake(DaemonCase):
         self.assertRegex(self.started, r"(?m)^watcher: was NOT RUNNING; started now, pid \d+$")
         self.assertEqual(self.prompts(), [])
         self.w.started(BRANCH, turns=[ask("Red or blue?")])
-        event, = self.woken()
-        prompt, = self.prompts()  # one new turn of the coordinator, started from outside it
+        (event,) = self.woken()
+        (prompt,) = self.prompts()  # one new turn of the coordinator, started from outside it
         self.assertEqual(prompt.splitlines()[:2], [HEADING, "[E1] S1 T1 build-t1 · status file: HW:QUESTION"])
         self.assertIn("Q1: Red or blue?", prompt)
         self.assertEqual(event["wake"]["via"], "api")
@@ -82,10 +83,10 @@ class Wake(DaemonCase):
     def test_when_the_server_refuses_the_wake_is_typed_into_the_pane(self):
         (self.w.herdr / "opencode-down").write_text(self.w.me["HERDR_PANE_ID"])  # the coordinator's server takes no prompt
         self.w.started(BRANCH, turns=[ask("Red or blue?")])
-        event, = self.woken()
+        (event,) = self.woken()
         self.assertEqual(event["wake"]["via"], "herdr")
         self.assertIn("HTTPError: HTTP Error 500", event["wake"]["api_error"])
-        typed, = self.w.herdr_calls("agent", "prompt")
+        (typed,) = self.w.herdr_calls("agent", "prompt")
         self.assertEqual(typed[2], self.w.me["HERDR_PANE_ID"])
         self.assertEqual(self.prompts(), [typed[3]])
         self.assertIn("Q1: Red or blue?", typed[3])
@@ -95,7 +96,7 @@ class Wake(DaemonCase):
         pid = self.w.watcher_pid()
         (self.w.herdr / "opencode-cut").write_text(self.w.me["HERDR_PANE_ID"])
         self.w.started(BRANCH, turns=[ask("Red or blue?")])
-        event, = self.woken()
+        (event,) = self.woken()
         self.assertEqual(event["wake"]["via"], "herdr")
         self.assertIn("IncompleteRead", event["wake"]["api_error"])
         self.w.watch_state_changes(2)
@@ -167,7 +168,7 @@ class Wake(DaemonCase):
         self.w.script()
         self.w.hw("lock", "acquire", "--take-over", coordinator=other)
         self.w.wait_for("the watcher to stop", lambda: self.w.watcher_pid() is None)
-        told, = self.prompts()  # the session that was Herdwright is told, in its own session
+        (told,) = self.prompts()  # the session that was Herdwright is told, in its own session
         self.assertIn("LOCK LOST: another session took over as Herdwright", told)
         self.assertEqual(self.prompts("hw-b"), [])
         self.assertEqual(self.w.herdr_calls("agent", "prompt"), [])
@@ -208,11 +209,17 @@ class WhoIsWoken(DaemonCase):
         tid = self.w.task(size="normal")
         self.w.brief(tid, BRANCH)
         verdict = [[*PLANNED, CLEAN, *done("Checked the greeting: clean", qa="read and ran the change")]]
-        self.w.script(**{f"plan_t{tid}": {"turns": [[{"plan": ["Add the greeting"], "test_first": True}, FINISH,
-                                                    *done("Planned the greeting", qa="hw-plan check passes")]]},
-                         f"build_t{tid}": {"turns": [[{"tick": "all"}, *WORK, FINISH, *done("Added the greeting", qa="ran it")]]},
-                         f"review_t{tid}": {"turns": verdict}, f"qa_t{tid}": {"turns": verdict},
-                         f"analyst_t{tid}": {"turns": [done("Read the logs", qa="none: a report")]}})
+        self.w.script(
+            **{
+                f"plan_t{tid}": {
+                    "turns": [[{"plan": ["Add the greeting"], "test_first": True}, FINISH, *done("Planned the greeting", qa="hw-plan check passes")]]
+                },
+                f"build_t{tid}": {"turns": [[{"tick": "all"}, *WORK, FINISH, *done("Added the greeting", qa="ran it")]]},
+                f"review_t{tid}": {"turns": verdict},
+                f"qa_t{tid}": {"turns": verdict},
+                f"analyst_t{tid}": {"turns": [done("Read the logs", qa="none: a report")]},
+            }
+        )
         self.w.spawn(tid, BRANCH, hat="plan")
         self.prompted(rf"T{tid} plan-t{tid} · .*HW:DONE")
         self.w.hw("plan", "check", f"T{tid}", "ok")
@@ -239,8 +246,13 @@ class WhoIsWoken(DaemonCase):
     def taken_care_of(self, before_the_block):
         tid = self.w.task()
         self.w.brief(tid, BRANCH)
-        report = [*before_the_block, {"block": "DONE", "text": "Summary: Added the greeting\nPR: not raised\nQA: ran the page\n"
-                                                               "Follow-ups: greet by name\nLearnings: run make before the tests"}]
+        report = [
+            *before_the_block,
+            {
+                "block": "DONE",
+                "text": "Summary: Added the greeting\nPR: not raised\nQA: ran the page\nFollow-ups: greet by name\nLearnings: run make before the tests",
+            },
+        ]
         waits = {"turns": [[{"pause": True}]]}
         self.w.script(**{f"build_t{tid}": {"turns": [[*PLANNED, *WORK, FINISH, *report]]}, f"review_t{tid}": waits, f"qa_t{tid}": waits})
         build = self.w.spawn(tid, BRANCH)
@@ -284,14 +296,16 @@ class Judgment(LoopCase):
             with self.subTest(case):
                 self.setUp()
                 if case == "a PR with no real QA":
-                    self.reported([*PLANNED, FINISH, *done("Added the greeting", qa="none", pr="https://github.com/o/r/pull/7")],
-                                  "PR with no real QA in its QA: line")
+                    self.reported(
+                        [*PLANNED, FINISH, *done("Added the greeting", qa="none", pr="https://github.com/o/r/pull/7")], "PR with no real QA in its QA: line"
+                    )
                 elif case == "an incomplete plan":
-                    self.reported([{"plan": ["Do the work"], "test_first": True}, *done("Added the greeting", qa="ran it")],
-                                  "DONE with an incomplete plan")
+                    self.reported([{"plan": ["Do the work"], "test_first": True}, *done("Added the greeting", qa="ran it")], "DONE with an incomplete plan")
                 else:  # a plan with no finish line, every step ticked: it is complete and `finish` has not run
-                    drop = ("import pathlib, sys; p = pathlib.Path(sys.argv[1]); "
-                            "p.write_text(''.join(l for l in p.read_text().splitlines(True) if 'hw-employee finish' not in l))")
+                    drop = (
+                        "import pathlib, sys; p = pathlib.Path(sys.argv[1]); "
+                        "p.write_text(''.join(l for l in p.read_text().splitlines(True) if 'hw-employee finish' not in l))"
+                    )
                     unlisted = {"run": [sys.executable, "-c", drop, "{profile}/briefs/T1-demo-plan.md"]}
                     s = self.reported([*PLANNED, unlisted, *done("Added the greeting", qa="ran it")], "QA: ran it")
                     self.assertNotIn("incomplete plan", self.w.wakes()[0]["text"])

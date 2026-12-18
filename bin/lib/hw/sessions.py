@@ -1,7 +1,9 @@
 # bin/hw part: sessions. It runs inside bin/hw's own namespace (see PARTS there), not as a module of its own.
 # The one rule a build with blockers to answer reads (T445): in its first prompt only, so no other session pays for it
-ANSWER_BLOCKERS = ("You answer these blockers: for each, tick a plan step that names it, with the test or run that proves it "
-                   "closed (or the answer on record if it is not fixed) as `--evidence`; `finish` refuses otherwise:")
+ANSWER_BLOCKERS = (
+    "You answer these blockers: for each, tick a plan step that names it, with the test or run that proves it "
+    "closed (or the answer on record if it is not fixed) as `--evidence`; `finish` refuses otherwise:"
+)
 
 
 def hat_intro(conn, hat, tid, plan=None, analyst_paths=None, worktree=None):
@@ -9,34 +11,39 @@ def hat_intro(conn, hat, tid, plan=None, analyst_paths=None, worktree=None):
     for a plan session to write and for a build to follow from its first unticked step (never a ticked one again), the
     hand-over note of the build it replaces (T392), and the findings drafts earlier sessions on this task left (a fix or
     a re-review starts from them, not from anyone's memory of the work), and for a build the blockers it answers, by name."""
-    text = (f"You wear the {hat} hat. "
-            f"Skills load when they apply (`hw-employee skill show <name>`): {', '.join(emp.hat_skills(hat, worktree))}. "
-            + repo_skills_line(worktree) +
-            f"Herdwright's scripts (`hw-employee`, `hw-checks`, ...) are in {HW_HOME / 'bin'}: call them by that path when they are "
-            f"not on your PATH. "
-            f"Before HW:DONE run {' or '.join(f'`{line}`' for line in emp.finish_lines(hat))}. ")
+    text = (
+        f"You wear the {hat} hat. "
+        f"Skills load when they apply (`hw-employee skill show <name>`): {', '.join(emp.hat_skills(hat, worktree))}. "
+        + repo_skills_line(worktree)
+        + f"Herdwright's scripts (`hw-employee`, `hw-checks`, ...) are in {HW_HOME / 'bin'}: call them by that path when they are "
+        f"not on your PATH. "
+        f"Before HW:DONE run {' or '.join(f'`{line}`' for line in emp.finish_lines(hat))}. "
+    )
     if hat in ("review", "qa") and plan:
-        text += (f"Your plan file is {plan}, your own: write your plan there, not in the file the brief's Plan section "
-                 f"names, which is the build's. ")
+        text += f"Your plan file is {plan}, your own: write your plan there, not in the file the brief's Plan section names, which is the build's. "
     if hat == hwlib.PLAN_HAT and plan:
-        text += (f"Your plan file is {plan}: write the task's plan there as the `plan-change` skill says. You change "
-                 f"nothing else; a build follows it and ticks its steps. ")
+        text += (
+            f"Your plan file is {plan}: write the task's plan there as the `plan-change` skill says. You change "
+            f"nothing else; a build follows it and ticks its steps. "
+        )
     if hat == hwlib.ANALYST_HAT and plan:
-        text += (f"Your plan file is {plan}: write your plan there first, in the shape the `analysis` skill gives, and tick "
-                 f"each step as it is done; your report is {analyst_paths['report']}, and your evidence goes in "
-                 f"{analyst_paths['evidence']}. You change nothing else. ")
+        text += (
+            f"Your plan file is {plan}: write your plan there first, in the shape the `analysis` skill gives, and tick "
+            f"each step as it is done; your report is {analyst_paths['report']}, and your evidence goes in "
+            f"{analyst_paths['evidence']}. You change nothing else. "
+        )
     if hat == "build" and plan and (steps := hwlib.read_steps(plan)):
         text += plan_handover(plan, steps)
     if hat == "build" and plan:
         text += hwlib.plan_records_line(conn, tid, plan)
-    last = hat == "build" and conn.execute(
-        "SELECT id FROM sessions WHERE task_id=? AND hat='build' AND status='closed' ORDER BY id DESC", (tid,)).fetchone()
+    last = hat == "build" and conn.execute("SELECT id FROM sessions WHERE task_id=? AND hat='build' AND status='closed' ORDER BY id DESC", (tid,)).fetchone()
     if last and hwlib.handed_over(conn, last["id"]):
-        text += (f"S{last['id']} handed over to you: read its hand-over note {hwlib.handover_note(tid, last['id'])} first, "
-                 "then continue where it says. ")
+        text += f"S{last['id']} handed over to you: read its hand-over note {hwlib.handover_note(tid, last['id'])} first, then continue where it says. "
     if earlier := len(hwlib.task_answers(conn, tid, None)):  # this session's row is not written yet: all are earlier
-        text += (f"The user answered {earlier} question{'s' if earlier > 1 else ''} of earlier sessions on this task: read "
-                 f"them with `hw-employee answers --task` before you ask again. ")
+        text += (
+            f"The user answered {earlier} question{'s' if earlier > 1 else ''} of earlier sessions on this task: read "
+            f"them with `hw-employee answers --task` before you ask again. "
+        )
     findings = [r["text"] for r in conn.execute("SELECT text FROM events WHERE task_id=? AND kind='findings' ORDER BY id", (tid,))]
     if findings:
         text += "Findings drafts from earlier sessions on this task, read them: " + "; ".join(findings) + ". "
@@ -49,16 +56,20 @@ def repo_skills_line(worktree):
     """The first prompt's sentence naming the repository's own skills and the folder each is in, never their text: no
     worker starts with the skill list (CLAUDE_TOOLS_OFF), so this is how it learns they exist. "" when there are none.
     The lifecycle skills are left out: a hat is told the ones it follows with its own skills."""
-    skills = [(skill.parent.name, folder) for folder in hwlib.REPO_SKILL_FOLDERS
-              for skill in sorted(Path(worktree, folder).glob("*/SKILL.md"))] if worktree else []
+    skills = (
+        [(skill.parent.name, folder) for folder in hwlib.REPO_SKILL_FOLDERS for skill in sorted(Path(worktree, folder).glob("*/SKILL.md"))] if worktree else []
+    )
     found = {}
     for name, folder in skills:
         if name not in hwlib.AIDLC_SKILLS:
             found.setdefault(name, folder)  # a skill in two folders is named once, with the first
     if not found:
         return ""
-    return ("This repository's own skills, by name: " + ", ".join(f"{name} ({folder})" for name, folder in found.items())
-            + ": read a skill's SKILL.md in its folder when it applies. ")
+    return (
+        "This repository's own skills, by name: "
+        + ", ".join(f"{name} ({folder})" for name, folder in found.items())
+        + ": read a skill's SKILL.md in its folder when it applies. "
+    )
 
 
 def plan_handover(plan, steps):
@@ -97,16 +108,19 @@ def plan_shown(conn, tid, repo):
     s, plan, text = plan_to_judge(conn, tid, repo, "check")
     print(f"plan  {plan}\nbrief {s['brief']}")
     if hwlib.is_aidlc_plan(text):  # its new tests are its scenarios' tests
-        sections = {hwlib.PLAN_TEST_SECTIONS[0]: hwlib.section_rows(hwlib.plan_section(text, hwlib.PLAN_TEST_SECTIONS[0])),
-                    hwlib.AIDLC_STORIES: [f"{name} | " + " ".join(hwlib.SCENARIO_TEST.findall(lines))
-                                          for name, lines in hwlib.plan_scenarios(text)]}
+        sections = {
+            hwlib.PLAN_TEST_SECTIONS[0]: hwlib.section_rows(hwlib.plan_section(text, hwlib.PLAN_TEST_SECTIONS[0])),
+            hwlib.AIDLC_STORIES: [f"{name} | " + " ".join(hwlib.SCENARIO_TEST.findall(lines)) for name, lines in hwlib.plan_scenarios(text)],
+        }
     else:
         sections = {title: hwlib.section_rows(hwlib.plan_section(text, title)) for title in hwlib.PLAN_TEST_SECTIONS}
     for title, rows in sections.items():
         print("\n".join([f"## {title}", *capped(rows)]))
-    print(f"Read the brief's requirements against these rows. Every requirement has a test and the behaviour to protect "
-          f"is listed: `bin/hw plan check T{tid}{f' repo={repo}' if repo else ''} ok`. Otherwise send the plan back to a "
-          f"plan session with what is missing.")
+    print(
+        f"Read the brief's requirements against these rows. Every requirement has a test and the behaviour to protect "
+        f"is listed: `bin/hw plan check T{tid}{f' repo={repo}' if repo else ''} ok`. Otherwise send the plan back to a "
+        f"plan session with what is missing."
+    )
 
 
 def plan_recorded(conn, tid, plan, kind, said, quiet=False):
@@ -130,8 +144,15 @@ def plan_checked(conn, tid, repo, open_owner=None):
     # keep_notes logs a DONE's Follow-ups as `S<id>: <text>`
     left = conn.execute("SELECT 1 FROM events WHERE task_id=? AND kind='follow-ups' AND text LIKE ?", (tid, f"S{s['id']}: %")).fetchone()
     by_rule = hwlib.plan_approval() and hwlib.auto_plan_approval_on() and not open_owner and not questions and not left
-    plan_recorded(conn, tid, plan, "plan-check", f"checked against {Path(s['brief']).name}: every requirement has a test, "
-                  "the behaviour to protect is listed" + (f"; open={open_owner}" if open_owner else ""), quiet=by_rule)
+    plan_recorded(
+        conn,
+        tid,
+        plan,
+        "plan-check",
+        f"checked against {Path(s['brief']).name}: every requirement has a test, "
+        "the behaviour to protect is listed" + (f"; open={open_owner}" if open_owner else ""),
+        quiet=by_rule,
+    )
     if by_rule:
         plan_recorded(conn, tid, plan, "plan-approve", APPROVED_BY_RULE)
     elif questions and hwlib.plan_approval() and hwlib.auto_plan_approval_on():
@@ -182,7 +203,7 @@ def plan_arguments(args):
     words. A bare `repo=<name>` is never the words: they were forgotten, or the repository was given twice."""
     names_repo = len(args) > 2 and args[2].startswith("repo=") and (args[0] == "check" or len(args) > 3)
     repo = args[2].removeprefix("repo=") if names_repo else None
-    said = args[3 if repo else 2:]
+    said = args[3 if repo else 2 :]
     if args[0] == "approve" and len(said) == 1 and said[0].startswith("repo=") and len(said[0].split()) == 1:
         die(f"plan approve needs the user's words after {said[0]}")
     return repo, said
@@ -216,13 +237,14 @@ def send_prompt(conn, s, text, redirect, what, check_open_questions=False):
     if problem:
         die(problem)
     if check_open_questions:
-        open_q = conn.execute("SELECT id FROM questions WHERE status='open' AND (session_id=? OR task_id=?) ORDER BY id",
-                              (s["id"], s["task_id"])).fetchall()
+        open_q = conn.execute("SELECT id FROM questions WHERE status='open' AND (session_id=? OR task_id=?) ORDER BY id", (s["id"], s["task_id"])).fetchall()
         if open_q:
             ids = ", ".join(f"Q{r[0]}" for r in open_q)
             relay_example = " ".join(f'Q{r[0]} "<answer>"' for r in open_q)
-            die(f"prompt to S{s['id']} refused: it has open question(s) {ids}; record the user's answer(s) with "
-                f"`bin/hw relay {relay_example}` first (a prompt does not record an answer)")
+            die(
+                f"prompt to S{s['id']} refused: it has open question(s) {ids}; record the user's answer(s) with "
+                f"`bin/hw relay {relay_example}` first (a prompt does not record an answer)"
+            )
     ok, err = prompt_worker(s["agent"], text)
     if not ok:
         die(f"prompt to S{s['id']} failed: {err.strip()}")
@@ -314,8 +336,12 @@ def cmd_relay(args):
             try:
                 send_prompt(conn, s, "\n".join(hwlib.answer_line(q, ans, by) for q, ans in pairs) + "\nContinue.", redirect, f"relay: {ids}")
             except SystemExit:
-                print(f"hw: recorded before this failure: {', '.join(recorded) or 'nothing'}. Not sent and not recorded: "
-                      + ", ".join(f"Q{q['id']}" for q, _ in answers if f"Q{q['id']}" not in recorded) + ".", file=sys.stderr)
+                print(
+                    f"hw: recorded before this failure: {', '.join(recorded) or 'nothing'}. Not sent and not recorded: "
+                    + ", ".join(f"Q{q['id']}" for q, _ in answers if f"Q{q['id']}" not in recorded)
+                    + ".",
+                    file=sys.stderr,
+                )
                 raise
         for q, ans in pairs:
             answer_question(conn, q, ans, delivered=not busy and not held and not gone, resume=not held and not gone, by=by)
@@ -325,8 +351,9 @@ def cmd_relay(args):
                 who, heading = ("Herdwright", HERDWRIGHT_DECISIONS_HEADING) if by else ("User", DECISIONS_HEADING)
                 note_decision(Path(s["brief"]), f"- {who} ({now()}), Q{q['id']} \"{q['question'].splitlines()[0][:160]}\": \"{said}\"", heading)
         if busy:
-            left.append(f"S{sid} is working, so it was not prompted with {ids}: it reads them with `hw-employee answers`, "
-                        "or the watcher prompts it once it is idle")
+            left.append(
+                f"S{sid} is working, so it was not prompted with {ids}: it reads them with `hw-employee answers`, or the watcher prompts it once it is idle"
+            )
         if held:
             left.append(f"S{sid}: every slot is taken, so the answers to {ids} are held; the watcher gives them when a slot frees")
         conn.commit()
@@ -351,8 +378,7 @@ def replace_gone(conn, s):
     rc, out = hw_cli(["spawn", *args])
     if rc == 0:
         new = next((json.loads(line)["session"] for line in out.splitlines() if line.startswith("{")), "a fresh session")
-        return (f"{tag}: closed it, keeping its worktree, and started {new} ({hat}) on T{s['task_id']}, which reads the "
-                "answer with `hw-employee answers --task`")
+        return f"{tag}: closed it, keeping its worktree, and started {new} ({hat}) on T{s['task_id']}, which reads the answer with `hw-employee answers --task`"
     why = "it waits for a slot (queued)" if rc == 75 else (out.strip().splitlines() or [f"spawn exited {rc}"])[-1]
     return f"{tag}: closed it, keeping its worktree; its fresh {hat} session did not start: {why} (bin/hw spawn {shlex.join(args)})"
 
@@ -394,8 +420,7 @@ def cmd_relay_post(args):
     send_prompt(conn, s, text, redirect, f"relay-post: {args[3][:120]}")
 
 
-GATE_USAGE = ("gate check <sha|branch> [repo-dir] [--suite | --pr --base <ref>] | "
-              "gate suite [repo-dir] [--command <command>]")
+GATE_USAGE = "gate check <sha|branch> [repo-dir] [--suite | --pr --base <ref>] | gate suite [repo-dir] [--command <command>]"
 SUITE_COMMAND = "cd tests && python3 -B run_parallel.py"  # the full suite, run in the checkout it is asked about
 
 
@@ -406,7 +431,7 @@ def option_value(args, flag):
     at = args.index(flag)
     if at + 1 >= len(args):
         die(f"usage: hw {GATE_USAGE}")
-    return args[at + 1], args[:at] + args[at + 2:]
+    return args[at + 1], args[:at] + args[at + 2 :]
 
 
 def cmd_gate(args):
@@ -453,15 +478,21 @@ def gate_suite(args):
         die(f"{repo_dir} is not a git checkout")
     exclude = [f":(exclude){hwlib.PROFILE_ENTRY}"] if hwlib.is_herdwright_checkout(repo_dir) else []
     if changes := run(["git", "-C", repo_dir, "status", "--porcelain", "--", ".", *exclude]).stdout.rstrip():
-        die(f"{repo_dir} has uncommitted changes, so a passing run would say nothing about the commit; commit or discard "
-            f"them first (nothing was run):\n{changes}")
+        die(
+            f"{repo_dir} has uncommitted changes, so a passing run would say nothing about the commit; commit or discard "
+            f"them first (nothing was run):\n{changes}"
+        )
     done = subprocess.run(command or SUITE_COMMAND, shell=True, cwd=repo_dir)
     if done.returncode:
         die(f"the suite failed (exit {done.returncode}) in {repo_dir}: no stamp recorded")
     stamp = hwgates.suite_stamp(tree)
     stamp.parent.mkdir(parents=True, exist_ok=True)
-    stamp.write_text(json.dumps({"tree": tree, "head": run(["git", "-C", repo_dir, "rev-parse", "HEAD"]).stdout.strip(),
-                                 "command": command or SUITE_COMMAND, "at": now()}, indent=2) + "\n")
+    stamp.write_text(
+        json.dumps(
+            {"tree": tree, "head": run(["git", "-C", repo_dir, "rev-parse", "HEAD"]).stdout.strip(), "command": command or SUITE_COMMAND, "at": now()}, indent=2
+        )
+        + "\n"
+    )
     print(f"the suite passed on {tree[:10]}: recorded in {stamp}")
 
 
@@ -483,9 +514,11 @@ def cmd_merge(args):
     trial = run(["git", "-C", repo_dir, "merge-tree", "--write-tree", "--name-only", "HEAD", sha], check=False)  # writes objects only, never the checkout
     if trial.returncode != 0:
         files = [l for l in trial.stdout.splitlines()[1:] if l.strip() and ("\t" not in l) and not l.startswith(("Auto-merging", "CONFLICT"))]
-        die(f"refused: merging {args[0]} into {run(['git', '-C', repo_dir, 'branch', '--show-current']).stdout.strip() or 'HEAD'} would conflict"
+        die(
+            f"refused: merging {args[0]} into {run(['git', '-C', repo_dir, 'branch', '--show-current']).stdout.strip() or 'HEAD'} would conflict"
             + (f" in {', '.join(files)}" if files else f": {trial.stderr.strip()}")
-            + ". Nothing was touched. Merge it into the branch first, resolve there, then merge again")
+            + ". Nothing was touched. Merge it into the branch first, resolve there, then merge again"
+        )
     into = run(['git', '-C', repo_dir, 'branch', '--show-current']).stdout.strip() or "HEAD"
     os.environ["HW_MERGE_GATE_DONE"] = sha  # the git hook (hooks/reference-transaction) skips only this vetted head
     try:
@@ -495,8 +528,12 @@ def cmd_merge(args):
     print((r.stdout + r.stderr).strip())
     if r.returncode == 0:
         row = conn.execute("SELECT task_id FROM sessions WHERE branch=? ORDER BY id DESC", (args[0],)).fetchone()
-        log_event(conn, row["task_id"] if row else None, "merge",
-                  f"{args[0]} {sha[:10]} into {into}" + (f"; gate overridden: {override}" if problems else "; gate passed"))
+        log_event(
+            conn,
+            row["task_id"] if row else None,
+            "merge",
+            f"{args[0]} {sha[:10]} into {into}" + (f"; gate overridden: {override}" if problems else "; gate passed"),
+        )
         conn.commit()
     sys.exit(r.returncode)
 
@@ -521,8 +558,9 @@ def cmd_session(args):
         live = live_agents()
         for s in conn.execute("SELECT * FROM sessions WHERE status!='closed' ORDER BY id"):
             a = live.get(s["pane_id"])
-            print(f"S{s['id']:<3} T{s['task_id']:<3} {s['agent']:<20} {s['status']:<13} "
-                  f"agent={a['agent_status'] if a else 'GONE':<8} {s['repo']} {s['branch']}")
+            print(
+                f"S{s['id']:<3} T{s['task_id']:<3} {s['agent']:<20} {s['status']:<13} agent={a['agent_status'] if a else 'GONE':<8} {s['repo']} {s['branch']}"
+            )
     else:
         die(f"unknown session subcommand {sub}")
     conn.commit()
@@ -586,11 +624,22 @@ def pr_snapshot(url):
             d = json.loads(r.stdout)
             rollup = d.get("statusCheckRollup") or []
             results = [(c.get("conclusion") or c.get("state") or "").upper() for c in rollup]
-            checks = (None if not results else
-                      "failing" if any(x in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR", "STARTUP_FAILURE") for x in results) else
-                      "pending" if any(x in ("", "PENDING", "IN_PROGRESS", "QUEUED", "EXPECTED") for x in results) else "passing")
-            return {"state": d["state"].lower(), "reviews": len(d.get("reviews") or []) + len(d.get("comments") or []),
-                    "checks": checks, "review_decision": d.get("reviewDecision") or None, "mergeable": d.get("mergeable")}
+            checks = (
+                None
+                if not results
+                else "failing"
+                if any(x in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR", "STARTUP_FAILURE") for x in results)
+                else "pending"
+                if any(x in ("", "PENDING", "IN_PROGRESS", "QUEUED", "EXPECTED") for x in results)
+                else "passing"
+            )
+            return {
+                "state": d["state"].lower(),
+                "reviews": len(d.get("reviews") or []) + len(d.get("comments") or []),
+                "checks": checks,
+                "review_decision": d.get("reviewDecision") or None,
+                "mergeable": d.get("mergeable"),
+            }
     except (ValueError, KeyError, OSError):
         pass
     return None
@@ -618,8 +667,7 @@ def landed_blockers(conn, s, git_checks=True):
             out.append(f"{len(dirty)} uncommitted file(s): " + ", ".join(dirty[:5]) + (" …" if len(dirty) > 5 else ""))
         # Commits no remote has: `@{u}..HEAD` is wrong when the upstream is the base branch (or none is set).
         # Commits already in the main checkout's branch (e.g. merged into a local-only profile branch) are kept safe.
-        ahead = run(["git", "-C", str(wt), "rev-list", "HEAD", "--not", "--remotes", *main_checkout_heads(s["repo"], wt)],
-                    check=False).stdout.split()
+        ahead = run(["git", "-C", str(wt), "rev-list", "HEAD", "--not", "--remotes", *main_checkout_heads(s["repo"], wt)], check=False).stdout.split()
         if ahead:
             out.append(f"{len(ahead)} commit(s) not pushed")
     if s["pr_url"]:
@@ -662,8 +710,7 @@ def remove_scratch(path):
 def own_scratch(s):
     """The session's scratch folder if it is one Herdwright may delete: T<id>-<name> directly inside its project folder."""
     scratch = Path(s["scratch"]) if s["scratch"] else None
-    if scratch and scratch.is_dir() and hwlib.SCRATCH_NAME.fullmatch(scratch.name) \
-            and scratch.parent == Path(s["worktree"]):
+    if scratch and scratch.is_dir() and hwlib.SCRATCH_NAME.fullmatch(scratch.name) and scratch.parent == Path(s["worktree"]):
         return scratch
 
 
@@ -686,8 +733,10 @@ def cmd_close(args):
         print(f"untracked S{s['id']} (external session left running)")
         return
     if s["hat"] and s["status"] == "finished" and not hwlib.finish_ran(conn, s["id"]) and "force-unfinished" not in args:
-        die(f"S{s['id']} reported HW:DONE but has not run `hw-employee finish` (nothing checked its plan, verdict or report, "
-            "and its plan's last line is not ticked, so a review or QA after it is refused): wait for it, send it back to run finish, or pass 'force-unfinished'")
+        die(
+            f"S{s['id']} reported HW:DONE but has not run `hw-employee finish` (nothing checked its plan, verdict or report, "
+            "and its plan's last line is not ticked, so a review or QA after it is refused): wait for it, send it back to run finish, or pass 'force-unfinished'"
+        )
     wt = Path(s["worktree"])
     in_place = project(s["repo"]).get("worktrees") is False
     if in_place:
@@ -696,8 +745,7 @@ def cmd_close(args):
     if blockers and "force" not in args:
         report = "\n".join(f"  - {b}" for b in blockers)
         if "keep-worktree" not in args:
-            die(f"S{s['id']} is not landed, so its worktree stays:\n{report}\n"
-                "Resolve these, or pass 'keep-worktree' (close the session only) / 'force'.")
+            die(f"S{s['id']} is not landed, so its worktree stays:\n{report}\nResolve these, or pass 'keep-worktree' (close the session only) / 'force'.")
         print(f"note: S{s['id']} is not landed yet (worktree kept):\n{report}")
     remove_wt = "keep-worktree" not in args and wt.exists()
     record_spend(conn, s)
@@ -746,8 +794,21 @@ def cmd_adopt(args):
     cur = conn.execute(
         "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,claude_session_id,status,external,"
         "created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?)",
-        (tid, kv.get("repo", Path(cwd).name), "-", branch, cwd, a.get("name") or pane_id, a["workspace_id"], pane_id,
-         (a.get("agent_session") or {}).get("value"), "running", ts, ts))
+        (
+            tid,
+            kv.get("repo", Path(cwd).name),
+            "-",
+            branch,
+            cwd,
+            a.get("name") or pane_id,
+            a["workspace_id"],
+            pane_id,
+            (a.get("agent_session") or {}).get("value"),
+            "running",
+            ts,
+            ts,
+        ),
+    )
     log_event(conn, tid, "adopt", f"S{cur.lastrowid} adopted external session in {pane_id} ({cwd})")
     conn.execute("UPDATE tasks SET status='active' WHERE id=? AND status='intake'", (tid,))
     touch_task(conn, tid)

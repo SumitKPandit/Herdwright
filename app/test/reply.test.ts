@@ -12,7 +12,13 @@ test("raw HTML in a reply is shown as text", () => {
 });
 
 const fence = (kind: string, body: string) => "```" + kind + "\n" + body + "\n```";
-const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+const unescape = (s: string) =>
+  s
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
 const attr = (html: string, name: string) => [...html.matchAll(new RegExp(`${name}="([^"]*)"`, "g"))].map((m) => unescape(m[1]));
 
 test("markdown headings, lists and tables keep their structure", () => {
@@ -21,8 +27,9 @@ test("markdown headings, lists and tables keep their structure", () => {
   assert.ok(html.includes("&lt;b&gt;raw&lt;/b&gt;"), html);
 });
 
-const QUESTION = ["Include deleted mentions?", "* Exclude them: matches the ticket", "- Include them: 30 days kept",
-  "- Add a filter: one more <setting>"].join("\n");
+const QUESTION = ["Include deleted mentions?", "* Exclude them: matches the ticket", "- Include them: 30 days kept", "- Add a filter: one more <setting>"].join(
+  "\n",
+);
 
 test("a question block becomes a question with a recommended option, other options and a free-text box", () => {
   const html = renderReply("Before I go on:\n\n" + fence("question", QUESTION));

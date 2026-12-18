@@ -28,7 +28,10 @@ export class BoardView {
     byId("board-screen").hidden = !detail?.shown;
     if (detail) this.detail(detail);
     else byId("stages").replaceChildren(...this.model.stages.map((s, i) => this.stage(s, i)));
-    if (focused) byId("board-view").querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+    if (focused)
+      byId("board-view")
+        .querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)
+        ?.focus();
   }
 
   private stage(stage: BoardColumn, index: number): HTMLElement {
@@ -48,8 +51,12 @@ export class BoardView {
     cards.append(...shown.cards.map((c) => this.card(c)));
     section.append(cards);
     if (shown.older) section.append(element("p", "more", shown.older));
-    if (shown.button) section.append(this.button(["quiet", "expand"], shown.button, `stage:${stage.name}`, () => this.model.toggle(stage.name),
-      { "aria-expanded": String(shown.button === "Show fewer") }));
+    if (shown.button)
+      section.append(
+        this.button(["quiet", "expand"], shown.button, `stage:${stage.name}`, () => this.model.toggle(stage.name), {
+          "aria-expanded": String(shown.button === "Show fewer"),
+        }),
+      );
     return section;
   }
 
@@ -65,8 +72,14 @@ export class BoardView {
     head.append(element("span", "task", card.task));
     if (card.ticket) head.append(element("span", "ticket", card.ticket));
     if (card.tokens) head.append(element("span", "tokens", `${card.tokens} tokens`));
-    const button = this.button(["task-card"], null, `task:${card.task}`, () => this.model.open(card.task), {},
-      () => byId("content-title").focus()); // the card is gone once the detail draws: focus its heading
+    const button = this.button(
+      ["task-card"],
+      null,
+      `task:${card.task}`,
+      () => this.model.open(card.task),
+      {},
+      () => byId("content-title").focus(),
+    ); // the card is gone once the detail draws: focus its heading
     button.append(head, element("span", "title", card.title));
     if (card.marks.length) {
       const marks = element("span", "marks");
@@ -82,24 +95,46 @@ export class BoardView {
 
   private detail(detail: TaskDetail): void {
     const parts: HTMLElement[] = [
-      this.button(["quiet", "back"], "Back to the board", "back", () => this.model.back(), {},
-        () => byId("board-view").querySelector<HTMLElement>(`[data-key="${CSS.escape(`task:${detail.task}`)}"]`)?.focus()),
+      this.button(
+        ["quiet", "back"],
+        "Back to the board",
+        "back",
+        () => this.model.back(),
+        {},
+        () =>
+          byId("board-view")
+            .querySelector<HTMLElement>(`[data-key="${CSS.escape(`task:${detail.task}`)}"]`)
+            ?.focus(),
+      ),
       element("p", "detail-stage", detail.stage),
     ];
     if (detail.sessions.length) {
-      parts.push(this.list("Sessions", "sessions", detail.sessions.map((w) => {
-        const button = this.button([], null, `session:${w.session}`, () => this.model.showSession(w.session),
-          { "aria-pressed": String(w.session === detail.shown?.session) });
-        button.append(element("span", undefined, w.session), element("span", "meta", `${w.hat}, ${WORKER_STATES[w.state] ?? w.state}`));
-        return button;
-      })));
+      parts.push(
+        this.list(
+          "Sessions",
+          "sessions",
+          detail.sessions.map((w) => {
+            const button = this.button([], null, `session:${w.session}`, () => this.model.showSession(w.session), {
+              "aria-pressed": String(w.session === detail.shown?.session),
+            });
+            button.append(element("span", undefined, w.session), element("span", "meta", `${w.hat}, ${WORKER_STATES[w.state] ?? w.state}`));
+            return button;
+          }),
+        ),
+      );
     } else parts.push(element("p", "no-worker", NO_WORKER));
     if (detail.questions.length) {
-      parts.push(this.list("Open questions", "questions", detail.questions.map((q) => {
-        const text = element("span", undefined, firstLine(questionWords(q))); // answered in the conversation (T434)
-        text.title = questionWords(q);
-        return text;
-      })));
+      parts.push(
+        this.list(
+          "Open questions",
+          "questions",
+          detail.questions.map((q) => {
+            const text = element("span", undefined, firstLine(questionWords(q))); // answered in the conversation (T434)
+            text.title = questionWords(q);
+            return text;
+          }),
+        ),
+      );
     }
     byId("task-detail").replaceChildren(...parts);
   }
@@ -110,19 +145,27 @@ export class BoardView {
     title.id = `detail-${className}`;
     section.setAttribute("aria-labelledby", title.id);
     const list = element("ul", className);
-    list.append(...buttons.map((b) => {
-      const item = element("li");
-      item.append(b);
-      return item;
-    }));
+    list.append(
+      ...buttons.map((b) => {
+        const item = element("li");
+        item.append(b);
+        return item;
+      }),
+    );
     section.append(title, list);
     return section;
   }
 
   /** A button the board draws: its key keeps focus across redraws; a click changes the model, the window redraws, then
    * `focusAfter` places focus when the button itself is gone (open, Back). */
-  private button(classes: string[], text: string | null, key: string, act: () => void, attributes: Record<string, string> = {},
-    focusAfter?: () => void): HTMLButtonElement {
+  private button(
+    classes: string[],
+    text: string | null,
+    key: string,
+    act: () => void,
+    attributes: Record<string, string> = {},
+    focusAfter?: () => void,
+  ): HTMLButtonElement {
     const button = element("button", classes.join(" ") || undefined, text ?? undefined);
     button.type = "button";
     button.dataset.key = key;

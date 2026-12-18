@@ -56,7 +56,18 @@ export class ClaudeCodeDriver implements Driver {
         env: { ...(this.options.env ?? process.env), HW_DESKTOP_APP: "1" },
         canUseTool: (tool, input, { signal, toolUseID }) => this.ask(tool, input, signal, toolUseID),
         // T428 plan, Decisions: the Stop hook input carries the turn's effort; the settings' own Stop hooks still run beside it
-        hooks: { Stop: [{ hooks: [async (input) => { this.effort = (input as { effort?: { level: string } }).effort?.level; return { continue: true }; }] }] },
+        hooks: {
+          Stop: [
+            {
+              hooks: [
+                async (input) => {
+                  this.effort = (input as { effort?: { level: string } }).effort?.level;
+                  return { continue: true };
+                },
+              ],
+            },
+          ],
+        },
       },
     });
     this.reading = this.read();
@@ -179,7 +190,9 @@ export class ClaudeCodeDriver implements Driver {
 /** T455: Claude Code's models as the picker offers them, in its order; `max` never (Q1323: it cannot be saved). */
 export function choicesFrom(models: ModelInfo[]): ModelChoice[] {
   return models.map((m) => ({
-    value: m.value, name: m.displayName, description: m.description ?? "",
+    value: m.value,
+    name: m.displayName,
+    description: m.description ?? "",
     efforts: m.supportsEffort ? (m.supportedEffortLevels ?? []).filter((e) => e !== "max") : [],
   }));
 }

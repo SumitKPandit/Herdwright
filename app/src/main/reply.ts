@@ -45,7 +45,10 @@ const OPTION = /^([*-])\s+(.+?)(?::\s+(.+))?$/;
 /** First line the question; then one option per line, `* ` the recommended one, `- ` the others, each `Label: why`.
  * A brought question (`id`) may run over several lines before its options, and may have none: own words only. */
 function question(text: string, id?: string): string | false {
-  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
   const askLines = id ? lines.findIndex((line) => OPTION.test(line)) : 1;
   const allOptions = askLines >= 0 && lines.slice(askLines).every((line) => OPTION.test(line));
   // A brought question whose bullets are followed by prose has no options: every line is the ask.
@@ -57,24 +60,31 @@ function question(text: string, id?: string): string | false {
   });
   if (!ask || (!id && options.length === 0) || options.includes(null)) return false;
   const sorted = (options as Option[]).sort((a, b) => Number(b.recommended) - Number(a.recommended));
-  const items = sorted.map((o) => `<li class="option${o.recommended ? " recommended" : ""}">`
-    + `<button type="button"${o.recommended ? ' class="primary"' : ""} data-answer="${escapeHtml(o.label)}">${escapeHtml(o.label)}</button>`
-    + (o.recommended ? '<span class="tag">Recommended</span>' : "")
-    + (o.why ? `<span class="why">${escapeHtml(o.why)}</span>` : "") + "</li>");
-  const askHtml = id ? `<div class="ask"><p class="question-id">${id}</p>${renderCardText(asked.join("\n"))}</div>`
-    : `<p class="ask">${escapeHtml(ask)}</p>`;
-  return `<div class="question" data-question="${escapeHtml(ask)}"${id ? ` data-question-id="${id}"` : ""}>${askHtml}`
-    + (items.length ? `<ul class="options">${items.join("")}</ul>` : "")
-    + '<div class="own"><textarea rows="2" aria-label="Your own answer" placeholder="Your own answer"></textarea>'
-    + '<button type="button" data-own>Send</button><span class="problem" aria-live="polite"></span></div></div>\n';
+  const items = sorted.map(
+    (o) =>
+      `<li class="option${o.recommended ? " recommended" : ""}">` +
+      `<button type="button"${o.recommended ? ' class="primary"' : ""} data-answer="${escapeHtml(o.label)}">${escapeHtml(o.label)}</button>` +
+      (o.recommended ? '<span class="tag">Recommended</span>' : "") +
+      (o.why ? `<span class="why">${escapeHtml(o.why)}</span>` : "") +
+      "</li>",
+  );
+  const askHtml = id ? `<div class="ask"><p class="question-id">${id}</p>${renderCardText(asked.join("\n"))}</div>` : `<p class="ask">${escapeHtml(ask)}</p>`;
+  return (
+    `<div class="question" data-question="${escapeHtml(ask)}"${id ? ` data-question-id="${id}"` : ""}>${askHtml}` +
+    (items.length ? `<ul class="options">${items.join("")}</ul>` : "") +
+    '<div class="own"><textarea rows="2" aria-label="Your own answer" placeholder="Your own answer"></textarea>' +
+    '<button type="button" data-own>Send</button><span class="problem" aria-live="polite"></span></div></div>\n'
+  );
 }
 
 /** A plan's approval: one click, or the changes the user wants in their own words. */
 function approve(task: string): string {
-  return `<div class="question approve" data-approve="${task}"><p class="ask">Approve ${task}'s plan?</p>`
-    + `<ul class="options"><li class="option"><button type="button" class="primary" data-answer="Approve">Approve</button></li></ul>`
-    + '<div class="own"><textarea rows="2" aria-label="Changes you want" placeholder="Or ask for changes"></textarea>'
-    + '<button type="button" data-own>Send</button><span class="problem" aria-live="polite"></span></div></div>\n';
+  return (
+    `<div class="question approve" data-approve="${task}"><p class="ask">Approve ${task}'s plan?</p>` +
+    `<ul class="options"><li class="option"><button type="button" class="primary" data-answer="Approve">Approve</button></li></ul>` +
+    '<div class="own"><textarea rows="2" aria-label="Changes you want" placeholder="Or ask for changes"></textarea>' +
+    '<button type="button" data-own>Send</button><span class="problem" aria-live="polite"></span></div></div>\n'
+  );
 }
 
 function escapeHtml(text: string): string {

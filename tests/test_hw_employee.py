@@ -39,10 +39,12 @@ class ProfileCase(unittest.TestCase):
         (self.repo / "guard.py").write_text("def require_role(user): ...\n")
         hwlib.git(self.repo, "add", ".")
         hwlib.git(self.repo, "commit", "-qm", "init")
-        (self.profile / "config" / "projects.json").write_text(
-            json.dumps({"repos": {"api": {"path": str(self.repo), "dev_base": "main"}}}))
-        for name, value in (("PROFILE_DIR", self.profile), ("DB_PATH", self.profile / "db" / "hw.db"),
-                            ("PROJECTS_PATH", self.profile / "config" / "projects.json")):
+        (self.profile / "config" / "projects.json").write_text(json.dumps({"repos": {"api": {"path": str(self.repo), "dev_base": "main"}}}))
+        for name, value in (
+            ("PROFILE_DIR", self.profile),
+            ("DB_PATH", self.profile / "db" / "hw.db"),
+            ("PROJECTS_PATH", self.profile / "config" / "projects.json"),
+        ):
             patcher = patch.object(hwlib, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -99,10 +101,10 @@ class TemplateTests(unittest.TestCase):
 class DbTests(ProfileCase):
     def test_ensure_schema_works_before_and_after_sessions_exist(self):
         conn = sqlite3.connect(":memory:")
-        hwlib.ensure_session_schema(conn)           # a DB with no sessions table yet: no error
+        hwlib.ensure_session_schema(conn)  # a DB with no sessions table yet: no error
         conn.execute("CREATE TABLE sessions (id INTEGER PRIMARY KEY)")
         hwlib.ensure_session_schema(conn)
-        hwlib.ensure_session_schema(conn)           # idempotent
+        hwlib.ensure_session_schema(conn)  # idempotent
         cols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}
         self.assertTrue({"hat", "verdict", "verdict_tree", "core_start", "plan"} <= cols)
         self.assertFalse({"employee", "verdict_sha", "origin"} & cols)  # no new column for the removed identity
@@ -110,24 +112,28 @@ class DbTests(ProfileCase):
     def test_answers_given_before_they_were_tracked_count_as_given_and_an_answer_is_taken_once(self):
         conn = sqlite3.connect(":memory:")
         conn.row_factory = sqlite3.Row
-        conn.executescript("CREATE TABLE sessions (id INTEGER PRIMARY KEY);"
-                           "CREATE TABLE questions (id INTEGER PRIMARY KEY, session_id INTEGER, question TEXT, answer TEXT, status TEXT, answered_at TEXT);"
-                           "INSERT INTO questions VALUES (1, 7, 'Old?', 'yes', 'answered', '2026-01-01 10:00'), (2, 7, 'Open?', NULL, 'open', NULL);")
+        conn.executescript(
+            "CREATE TABLE sessions (id INTEGER PRIMARY KEY);"
+            "CREATE TABLE questions (id INTEGER PRIMARY KEY, session_id INTEGER, question TEXT, answer TEXT, status TEXT, answered_at TEXT);"
+            "INSERT INTO questions VALUES (1, 7, 'Old?', 'yes', 'answered', '2026-01-01 10:00'), (2, 7, 'Open?', NULL, 'open', NULL);"
+        )
         hwlib.ensure_session_schema(conn)
         hwlib.ensure_session_schema(conn)  # idempotent
         self.assertEqual([tuple(r) for r in conn.execute("SELECT id, delivered_at FROM questions")], [(1, "2026-01-01 10:00"), (2, None)])
         self.assertEqual(hwlib.take_answers(conn, 7, "now"), [])  # an old answer is not sent again
         conn.execute("UPDATE questions SET answer='no', status='answered' WHERE id=2")
         self.assertEqual(hwlib.take_answers(conn, 8, "now"), [])  # another session's
-        taken, = hwlib.take_answers(conn, 7, "now")
+        (taken,) = hwlib.take_answers(conn, 7, "now")
         self.assertEqual(hwlib.answer_line(taken), "Answer from the user to your question Q2 (Open?): no")
         self.assertEqual(hwlib.take_answers(conn, 7, "later"), [])  # once
 
     def test_a_database_from_before_hats_lost_their_identities_keeps_working(self):
         conn = sqlite3.connect(":memory:")
-        conn.executescript("CREATE TABLE sessions (id INTEGER PRIMARY KEY, employee TEXT, verdict_sha TEXT, origin TEXT);"
-                           "CREATE TABLE employees (name TEXT); CREATE TABLE queue (id INTEGER PRIMARY KEY, employee TEXT NOT NULL);"
-                           "INSERT INTO sessions(id, employee, verdict_sha) VALUES (1, 'juno', 'abc');")
+        conn.executescript(
+            "CREATE TABLE sessions (id INTEGER PRIMARY KEY, employee TEXT, verdict_sha TEXT, origin TEXT);"
+            "CREATE TABLE employees (name TEXT); CREATE TABLE queue (id INTEGER PRIMARY KEY, employee TEXT NOT NULL);"
+            "INSERT INTO sessions(id, employee, verdict_sha) VALUES (1, 'juno', 'abc');"
+        )
         hwlib.ensure_session_schema(conn)
         row = conn.execute("SELECT employee, verdict_sha, hat, verdict_tree FROM sessions").fetchone()
         self.assertEqual(row, ("juno", "abc", None, None))  # the old columns stay, unused; the old verdict matches no tree
@@ -141,7 +147,8 @@ class DbTests(ProfileCase):
                 "INSERT INTO sessions VALUES (7, 20), (8, 20), (9, 21);"
                 "INSERT INTO questions VALUES (1, 20, 7, 'Which file?\nmore', 'guard.py', 'answered', 'a', 'b', 'b'),"
                 " (2, 20, 7, 'Open?', NULL, 'open', 'a', NULL, NULL), (3, 21, 9, 'Other task?', 'no', 'answered', 'a', 'b', NULL),"
-                " (4, 20, 8, 'Mine?', 'yes', 'answered', 'a', 'b', NULL);")
+                " (4, 20, 8, 'Mine?', 'yes', 'answered', 'a', 'b', NULL);"
+            )
         self.assertEqual(emp.answers(8, task=True), ["Answer from the user to Q1, asked by S7 on this task (Which file?): guard.py"])
         with emp.database() as conn:
             self.assertIsNone(conn.execute("SELECT delivered_at FROM questions WHERE id=4").fetchone()[0])  # nothing marked read
@@ -158,8 +165,11 @@ class OldDatabaseTests(unittest.TestCase):
             with patch.object(hwlib, "OLD_DB_PATH", old), patch.object(hwlib, "DB_PATH", new):
                 with self.assertRaises(SystemExit) as refused:
                     emp.connect()
-                self.assertEqual(refused.exception.code, f"hw-employee: this profile is from before the rename to Herdwright: its database "
-                                                         f"is still {old}. Run `bin/hw start` first: it renames the profile's old names once.")
+                self.assertEqual(
+                    refused.exception.code,
+                    f"hw-employee: this profile is from before the rename to Herdwright: its database "
+                    f"is still {old}. Run `bin/hw start` first: it renames the profile's old names once.",
+                )
                 self.assertFalse(new.exists())
                 old.rename(new)  # what `start` does
                 emp.connect().close()
@@ -170,12 +180,16 @@ class EarlierAnswersTests(assign.AssignCase):
         self.spawn("build")
         self.assertNotIn("answers --task", self.mock_prompt_worker.call_args.args[1])
         self.finish(1)
-        self.conn.execute("INSERT INTO questions(task_id, session_id, question, answer, status, asked_at, answered_at) "
-                          "VALUES (20, 1, 'Which?', 'This one', 'answered', 'x', 'y'), (20, 1, 'Still open?', NULL, 'open', 'x', NULL)")
+        self.conn.execute(
+            "INSERT INTO questions(task_id, session_id, question, answer, status, asked_at, answered_at) "
+            "VALUES (20, 1, 'Which?', 'This one', 'answered', 'x', 'y'), (20, 1, 'Still open?', NULL, 'open', 'x', NULL)"
+        )
         self.conn.commit()
         self.spawn("build")
-        self.assertIn("The user answered 1 question of earlier sessions on this task: read them with "
-                      "`hw-employee answers --task` before you ask again. ", self.mock_prompt_worker.call_args.args[1])
+        self.assertIn(
+            "The user answered 1 question of earlier sessions on this task: read them with `hw-employee answers --task` before you ask again. ",
+            self.mock_prompt_worker.call_args.args[1],
+        )
 
 
 class FindingsInTheFirstPromptTests(assign.AssignCase):
@@ -186,8 +200,7 @@ class FindingsInTheFirstPromptTests(assign.AssignCase):
         self.z.log_event(self.conn, 20, "findings", "S3 qa notes: /tmp/more.md")
         self.conn.commit()
         self.spawn("build")
-        self.assertIn(self.FINDINGS + "S2 review clean: /tmp/notes.md; S3 qa notes: /tmp/more.md. ",
-                      self.mock_prompt_worker.call_args.args[1])
+        self.assertIn(self.FINDINGS + "S2 review clean: /tmp/notes.md; S3 qa notes: /tmp/more.md. ", self.mock_prompt_worker.call_args.args[1])
 
     def test_a_build_without_blockers_to_answer_reads_no_blocker_rule(self):
         bare = self.z.hat_intro(self.conn, "build", 20)
@@ -198,7 +211,6 @@ class FindingsInTheFirstPromptTests(assign.AssignCase):
         self.z.log_event(self.conn, 21, "findings", "S4 review blockers: /tmp/findings.md")
         self.z.log_event(self.conn, 21, "finish", "S5 build")
         self.assertEqual(self.z.hat_intro(self.conn, "build", 21), bare + self.FINDINGS + "S4 review blockers: /tmp/findings.md. ")
-
 
     def test_a_build_after_blockers_is_told_each_blocker_by_name_and_how_to_answer_it(self):
         long = "src/b.py:7 ground: requirement. " + "The export drops the last row of every report it writes. " * 3
@@ -213,8 +225,13 @@ class FindingsInTheFirstPromptTests(assign.AssignCase):
         rule = self.z.ANSWER_BLOCKERS
         self.assertIn(rule, intro)
         self.assertLessEqual(len(rule.split()), 40)
-        for said in ("tick a plan step that names it", "the test or run that proves it closed", "the answer on record if it is not fixed",
-                     "`--evidence`", "`finish` refuses otherwise"):
+        for said in (
+            "tick a plan step that names it",
+            "the test or run that proves it closed",
+            "the answer on record if it is not fixed",
+            "`--evidence`",
+            "`finish` refuses otherwise",
+        ):
             self.assertIn(said, rule)
 
 

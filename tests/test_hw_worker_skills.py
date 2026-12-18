@@ -1,6 +1,7 @@
 """The skills the hats ship: each one is listed, shown and named in a worker's first prompt on both runtimes; none
 carries an instruction that contradicts how a worker works here; the review skill, the hat and `hw-review` state one
 definition of a blocker; and the README says nothing about them that a test here does not prove. No model."""
+
 import contextlib
 import io
 import re
@@ -29,12 +30,9 @@ SKILLS = {
 RULE_COUNT = 21
 # the code rules a script can check on a diff, each with the words of its row and the `hw-review prep` fact that
 # checks it. This repo's commands print their output, so `print(` is not a leftover here.
-SCRIPT_CHECKED_RULES = {10: ("debug output", "debug_leftovers"), 13: ("No new dependency", "new_dependencies"),
-                        18: ("no secret in code or logs", "secrets")}
+SCRIPT_CHECKED_RULES = {10: ("debug output", "debug_leftovers"), 13: ("No new dependency", "new_dependencies"), 18: ("no secret in code or logs", "secrets")}
 # dependencies a brief or plan records, which rule 13 allows: the desktop app's (T417 plan, "New dependencies")
-RECORDED_DEPENDENCIES = {("app/package.json", name) for name in
-                         ("@anthropic-ai/claude-agent-sdk", "electron", "electron-builder", "marked",
-                          "typescript")}
+RECORDED_DEPENDENCIES = {("app/package.json", name) for name in ("@anthropic-ai/claude-agent-sdk", "electron", "electron-builder", "marked", "typescript")}
 BASE_BRANCHES = ("herdwright", "origin/herdwright", "main", "origin/main")
 QA_REPORT = """# QA report: T9
 
@@ -101,9 +99,23 @@ class ListedAndShownTests(unittest.TestCase):
     def test_the_analysis_skill_states_the_report_rules_and_plan_shape(self):
         """An analyst's report rules and plan shape live in its hat's skill, read when it applies, never in always-loaded text."""
         text = emp.skill_path("analysis", "analyst").read_text()
-        for rule in ("bottom line first", "file:line", "commit", "log", "proven", "inferred", "## not established",
-                     "more access should check", "## questions", "## sources", "## evidence", "## out of scope",
-                     "## verifying a report", "confirmed", "not confirmed"):
+        for rule in (
+            "bottom line first",
+            "file:line",
+            "commit",
+            "log",
+            "proven",
+            "inferred",
+            "## not established",
+            "more access should check",
+            "## questions",
+            "## sources",
+            "## evidence",
+            "## out of scope",
+            "## verifying a report",
+            "confirmed",
+            "not confirmed",
+        ):
             self.assertIn(rule, text.lower(), rule)
         home = Path(_load.HOME)
         for always_loaded in (home / "manual.md", home / "AGENTS.md", home / "templates" / "worker-rules.md"):
@@ -121,8 +133,12 @@ class ListedAndShownTests(unittest.TestCase):
 
     def test_the_command_a_worker_runs_takes_the_hat_from_its_environment(self):
         for hat, skills in SKILLS.items():
-            r = subprocess.run([str(_load.HOME / "bin" / "hw-employee"), "skill", "show", skills[0]],
-                               capture_output=True, text=True, env={"PATH": "/usr/bin:/bin:/usr/local/bin", "HW_HAT": hat})
+            r = subprocess.run(
+                [str(_load.HOME / "bin" / "hw-employee"), "skill", "show", skills[0]],
+                capture_output=True,
+                text=True,
+                env={"PATH": "/usr/bin:/bin:/usr/local/bin", "HW_HAT": hat},
+            )
             self.assertEqual((r.returncode, r.stdout.rstrip()), (0, skill_text(skills[0], hat).rstrip()), hat)
 
 
@@ -130,16 +146,17 @@ class FirstPromptTests(assign.AssignCase):
     """`bin/hw spawn` on each runtime, with herdr and the OpenCode server stubbed: the brief handover names the skills."""
 
     def assert_names_the_skills(self, hat, prompt):
-        self.assertIn(f"You wear the {hat} hat. Skills load when they apply (`hw-employee skill show <name>`): "
-                      f"{', '.join(SKILLS[hat])}. ", prompt, hat)
+        self.assertIn(f"You wear the {hat} hat. Skills load when they apply (`hw-employee skill show <name>`): {', '.join(SKILLS[hat])}. ", prompt, hat)
         lines = emp.finish_lines(hat)  # the exact command, so no worker reads `finish --help`
         self.assertEqual(len(lines), 2 if hat in emp.VERDICT_HATS else 1, hat)
         self.assertIn("Before HW:DONE run " + " or ".join(f"`{line}`" for line in lines) + ". ", prompt, hat)
 
     def setUp(self):
         super().setUp()  # the brief every hat is spawned on names an analyst's report and evidence folder too
-        self.brief.write_text(self.brief.read_text() + f"\n## Report\n- Report: `{self.profile / 'briefs' / 'T20-api-report.md'}`\n"
-                              f"- Evidence folder: `{self.profile / '.cache' / 'evidence' / 'T20'}`\n")
+        self.brief.write_text(
+            self.brief.read_text() + f"\n## Report\n- Report: `{self.profile / 'briefs' / 'T20-api-report.md'}`\n"
+            f"- Evidence folder: `{self.profile / '.cache' / 'evidence' / 'T20'}`\n"
+        )
 
     def test_claude_code(self):
         for hat in SKILLS:
@@ -169,9 +186,18 @@ class RemovedInstructionTests(unittest.TestCase):
                 self.assertIsNone(re.search(pattern, text), f"{path}: {what}")
 
     def test_the_patterns_catch_the_source_wording(self):
-        source = ("Ask with your ask-the-user tool (`AskUserQuestion` in Claude Code) and wait for the answer",
-                  "Change folder: `ai-workspace/changes/<slug>/`", "Do not commit.", "Report in the chat. Write no file",
-                  "the user approves each stage", "REQUEST_CHANGES", "Verdict: APPROVE", "`changes/<slug>/plan.md`", "Delegate to a subagent", "Do not fall back to anything else.")
+        source = (
+            "Ask with your ask-the-user tool (`AskUserQuestion` in Claude Code) and wait for the answer",
+            "Change folder: `ai-workspace/changes/<slug>/`",
+            "Do not commit.",
+            "Report in the chat. Write no file",
+            "the user approves each stage",
+            "REQUEST_CHANGES",
+            "Verdict: APPROVE",
+            "`changes/<slug>/plan.md`",
+            "Delegate to a subagent",
+            "Do not fall back to anything else.",
+        )
         for line in source:
             self.assertTrue([w for w, p in REMOVED.items() if re.search(p, line, re.I)], line)
 
@@ -185,28 +211,53 @@ class GuaranteeTests(unittest.TestCase):
             self.assertIn(phrase, text, f"{hat}/{name}")
 
     def test_one_plan_the_file_the_brief_names(self):
-        self.assert_says("implement", "build", "Write the plan file the brief names", "`hw-plan lint` must pass",
-                         "It\n   is the only plan", "tick the step and say where its evidence is")
+        self.assert_says(
+            "implement",
+            "build",
+            "Write the plan file the brief names",
+            "`hw-plan lint` must pass",
+            "It\n   is the only plan",
+            "tick the step and say where its evidence is",
+        )
 
     def test_the_plan_and_the_build_work_test_first_from_one_plan(self):
         """The plan lists what the build then adds first: the tests that protect, and the tests that must fail."""
         for hat in ("plan", "build"):  # one copy: a plan session writes it, the build of a small task writes it itself
-            self.assert_says("plan-change", hat, "**Existing behaviour to protect.**", "every \"no test\" row gets a test to add that passes on today's code",
-                             "**New tests.** One row per requirement or scenario of the brief", "why it fails today",
-                             "`- [ ] 1. <step> — done when <check>. Tests: <names>.\n   ~<time>`", "`Tests: none`",
-                             "`hw-plan check <plan file>` must pass", "`hw-plan tick <plan> <n> --evidence \"<test name or commit>\"`", "`- [x] … Evidence: …`")
+            self.assert_says(
+                "plan-change",
+                hat,
+                "**Existing behaviour to protect.**",
+                "every \"no test\" row gets a test to add that passes on today's code",
+                "**New tests.** One row per requirement or scenario of the brief",
+                "why it fails today",
+                "`- [ ] 1. <step> — done when <check>. Tests: <names>.\n   ~<time>`",
+                "`Tests: none`",
+                "`hw-plan check <plan file>` must pass",
+                "`hw-plan tick <plan> <n> --evidence \"<test name or commit>\"`",
+                "`- [x] … Evidence: …`",
+            )
         self.assertEqual(skill_text("plan-change", "plan"), skill_text("plan-change", "build"))
-        self.assert_says("implement", "build", "A plan session wrote the file the brief names: read it and follow it.",
-                         "a ticked step is done and its evidence is on its line, so do not redo it",
-                         "Add the tests the plan lists under \"Existing behaviour to protect\"",
-                         "The tests the plan lists under \"New tests\"", "`hw-plan tick <plan> <n> --evidence \"<test name or commit>\"`")
+        self.assert_says(
+            "implement",
+            "build",
+            "A plan session wrote the file the brief names: read it and follow it.",
+            "a ticked step is done and its evidence is on its line, so do not redo it",
+            "Add the tests the plan lists under \"Existing behaviour to protect\"",
+            "The tests the plan lists under \"New tests\"",
+            "`hw-plan tick <plan> <n> --evidence \"<test name or commit>\"`",
+        )
         self.assertIn("You decide nothing the brief leaves open.", emp.hat_charter("plan"))
         brief = (_load.HOME / "templates" / "brief.md").read_text()
         self.assertIn("A plan session writes it and a build follows it; the build of a small task\n  writes it itself", brief)
 
     def test_questions_go_through_the_relay(self):
-        for hat, name in (("build", "implement"), ("build", "code-rules"), ("build", "completion-evidence"),
-                          ("review", "review-maintainability"), ("qa", "qa-web")):
+        for hat, name in (
+            ("build", "implement"),
+            ("build", "code-rules"),
+            ("build", "completion-evidence"),
+            ("review", "review-maintainability"),
+            ("qa", "qa-web"),
+        ):
             self.assert_says(name, hat, "`HW:QUESTION`")
         self.assert_says("implement", "build", "What an existing convention of the codebase settles, you decide.")
 
@@ -215,14 +266,17 @@ class GuaranteeTests(unittest.TestCase):
         self.assert_says("review-maintainability", "review", "change no file", "Never post it anywhere.")
 
     def test_review_and_qa_end_in_the_checked_file_and_finish(self):
-        self.assert_says("review-maintainability", "review", "`hw-review check-draft`", "Verdict: clean | blockers",
-                         "`hw-employee finish --verdict ...`")
+        self.assert_says("review-maintainability", "review", "`hw-review check-draft`", "Verdict: clean | blockers", "`hw-employee finish --verdict ...`")
         self.assert_says("qa-web", "qa", "`hw-qa report-check <dir>` must pass before `hw-employee finish`")
         self.assert_says("completion-evidence", "qa", "`clean`", "`blockers`", "`HW:BLOCKED`")
         # a QA whose environment is down read both "blocked case → blockers" and "unavailable → HW:BLOCKED"
-        self.assert_says("completion-evidence", "qa", "A QA that could not run a case (its environment is down, a login is "
-                         "missing) records the case as\n  blocked and gives `blockers`; `HW:BLOCKED` is for a QA that could "
-                         "write no report at all.")
+        self.assert_says(
+            "completion-evidence",
+            "qa",
+            "A QA that could not run a case (its environment is down, a login is "
+            "missing) records the case as\n  blocked and gives `blockers`; `HW:BLOCKED` is for a QA that could "
+            "write no report at all.",
+        )
 
 
 class ContentTests(unittest.TestCase):
@@ -244,18 +298,19 @@ class ContentTests(unittest.TestCase):
         """What the build skill tells the builder to do, no reviewer may block: every statement of the ground agrees."""
         self.assertIn("say so in your report instead of inventing a test framework", skill_text("implement", "build"))
         text = skill_text("review-maintainability", "review")
-        self.assertIn("Where the repository has\n   tests, a requirement without one is a finding. Where it has none "
-                      "for the changed code, that is no finding: list the\n   requirement under not checked, as "
-                      "`not-applicable`, and say the repository has no tests.", text)
-        self.assertIn("- `Ground: requirement`: where the repository has tests, a requirement of the brief has no "
-                      "passing test; or", text)
+        self.assertIn(
+            "Where the repository has\n   tests, a requirement without one is a finding. Where it has none "
+            "for the changed code, that is no finding: list the\n   requirement under not checked, as "
+            "`not-applicable`, and say the repository has no tests.",
+            text,
+        )
+        self.assertIn("- `Ground: requirement`: where the repository has tests, a requirement of the brief has no passing test; or", text)
         self.assertIn("where the repository has tests, a requirement\nwithout a passing test", emp.hat_charter("review"))
         self.assertIn("where the repository has tests, a requirement without a passing test", review.__doc__)
-        self.assertIn("Where the repository has no tests for the changed code, say so; that alone fails nothing.",
-                      skill_text("completion-evidence", "review"))
+        self.assertIn("Where the repository has no tests for the changed code, say so; that alone fails nothing.", skill_text("completion-evidence", "review"))
         for path, text in shipped_texts().items():  # no text left that blocks on a missing test without the condition
             for m in re.finditer(r"(?:requirement[^.]*?|\bA requirement )without (?:one|a passing test)", text):
-                self.assertRegex(text[max(0, m.start() - 60):m.start() + 12], r"(?i)where the repository has\s+tests", path)
+                self.assertRegex(text[max(0, m.start() - 60) : m.start() + 12], r"(?i)where the repository has\s+tests", path)
 
     def test_qa_keeps_its_browser_tools_and_acts_like_a_user(self):
         text = skill_text("qa-web", "qa")
@@ -271,10 +326,12 @@ class UnfinishedWorkTests(unittest.TestCase):
     def test_the_skill_says_what_the_scripts_accept(self):
         text = skill_text("completion-evidence", "review")
         self.assertEqual(text, skill_text("completion-evidence", "qa"))
-        self.assertIn("- `blockers`, with the findings file, is for what was checked and failed: in a review a "
-                      "`[blocker]` finding, in QA a\n  case that failed or is blocked.", text)
-        self.assertIn("- A review that could not be completed, with no `[blocker]` found, gives no verdict: "
-                      "`HW:BLOCKED` or `HW:QUESTION`,\n  as below.", text)
+        self.assertIn(
+            "- `blockers`, with the findings file, is for what was checked and failed: in a review a "
+            "`[blocker]` finding, in QA a\n  case that failed or is blocked.",
+            text,
+        )
+        self.assertIn("- A review that could not be completed, with no `[blocker]` found, gives no verdict: `HW:BLOCKED` or `HW:QUESTION`,\n  as below.", text)
         self.assertNotIn("Anything else is `blockers`", text)
 
     def test_a_review_with_work_left_and_no_blocker_cannot_say_blockers(self):
@@ -337,9 +394,13 @@ class OwnDiffTests(unittest.TestCase):
 
     def test_rule_11_asks_what_this_repository_does(self):
         row = re.search(r"^\| 11 \| (.+?) \| (.+?) \|$", skill_text("code-rules", "build"), re.M)
-        self.assertEqual(row.groups(), ("A comment only explains a why the code cannot show.",
-                                        "No new comment restates what its code does. Where a ticket, the brief or the "
-                                        "user is the source of the why, the comment names it."))
+        self.assertEqual(
+            row.groups(),
+            (
+                "A comment only explains a why the code cannot show.",
+                "No new comment restates what its code does. Where a ticket, the brief or the user is the source of the why, the comment names it.",
+            ),
+        )
 
     def test_the_change_on_this_branch_passes_the_script_checked_rules(self):
         """Reads the tracked files only: a file never added is not in the diff. A dependency a brief records is
@@ -392,9 +453,17 @@ class ReadmeTests(unittest.TestCase):
         readme = "\n".join((_load.HOME / doc).read_text() for doc in ("README.md", "docs/reference.md"))
         for sentence in README_SENTENCES:
             self.assertIn(sentence, readme)
-        lines = [ln for ln in readme.splitlines() if re.search(r"code[- ]rules|completion[- ]evidence|test[- ]first|"
-                                                               r"act like a user|review blocker|worker skill|hat's skills", ln, re.I)
-                 and not ln.lstrip().startswith("<!--")]  # a comment names the tests behind a line: test_readme_claims.py
+        lines = [
+            ln
+            for ln in readme.splitlines()
+            if re.search(
+                r"code[- ]rules|completion[- ]evidence|test[- ]first|"
+                r"act like a user|review blocker|worker skill|hat's skills",
+                ln,
+                re.I,
+            )
+            and not ln.lstrip().startswith("<!--")
+        ]  # a comment names the tests behind a line: test_readme_claims.py
         for line in lines:
             self.assertTrue([s for s in README_SENTENCES if s in line], line)
 

@@ -46,6 +46,7 @@ which `bin/hw coordinator` uses to prove the OpenCode plugin is live before the 
 Register in .claude/settings.json (hooks.PreToolUse, matcher "*") with command `bin/hw-pretool`.
 Test a payload:  echo '<json>' | hw-pretool --explain
 """
+
 import argparse
 import json
 import os
@@ -57,15 +58,46 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import hwdeny  # noqa: E402
 import hwlib  # noqa: E402
-from hwshell import (ASSIGNMENT, GRAMMAR, Standing, Unparsed, Word, cd_target, changed_paths, evaluated_text, find_runs,  # noqa: E402
-                     find_starts, git_command, git_global_problem, git_loose_words, git_named_paths, git_places,
-                     git_read_problem, git_runs_a_program, guarded_variable, inside, scoped_commands, simple_command,
-                     tokens, unresolved, walks_through, write_targets)
+from hwshell import (
+    ASSIGNMENT,
+    GRAMMAR,
+    Standing,
+    Unparsed,
+    Word,
+    cd_target,
+    changed_paths,
+    evaluated_text,
+    find_runs,  # noqa: E402
+    find_starts,
+    git_command,
+    git_global_problem,
+    git_loose_words,
+    git_named_paths,
+    git_places,
+    git_read_problem,
+    git_runs_a_program,
+    guarded_variable,
+    inside,
+    scoped_commands,
+    simple_command,
+    tokens,
+    unresolved,
+    walks_through,
+    write_targets,
+)
 
 
 def allowed_roots(hw_home=None, profile=None):
-    roots = [hw_home or hwlib.HW_HOME, profile or hwlib.PROFILE_DIR, Path(tempfile.gettempdir()), Path("/tmp"), Path("/private/tmp"),
-             Path("/dev/null"), Path("/dev/stdout"), Path("/dev/stderr")]  # discarding output is not a write
+    roots = [
+        hw_home or hwlib.HW_HOME,
+        profile or hwlib.PROFILE_DIR,
+        Path(tempfile.gettempdir()),
+        Path("/tmp"),
+        Path("/private/tmp"),
+        Path("/dev/null"),
+        Path("/dev/stdout"),
+        Path("/dev/stderr"),
+    ]  # discarding output is not a write
     return [Path(os.path.realpath(r)) for r in roots]
 
 
@@ -94,8 +126,7 @@ def bash_problem(cmd, cwd, roots, protected=()):
     try:
         return commands_problem(tokens(cmd), cwd, roots, protected)
     except Unparsed as e:
-        return (f"the guard reads only plain command lines and refuses the rest. Refused here: {e}. "
-                f"What it reads: {GRAMMAR}.")
+        return f"the guard reads only plain command lines and refuses the rest. Refused here: {e}. What it reads: {GRAMMAR}."
     except Exception as e:  # a command the guard trips over is not known to be safe
         return f"the guard could not check this command line ({type(e).__name__}), so it is refused: write it more simply."
 
@@ -111,15 +142,21 @@ def commands_problem(toks, cwd, roots, protected, top=True):
     def doubt(path, here):
         """Why the guard cannot tell where `path` points, or None."""
         if unresolved(path) or getattr(path, "glob", False) or getattr(path, "extended", False):
-            return (f"the shell expands `{path}` (a `$NAME`, a pattern, or a `^`, `#` or `~` zsh may read as one), so "
-                    f"the guard cannot tell where it points: write the path out, or quote it")
+            return (
+                f"the shell expands `{path}` (a `$NAME`, a pattern, or a `^`, `#` or `~` zsh may read as one), so "
+                f"the guard cannot tell where it points: write the path out, or quote it"
+            )
         if here is None and not os.path.isabs(os.path.expanduser(path)):
-            return (f"`{path}` is relative to a directory the guard cannot know: it follows a `cd` only as `cd <folder "
-                    f"that is there> && ...` at the head of the line, up to the first `;`, `||` or new line. Use an "
-                    f"absolute path")
+            return (
+                f"`{path}` is relative to a directory the guard cannot know: it follows a `cd` only as `cd <folder "
+                f"that is there> && ...` at the head of the line, up to the first `;`, `||` or new line. Use an "
+                f"absolute path"
+            )
         if walks_through(path, here, moved, at=False):
-            return (f"`{path}` passes through a path an earlier command of this line moves, copies or links, so "
-                    f"the guard cannot tell where it will point: run it as a command line of its own")
+            return (
+                f"`{path}` passes through a path an earlier command of this line moves, copies or links, so "
+                f"the guard cannot tell where it will point: run it as a command line of its own"
+            )
         return None
 
     def nested(inner, here):
@@ -130,13 +167,17 @@ def commands_problem(toks, cwd, roots, protected, top=True):
         words, before, written = simple_command(raw, piped=scope != ())
         standing.after(words, scope, getattr(raw, "then", None))
         if variable := guarded_variable(before + words):
-            return (f"this command line sets `{variable}`. The guard refuses every line that names a GIT_* variable, or one "
-                    f"that names a program or moves a path lookup (PAGER, EDITOR, VISUAL, LESSOPEN, PATH, HOME, CDPATH, ...), "
-                    f"where the shell could set it: git and every program the line starts would follow it. Use git's own "
-                    f"options (`git -C <dir>`, `--no-pager`), or hand it to a worker (bin/hw spawn).")
+            return (
+                f"this command line sets `{variable}`. The guard refuses every line that names a GIT_* variable, or one "
+                f"that names a program or moves a path lookup (PAGER, EDITOR, VISUAL, LESSOPEN, PATH, HOME, CDPATH, ...), "
+                f"where the shell could set it: git and every program the line starts would follow it. Use git's own "
+                f"options (`git -C <dir>`, `--no-pager`), or hand it to a worker (bin/hw spawn)."
+            )
         if text := evaluated_text(before + words):
-            return (f"`{text}` holds a `$(` or a backquote in quotes, in a place where the shell may still run it (an "
-                    f"assignment, an argument a builtin evaluates): the guard cannot read it, so it is refused.")
+            return (
+                f"`{text}` holds a `$(` or a backquote in quotes, in a place where the shell may still run it (an "
+                f"assignment, an argument a builtin evaluates): the guard cannot read it, so it is refused."
+            )
         for target in written:
             if why := doubt(target, here):
                 return f"a redirect: {why}."
@@ -152,11 +193,12 @@ def commands_problem(toks, cwd, roots, protected, top=True):
             continue
         if name == "git" and (problem := git_problem(words, before, here, roots, protected, moved)):
             return problem
-        if name == "gh" and opens_pr(words) and (
-                here is None or inside(here, roots[:1], "/") or hwlib.is_herdwright_checkout(here)):
-            return ("`gh pr create` in a Herdwright checkout skips the core PR gate (the full suite on the head's code, and "
-                    "review and qa of every task in its commits): open it with `bin/hw-pr create --head <ref> --base <ref> "
-                    "-- <gh pr create arguments>`")
+        if name == "gh" and opens_pr(words) and (here is None or inside(here, roots[:1], "/") or hwlib.is_herdwright_checkout(here)):
+            return (
+                "`gh pr create` in a Herdwright checkout skips the core PR gate (the full suite on the head's code, and "
+                "review and qa of every task in its commits): open it with `bin/hw-pr create --head <ref> --base <ref> "
+                "-- <gh pr create arguments>`"
+            )
         for w in write_targets(words):
             if why := doubt(w, here):
                 return f"`{name}`: {why}."
@@ -164,8 +206,7 @@ def commands_problem(toks, cwd, roots, protected, top=True):
                 where = w if os.path.isabs(os.path.expanduser(w)) else f"{w} in {here}"
                 return f"`{name}` on {where}: outside Herdwright's repo/profile/tmp. Project files are changed by workers (bin/hw spawn)."
             if holds(w, protected, here):
-                return (f"`{name}` on {w}: that folder holds a project repo, so the command could reach into it. Name the "
-                        f"file or folder you mean, below it.")
+                return f"`{name}` on {w}: that folder holds a project repo, so the command could reach into it. Name the file or folder you mean, below it."
         if name == "find":  # what it runs is read like a command, on each path it starts from
             for _, run in find_runs(words):
                 for start in find_starts(words):
@@ -178,7 +219,7 @@ def commands_problem(toks, cwd, roots, protected, top=True):
 def opens_pr(words):
     """Whether a `gh` command has the word `pr` and, later, the word `create`, with any flags or values around them."""
     rest = [str(w) for w in words[1:]]
-    return "pr" in rest and "create" in rest[rest.index("pr") + 1:]
+    return "pr" in rest and "create" in rest[rest.index("pr") + 1 :]
 
 
 def git_problem(words, before, here, roots, protected, moved=()):
@@ -190,18 +231,23 @@ def git_problem(words, before, here, roots, protected, moved=()):
     sub, args, target = git_command(words, here)
     sub_text = f"`git {sub}`" if sub else "`git`"
     if here is None:
-        return (f"{sub_text} would run in a directory the guard cannot know: it stands after a `cd` the guard does not "
-                f"follow. It follows only `cd <folder that is there> && ...` at the head of the line, up to the first "
-                f"`;`, `||` or new line: write `cd <folder> && git ...`, or run git as a command line of its own with "
-                f"`git -C <folder>`.")
+        return (
+            f"{sub_text} would run in a directory the guard cannot know: it stands after a `cd` the guard does not "
+            f"follow. It follows only `cd <folder that is there> && ...` at the head of the line, up to the first "
+            f"`;`, `||` or new line: write `cd <folder> && git ...`, or run git as a command line of its own with "
+            f"`git -C <folder>`."
+        )
     expands = lambda w: unresolved(w) or getattr(w, "glob", False) or str(w).startswith("^") and getattr(w, "extended", False)
-    if expanded := next((w for w in words[1:len(words) - len(args)] if expands(w)), None):
+    if expanded := next((w for w in words[1 : len(words) - len(args)] if expands(w)), None):
         return f"{sub_text}: the shell expands `{expanded}`, so the guard cannot tell which repo this runs in: write it out."
     read_problem = git_read_problem(words)
     places = [None if place is not None and walks_through(place, here, moved) else place for place in git_places(words, here)]
     if None in places:
-        return None if read_problem is None and not any(unresolved(w) for w in args) else \
-            f"{sub_text} would run in a directory the guard cannot know: use `git -C <absolute path>`."
+        return (
+            None
+            if read_problem is None and not any(unresolved(w) for w in args)
+            else f"{sub_text} would run in a directory the guard cannot know: use `git -C <absolute path>`."
+        )
     target = next((p for p in places if not allowed(p, roots, protected, "/")), target)
     if not allowed(target, roots, protected, "/"):
         if any(ASSIGNMENT.fullmatch(w) for w in before):
@@ -209,26 +255,34 @@ def git_problem(words, before, here, roots, protected, moved=()):
         elif expanded := next((w for w in args if expands(w)), None):
             read_problem = f"the shell expands `{expanded}`, so the guard cannot tell what git is given (quote a pattern meant for git)"
         if read_problem:
-            return (f"{sub_text} in {target}: {read_problem}. Outside Herdwright's own repo only git commands that read "
-                    f"run (status, log, diff, show, the listing forms of branch, tag, worktree, ...), each in its strict "
-                    f"form. Project repos are changed only by workers (bin/hw spawn): a read the guard still refuses "
-                    f"goes to one too.")
+            return (
+                f"{sub_text} in {target}: {read_problem}. Outside Herdwright's own repo only git commands that read "
+                f"run (status, log, diff, show, the listing forms of branch, tag, worktree, ...), each in its strict "
+                f"form. Project repos are changed only by workers (bin/hw spawn): a read the guard still refuses "
+                f"goes to one too."
+            )
         return None
     if problem := git_global_problem(words)[0] or git_runs_a_program(sub, args):
-        return (f"{sub_text}: {problem}. The guard does not follow a program git is told to run, so it is refused: "
-                f"hand it to a worker (bin/hw spawn), or run it yourself outside the session.")
+        return (
+            f"{sub_text}: {problem}. The guard does not follow a program git is told to run, so it is refused: "
+            f"hand it to a worker (bin/hw spawn), or run it yourself outside the session."
+        )
     loose = git_loose_words(sub, args)
     if expanded := next((w for w in loose if unresolved(w)), None):
-        return (f"{sub_text}: the shell expands `{expanded}`, so the guard cannot tell what git is given (an option, a "
-                f"path in a project repo): write it out. Only a message (`-m \"$NAME\"`) may be expanded.")
+        return (
+            f"{sub_text}: the shell expands `{expanded}`, so the guard cannot tell what git is given (an option, a "
+            f"path in a project repo): write it out. Only a message (`-m \"$NAME\"`) may be expanded."
+        )
     if read_problem:
         for w in loose:
             for path in git_named_paths([w]):
                 if getattr(w, "glob", False):
                     return f"{sub_text}: `{w}` names a path by a pattern, so the guard cannot tell where it points: write the path out."
                 if not allowed(path, roots, protected, target):
-                    return (f"{sub_text} names {path}, outside Herdwright's repo/profile/tmp: git would write or work there. "
-                            f"Project repos are changed only by workers (bin/hw spawn).")
+                    return (
+                        f"{sub_text} names {path}, outside Herdwright's repo/profile/tmp: git would write or work there. "
+                        f"Project repos are changed only by workers (bin/hw spawn)."
+                    )
     return None
 
 
@@ -261,8 +315,10 @@ def watcher_problem(cmd):
     if stamp.exists():
         stamp.unlink(missing_ok=True)
         return None
-    return ("the Stop hook arms the watcher at the end of this turn: don't run `bin/hw watch` yourself, end your turn. "
-            "Only when the stop-guard says no watcher is running, run it once in the background.")
+    return (
+        "the Stop hook arms the watcher at the end of this turn: don't run `bin/hw watch` yourself, end your turn. "
+        "Only when the stop-guard says no watcher is running, run it once in the background."
+    )
 
 
 def decide(payload, holder=None, roots=None, allow_subagents=False, protected=None):
@@ -307,8 +363,11 @@ def main(argv=None):
     if a.explain:
         print(f"deny: {reason}" if reason else "allow")
     elif reason:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                                 "permissionDecisionReason": f"hw-pretool: {reason}"}}))
+        print(
+            json.dumps(
+                {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": f"hw-pretool: {reason}"}}
+            )
+        )
     return 0
 
 

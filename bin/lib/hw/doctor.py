@@ -17,8 +17,7 @@ def tidy_files():
     knowledge = PROFILE_DIR / "knowledge"
     files = [(manual_file(), False)] + [(f, True) for f in start_reading()]
     files += [(f, True) for f in sorted([*knowledge.glob("*.md"), *knowledge.glob("repos/*.md")])]
-    return [(f.name if f == manual_file() else str(f.relative_to(PROFILE_DIR)), f, editable)
-            for f, editable in files if f.is_file()]
+    return [(f.name if f == manual_file() else str(f.relative_to(PROFILE_DIR)), f, editable) for f, editable in files if f.is_file()]
 
 
 def tidy_proposal_file():
@@ -86,10 +85,21 @@ def tidy_apply(numbers):
 
 def cmd_paths(args):
     """Print where Herdwright's files are, for skills and scripts."""
-    print(json.dumps({"home": str(HW_HOME), "profile": str(PROFILE_DIR),
-                      "profile_exists": (PROFILE_DIR / "profile.md").exists(),
-                      "db": str(DB_PATH), "status": str(STATUS_PATH), "projects": str(PROJECTS_PATH),
-                      "briefs": str(PROFILE_DIR / "briefs"), "claude": str(CLAUDE_CONFIG_PATH)}, indent=2))
+    print(
+        json.dumps(
+            {
+                "home": str(HW_HOME),
+                "profile": str(PROFILE_DIR),
+                "profile_exists": (PROFILE_DIR / "profile.md").exists(),
+                "db": str(DB_PATH),
+                "status": str(STATUS_PATH),
+                "projects": str(PROJECTS_PATH),
+                "briefs": str(PROFILE_DIR / "briefs"),
+                "claude": str(CLAUDE_CONFIG_PATH),
+            },
+            indent=2,
+        )
+    )
 
 
 BRIEF_LINES = 12  # per section; the rest is "N more omitted"
@@ -105,8 +115,9 @@ def render_brief(conn, live=None):
     waiting for a slot. After a compaction it is the coordinator's record of every open thread the DB holds (T448)."""
     live = live if live is not None else live_agents()
     out = []
-    qs = [f"  Q{q['id']} T{q['task_id']} ({q['asked_at']}): {question_line(q)}"
-          for q in conn.execute("SELECT * FROM questions WHERE status='open' ORDER BY id")]
+    qs = [
+        f"  Q{q['id']} T{q['task_id']} ({q['asked_at']}): {question_line(q)}" for q in conn.execute("SELECT * FROM questions WHERE status='open' ORDER BY id")
+    ]
     out += ["Waiting on the user:", *(capped(qs) or ["  nothing"])]
     sess = []
     for s in conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user') ORDER BY id"):
@@ -117,11 +128,16 @@ def render_brief(conn, live=None):
         note = f" · {s['hat'] or 'build'} {done}/{done + todo}{awaiting_note(plans)}" if plans else ""
         sess.append(f"  S{s['id']} T{s['task_id']} {s['agent']} {s['status']}/{state}{note}")
     out += ["Sessions running:", *(capped(sess) or ["  none"])]
-    other = [f"  T{t['id']} {t['status']} {t['ticket'] or '-'} {t['title']}" for t in conn.execute(
-        "SELECT * FROM tasks WHERE status IN ('pr_open','intake','parked') ORDER BY id")]
+    other = [
+        f"  T{t['id']} {t['status']} {t['ticket'] or '-'} {t['title']}"
+        for t in conn.execute("SELECT * FROM tasks WHERE status IN ('pr_open','intake','parked') ORDER BY id")
+    ]
     out += ["PR open / not started / parked:", *(capped(other) or ["  none"])]
-    plans = [f"  T{t['id']} {t['title']}" for t in conn.execute("SELECT * FROM tasks WHERE status NOT IN ('done','cancelled') ORDER BY id")
-             if plan_awaits_approval(conn, t["id"])]
+    plans = [
+        f"  T{t['id']} {t['title']}"
+        for t in conn.execute("SELECT * FROM tasks WHERE status NOT IN ('done','cancelled') ORDER BY id")
+        if plan_awaits_approval(conn, t["id"])
+    ]
     if plans:
         out += ["Plans awaiting the user's approval:", *capped(plans)]
     slots = [f"  T{tid} {hat}" for tid, hat, _ in hwconductor.waiting_for_slot(conn)]
@@ -174,8 +190,9 @@ def cmd_closed_work_check(args):
     """closed-work-check — the once-a-day look at the worktrees of closed sessions, which `start` no longer takes
     (T438): unlanded work found there becomes one wake event nobody has seen yet, so the watcher or the next `start`
     shows it. An accepted finding stays quiet. `start` and the watcher start it (start_closed_work_check)."""
-    found = script_findings("closed sessions whose worktree holds unlanded work (all of them: `bin/hw-crew reconcile --only closed`)",
-                            "hw-crew", "reconcile", "--only", "closed")
+    found = script_findings(
+        "closed sessions whose worktree holds unlanded work (all of them: `bin/hw-crew reconcile --only closed`)", "hw-crew", "reconcile", "--only", "closed"
+    )
     if found:
         with wake_queue() as q:  # not queue_add: that records an event as already shown
             q["events"].append({"id": q["next"], "ts": now(), "text": "\n".join(found), "shown": 0, "acked": False})
@@ -190,8 +207,13 @@ def start_closed_work_check():
         return
     CLOSED_WORK_STAMP_PATH.parent.mkdir(parents=True, exist_ok=True)
     CLOSED_WORK_STAMP_PATH.write_text(today)
-    subprocess.Popen([sys.executable, str(HW_HOME / "bin" / "hw"), "closed-work-check"], stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True, env=os.environ | {"HW_PROFILE_DIR": str(PROFILE_DIR)})
+    subprocess.Popen(
+        [sys.executable, str(HW_HOME / "bin" / "hw"), "closed-work-check"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        env=os.environ | {"HW_PROFILE_DIR": str(PROFILE_DIR)},
+    )
 
 
 WATCH_SECONDS = 3.0  # how often a watcher looks at the sessions unless it is told otherwise
@@ -204,11 +226,12 @@ def arm_watcher():
     what the watcher before this one said last (why it ended) and does not grow for ever."""
     path = PROFILE_DIR / ".cache" / "watch.log"
     if path.exists() and path.stat().st_size > WATCH_LOG_BYTES:
-        kept = path.read_bytes()[-WATCH_LOG_BYTES // 2:]
+        kept = path.read_bytes()[-WATCH_LOG_BYTES // 2 :]
         path.write_bytes(kept.partition(b"\n")[2] or kept)  # from its first whole line
     with open(path, "a") as log:
-        subprocess.Popen([sys.executable, str(HW_HOME / "bin" / "hw"), "watch", "--daemon", str(WATCH_SECONDS)], stdout=log, stderr=subprocess.STDOUT,
-                         start_new_session=True)
+        subprocess.Popen(
+            [sys.executable, str(HW_HOME / "bin" / "hw"), "watch", "--daemon", str(WATCH_SECONDS)], stdout=log, stderr=subprocess.STDOUT, start_new_session=True
+        )
     for _ in range(20):
         time.sleep(0.25)
         if (pid := watcher_alive()) and pid > 0:  # -1: it holds the lock but has not written its pid yet (T394)

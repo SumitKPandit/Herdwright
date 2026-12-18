@@ -5,6 +5,7 @@ after it: `<!-- test: file.py::Class.test_name; ... -->`, `<!-- steps -->` or `<
 FEATURES (the plan's inventory, ai-workspace/changes/t388-landing-page/plan.md D1) is on one element as
 `data-feature="<id>"` with a block inside naming its test. The page loads nothing from the network and refers to its
 own files by relative paths, so it opens from GitHub Pages, a static server or the file system alike."""
+
 import json
 import math
 import re
@@ -86,8 +87,7 @@ class Page(HTMLParser):
         if tag not in VOID:
             self.open.append((tag, attrs, self.getpos()))
         if tag in BLOCKS:
-            self.open_blocks.append({"tag": tag, "line": self.getpos()[0], "text": "", "markers": [],
-                                     "features": self.features()})
+            self.open_blocks.append({"tag": tag, "line": self.getpos()[0], "text": "", "markers": [], "features": self.features()})
         self.in_style = tag == "style"
 
     def handle_startendtag(self, tag, attrs):
@@ -165,8 +165,11 @@ def problems(html, tests_dir=TESTS):
 
 def stylesheets(page, html_path=PAGE):
     """The local CSS files a page links."""
-    return [(html_path.parent / attrs["href"]).resolve() for tag, attrs, _, _ in page.elements
-            if tag == "link" and "stylesheet" in attrs.get("rel", "") and not OUTSIDE.match(attrs.get("href", ""))]
+    return [
+        (html_path.parent / attrs["href"]).resolve()
+        for tag, attrs, _, _ in page.elements
+        if tag == "link" and "stylesheet" in attrs.get("rel", "") and not OUTSIDE.match(attrs.get("href", ""))
+    ]
 
 
 def css_files(page):
@@ -183,17 +186,21 @@ def oklch(value):
 def luminance(value):
     """WCAG relative luminance of an oklch(...) or #rrggbb colour."""
     if value.startswith("#"):
-        srgb = [int(value[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        srgb = [int(value[i : i + 2], 16) / 255 for i in (1, 3, 5)]
         linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in srgb]
     else:
         lightness, chroma, hue = oklch(value)
         a, b = chroma * math.cos(hue), chroma * math.sin(hue)
-        cone = ((lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3,
-                (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3,
-                (lightness - 0.0894841775 * a - 1.2914855480 * b) ** 3)
-        rgb = (4.0767416621 * cone[0] - 3.3077115913 * cone[1] + 0.2309699292 * cone[2],
-               -1.2684380046 * cone[0] + 2.6097574011 * cone[1] - 0.3413193965 * cone[2],
-               -0.0041960863 * cone[0] - 0.7034186147 * cone[1] + 1.7076147010 * cone[2])
+        cone = (
+            (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3,
+            (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3,
+            (lightness - 0.0894841775 * a - 1.2914855480 * b) ** 3,
+        )
+        rgb = (
+            4.0767416621 * cone[0] - 3.3077115913 * cone[1] + 0.2309699292 * cone[2],
+            -1.2684380046 * cone[0] + 2.6097574011 * cone[1] - 0.3413193965 * cone[2],
+            -0.0041960863 * cone[0] - 0.7034186147 * cone[1] + 1.7076147010 * cone[2],
+        )
         linear = [max(0.0, min(1.0, channel)) for channel in rgb]
     return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
 
@@ -239,16 +246,17 @@ class LandingPageTests(unittest.TestCase):
         h1 = [b for b in self.page.blocks if b["tag"] == "h1"]
         self.assertEqual([" ".join(b["text"].split()) for b in h1], [PROMISE])
         start = next(n for n, (_, attrs, _, _) in enumerate(self.page.elements) if attrs.get("id") == "start")
-        features = [n for n, (_, attrs, _, ancestors) in enumerate(self.page.elements) if "data-feature" in attrs
-                    and ("section", "start") not in ancestors and not any(t == "footer" for t, _ in ancestors)]
+        features = [
+            n
+            for n, (_, attrs, _, ancestors) in enumerate(self.page.elements)
+            if "data-feature" in attrs and ("section", "start") not in ancestors and not any(t == "footer" for t, _ in ancestors)
+        ]
         self.assertEqual(order["h1"], min(features), "the page opens on the promise")
         self.assertLess(max(features), start, "the feature sections come before Start")
         self.assertLess(start, order["footer"], "Start comes before the footer")
-        start_links = [attrs.get("href") for tag, attrs, _, ancestors in self.page.elements
-                       if tag == "a" and ("section", "start") in ancestors]
+        start_links = [attrs.get("href") for tag, attrs, _, ancestors in self.page.elements if tag == "a" and ("section", "start") in ancestors]
         self.assertEqual(start_links, [DOWNLOAD, TERMINAL], "Start: the download again, then the terminal link")
-        footer = [attrs.get("href") for n, (tag, attrs, _, _) in enumerate(self.page.elements)
-                  if tag == "a" and n > order["footer"]]
+        footer = [attrs.get("href") for n, (tag, attrs, _, _) in enumerate(self.page.elements) if tag == "a" and n > order["footer"]]
         self.assertIn(REFERENCE, footer)
         self.assertIn("Apache License 2.0", " ".join(b["text"] for b in self.page.blocks))
 
@@ -267,8 +275,9 @@ class LandingPageTests(unittest.TestCase):
     def test_section_headings_lead_with_the_benefit(self):
         headings = [" ".join(b.split()) for b in re.findall(r"<h2[^>]*>(.*?)</h2>", self.html, re.S)]
         self.assertEqual([h for h in headings if h in OLD_HEADINGS], [])
-        self.assertTrue({"brief-and-worktree", "coordinator-hands-off"} <= {
-            attrs.get("data-feature") for _, attrs, _, _ in self.page.elements}, "the blocks stay")
+        self.assertTrue(
+            {"brief-and-worktree", "coordinator-hands-off"} <= {attrs.get("data-feature") for _, attrs, _, _ in self.page.elements}, "the blocks stay"
+        )
 
     def test_the_page_does_not_advertise_its_own_tests(self):
         self.assertNotIn("every-claim-tested", [attrs.get("data-feature") for _, attrs, _, _ in self.page.elements])
@@ -281,8 +290,8 @@ class LandingPageTests(unittest.TestCase):
         links = [attrs.get("href") for tag, attrs in self.hero() if tag == "a"]
         self.assertTrue(links and links[0] == DOWNLOAD, "the hero's first link is the download")
         self.assertRegex(self.html, rf'<a [^>]*href="{re.escape(DOWNLOAD)}"[^>]*>\s*Download for Mac\s*</a>')
-        top = self.html[self.html.find('id="top"'):]
-        top = top[:top.find("</section>")]
+        top = self.html[self.html.find('id="top"') :]
+        top = top[: top.find("</section>")]
         flat = " ".join(top.split())
         self.assertNotIn(CLONE, flat, "the app is the one way in (T474)")
         self.assertIn(FIRST_OPEN, flat.lower(), "the first-open step is next to it")
@@ -290,8 +299,7 @@ class LandingPageTests(unittest.TestCase):
     def test_the_hero_shows_the_desktop_app(self):
         shots = [attrs for tag, attrs in self.hero() if tag == "img" and attrs.get("src") != LOGO]
         self.assertTrue(shots and all(a["src"].startswith("app-") for a in shots), "the current app, not the old board")
-        self.assertTrue(any(tag == "source" and attrs.get("srcset", "").startswith("app-") for tag, attrs in self.hero()),
-                        "with its dark variant")
+        self.assertTrue(any(tag == "source" and attrs.get("srcset", "").startswith("app-") for tag, attrs in self.hero()), "with its dark variant")
 
     def rule(self, selector):
         return re.search(rf"^{re.escape(selector)} {{([^}}]*)}}", (SITE / "site.css").read_text(), re.M)[1]
@@ -330,8 +338,8 @@ class LandingPageTests(unittest.TestCase):
 
     def test_the_team_section_shows_the_four_roles_in_order(self):
         self.assertTrue('id="team"' in self.html, "a section id=team")
-        section = self.html[self.html.find('id="team"'):]
-        section = section[:section.find("</section>")].lower()
+        section = self.html[self.html.find('id="team"') :]
+        section = section[: section.find("</section>")].lower()
         places = [section.find(role) for role in ROLES]
         self.assertNotIn(-1, places)
         self.assertEqual(places, sorted(places), "in task order")
@@ -347,26 +355,24 @@ class LandingPageTests(unittest.TestCase):
         faq = self.position(lambda tag, attrs: attrs.get("id") == "faq")
         start = self.position(lambda tag, attrs: attrs.get("id") == "start")
         self.assertLess(faq, start)
-        questions = [" ".join(q.split()) for q in re.findall(r"<h3[^>]*>(.*?)</h3>",
-                     self.html[self.html.find('id="faq"'):self.html.find('id="start"')], re.S)]
-        self.assertEqual(questions, ["Does it touch my main branch?", "What does it cost?", "What leaves my Mac?"],
-                         "OS and first open are in the hero (T474)")
+        questions = [
+            " ".join(q.split()) for q in re.findall(r"<h3[^>]*>(.*?)</h3>", self.html[self.html.find('id="faq"') : self.html.find('id="start"')], re.S)
+        ]
+        self.assertEqual(questions, ["Does it touch my main branch?", "What does it cost?", "What leaves my Mac?"], "OS and first open are in the hero (T474)")
         self.assertNotIn("Can my team use it?", questions)
         self.assertIn("Free and open source", self.html)
 
     def test_the_call_to_action_links_to_the_repository(self):
-        start = self.html[self.html.find('id="start"'):]
-        self.assertIn(f'href="{TERMINAL}"', start[:start.find("</section>")], "the terminal install, in README.md")
+        start = self.html[self.html.find('id="start"') :]
+        self.assertIn(f'href="{TERMINAL}"', start[: start.find("</section>")], "the terminal install, in README.md")
         self.assertNotIn(CLONE, " ".join(self.html.split()))
 
     def test_the_page_has_one_primary_call_to_action(self):
         primary = [attrs for tag, attrs, _, _ in self.page.elements if "btn--primary" in attrs.get("class", "").split()]
         self.assertTrue(primary)
         self.assertEqual({a.get("href") for a in primary}, {DOWNLOAD}, "every primary button is the download")
-        self.assertEqual(len(re.findall(r'class="btn btn--primary"[^>]*>\s*Download for Mac\s*</a>', self.html)),
-                         len(primary))
-        self.assertNotIn(REPOSITORY, [attrs.get("href") for tag, attrs in self.hero() if tag == "a"],
-                         "no View on GitHub button in the hero (Q1423)")
+        self.assertEqual(len(re.findall(r'class="btn btn--primary"[^>]*>\s*Download for Mac\s*</a>', self.html)), len(primary))
+        self.assertNotIn(REPOSITORY, [attrs.get("href") for tag, attrs in self.hero() if tag == "a"], "no View on GitHub button in the hero (Q1423)")
 
     def test_the_page_keeps_terminal_steps_to_one_link(self):
         flat = " ".join(self.html.split())
@@ -377,16 +383,17 @@ class LandingPageTests(unittest.TestCase):
 
     def test_the_page_says_less_than_today(self):
         self.assertLess(len(VisibleWords(self.html).words), WORDS_BEFORE_ROUND_3)
-        long = [" ".join(b["text"].split())[:60] for b in self.page.blocks
-                if b["tag"] == "p" and len(b["text"].split()) > PARAGRAPH_WORDS]
+        long = [" ".join(b["text"].split())[:60] for b in self.page.blocks if b["tag"] == "p" and len(b["text"].split()) > PARAGRAPH_WORDS]
         self.assertEqual(long, [], f"no paragraph over {PARAGRAPH_WORDS} words")
 
     def test_the_one_prerequisite_is_next_to_the_download(self):
-        top = [b for b in self.page.blocks if b["line"] < self.position_line('id="top"', "</section>")
-               and "Apple silicon" in b["text"]]
+        top = [b for b in self.page.blocks if b["line"] < self.position_line('id="top"', "</section>") and "Apple silicon" in b["text"]]
         self.assertTrue(top, "a hero line names Apple silicon")
-        self.assertIn("test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool",
-                      test_refs(top[0]), "setup installs the rest, and a test says so")
+        self.assertIn(
+            "test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool",
+            test_refs(top[0]),
+            "setup installs the rest, and a test says so",
+        )
 
     def position_line(self, start, end):
         """The line number of `end`'s first occurrence after `start`."""
@@ -394,12 +401,11 @@ class LandingPageTests(unittest.TestCase):
         return self.html.count("\n", 0, at) + 1
 
     def test_the_icons_are_self_hosted_iconoir(self):
-        icons = [attrs.get("class", "").split() for _, attrs, _, _ in self.page.elements
-                 if "icon" in attrs.get("class", "").split()]
+        icons = [attrs.get("class", "").split() for _, attrs, _, _ in self.page.elements if "icon" in attrs.get("class", "").split()]
         self.assertTrue(icons, "the page shows icons")
         css = (SITE / "site.css").read_text()
         for classes in icons:
-            names = [c[len("icon--"):] for c in classes if c.startswith("icon--")]
+            names = [c[len("icon--") :] for c in classes if c.startswith("icon--")]
             with self.subTest(classes):
                 self.assertEqual(len(names), 1, "one icon--<name> each")
                 self.assertTrue((ICONS / f"{names[0]}.svg").is_file())
@@ -412,21 +418,23 @@ class LandingPageTests(unittest.TestCase):
 
     def test_a_claim_without_a_test_and_a_test_that_does_not_exist_are_both_caught(self):
         here = "test_landing_page.py::LandingPageTests.test_every_claim_is_backed_by_a_test_that_exists"
-        backed = f"<h1>Title<!-- note: a title --></h1>\n<p>It does a thing.</p>\n<!-- test: {here} -->\n" \
-                 f"<ul><li>Another. <!-- test: {here} --></li></ul>\n"
+        backed = f"<h1>Title<!-- note: a title --></h1>\n<p>It does a thing.</p>\n<!-- test: {here} -->\n<ul><li>Another. <!-- test: {here} --></li></ul>\n"
         self.assertEqual(problems(backed), [])
-        self.assertEqual(problems(backed + "<p>It also makes coffee.</p>\n"),
-                         ["line 5: nothing backs this block: It also makes coffee."])
-        self.assertEqual(problems(f"<p>It flies.</p><!-- test: {here}_not -->"),
-                         [f"line 1: `{here}_not`: test_landing_page.py has no such test"])
-        self.assertEqual(problems("<p>It flies.<!-- test: test_missing.py::A.test_b --></p>"),
-                         ["line 1: `test_missing.py::A.test_b` names no test_*.py file in tests/"])
+        self.assertEqual(problems(backed + "<p>It also makes coffee.</p>\n"), ["line 5: nothing backs this block: It also makes coffee."])
+        self.assertEqual(problems(f"<p>It flies.</p><!-- test: {here}_not -->"), [f"line 1: `{here}_not`: test_landing_page.py has no such test"])
+        self.assertEqual(
+            problems("<p>It flies.<!-- test: test_missing.py::A.test_b --></p>"), ["line 1: `test_missing.py::A.test_b` names no test_*.py file in tests/"]
+        )
 
     def loaded(self):
         """(file, reference) for everything the page and its CSS load: src, <link href>, url(...), @import."""
         page = self.page
-        found = [(PAGE, attrs[key]) for tag, attrs, _, _ in page.elements for key in ("src", "href")
-                 if key in attrs and (key == "src" or (tag == "link" and attrs.get("rel") != "canonical"))]  # canonical names, never loads
+        found = [
+            (PAGE, attrs[key])
+            for tag, attrs, _, _ in page.elements
+            for key in ("src", "href")
+            if key in attrs and (key == "src" or (tag == "link" and attrs.get("rel") != "canonical"))
+        ]  # canonical names, never loads
         return found + [(file, ref) for file, css in css_files(page) for ref in CSS_URL.findall(css) + CSS_IMPORT.findall(css)]
 
     def test_the_page_loads_nothing_from_the_network(self):
@@ -479,8 +487,11 @@ class LandingPageTests(unittest.TestCase):
         canvases = [attrs for tag, attrs, _, _ in page.elements if tag == "canvas"]
         self.assertTrue(canvases, "the page draws its graphics (plan D5)")
         self.assertEqual([c for c in canvases if c.get("aria-hidden") != "true"], [], "graphics are decoration")
-        scripts = [(PAGE.parent / attrs["src"]).read_text() for tag, attrs, _, _ in page.elements
-                   if tag == "script" and attrs.get("src") and not OUTSIDE.match(attrs["src"])]
+        scripts = [
+            (PAGE.parent / attrs["src"]).read_text()
+            for tag, attrs, _, _ in page.elements
+            if tag == "script" and attrs.get("src") and not OUTSIDE.match(attrs["src"])
+        ]
         self.assertTrue(scripts and all("prefers-reduced-motion" in js for js in scripts))
 
     def test_the_page_follows_the_system_light_or_dark_setting(self):
@@ -488,8 +499,7 @@ class LandingPageTests(unittest.TestCase):
 
     def meta(self, page, key):
         """The content of the <meta> whose name or property is key."""
-        return next((attrs.get("content") for tag, attrs, _, _ in page.elements
-                     if tag == "meta" and key in (attrs.get("name"), attrs.get("property"))), None)
+        return next((attrs.get("content") for tag, attrs, _, _ in page.elements if tag == "meta" and key in (attrs.get("name"), attrs.get("property"))), None)
 
     def test_the_page_tells_search_engines_what_it_is(self):
         page = self.page
@@ -507,8 +517,12 @@ class LandingPageTests(unittest.TestCase):
     def test_the_twitter_card_mirrors_the_open_graph_values(self):
         page = self.page
         self.assertEqual(self.meta(page, "twitter:card"), "summary_large_image")
-        for twitter, og in (("twitter:title", "og:title"), ("twitter:description", "og:description"),
-                            ("twitter:image", "og:image"), ("twitter:image:alt", "og:image:alt")):
+        for twitter, og in (
+            ("twitter:title", "og:title"),
+            ("twitter:description", "og:description"),
+            ("twitter:image", "og:image"),
+            ("twitter:image:alt", "og:image:alt"),
+        ):
             with self.subTest(twitter):
                 self.assertEqual(self.meta(page, twitter), self.meta(page, og))
 
@@ -526,9 +540,18 @@ class LandingPageTests(unittest.TestCase):
     def test_the_structured_data_states_only_true_facts(self):
         data = [json.loads(block) for block in self.page.json_ld]
         self.assertEqual(len(data), 1)
-        self.assertEqual({k: v for k, v in data[0].items() if k != "applicationCategory"}, {
-            "@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Herdwright",
-            "description": PROMISE, "url": SITE_URL, "license": APACHE, "sameAs": REPOSITORY})
+        self.assertEqual(
+            {k: v for k, v in data[0].items() if k != "applicationCategory"},
+            {
+                "@context": "https://schema.org",
+                "@type": "SoftwareApplication",
+                "name": "Herdwright",
+                "description": PROMISE,
+                "url": SITE_URL,
+                "license": APACHE,
+                "sameAs": REPOSITORY,
+            },
+        )
 
     def test_robots_and_the_sitemap_point_at_the_site(self):
         robots = (SITE / "robots.txt").read_text()
@@ -539,17 +562,15 @@ class LandingPageTests(unittest.TestCase):
     def test_the_share_image_is_bundled_and_the_size_link_previews_use(self):
         image = self.meta(self.page, "og:image") or ""
         self.assertTrue(image.startswith(SITE_URL), image)
-        png = (SITE / image[len(SITE_URL):]).read_bytes()
+        png = (SITE / image[len(SITE_URL) :]).read_bytes()
         self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual(struct.unpack(">II", png[16:24]), (1200, 630))
 
     def test_the_tab_icon_is_the_chosen_four_dot_mark(self):
         # the user's choice of 2026-12-15 (T418 round 2, candidate 6: "Formation, pack")
         svg = (SITE / "favicon.svg").read_text()
-        circles = [(m["cx"], m["cy"], m["r"]) for m in
-                   (dict(re.findall(r'(\w+)="([^"]*)"', c)) for c in re.findall(r"<circle\b([^>]*)>", svg))]
-        self.assertEqual(circles, [("25.5", "16", "5.25"), ("14.5", "8", "4.25"), ("14.5", "24", "4.25"),
-                                   ("5", "16", "3.75")])
+        circles = [(m["cx"], m["cy"], m["r"]) for m in (dict(re.findall(r'(\w+)="([^"]*)"', c)) for c in re.findall(r"<circle\b([^>]*)>", svg))]
+        self.assertEqual(circles, [("25.5", "16", "5.25"), ("14.5", "8", "4.25"), ("14.5", "24", "4.25"), ("5", "16", "3.75")])
         self.assertIn('fill="#e0612f"', svg)
         self.assertNotIn("stroke", svg)
         self.assertEqual(re.findall(r"<title>([^<]*)</title>", svg), ["Herdwright"])
@@ -558,12 +579,14 @@ class LandingPageTests(unittest.TestCase):
         scripts = [attrs for tag, attrs, _, _ in self.page.elements if tag == "script" and attrs.get("src")]
         self.assertEqual([s["src"] for s in scripts if "defer" not in s and "async" not in s], [])
 
-
     def test_the_logo_is_in_the_header_the_footer_and_the_readme(self):
         for place in ("header", "footer"):
             with self.subTest(place):
-                logos = [attrs for tag, attrs, _, ancestors in self.page.elements if tag == "img"
-                         and any(t == place for t, _ in ancestors) and ("a", None) in ancestors]
+                logos = [
+                    attrs
+                    for tag, attrs, _, ancestors in self.page.elements
+                    if tag == "img" and any(t == place for t, _ in ancestors) and ("a", None) in ancestors
+                ]
                 self.assertEqual([attrs.get("src") for attrs in logos], [LOGO], f"one logo in the {place}'s brand link")
         readme = (HOME / "README.md").read_text()
         first = re.match(r"\s*<img\b([^>]*)>", readme)
@@ -594,6 +617,7 @@ class LandingPageTests(unittest.TestCase):
             with self.subTest(where):
                 ratio = contrast(logo, luminance(background))
                 self.assertGreaterEqual(ratio, 3, f"{where}: the logo is {ratio:.2f}:1")
+
 
 if __name__ == "__main__":
     unittest.main()

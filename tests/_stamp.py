@@ -1,4 +1,5 @@
 """The suite stamp a Herdwright merge or core PR needs (`hwgates.suite_stamp`), written without running the suite."""
+
 from unittest.mock import patch
 
 import _load  # noqa: F401  (puts bin/lib on sys.path)

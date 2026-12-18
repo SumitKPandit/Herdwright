@@ -98,12 +98,22 @@ async function setup(folder: string, args: string[], deps: SetupDeps, onLine: (l
 const runtimeArgs = (runtime: Runtime | null) => (runtime ? ["--runtime", runtime] : []);
 
 /** bin/hw-setup without --yes: checks and names each install line, installs nothing. */
-export async function checkTools(folder: string, runtime: Runtime | null, deps: SetupDeps, onLine: (line: string) => void): Promise<SetupReport & { code: number; held?: string }> {
+export async function checkTools(
+  folder: string,
+  runtime: Runtime | null,
+  deps: SetupDeps,
+  onLine: (line: string) => void,
+): Promise<SetupReport & { code: number; held?: string }> {
   return setup(folder, runtimeArgs(runtime), deps, onLine);
 }
 
 /** The user's one yes: bin/hw-setup --yes. */
-export async function installTools(folder: string, runtime: Runtime | null, deps: SetupDeps, onLine: (line: string) => void): Promise<SetupReport & { code: number; held?: string }> {
+export async function installTools(
+  folder: string,
+  runtime: Runtime | null,
+  deps: SetupDeps,
+  onLine: (line: string) => void,
+): Promise<SetupReport & { code: number; held?: string }> {
   return setup(folder, ["--yes", ...runtimeArgs(runtime)], deps, onLine);
 }
 
@@ -116,7 +126,10 @@ export function runtimeChoice(installed: { claude: boolean; opencode: boolean },
 
 /** The models `opencode models` lists, the one last used in OpenCode's own TUI first. */
 export async function modelChoices(folder: string, deps: SetupDeps): Promise<string[]> {
-  const listed = (await deps.run("opencode", ["models"], { cwd: folder })).output.split("\n").map((l) => l.trim()).filter((l) => l.includes("/"));
+  const listed = (await deps.run("opencode", ["models"], { cwd: folder })).output
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.includes("/"));
   let last: string | null = null;
   try {
     const recent = JSON.parse(deps.readText(`${deps.home}/.local/state/opencode/model.json`) ?? "{}").recent?.[0];
@@ -133,7 +146,9 @@ export async function storeModel(folder: string, model: string, variant: string 
 
 /** T455: the assistant's pick, saved for its next start only (workers stay set in chat); no effort keeps the saved one (Q1323). */
 export async function saveAssistantChoice(folder: string, model: string, effort: string | undefined, deps: SetupDeps): Promise<string | null> {
-  const saved = await deps.run(`${folder}/bin/hw`, ["configure", "--step", "coordinator", "--model", model, ...(effort ? ["--effort", effort] : [])], { cwd: folder });
+  const saved = await deps.run(`${folder}/bin/hw`, ["configure", "--step", "coordinator", "--model", model, ...(effort ? ["--effort", effort] : [])], {
+    cwd: folder,
+  });
   return saved.code === 0 ? null : saved.output.trim();
 }
 

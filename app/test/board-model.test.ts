@@ -6,11 +6,25 @@ import type { BoardColumn } from "../src/renderer/activity.ts";
 import { BoardModel } from "../src/renderer/board.ts";
 import type { NeedsItem, Worker } from "../src/shared/types.ts";
 
-const card = (n: number, title = `Task ${n}`, extra = {}) =>
-  ({ task: `T${n}`, title, ticket: null, marks: [], running: false, tokens: null, not_counted: null, ...extra });
+const card = (n: number, title = `Task ${n}`, extra = {}) => ({
+  task: `T${n}`,
+  title,
+  ticket: null,
+  marks: [],
+  running: false,
+  tokens: null,
+  not_counted: null,
+  ...extra,
+});
 const column = (name: string, cards: ReturnType<typeof card>[], more = 0): BoardColumn => ({ name, finished: name === "Done", more, cards });
 const worker = (session: string, task: string, hat: string, state = "running"): Worker => ({ session, task, title: "Widget", hat, state });
-const question = (n: number, task: string): NeedsItem => ({ task, kind: "question", text: `Q${n} (Engineering): which branch?`, url: null, since: "2026-12-15 07:00" });
+const question = (n: number, task: string): NeedsItem => ({
+  task,
+  kind: "question",
+  text: `Q${n} (Engineering): which branch?`,
+  url: null,
+  since: "2026-12-15 07:00",
+});
 
 const BOARD = [
   column("Backlog", [card(30)]),
@@ -18,8 +32,6 @@ const BOARD = [
   column("Reviewing", []),
   column("Done", [card(9, "Landing page"), card(8)], 3),
 ];
-
-
 
 test("a stage shows five cards, then +N more, which opens to Show fewer", () => {
   const board = new BoardModel();
@@ -41,9 +53,15 @@ test("a card opens its task's detail: stage, sessions, questions, the first sess
   const detail = board.detail([worker("S40", "T12", "build"), worker("S50", "T30", "plan")], needs);
   assert.ok(detail);
   assert.deepEqual([detail.task, detail.title, detail.stage], ["T12", "Widget", "Building"]);
-  assert.deepEqual(detail.sessions.map((s) => s.session), ["S40"]);
+  assert.deepEqual(
+    detail.sessions.map((s) => s.session),
+    ["S40"],
+  );
   assert.equal(detail.shown?.session, "S40");
-  assert.deepEqual(detail.questions.map((q) => q.text.split(" ")[0]), ["Q7"]);
+  assert.deepEqual(
+    detail.questions.map((q) => q.text.split(" ")[0]),
+    ["Q7"],
+  );
 });
 
 test("with several sessions the first one's screen shows, then the one clicked (Q4b)", () => {
@@ -51,7 +69,10 @@ test("with several sessions the first one's screen shows, then the one clicked (
   board.update(BOARD);
   board.open("T12");
   const workers = [worker("S40", "T12", "review"), worker("S41", "T12", "qa", "waiting_user")];
-  assert.deepEqual(board.detail(workers, [])?.sessions.map((s) => s.session), ["S40", "S41"]);
+  assert.deepEqual(
+    board.detail(workers, [])?.sessions.map((s) => s.session),
+    ["S40", "S41"],
+  );
   assert.equal(board.detail(workers, [])?.shown?.session, "S40");
   board.showSession("S41");
   assert.equal(board.detail(workers, [])?.shown?.session, "S41");
@@ -79,7 +100,13 @@ test("the detail stays current: stage, questions and sessions follow the polls",
 
 test("the in-progress count takes Planning, Building, Verifying and Reviewing (Q2a)", () => {
   const board = new BoardModel();
-  board.update([column("Backlog", [card(1)]), column("Planning", [card(2)]), column("Building", [card(3)]),
-    column("Verifying", [card(4)]), column("Reviewing", [card(5)]), column("Done", [card(6)], 4)]);
+  board.update([
+    column("Backlog", [card(1)]),
+    column("Planning", [card(2)]),
+    column("Building", [card(3)]),
+    column("Verifying", [card(4)]),
+    column("Reviewing", [card(5)]),
+    column("Done", [card(6)], 4),
+  ]);
   assert.equal(board.inProgress(), 4);
 });

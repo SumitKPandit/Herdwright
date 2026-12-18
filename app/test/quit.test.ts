@@ -8,8 +8,13 @@ function quitting(running: number, pressed: "Stay" | "Quit anyway" | null) {
   let stopped = 0;
   const result = confirmQuit({
     runningWorkers: async () => running,
-    ask: async (question) => { asked.push(question); return question.buttons.indexOf(pressed!); },
-    stopCoordinator: async () => { stopped++; },
+    ask: async (question) => {
+      asked.push(question);
+      return question.buttons.indexOf(pressed!);
+    },
+    stopCoordinator: async () => {
+      stopped++;
+    },
   });
   return { result, asked, stopped: () => stopped };
 }
@@ -22,7 +27,9 @@ test("with workers running quit asks with their count, and Stay changes nothing"
   assert.deepEqual(quitQuestion(2), {
     message: "2 workers are still running.",
     detail: "They continue unwatched: no one answers their questions or starts review until you reopen Herdwright.",
-    buttons: ["Stay", "Quit anyway"], defaultId: 0, cancelId: 0,
+    buttons: ["Stay", "Quit anyway"],
+    defaultId: 0,
+    cancelId: 0,
   });
   assert.equal(quitQuestion(1)!.message, "1 worker is still running.");
 });

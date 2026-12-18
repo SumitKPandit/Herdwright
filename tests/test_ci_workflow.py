@@ -4,6 +4,7 @@ pull request no write access, and pins every action and tool it downloads.
 
 The workflow is read as text: the standard library has no YAML parser, and the file keeps to a flat layout (a job's
 keys at four spaces, its steps below `steps:`) that these tests rely on."""
+
 import re
 import unittest
 from pathlib import Path
@@ -57,7 +58,7 @@ class ChecksWorkflow(unittest.TestCase):
         lines = run_lines(self.jobs["tests"])
         install = lines.index("npm --prefix app ci")
         self.assertEqual(command, "cd tests && python3 -B run_parallel.py")
-        self.assertIn(command, lines[install + 1:], "the suite runs after the app's packages are installed")
+        self.assertIn(command, lines[install + 1 :], "the suite runs after the app's packages are installed")
 
     def test_checkout_has_history_and_tags(self):
         # the saved-old-profile upgrade tests (T478) build old profiles from the v0.1.0 and v0.2.0 tags

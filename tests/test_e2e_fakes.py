@@ -2,6 +2,7 @@
 server answers, without `bin/hw`.
 These pin the behaviour the end-to-end tests in test_e2e_loop.py stand on, and the parts of the fakes they do not use
 yet (a prompt left unsent in the input box, an agent CLI that quits)."""
+
 import base64
 import json
 import shutil
@@ -34,8 +35,9 @@ class FakeCase(unittest.TestCase):
         self.w.script(default=script)
         ws = self.result("workspace", "create", "--cwd", str(self.w.root), "--label", "a task", "--no-focus", "--env", "HW_HAT=build")
         self.pane = ws["root_pane"]["pane_id"]
-        self.started = self.herdr("agent", "start", name, "--kind", "claude", "--pane", self.pane, "--timeout", "60000",
-                                  "--", "-n", name, "--model", "some-model")
+        self.started = self.herdr(
+            "agent", "start", name, "--kind", "claude", "--pane", self.pane, "--timeout", "60000", "--", "-n", name, "--model", "some-model"
+        )
         return ws
 
     def status(self, name="worker"):
@@ -130,6 +132,7 @@ class Agent(FakeCase):
 
 class OpenCode(FakeCase):
     """The fake OpenCode: its server in a pane (`herdr pane run`), then its TUI on a session of that server."""
+
     SERVER_KEY = "fake"  # the fake server's OPENCODE_PASSWORD
 
     def serve(self, plugin=None):
@@ -138,16 +141,31 @@ class OpenCode(FakeCase):
         if plugin:
             (config / "plugins" / "guard").mkdir(parents=True)
             (config / "plugins" / "guard" / "index.js").write_text(plugin)
-        ws = self.result("workspace", "create", "--cwd", str(self.w.root), "--label", "a task", "--no-focus",
-                         "--env", f"OPENCODE_CONFIG_DIR={config}", "--env", f"OPENCODE_PASSWORD={self.SERVER_KEY}")
+        ws = self.result(
+            "workspace",
+            "create",
+            "--cwd",
+            str(self.w.root),
+            "--label",
+            "a task",
+            "--no-focus",
+            "--env",
+            f"OPENCODE_CONFIG_DIR={config}",
+            "--env",
+            f"OPENCODE_PASSWORD={self.SERVER_KEY}",
+        )
         self.pane, self.port = ws["root_pane"]["pane_id"], free_port()
         self.result("pane", "run", self.pane, f"opencode serve --hostname 127.0.0.1 --port {self.port} > /dev/null 2>&1 &")
         return ws
 
     def api(self, method, path, body=None, key=SERVER_KEY):
         basic = base64.b64encode(f"opencode:{key}".encode()).decode()
-        request = urllib.request.Request(f"http://127.0.0.1:{self.port}/api{path}", method=method, data=json.dumps(body or {}).encode(),
-                                         headers={"authorization": f"Basic {basic}", "content-type": "application/json"})
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api{path}",
+            method=method,
+            data=json.dumps(body or {}).encode(),
+            headers={"authorization": f"Basic {basic}", "content-type": "application/json"},
+        )
         with urllib.request.urlopen(request, timeout=20) as r:
             return json.loads(r.read())["data"]
 
@@ -159,7 +177,9 @@ class OpenCode(FakeCase):
 
     def shell_call(self, session, command="some-command 1f"):
         """Ask the session for one shell call, as the canary does; returns the call's state."""
-        admitted = self.api("POST", f"/session/{session}/prompt", {"text": f"Call the shell tool exactly once with exactly this command: {command}\nThen stop."})
+        admitted = self.api(
+            "POST", f"/session/{session}/prompt", {"text": f"Call the shell tool exactly once with exactly this command: {command}\nThen stop."}
+        )
         self.assertTrue(admitted["id"].startswith("msg_"))
         self.api("POST", f"/experimental/session/{session}/wait")
         idle, reply, user = self.api("GET", f"/session/{session}/message")  # newest first, as OpenCode v2.2.7 lists them
@@ -181,8 +201,10 @@ class OpenCode(FakeCase):
         guard = self.w.root / "guard.sh"
         guard.write_text("#!/bin/sh\necho \"denied by $WHO: $(cat)\" >&2\nexit 2\n")
         guard.chmod(0o755)
-        v2 = (f'import {{ Plugin }} from "@opencode/plugin";\nconst ENV = {{"WHO": "the guard"}};\n'
-              f'export default Plugin.define({{ id: "g", async setup(ctx) {{ spawnSync({json.dumps(str(guard))}, []) }} }});\n')
+        v2 = (
+            f'import {{ Plugin }} from "@opencode/plugin";\nconst ENV = {{"WHO": "the guard"}};\n'
+            f'export default Plugin.define({{ id: "g", async setup(ctx) {{ spawnSync({json.dumps(str(guard))}, []) }} }});\n'
+        )
         self.serve(plugin=v2)
         state = self.shell_call(self.session())
         self.assertEqual((state["status"], state["input"]), ("error", {"command": "some-command 1f"}))
@@ -197,16 +219,34 @@ class OpenCode(FakeCase):
         self.serve()
         session = self.session()
         self.w.script(default={"turns": [[{"say": "On it.\nTwo lines."}, {"block": "QUESTION", "text": "1. Red or blue?"}]]})
-        started = self.herdr("agent", "start", "worker", "--kind", "opencode", "--pane", self.pane, "--timeout", "60000",
-                             "--", "--server", f"http://127.0.0.1:{self.port}", "--auto", "--session", session)
+        started = self.herdr(
+            "agent",
+            "start",
+            "worker",
+            "--kind",
+            "opencode",
+            "--pane",
+            self.pane,
+            "--timeout",
+            "60000",
+            "--",
+            "--server",
+            f"http://127.0.0.1:{self.port}",
+            "--auto",
+            "--session",
+            session,
+        )
         self.assertEqual(started.returncode, 0, started.stderr)
         self.assertEqual(self.result("pane", "get", self.pane)["pane"]["agent_session"]["value"], session)  # herdr knows the session
         self.api("POST", f"/session/{session}/prompt", {"text": "Do the thing\nnow"})
         self.assertEqual(self.w.agent("worker")["prompts"], ["Do the thing\nnow"])
         self.assertEqual(self.status(), "done")  # how herdr reports OpenCode after a turn
         screen = self.herdr("agent", "read", "worker", "--source", "recent-unwrapped", "--lines", "150").stdout
-        self.assertIn("  ┃  Do the thing\n  ┃  now\n     On it.\n     Two lines.\n     HW:QUESTION\n     1. Red or blue?\n\n"
-                      "     Build · Fake Model · 0.1s · 20.0 tok/s\n\n  ┃\n", screen)
+        self.assertIn(
+            "  ┃  Do the thing\n  ┃  now\n     On it.\n     Two lines.\n     HW:QUESTION\n     1. Red or blue?\n\n"
+            "     Build · Fake Model · 0.1s · 20.0 tok/s\n\n  ┃\n",
+            screen,
+        )
         self.assertTrue(screen.rstrip().endswith("ctrl+p commands"))
         self.assertEqual(self.herdr("agent", "prompt", "worker", "Again").returncode, 0)  # typed in: a turn from `done`
         self.assertEqual(len(self.w.agent("worker")["prompts"]), 2)
@@ -251,8 +291,10 @@ class RunHw(unittest.TestCase):
 
         def run(text):
             program.write_text(f"def main(argv):\n    print({text!r}, *argv)\n")
-            return subprocess.run([sys.executable, str(root / "tests" / "fakes" / "run_hw.py"), "now"],
-                                  env=clean_env(root / "home"), capture_output=True, text=True, check=True).stdout
+            return subprocess.run(
+                [sys.executable, str(root / "tests" / "fakes" / "run_hw.py"), "now"], env=clean_env(root / "home"), capture_output=True, text=True, check=True
+            ).stdout
+
         self.assertEqual(run("first"), "first now\n")
         self.assertEqual(run("the second"), "the second now\n")
 
@@ -265,6 +307,7 @@ class RunHw(unittest.TestCase):
 
 class Watcher(LoopCase):
     """In the fake world the long-lived watcher `start` arms looks often, so tests that wait for its looks wait little."""
+
     RUNTIME = "opencode"
 
     def test_the_watcher_start_arms_looks_at_least_twice_within_a_second(self):
@@ -282,6 +325,7 @@ class Watcher(LoopCase):
         def herdr_calls():
             ps = subprocess.run(["ps", "-E", "-ww", "-axo", "command"], capture_output=True, text=True).stdout
             return [line[:200] for line in ps.splitlines() if "fakes/bin/herdr" in line and mine in line]
+
         (self.w.herdr / "herdr-slow").write_text("1")
         watcher = self.w.watcher()
         self.w.wait_for("a herdr call of the watcher", herdr_calls)

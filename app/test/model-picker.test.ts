@@ -6,11 +6,24 @@ import { chosen, effortFor, pickLabel } from "../src/renderer/model-picker.ts";
 
 const A = { value: "a", displayName: "Model A", description: "Deep work", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high"] as const };
 const B = { value: "b", displayName: "Model B", description: "Fast" };
-const C = { value: "c", displayName: "Model C", description: "", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] as const };
+const C = {
+  value: "c",
+  displayName: "Model C",
+  description: "",
+  supportsEffort: true,
+  supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] as const,
+};
 const CHOICES = choicesFrom([A, B, C] as never);
 
 test("the list is Claude Code's, in its order and with its display names", () => {
-  assert.deepEqual(CHOICES.map((c) => [c.value, c.name, c.efforts]), [["a", "Model A", ["low", "medium", "high"]], ["b", "Model B", []], ["c", "Model C", ["low", "medium", "high", "xhigh"]]]);
+  assert.deepEqual(
+    CHOICES.map((c) => [c.value, c.name, c.efforts]),
+    [
+      ["a", "Model A", ["low", "medium", "high"]],
+      ["b", "Model B", []],
+      ["c", "Model C", ["low", "medium", "high", "xhigh"]],
+    ],
+  );
 });
 
 test("max is never offered (Q1323)", () => {

@@ -1,4 +1,5 @@
 """Tokens per task, per session and per step, the coordinator's own use, and the optional token cap (T349)."""
+
 import builtins
 import contextlib
 import io
@@ -21,10 +22,18 @@ HOME = Path(__file__).resolve().parents[1]
 
 def assistant(mid, usage, ts="2026-12-11T10:00:00Z"):
     """One Claude Code assistant record (the shape hw-history and the session line read)."""
-    return {"type": "assistant", "timestamp": ts, "requestId": f"req-{mid}",
-            "message": {"id": mid, "role": "assistant", "model": "model-a", "content": [{"type": "text", "text": "ok"}],
-                        "usage": {"input_tokens": usage[0], "output_tokens": usage[1],
-                                  "cache_creation_input_tokens": usage[2], "cache_read_input_tokens": usage[3]}}}
+    return {
+        "type": "assistant",
+        "timestamp": ts,
+        "requestId": f"req-{mid}",
+        "message": {
+            "id": mid,
+            "role": "assistant",
+            "model": "model-a",
+            "content": [{"type": "text", "text": "ok"}],
+            "usage": {"input_tokens": usage[0], "output_tokens": usage[1], "cache_creation_input_tokens": usage[2], "cache_read_input_tokens": usage[3]},
+        },
+    }
 
 
 def tokens(i, o, cw, cr):
@@ -80,8 +89,8 @@ class TokenTests(unittest.TestCase):
         cur = self.conn.execute(
             "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,brief,hat,status,"
             "claude_session_id,created_at,updated_at) VALUES (?,'widget','main','feature/w',?,?,'ws',?,?,?,?,?,?,?)",
-            (task, str(worktree), f"{hat}-t{task}", pane, str(self.root / "profile.md"), hat, status, runtime_id,
-             self.z.now(), self.z.now()))  # started now: the watcher's stall check has nothing to say
+            (task, str(worktree), f"{hat}-t{task}", pane, str(self.root / "profile.md"), hat, status, runtime_id, self.z.now(), self.z.now()),
+        )  # started now: the watcher's stall check has nothing to say
         self.conn.commit()
         return self.conn.execute("SELECT * FROM sessions WHERE id=?", (cur.lastrowid,)).fetchone()
 
@@ -90,8 +99,7 @@ class TokenTests(unittest.TestCase):
         folder = self.home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", s["worktree"])
         folder.mkdir(parents=True, exist_ok=True)
         rid = s["claude_session_id"]
-        (folder / f"{rid}.jsonl").write_text(
-            "".join(json.dumps(assistant(f"{rid}-m{n}", u)) + "\n" for n, u in enumerate(usages)))
+        (folder / f"{rid}.jsonl").write_text("".join(json.dumps(assistant(f"{rid}-m{n}", u)) + "\n" for n, u in enumerate(usages)))
         if subagent:
             sub = folder / rid / "subagents" / "agent-1.jsonl"
             sub.parent.mkdir(parents=True)
@@ -207,8 +215,7 @@ class TokenTests(unittest.TestCase):
         self.transcript(self.session(t, "rid-r", hat="review"), (1_000, 2_000, 3_000, 4_000))
         text = self.show(t)
         sessions = [l for l in text.splitlines() if l.startswith("- S")]
-        self.assertEqual([figures(l) for l in sessions],
-                         [[("100", "200", "300", "400", "1.0k")], [ONE_FIGURE], [("1.0k", "2.0k", "3.0k", "4.0k", "10.0k")]])
+        self.assertEqual([figures(l) for l in sessions], [[("100", "200", "300", "400", "1.0k")], [ONE_FIGURE], [("1.0k", "2.0k", "3.0k", "4.0k", "10.0k")]])
         steps = self.by_step(text)
         self.assertEqual(steps["plan"], ("100", "200", "300", "400", "1.0k"))
         self.assertEqual(steps["build"], ONE_FIGURE)
@@ -248,12 +255,13 @@ class TokenTests(unittest.TestCase):
         """A coordinator transcript (in Herdwright's home's project folder) with (timestamp, usage) messages."""
         folder = self.home / ".claude" / "projects" / "-herdwright"
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / f"{sid}.jsonl").write_text(
-            "".join(json.dumps(assistant(f"{sid}-m{n}", u, ts)) + "\n" for n, (ts, u) in enumerate(usages)))
+        (folder / f"{sid}.jsonl").write_text("".join(json.dumps(assistant(f"{sid}-m{n}", u, ts)) + "\n" for n, (ts, u) in enumerate(usages)))
 
     def acquire(self, sid):
-        with patch.object(self.z, "me", return_value={"pane": None, "agent_session": sid, "pid": os.getpid()}), \
-                patch.object(self.z, "old_coordinator", return_value=None):
+        with (
+            patch.object(self.z, "me", return_value={"pane": None, "agent_session": sid, "pid": os.getpid()}),
+            patch.object(self.z, "old_coordinator", return_value=None),
+        ):
             self.z.cmd_lock(["acquire"])
 
     def coordinator_line(self, text):
@@ -336,9 +344,11 @@ class TokenTests(unittest.TestCase):
     def held(self, t, sessions):
         """Every way a session of task t would be started or prompted; returns what reached herdr."""
         prompts = []
-        with patch.object(self.z, "prompt_worker", side_effect=lambda agent, text: prompts.append(agent) or (True, "")), \
-                patch.object(self.z, "session_agent_state", return_value="idle"), \
-                patch.object(self.z, "require_lock"):
+        with (
+            patch.object(self.z, "prompt_worker", side_effect=lambda agent, text: prompts.append(agent) or (True, "")),
+            patch.object(self.z, "session_agent_state", return_value="idle"),
+            patch.object(self.z, "require_lock"),
+        ):
             with self.assertRaises(SystemExit):
                 self.z.cmd_spawn([str(t), "repo=widget", "base=main", "branch=feature/w", f"brief={self.root / 'profile.md'}", "hat=qa"])
             for s in sessions:
@@ -357,8 +367,11 @@ class TokenTests(unittest.TestCase):
     def relay_cap_answer(self, t):
         q = self.cap_questions(t)[0]
         prompts = []
-        with patch.object(self.z, "prompt_worker", side_effect=lambda agent, text: prompts.append(agent) or (True, "")), \
-                patch.object(self.z, "session_agent_state", return_value="idle"), patch.object(self.z, "require_lock"):
+        with (
+            patch.object(self.z, "prompt_worker", side_effect=lambda agent, text: prompts.append(agent) or (True, "")),
+            patch.object(self.z, "session_agent_state", return_value="idle"),
+            patch.object(self.z, "require_lock"),
+        ):
             self.z.cmd_relay([f"Q{q['id']}", "Lifted, go on."])
         return prompts
 
@@ -447,7 +460,9 @@ class TokenTests(unittest.TestCase):
                 if str(file).startswith(str(self.home)) and str(file).endswith(".jsonl"):
                     opened.append(str(file))
                 return opener(file, *a, **k)
+
             return wrapped
+
         with patch.object(builtins, "open", counting(real_open)), patch.object(io, "open", counting(real_io_open)):
             self.status("--full")
             self.assertEqual(sorted(opened), sorted(str(f) for f in files))

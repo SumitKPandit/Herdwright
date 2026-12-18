@@ -14,7 +14,11 @@ function clock() {
 test("a server that stopped is started again at the next look", async () => {
   const time = clock();
   let starts = 0;
-  keepRunnerServer(async () => void starts++, () => assert.fail("nothing failed"), time.every);
+  keepRunnerServer(
+    async () => void starts++,
+    () => assert.fail("nothing failed"),
+    time.every,
+  );
   assert.equal(starts, 0, "the main view started it; the first look waits its 30 s");
   await time.look();
   await time.look();
@@ -25,7 +29,13 @@ test("a start that keeps failing is said once", async () => {
   const time = clock();
   const said: string[] = [];
   let fails = true;
-  keepRunnerServer(async () => { if (fails) throw failing("hw: the runner's server did not come up: no socket"); }, (problem) => said.push(problem), time.every);
+  keepRunnerServer(
+    async () => {
+      if (fails) throw failing("hw: the runner's server did not come up: no socket");
+    },
+    (problem) => said.push(problem),
+    time.every,
+  );
   await time.look();
   await time.look();
   await time.look();
@@ -41,7 +51,14 @@ test("a look is skipped while the last one still runs", async () => {
   const time = clock();
   let starts = 0;
   let finish = () => {};
-  keepRunnerServer(() => { starts++; return new Promise<void>((resolve) => (finish = resolve)); }, () => {}, time.every);
+  keepRunnerServer(
+    () => {
+      starts++;
+      return new Promise<void>((resolve) => (finish = resolve));
+    },
+    () => {},
+    time.every,
+  );
   const first = time.look();
   await time.look();
   assert.equal(starts, 1);

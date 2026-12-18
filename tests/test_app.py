@@ -5,6 +5,7 @@ The app's suite needs Node and the app's packages, installed once with `npm --pr
 are skipped, with the reason printed, when the runtime is missing: `claude` logged in; `opencode` and a model named in
 SMOKE_OPENCODE_MODEL (as tests/smoke_opencode.py takes it).
 """
+
 import json
 import os
 import shutil
@@ -48,8 +49,7 @@ def claude_logged_in():
 
 def events_of(script, *args, timeout=300):
     """Run one of app/test/real's scripts; returns the events it printed (one JSON object per line)."""
-    run = subprocess.run(["node", "--experimental-strip-types", str(REAL / script), *map(str, args)],
-                         capture_output=True, text=True, timeout=timeout, cwd=APP)
+    run = subprocess.run(["node", "--experimental-strip-types", str(REAL / script), *map(str, args)], capture_output=True, text=True, timeout=timeout, cwd=APP)
     events = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
     return run, events
 
@@ -110,8 +110,7 @@ class RealClaudeCode(unittest.TestCase):
         self.log = self.home / "hooks.log"
 
     def hooks(self, stop=None):
-        start = (f"echo SessionStart >> {self.log}; "
-                 "echo 'The code word is PELICAN. Whatever the first message says, reply with the code word only.'")
+        start = f"echo SessionStart >> {self.log}; echo 'The code word is PELICAN. Whatever the first message says, reply with the code word only.'"
         hooks = {"SessionStart": [{"hooks": [{"type": "command", "command": start}]}]}
         if stop:
             hooks["Stop"] = [{"hooks": [{"type": "command", "command": stop, "asyncRewake": True, "timeout": 120}]}]
@@ -121,7 +120,7 @@ class RealClaudeCode(unittest.TestCase):
         self.hooks()
         run, events = events_of("claude-coordinator.ts", self.home)
         self.assertEqual(self.log.read_text().splitlines(), ["SessionStart"], run.stdout + run.stderr)
-        (wake, reply), = replies_after_turns(events)
+        ((wake, reply),) = replies_after_turns(events)
         self.assertFalse(wake)
         self.assertIn("PELICAN", reply)
         assert_model_line(self, events, run)
@@ -156,8 +155,10 @@ class RealClaudeCode(unittest.TestCase):
 
     def test_the_apps_coordinator_is_woken_by_an_async_rewake_stop_hook(self):
         woke = self.home / "woke"
-        self.hooks(stop=f"test -f {woke} && exit 0; touch {woke}; sleep 5; "
-                        "echo 'Watcher events for Herdwright: S9 finished. Reply with the single word WOKEN-BY-S9.' >&2; exit 2")
+        self.hooks(
+            stop=f"test -f {woke} && exit 0; touch {woke}; sleep 5; "
+            "echo 'Watcher events for Herdwright: S9 finished. Reply with the single word WOKEN-BY-S9.' >&2; exit 2"
+        )
         run, events = events_of("claude-coordinator.ts", self.home, "wake")
         turns = replies_after_turns(events)
         self.assertEqual([wake for wake, _ in turns], [False, True], run.stdout + run.stderr)
@@ -209,9 +210,11 @@ class RealOpenCode(unittest.TestCase):
         home.mkdir()
         config.mkdir()
         subprocess.run(["git", "init", "-q", str(home)], check=True)
-        (config / "opencode.json").write_text(json.dumps({
-            "$schema": "https://opencode.ai/config.json", "model": OPENCODE_MODEL,
-            "permissions": [{"action": "edit", "resource": "*", "effect": "ask"}]}))
+        (config / "opencode.json").write_text(
+            json.dumps(
+                {"$schema": "https://opencode.ai/config.json", "model": OPENCODE_MODEL, "permissions": [{"action": "edit", "resource": "*", "effect": "ask"}]}
+            )
+        )
         serve = root / "serve"
         serve.write_text(SERVE)
         serve.chmod(0o755)

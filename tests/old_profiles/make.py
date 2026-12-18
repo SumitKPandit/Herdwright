@@ -11,6 +11,7 @@ Nothing is written if a file holds a machine path, an email address or a term of
 <out> is `tests/old_profiles/<tag>` unless `--out` says otherwise; <git repo> is this checkout unless `--repo` names
 another. `tests/test_hw_old_profiles.py` reads what this writes; run it again for a new release:
 `python3 tests/old_profiles/make.py v0.3.0`."""
+
 import argparse
 import io
 import os
@@ -32,18 +33,38 @@ STAMP = "2026-01-01 00:00"
 CLOCK = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")  # what `now()` of the releases writes
 MADE_ON = re.compile(r"(Made by `bin/hw first-run` on )\d{4}-\d{2}-\d{2}")
 KEPT_OUT = (".cache", "db/hw.db", "db/hw.db-journal")  # run state, and the database (saved as `hw.sql`)
-LEAKS = {"a machine path": re.compile(r"/(?:Users|home|private|var/folders|tmp)/"),
-         "an email address": re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")}
+LEAKS = {"a machine path": re.compile(r"/(?:Users|home|private|var/folders|tmp)/"), "an email address": re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")}
 NAME = "sam"
 DEMO_REPO = "demo-repo"
 
 # What no command makes: sessions. Only columns the release's table has are written.
 SESSIONS = [
-    {"task_id": 1, "repo": "demo", "base": "main", "branch": "story/abc-1-digest", "worktree": f"{SAVED}/{DEMO_REPO}/.worktrees/abc-1",
-     "agent": "build-t1", "status": "closed", "pr_url": "https://example.invalid/demo/pull/1", "pr_state": "merged",
-     "hat": "build", "model": "claude-test", "effort": "high"},
-    {"task_id": 1, "repo": "demo", "base": "main", "branch": "story/abc-1-digest", "worktree": f"{SAVED}/{DEMO_REPO}/.worktrees/abc-1",
-     "agent": "review-t1", "status": "closed", "hat": "review", "verdict": "clean", "verdict_tree": "0" * 40},
+    {
+        "task_id": 1,
+        "repo": "demo",
+        "base": "main",
+        "branch": "story/abc-1-digest",
+        "worktree": f"{SAVED}/{DEMO_REPO}/.worktrees/abc-1",
+        "agent": "build-t1",
+        "status": "closed",
+        "pr_url": "https://example.invalid/demo/pull/1",
+        "pr_state": "merged",
+        "hat": "build",
+        "model": "claude-test",
+        "effort": "high",
+    },
+    {
+        "task_id": 1,
+        "repo": "demo",
+        "base": "main",
+        "branch": "story/abc-1-digest",
+        "worktree": f"{SAVED}/{DEMO_REPO}/.worktrees/abc-1",
+        "agent": "review-t1",
+        "status": "closed",
+        "hat": "review",
+        "verdict": "clean",
+        "verdict_tree": "0" * 40,
+    },
 ]
 
 # The release's own commands, in the order that makes the rows below (the lock first: writes need it).
@@ -72,8 +93,12 @@ def checkout_of(repo, tag, folder):
     archive = subprocess.run(["git", "-C", str(repo), "archive", tag], check=True, capture_output=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         tar.extractall(folder, filter="data")
-    identity = {"GIT_AUTHOR_NAME": "Saved", "GIT_AUTHOR_EMAIL": "saved@example.invalid",
-                "GIT_COMMITTER_NAME": "Saved", "GIT_COMMITTER_EMAIL": "saved@example.invalid"}
+    identity = {
+        "GIT_AUTHOR_NAME": "Saved",
+        "GIT_AUTHOR_EMAIL": "saved@example.invalid",
+        "GIT_COMMITTER_NAME": "Saved",
+        "GIT_COMMITTER_EMAIL": "saved@example.invalid",
+    }
     for step in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", tag]):
         run(["git", "-C", str(folder), *step], env=os.environ | identity | {"GIT_CONFIG_GLOBAL": os.devnull})
 
@@ -146,12 +171,17 @@ def make(repo, tag, out):
         checkout_of(repo, tag, checkout)
         demo_repo(scratch / DEMO_REPO)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HW_", "ZED_", "CLAUDE", "OPENCODE", "HERDR", "GIT_"))}
-        env |= {"HOME": str(home), "HW_PROFILE_DIR": str(profile), "GIT_CONFIG_GLOBAL": os.devnull,
-                "CLAUDE_CODE_SESSION_ID": "saved-profile-maker", "CLAUDE_PID": str(os.getpid()), "PYTHONDONTWRITEBYTECODE": "1"}
+        env |= {
+            "HOME": str(home),
+            "HW_PROFILE_DIR": str(profile),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "CLAUDE_CODE_SESSION_ID": "saved-profile-maker",
+            "CLAUDE_PID": str(os.getpid()),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
         for args in COMMANDS:
             args = [a.replace("{repo}", str(scratch / DEMO_REPO)) for a in args]
-            done = subprocess.run([sys.executable, str(checkout / "bin" / "hw"), *args], cwd=checkout, env=env, text=True,
-                                  capture_output=True)
+            done = subprocess.run([sys.executable, str(checkout / "bin" / "hw"), *args], cwd=checkout, env=env, text=True, capture_output=True)
             if done.returncode:
                 raise SystemExit(f"make.py: {tag}'s `bin/hw {' '.join(args)}` failed ({done.returncode}):\n{done.stdout}{done.stderr}")
         seed_sessions(profile / "db" / "hw.db")
@@ -160,8 +190,10 @@ def make(repo, tag, out):
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if found := leaks(files, deny_terms()):
-        raise SystemExit("make.py: nothing written, these files hold what must not be committed:\n"
-                         + "\n".join(f"  {name}: {', '.join(what)}" for name, what in found.items()))
+        raise SystemExit(
+            "make.py: nothing written, these files hold what must not be committed:\n"
+            + "\n".join(f"  {name}: {', '.join(what)}" for name, what in found.items())
+        )
     shutil.rmtree(out, ignore_errors=True)
     for name, text in files.items():
         (out / name).parent.mkdir(parents=True, exist_ok=True)

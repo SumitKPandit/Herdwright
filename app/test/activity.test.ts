@@ -15,7 +15,10 @@ test("a wake turn goes to the log, whatever it says", () => {
   model.turnStarted(true, at(13, 58));
   const group = model.reply("The plan for T267 is ready. It needs your approval.");
   assert.ok(group, "the reply goes to the log, not the chat");
-  assert.deepEqual(group.entries.map((e) => [e.text, e.time.getTime()]), [["The plan for T267 is ready. It needs your approval.", at(13, 58).getTime()]]);
+  assert.deepEqual(
+    group.entries.map((e) => [e.text, e.time.getTime()]),
+    [["The plan for T267 is ready. It needs your approval.", at(13, 58).getTime()]],
+  );
 });
 
 // T432, the user (2026-12-16): "send a new message if you've to say something else. If user has sent another message
@@ -28,8 +31,15 @@ test("a wake turn's later text is a new entry; after the user writes, a new line
   model.userSent();
   const second = model.reply("three")!;
   assert.notEqual(second, first);
-  assert.deepEqual(first.entries.map((e) => e.text), ["one", "two"], "a shown entry never changes");
-  assert.deepEqual(second.entries.map((e) => e.text), ["three"]);
+  assert.deepEqual(
+    first.entries.map((e) => e.text),
+    ["one", "two"],
+    "a shown entry never changes",
+  );
+  assert.deepEqual(
+    second.entries.map((e) => e.text),
+    ["three"],
+  );
 });
 
 test("a turn the user started stays in the chat", () => {
@@ -64,7 +74,10 @@ test("several entries fold into one line", () => {
   }
   assert.equal(model.groups.length, 1);
   assert.deepEqual(model.fold(group!), { label: "While you were away", count: "5 updates", from: "13:58", to: "14:41" });
-  assert.deepEqual(group!.entries.map((e) => e.text), ["update 1", "update 2", "update 3", "update 4", "update 5"]);
+  assert.deepEqual(
+    group!.entries.map((e) => e.text),
+    ["update 1", "update 2", "update 3", "update 4", "update 5"],
+  );
 });
 
 test("the line resets when the user writes", () => {

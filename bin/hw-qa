@@ -24,6 +24,7 @@ Report shape (what `plan` writes):
   Evidence: shots/01.png, trace.zip
   Verdict: clean | blockers
 """
+
 import argparse
 import re
 import sys
@@ -37,10 +38,12 @@ RESULTS = ("pass", "fail", "blocked", "skipped")
 ENV_KEYS = ("URL", "Branch", "Commit")
 PLACEHOLDER = re.compile(r"^(_{2,}|<.*>|todo|tbd|\?+|-)?$", re.I)
 BOILERPLATE = re.compile(r"\b(self-review|committed and PR raised|HW:DONE|QA done)\b", re.I)
-EDGE_PROMPTS = ["Empty state: no data, no results, a brand-new account",
-                "Invalid or unexpected input: blank, very long, special characters, wrong type",
-                "Permissions: a user without access, a logged-out session",
-                "Interrupted flow: reload mid-way, back button, double submit"]
+EDGE_PROMPTS = [
+    "Empty state: no data, no results, a brand-new account",
+    "Invalid or unexpected input: blank, very long, special characters, wrong type",
+    "Permissions: a user without access, a logged-out session",
+    "Interrupted flow: reload mid-way, back button, double submit",
+]
 
 
 def find_brief(ref):
@@ -55,9 +58,9 @@ def section(text, *names):
     """Body of the first heading containing any of names (case-insensitive), up to the next heading of the same or higher level."""
     for m in re.finditer(r"^(#{1,6})\s+(.*)$", text, re.M):
         if any(n in m.group(2).lower() for n in names):
-            rest = text[m.end():]
+            rest = text[m.end() :]
             end = re.search(rf"^#{{1,{len(m.group(1))}}}\s", rest, re.M)
-            return rest[:end.start()] if end else rest
+            return rest[: end.start()] if end else rest
     return ""
 
 
@@ -76,8 +79,7 @@ def bullets(body):
 def build_cases(brief_text, changed=()):
     """[(group, title)]: happy path from acceptance criteria and the definition of done, edge cases from the open points
     and the usual prompts, regression from the changed source files."""
-    happy = [i for i in bullets(section(brief_text, "acceptance")) + bullets(section(brief_text, "definition of done"))
-             if not BOILERPLATE.search(i)]
+    happy = [i for i in bullets(section(brief_text, "acceptance")) + bullets(section(brief_text, "definition of done")) if not BOILERPLATE.search(i)]
     open_points = [i for i in bullets(section(brief_text, "open points")) if not re.match(r"(none|nothing)\b", i, re.I)]
     cases = [("Happy path", t) for t in happy or ["The main flow the task describes works end to end"]]
     cases += [("Edge cases", t) for t in open_points + EDGE_PROMPTS]
@@ -127,8 +129,11 @@ def cmd_plan(a):
             return 2
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
-    hwlib.emit({"cases": [{"n": i, "group": g, "title": t} for i, (g, t) in enumerate(cases, 1)], "report": str(Path(a.out) / "report.md") if a.out else None},
-                a.json, lambda d: ([f"wrote {d['report']}"] if d["report"] else text.splitlines()))
+    hwlib.emit(
+        {"cases": [{"n": i, "group": g, "title": t} for i, (g, t) in enumerate(cases, 1)], "report": str(Path(a.out) / "report.md") if a.out else None},
+        a.json,
+        lambda d: [f"wrote {d['report']}"] if d["report"] else text.splitlines(),
+    )
     return 0
 
 
@@ -152,14 +157,17 @@ def check_report(text, folder):
     heads = list(re.finditer(r"^###\s+(\d+)\.\s*(.*)$", text, re.M))
     results = []
     for h, nxt in zip(heads, heads[1:] + [None]):
-        body = text[h.end():nxt.start() if nxt else len(text)]
+        body = text[h.end() : nxt.start() if nxt else len(text)]
         body = re.split(r"^##\s", body, flags=re.M)[0]
         where = f"case {h.group(1)} ({h.group(2).strip()[:40]})"
         res = (value(body, "Result") or "").strip().strip("`*").lower()
         results.append(res)
         if res not in RESULTS:
-            problems.append(f"{where}: no result (pass | fail | blocked | skipped)" if not res or PLACEHOLDER.match(res)
-                            else f"{where}: result '{res}' is not one of {', '.join(RESULTS)}")
+            problems.append(
+                f"{where}: no result (pass | fail | blocked | skipped)"
+                if not res or PLACEHOLDER.match(res)
+                else f"{where}: result '{res}' is not one of {', '.join(RESULTS)}"
+            )
         ev = value(body, "Evidence")
         for name in [e.strip().strip("`") for e in re.split(r"[,;]", ev or "") if recorded(e) and e.strip().lower() not in ("none", "n/a")]:
             p = Path(name).expanduser()
@@ -192,9 +200,18 @@ def cmd_report_check(a):
         print(f"hw-qa: no report found at {path}", file=sys.stderr)
         return 2
     result = check_report(path.read_text(), path.parent)
-    hwlib.emit(result, a.json, lambda d: [f"{path}: " + ("ok" if not d["problems"] else f"{len(d['problems'])} problem(s)")
-                                           + f" ({d['cases']} case(s), verdict {d['verdict'] or 'missing'})"]
-                + ["  - " + x for x in hwlib.cap_lines(d["problems"], 25)])
+    hwlib.emit(
+        result,
+        a.json,
+        lambda d: (
+            [
+                f"{path}: "
+                + ("ok" if not d["problems"] else f"{len(d['problems'])} problem(s)")
+                + f" ({d['cases']} case(s), verdict {d['verdict'] or 'missing'})"
+            ]
+            + ["  - " + x for x in hwlib.cap_lines(d["problems"], 25)]
+        ),
+    )
     return 1 if result["problems"] else 0
 
 
