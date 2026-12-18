@@ -980,7 +980,7 @@ class HwTests(unittest.TestCase):
         self.assertIn("unfilled placeholder", self.output.getvalue())
 
     def test_the_brief_claims_no_push_or_pr_of_its_own_the_delivery_is_worded_from_the_users_rules(self):
-        conn = self.session()
+        self.session()
         (self.root / "config").mkdir(exist_ok=True)
         (self.root / "config" / "projects.json").write_text(json.dumps({
             "worktree_root": str(self.root / "wt"), "repos": {"r": {"path": str(self.root / "r"), "role": "backend"}}}))
@@ -1986,7 +1986,7 @@ class HwTests(unittest.TestCase):
         self.assertIn("asked something", self.output.getvalue())
 
     def test_watch_events_are_queued_with_ids(self):
-        conn = self.session()
+        self.session()
         agent = {"agent_status": "idle", "state_change_seq": 10}
         with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
                 patch.object(self.z, "claim_watcher", return_value=True), \

@@ -6,7 +6,6 @@ import unittest
 from pathlib import Path
 
 import _load
-import hwlib
 
 guard = _load.load("hw-guard")
 GUARD = str(_load.HOME / "bin" / "hw-guard")

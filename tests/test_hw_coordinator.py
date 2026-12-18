@@ -12,7 +12,6 @@ import subprocess
 import threading
 import unittest
 from datetime import datetime
-from pathlib import Path
 from unittest.mock import patch
 
 from test_hw import throwaway_checkout

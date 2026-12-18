@@ -636,7 +636,7 @@ class PretoolTests(unittest.TestCase):
         self.assertIsNotNone(bash(f"git -C {repo} worktree add -b x ../x main"))
         self.assertIsNotNone(bash("git branch x", cwd=repo))
         self.assertIsNotNone(bash(f"echo x > {repo}/a.txt"))
-        self.assertIsNotNone(bash(f"rm -rf /tmp/scratch/worktrees/demo-repo/x"))
+        self.assertIsNotNone(bash("rm -rf /tmp/scratch/worktrees/demo-repo/x"))
         self.assertIsNotNone(decide("Write", file_path=f"{repo}/a.txt"))
         self.assertIn("don't `cd`", bash(f"cd {repo} && ls"))
         self.assertIsNone(bash(f"git -C {repo} log --oneline -3"))  # reads still run
@@ -720,9 +720,9 @@ class PretoolTests(unittest.TestCase):
                     self.assertIn("would run in a directory the guard cannot know", guard(f"cd {home}/{target} && {git}"), (target, git))
                 for rest in ("; ls ../repo", f"; touch {home}/n.txt", " && cat afile | head -3"):  # reads, and a write by its full path
                     self.assertIsNone(guard(f"cd {home}/{target}{rest}"), (target, rest))
-            for line in (f"cd {home}/link; cd ..; touch ../repo/x.txt", f"cd {home}/link && cd .. && touch ../repo/x.txt", f"cd ../home/no/../sub; touch ../repo/x.txt",
+            for line in (f"cd {home}/link; cd ..; touch ../repo/x.txt", f"cd {home}/link && cd .. && touch ../repo/x.txt", "cd ../home/no/../sub; touch ../repo/x.txt",
                          f"ls && cd {home}/sub && touch n.txt", f"mkdir -p {home}/new; cd {home}/new && touch n.txt", f"cd {home}/sub && ls; cd {home} && touch n.txt",
-                         f"git mv sub e; cd sub; touch ../repo/x.txt", f"git -C {home} mv sub e; cd {home}/sub && touch ../../repo/x.txt"):
+                         "git mv sub e; cd sub; touch ../repo/x.txt", f"git -C {home} mv sub e; cd {home}/sub && touch ../../repo/x.txt"):
                 self.assertIn("relative to a directory the guard cannot know", guard(line), line)
             for line in (f"cd {home}/sub && touch ../n.txt", f"cd {home}/sub && cd deep && echo hi > n.txt 2>&1 | cat", f"cd {home}/link && touch n.txt && git add n.txt",
                          f"cd sub && touch n.txt; ls; echo done > {home}/out.txt", f"cd {home} && git commit -q -m x && git log -1 | cat"):

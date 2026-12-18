@@ -46,7 +46,7 @@ class ChecksTests(unittest.TestCase):
     def test_keep_going_runs_all_and_cwd_is_honoured(self):
         code, out, _ = self.run_main("run", "fake", "--keep-going")
         self.assertEqual(code, 1)
-        self.assertIn(f"PASS test", out)
+        self.assertIn("PASS test", out)
         report = json.loads(self.run_main("run", "fake", "--keep-going", "--json")[1])
         self.assertEqual([r["ok"] for r in report["results"]], [True, False, True])
         self.assertEqual(report["results"][1]["exit"], 3)

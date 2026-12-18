@@ -1,6 +1,6 @@
 #!/bin/sh
 # hw-setup — check Herdwright's prerequisites and, on macOS in a terminal after one yes, install the missing ones; install its git guard hooks. Safe to re-run.
-chosen= yes=
+chosen='' yes=
 usage="usage: hw-setup [--yes] [--runtime claude|opencode]"
 while [ $# -gt 0 ]; do
 case "$1" in
@@ -195,6 +195,7 @@ profile="${HW_PROFILE_DIR:-$PWD/profile}"  # where bin/hw looks for it
 # The one runtime the install uses, stored in the profile's settings (also before onboarding has made the profile:
 # `bin/hw coordinator` reads it to open the first session on OpenCode).
 if present python3; then
+  # shellcheck disable=SC2086  # $chosen is empty or one word: empty must pass no argument
   HW_PROFILE_DIR="$profile" bin/hw runtime --choose $chosen || missing=1
 fi
 if [ -f "$profile/profile.md" ]; then
