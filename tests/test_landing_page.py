@@ -304,17 +304,23 @@ class LandingPageTests(unittest.TestCase):
 
     def test_no_screenshot_is_shown_larger_than_its_own_pixels(self):
         # T479: "use the image at it's resolution or lower size, never enlarge": at density D a cap of C css px is C * D
-        # device pixels, so every cap times its density stays within the file's width
+        # device pixels. A cap holds from just above one threshold up to the next, so it is checked at that top density
         css = (SITE / "site.css").read_text()
-        caps = [(1, int(re.search(r":root {[^}]*--shot-max:\s*(\d+)px", css)[1]))]
-        caps += [(float(d), int(c)) for d, c in re.findall(
-            r"@media \(min-resolution: ([\d.]+)dppx\) {\s*:root {\s*--shot-max:\s*(\d+)px", css)]
+        steps = [(float(d), int(c)) for d, c in re.findall(
+            r"@media \(resolution > ([\d.]+)dppx\) {\s*:root {\s*--shot-max:\s*(\d+)px", css)]
+        self.assertEqual(steps, sorted(steps), "thresholds ascend, so a later rule wins")
+        base = int(re.search(r":root {[^}]*--shot-max:\s*(\d+)px", css)[1])
+        highest = float(re.search(r"highest density covered: ([\d.]+)", css)[1])
+        thresholds = [d for d, _ in steps]
+        self.assertEqual(thresholds[:1], [1.0], "the base is for 1x screens only")
+        # (cap, the densest screen it applies to): the base up to the first threshold, each step up to the next one
+        ranges = list(zip([base] + [c for _, c in steps], thresholds + [highest]))
         for shot in [a for tag, a, _, _ in self.page.elements if tag == "img" and a.get("src") != LOGO]:
             natural = int(shot["width"])
             self.assertEqual(png_width(SITE / shot["src"]), natural, "the width attribute is the file's width")
-            for density, cap in caps:
-                with self.subTest(shot["src"], density=density):
-                    self.assertLessEqual(cap * density, natural)
+            for cap, top in ranges:
+                with self.subTest(shot["src"], density=top):
+                    self.assertLessEqual(cap * top, natural)
         self.assertRegex(self.rule(".shot img"), r"max-width:\s*var\(--shot-max\)")
 
     def test_the_second_screenshot_is_smaller_than_the_hero_one(self):

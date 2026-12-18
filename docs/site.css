@@ -54,10 +54,16 @@ a { text-decoration-color: var(--color-accent); text-decoration-thickness: 2px; 
 .lead { font-size: var(--text-lead); color: var(--color-ink-2); max-width: 46ch; }
 .herd { display: block; width: 100%; }
 .herd--lane { height: 88px; }
-/* T479: a still is never shown above its own pixels. --shot-max is its width in css px, less as the screen is denser */
+/* T479: a still is never shown above its own pixels. --shot-max is its width in css px: each rule caps the screens from
+   just above its density up to the next rule's, so the cap times that top density is at most the file's 1360 px
+   (highest density covered: 3) */
 :root { --shot-max: 1360px; }
-@media (min-resolution: 1.5dppx) { :root { --shot-max: 906px; } }
-@media (min-resolution: 2dppx) { :root { --shot-max: 680px; } }
+@media (resolution > 1dppx) { :root { --shot-max: 1088px; } }
+@media (resolution > 1.25dppx) { :root { --shot-max: 906px; } }
+@media (resolution > 1.5dppx) { :root { --shot-max: 777px; } }
+@media (resolution > 1.75dppx) { :root { --shot-max: 680px; } }
+@media (resolution > 2dppx) { :root { --shot-max: 544px; } }
+@media (resolution > 2.5dppx) { :root { --shot-max: 453px; } }
 .shot img { display: block; width: 100%; max-width: var(--shot-max); margin-inline: auto; height: auto; border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); }
 .needs { font-size: var(--text-sm); color: var(--color-muted); max-width: 52ch; }
 
