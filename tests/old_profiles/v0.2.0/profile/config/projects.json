@@ -1,0 +1,9 @@
+{
+  "repos": {
+    "demo": {
+      "path": "/saved/demo-repo",
+      "dev_base": "main"
+    }
+  },
+  "worktree_root": "/saved/.worktrees"
+}

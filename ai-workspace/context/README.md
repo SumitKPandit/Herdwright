@@ -26,7 +26,7 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
 | hw-deny | `bin/hw-deny`, `bin/lib/hwdeny.py` | a hat's deny policy as a PreToolUse hook or OpenCode plugin | hwgates, hwlib, hwshell | hook |
 | hw-pretool | `bin/hw-pretool` | keeps the coordinator from doing the work itself | hwdeny, hwlib, hwshell | hook |
 | hw-plan | `bin/hw-plan` | plan check, tick and progress | hwlib | `hw-plan --help` |
-| gates | `bin/lib/hwgates.py` | written rules turned into refusals (assignment, merge gate) | hwemployee, hwlib | library |
+| gates | `bin/lib/hwgates.py` | written rules turned into refusals (assignment, merge gate, core PR gate and the suite stamp: change-maps.md "Core PR gate") | hwemployee, hwlib | library |
 | conductor | `bin/lib/hwconductor.py` | moves a task from plan to build to review/QA; replaces a handed-over build with a fresh one (`replace_handed_over`, with `fresh_session_args`, which relay's `replace_gone` reuses for a session whose agent is gone); merges a task with clean review and QA and carries its core commits to main (`merge_clean`) | hwlib, hwgates | library |
 | tidy | `bin/lib/hwtidy.py` | finds the profile lines `bin/hw tidy` proposes to drop (duplicate, enforced, stale) and drops accepted ones from text | none | library |
 | shared | `bin/lib/hwlib.py` | paths, git, plans, answers, AI-DLC detection | hwrunner (`live_agents`) | library |

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""hw-pr — read-only PR state, blocking CI wait and ready-for-review check (GitHub, through `gh`).
+"""hw-pr — PR state, blocking CI wait, ready-for-review check and a gated PR opening (GitHub, through `gh`).
 
-Ported from firstmate's fm-pr-state / fm-pr-health / fm-pr-poll. It never posts, approves, marks ready or merges:
-outward actions stay with the worker or the user.
+Ported from firstmate's fm-pr-state / fm-pr-health / fm-pr-poll. Apart from `create`, which opens a core PR only past
+the PR gate, it never posts, approves, marks ready or merges: outward actions stay with the worker or the user.
 firstmate: Copyright (c) 2026 Kun Chen, MIT licence, see THIRD_PARTY_LICENSES.md.
 
 Usage
@@ -20,17 +20,25 @@ Usage
       and that the user's reviewers were requested (default list: GitHub handles in profile knowledge/people.md).
       exit 0 ready · 1 problems listed · 2 lookup error
 
+  hw-pr create --head <ref> --base <ref> [--repo-dir <dir>] -- <gh pr create arguments>
+      open a core PR of Herdwright, once, with `gh pr create <arguments>` run in <dir> (default .), but only when the core PR
+      gate is clean for <ref> against <base-ref> (the branch the PR is against, e.g. origin/main): the full suite passed on
+      the head's code (`bin/hw gate suite`), and every task named in the commits <base>..<head> has a clean review and qa
+      by non-authors. Otherwise nothing is opened: every problem is printed, exit 1. HW_GATE_OVERRIDE is not honoured here.
+
 Waiting never exceeds the Bash tool's 600 s limit with the default --timeout.
 """
 import argparse
 import json
 import re
 import sqlite3
+import subprocess
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import hwgates  # noqa: E402
 import hwlib  # noqa: E402
 import hwpr  # noqa: E402
 
@@ -239,6 +247,14 @@ def cmd_ready(a, fetcher=fetch, handles=people_github_handles):
     return 0 if not problems else 1
 
 
+def cmd_create(a):
+    reason = hwgates.pr_gate_reason(a.repo_dir, a.head, a.base)
+    if reason:
+        print(f"hw-pr: not opened, the PR gate is not clean:\n{reason}", file=sys.stderr)
+        return 1
+    return subprocess.run(["gh", "pr", "create", *a.gh_arguments], cwd=a.repo_dir).returncode
+
+
 def build_parser():
     ap = argparse.ArgumentParser(prog="hw-pr", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -253,13 +269,20 @@ def build_parser():
             p.add_argument("--title-pattern", default=TITLE_PATTERN)
             p.add_argument("--base")
             p.add_argument("--reviewers", help="comma-separated; default from knowledge/people.md (GitHub only)")
+    create = sub.add_parser("create")
+    create.add_argument("--head", required=True, help="the ref the PR is from (a branch of the checkout)")
+    create.add_argument("--base", required=True, help="the ref the PR is against, as the checkout has it (e.g. origin/main)")
+    create.add_argument("--repo-dir", default=".")
+    create.add_argument("gh_arguments", nargs=argparse.REMAINDER, help="after `--`: the arguments of `gh pr create`")
     return ap
 
 
 def main(argv=None):
     a = build_parser().parse_args(argv)
     try:
-        return {"state": cmd_state, "wait": cmd_wait, "ready-check": cmd_ready}[a.cmd](a)
+        if a.cmd == "create":
+            a.gh_arguments = a.gh_arguments[1:] if a.gh_arguments[:1] == ["--"] else a.gh_arguments
+        return {"state": cmd_state, "wait": cmd_wait, "ready-check": cmd_ready, "create": cmd_create}[a.cmd](a)
     except PrLookupError as e:
         print(f"hw-pr: {e}", file=sys.stderr)
         return 2
