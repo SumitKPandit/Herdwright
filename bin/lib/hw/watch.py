@@ -358,11 +358,12 @@ def cmd_hook(args):
     .claude/settings.json). The first three act only in the session that holds the profile lock, arm and stop-guard
     only while sessions are tracked, so read-only sessions are untouched.
       session-start  (SessionStart) session start as a mechanism: see session_start_hook.
-      arm         (Stop, asyncRewake) counts the turn that ended (tracked work or not), shows again the un-acked events now due (see
-                  wake_queue), and otherwise runs the watcher inside the hook: re-arming takes no model turn. It exits
+      arm         (Stop, asyncRewake) counts the turn that ended (tracked work or not) and retires the events it had in
+                  front of it (queue_end_turn), then runs the watcher inside the hook: re-arming takes no model turn. It exits
                   2, which wakes Herdwright with the events on stderr, only when there are events (or the lock is lost).
                   One watcher at a time; it gives up quietly when no work is tracked any more.
-      stop-guard  (Stop) blocks ending a turn with tracked work and no live watcher, once per stop (stop_hook_active).
+      stop-guard  (Stop) blocks ending a turn with tracked work and no live watcher, once per stop (stop_hook_active),
+                  and leaves the stamp that lets the coordinator arm one itself (hwlib.stop_guard_asked_path).
       turn-start  (UserPromptSubmit) records that a turn of Herdwright is running, and tells a terminal coordinator
                   whose context reached the compaction level to have the user type /compact (compaction_notice)."""
     mode = args[0] if args else ""
@@ -384,7 +385,7 @@ def cmd_hook(args):
             return
         if mode == "arm":
             remember_reply(data)
-            queue_end_turn()  # every turn of Herdwright counts, with work tracked or not, so the count keeps up
+            queue_end_turn(ack=True)  # every turn of Herdwright counts, with work tracked or not; its events are retired
         if (mode == "stop-guard" and data.get("stop_hook_active")) or not has_tracked_work():  # the flag first: never loops
             return
         if mode == "stop-guard":
@@ -395,6 +396,8 @@ def cmd_hook(args):
                 time.sleep(0.3)
             else:
                 return
+            hwlib.stop_guard_asked_path(PROFILE_DIR).parent.mkdir(parents=True, exist_ok=True)
+            hwlib.stop_guard_asked_path(PROFILE_DIR).touch()  # bin/hw-pretool lets the coordinator arm one, once
             print("hw: sessions are tracked but no watcher is running, so you'd miss a worker finishing or asking. "
                   "Arm one: run `bin/hw watch --once` in the background (Bash run_in_background), then end your turn.",
                   file=sys.stderr)
@@ -402,21 +405,13 @@ def cmd_hook(args):
         ARM_STAMP_PATH.parent.mkdir(parents=True, exist_ok=True)
         ARM_STAMP_PATH.touch()
         armed_at = time.time()
-        again = []
-        if queue_due():
-            time.sleep(ARM_MIN_SECONDS)  # wait first, so the queue is read right before the wake is printed
-            again = queue_represent()
-            for line in again:
-                print(line, file=sys.stderr, flush=True)
-        woke = bool(again)
-        if not woke:
-            if watcher_alive():
-                return
-            try:
-                with contextlib.redirect_stdout(sys.stderr):
-                    woke = cmd_watch(["--once", "--exit-when-idle"])
-            except SystemExit as e:  # 3: lock lost (the message is already on stderr); 4: another watcher won the race
-                woke = e.code == 3
+        if watcher_alive():
+            return
+        try:
+            with contextlib.redirect_stdout(sys.stderr):
+                woke = cmd_watch(["--once", "--exit-when-idle"])
+        except SystemExit as e:  # 3: lock lost (the message is already on stderr); 4: another watcher won the race
+            woke = e.code == 3
         if woke:
             time.sleep(max(0, ARM_MIN_SECONDS - (time.time() - armed_at)))
             sys.exit(2)

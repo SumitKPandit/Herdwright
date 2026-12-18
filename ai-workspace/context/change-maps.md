@@ -329,3 +329,45 @@ fold_in_background, memory_fold, fold_answer, write_lessons, write_topics, conso
 has a third start-file hook. OpenCode has no capture yet.
 Find all: `grep -rn "memory" bin/hw bin/lib/hw .claude/settings.json`
 Checked by: `tests/test_memory.py`
+
+## Who answered a question (T477)
+Rule: an answer is the user's unless Herdwright gave it itself (`--herdwright`); a worker is told whose it is, and a
+brief notes the user's under "Decisions already made by the user" and Herdwright's under "Decisions Herdwright made".
+Lives in: `bin/lib/hw/store.py: SCHEMA` and `bin/lib/hwlib.py: ensure_session_schema` — `questions.answered_by`;
+`bin/lib/hwlib.py: HERDWRIGHT_ANSWER, answerer, answer_line, take_answers, task_answers` — the wording;
+`bin/lib/hw/tasks.py: answer_question, cmd_q` and `bin/lib/hw/sessions.py: cmd_relay, note_decision,
+HERDWRIGHT_DECISIONS_HEADING` — recording; `bin/lib/hwemployee.py: answers` — `hw-employee answers --task`.
+Find all: `grep -rn "answered_by\|HERDWRIGHT_ANSWER\|answerer\|answer_line" bin`
+Checked by: `tests/test_hw_coordinator.py: RelayTests`
+
+## Watcher arming and acks on Claude Code (T477)
+Rule: the Stop hook arms the watcher and, at a turn's end, retires the events that turn had in front of it (one
+delivered mid-turn waits for the turn that reads it); the coordinator never runs `bin/hw watch` itself unless the
+stop-guard just asked, once. OpenCode keeps acking by hand (`WAKE_HEADING`, `due_by_reply`).
+Lives in: `bin/lib/hw/reports.py: queue_end_turn, due_by_turn` — the ack; `bin/lib/hw/watch.py: cmd_hook` — arm and
+stop-guard (its stamp `hwlib.stop_guard_asked_path`); `bin/hw-pretool: watcher_problem` — the refusal;
+`bin/lib/hw/configure.py: cmd_start, cmd_help` — the watcher and un-acked lines; `manual.md` "Watch";
+`.claude/skills/check-workers/SKILL.md` step 3; `docs/reference.md` "On Claude Code".
+Find all: `grep -rn "queue_end_turn\|stop_guard_asked_path\|watcher_problem\|bin/hw ack" bin manual.md docs .claude`
+Checked by: `tests/test_hw.py: HwTests`, `tests/test_hw_pretool.py: PretoolTests`, `tests/test_hw_assign.py: WatcherAndStartTests`
+
+## Where a task branch starts (T477)
+Rule: a new branch starts at from= when given, else at the newer of `origin/<base>` and the local `<base>` (origin's
+when they diverged, said in one line); a reused worktree behind that start is fast-forwarded when its branch has no
+commits of its own and no tracked changes, else named and left.
+Lives in: `bin/lib/hw/settings.py: branch_start, has_ref, is_ancestor`; `bin/lib/hw/spawn.py: cmd_spawn, catch_up`.
+Find all: `grep -n "branch_start\|catch_up" bin/lib/hw/*.py`
+Checked by: `tests/test_e2e_loop.py: Spawn`
+
+## Spawn refuses a brief once (T477)
+Rule: every problem of a brief (placeholders, missing sections, an analyst's report and evidence paths) is named in
+one refusal.
+Lives in: `bin/lib/hw/spawn.py: brief_problems, analyst_brief_paths, cmd_spawn`.
+Find all: `grep -n "brief_problems\|analyst_brief_paths" bin/lib/hw/spawn.py`
+Checked by: `tests/test_hw_assign.py: SpawnTests, AnalystTests`, `tests/test_e2e_loop.py: Brief`
+
+## A build's plan records (T477)
+Rule: a build's first prompt cites its plan's recorded check and approval (or says approval is off), so it does not ask.
+Lives in: `bin/lib/hwlib.py: plan_record, plan_recorded, plan_records_line`; `bin/lib/hw/sessions.py: hat_intro`.
+Find all: `grep -rn "plan_records_line\|plan_record(" bin`
+Checked by: `tests/test_hw_assign.py: FourStepTests`

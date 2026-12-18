@@ -139,6 +139,13 @@ class SpawnTests(AssignCase):
         self.assertIn("unknown repo 'web'. Known: api", self.output.getvalue())
         self.assertEqual(self.herdr_calls, [])
 
+    def test_spawn_names_every_problem_of_a_brief_at_once(self):
+        self.brief.write_text("# Brief\n\n## Goal\n<FILL: the goal>\n\n## Plan\n- one\n")
+        self.refused("build", "unfilled placeholder(s), e.g. <FILL: the goal>")
+        self.assertIn("lacks ## Definition of done", self.output.getvalue())
+        self.assertEqual(self.output.getvalue().count("hw: "), 1)  # one refusal
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
+
     def test_build_records_the_session_and_writes_its_files(self):
         sid = self.spawn("build")
         s = self.session(sid)
@@ -625,6 +632,29 @@ class FourStepTests(AssignCase):
         self.assertIn('"looks right, go"', self.conn.execute("SELECT text FROM events WHERE kind='plan-approve'").fetchone()[0])
         self.assertEqual(self.session(self.spawn("build"))["hat"], "build")
 
+    def plan_records(self):
+        """{kind: (ts, text)} of the plan's check and approval events."""
+        return {r[0]: (r[1], r[2]) for r in self.conn.execute(
+            "SELECT kind, ts, text FROM events WHERE task_id=20 AND kind IN ('plan-check', 'plan-approve')")}
+
+    def test_the_builds_first_prompt_cites_the_plans_check_and_approval(self):
+        self.planned()
+        self.approval_by_hand()
+        self.hw(self.z.cmd_plan, "check", "T20", "ok")
+        self.hw(self.z.cmd_plan, "approve", "T20", "Approve")
+        self.spawn("build")
+        (check_ts, check), (approve_ts, approve) = map(self.plan_records().get, ("plan-check", "plan-approve"))
+        self.assertIn(f"Its plan is on record as checked ({check_ts}: \"{check}\") and approved ({approve_ts}: "
+                      f"\"{approve}\"): an AI-DLC plan's `Status: approved on <date>` cites both. ", self.first_prompt())
+
+    def test_with_approval_off_the_builds_first_prompt_says_so(self):
+        self.planned()
+        self.hw(self.z.cmd_plan, "check", "T20", "ok")
+        self.spawn("build")
+        check_ts, check = self.plan_records()["plan-check"]
+        self.assertIn(f"Its plan is on record as checked ({check_ts}: \"{check}\"); plan approval is off, so it needs "
+                      f"no approval: an AI-DLC plan's `Status: approved on <date>` cites the check. ", self.first_prompt())
+
     def test_the_users_words_may_begin_like_a_repo_argument(self):
         self.planned()
         self.hw(self.z.cmd_plan, "check", "T20", "ok")
@@ -754,6 +784,14 @@ class AnalystTests(AssignCase):
             self.refused("analyst", "must be a folder under .cache/evidence/")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
 
+    def test_spawn_names_every_problem_of_an_analyst_brief_at_once(self):
+        brief = self.analyst_brief(self.report, self.briefs)  # evidence outside .cache/evidence/
+        self.brief.write_text(brief[:brief.index("## Plan")] + brief[brief.index("## Definition of done"):])
+        self.refused("analyst", "lacks ## Plan")
+        self.assertIn("must be a folder under .cache/evidence/", self.output.getvalue())
+        self.assertEqual(self.output.getvalue().count("hw: "), 1)  # one refusal
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
+
     def test_an_analyst_starts_without_a_plan_session_and_is_told_its_report_and_evidence(self):
         sid = self.spawn("analyst")  # a normal task: a build would wait for a plan session
         s = self.session(sid)
@@ -826,6 +864,21 @@ class WatcherAndStartTests(AssignCase):
             self.z.cmd_start([])
         self.assertEqual(labels, ["sessions out of step with the DB (hw-crew)", "core commits not on main yet (hw-core-sync)",
                                   "git guard (hw-guard)"])
+
+    def test_start_leaves_arming_the_watcher_to_the_stop_hook(self):
+        self.spawn("build")  # a tracked session
+        (self.profile / "config" / "settings.json").write_text(json.dumps({"runtime": "claude"}))
+        event = {"id": 1, "ts": "2026-12-18 07:00", "text": "S1 asks"}
+        with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "cmd_lock"), \
+                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
+                patch.object(self.z, "queue_pending", return_value=[event]), \
+                patch.object(self.z, "script_findings", return_value=[]):
+            self.z.cmd_start([])
+        out = self.output.getvalue()
+        self.assertIn("watcher: NOT RUNNING; the Stop hook arms it at the end of this turn\n", out)
+        self.assertIn("Un-acked wake events (handle them; the Stop hook retires each once a turn that read it ends):", out)
+        self.assertNotIn("watch --once", out)
+        self.assertNotIn("bin/hw ack", out)
 
     def test_start_checks_live_sessions_only(self):
         calls = []
@@ -1071,7 +1124,7 @@ class OpenCodeTests(AssignCase):
                 patch.object(self.z, "arm_watcher", side_effect=lambda: armed.append(1)):
             self.z.cmd_start([])
         self.assertEqual(armed, [])
-        self.assertIn("watcher: NOT RUNNING — arm it: run `bin/hw watch --once` with Bash run_in_background", self.output.getvalue())
+        self.assertIn("watcher: NOT RUNNING; the Stop hook arms it at the end of this turn", self.output.getvalue())
 
 
 class RenderedPolicyTests(AssignCase):

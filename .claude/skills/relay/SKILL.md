@@ -9,8 +9,10 @@ description: Pass the user's answers or new instructions to the right worker ses
    answer belongs to, ask the user — don't guess.
 2. One command does the rest, in the right order: `bin/hw relay Q<id> "<answer, verbatim>" [Q<id> "<answer>" …]`.
    It prompts each worker once with all its answers, records them, and notes them in the session's brief under
-   "Decisions already made by the user". It checks every worker first: one without a live agent refuses the whole
-   command, and nothing is sent or recorded for any of them. A worker that is `working` is not interrupted (a prompt
+   "Decisions already made by the user". An answer that is Herdwright's own, not the user's, takes `--herdwright` (also
+   on `q answer`): it is noted under "Decisions Herdwright made" and the worker is told it is Herdwright's. It checks every worker first: an external one refuses the whole
+   command, and nothing is sent or recorded for any of them. A worker whose agent is gone is closed (worktree kept) and
+   a fresh session of its hat takes the answer; if that cannot start, the output gives the exact `bin/hw spawn` line. A worker that is `working` is not interrupted (a prompt
    mid-task can drop the rest of its plan): its answers are recorded and noted, it reads them between steps with
    `hw-employee answers`, and the watcher prompts it with what it has not read once it is idle. Add `--redirect` only
    when you mean to change what it is doing now. If a prompt fails part-way, it says which questions are recorded and

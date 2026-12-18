@@ -59,10 +59,7 @@ def replace_handed_over(conn, cli, s, mine):
             return None
         mine["close_failed"][str(s["id"])] = out
         return f"{tag} handed over but close failed: {out.strip().splitlines()[-1] if out.strip() else rc}"
-    rid = s["claude_session_id"] or ""
-    runtime = ["runtime=" + ("opencode" if rid.startswith("ses_") else "claude")] if rid else []  # unknown: the install's
-    args = [str(s["task_id"]), f"repo={s['repo']}", f"base={s['base']}", f"branch={s['branch']}", f"brief={s['brief']}",
-            "hat=build", *runtime]
+    args = fresh_session_args(s, "build")
     rc, out = _run(conn, cli, ["spawn", *args])
     if rc == 0:
         new = conn.execute("SELECT text FROM events WHERE task_id=? AND kind='spawn' ORDER BY id DESC", (s["task_id"],)).fetchone()
@@ -72,6 +69,15 @@ def replace_handed_over(conn, cli, s, mine):
     why = "it waits for a slot (queued)" if rc == 75 else (out.strip().splitlines() or [f"spawn exited {rc}"])[-1]
     _event(conn, s["task_id"], f"S{s['id']} handed over: closed; fresh build not started: {why}")
     return f"{tag} handed over and was closed; its fresh build did not start: {why} (bin/hw spawn {shlex.join(args)})"
+
+
+def fresh_session_args(s, hat):
+    """`bin/hw spawn` arguments for a fresh `hat` session in closed session `s`'s place: its task, repo, base, branch,
+    brief and runtime."""
+    rid = s["claude_session_id"] or ""
+    runtime = ["runtime=" + ("opencode" if rid.startswith("ses_") else "claude")] if rid else []  # unknown: the install's
+    return [str(s["task_id"]), f"repo={s['repo']}", f"base={s['base']}", f"branch={s['branch']}", f"brief={s['brief']}",
+            f"hat={hat}", *runtime]
 
 
 def takes_done(conn, alerts, s, needs_judgment):

@@ -437,14 +437,14 @@ def question(conn, ref):
     return q
 
 
-def answer_question(conn, q, ans, delivered=False, resume=None):
+def answer_question(conn, q, ans, delivered=False, resume=None, by=None):
     """Record the user's answer; the task stops waiting once none of its questions is open, and so does the session
     when `resume` (default: `delivered`) says it works again. `delivered`: the session that asked was just prompted
     with it. Otherwise it is left for that session to read (`hw-employee answers`), and the watcher prompts it once it
     is idle and a slot is free (deliver_answers), which sets it running. A question no session asked has nobody to
-    deliver to."""
-    conn.execute("UPDATE questions SET answer=?, status='answered', answered_at=?, delivered_at=? WHERE id=?",
-                 (ans, now(), now() if delivered or not q["session_id"] else None, q["id"]))
+    deliver to. `by`: hwlib.HERDWRIGHT_ANSWER for Herdwright's own answer, None for the user's."""
+    conn.execute("UPDATE questions SET answer=?, status='answered', answered_at=?, delivered_at=?, answered_by=? WHERE id=?",
+                 (ans, now(), now() if delivered or not q["session_id"] else None, by, q["id"]))
     if q["task_id"]:
         log_event(conn, q["task_id"], "answer", f"Q{q['id']}: {ans}")
         touch_task(conn, q["task_id"])
@@ -494,7 +494,7 @@ def cmd_next(args):
 
 def cmd_q(args):
     if not args:
-        die("q add <task-id|-> <question> [session=S] | q answer <qid> <answer> | q list | q show <qid>")
+        die("q add <task-id|-> <question> [session=S] | q answer <qid> [--herdwright] <answer> | q list | q show <qid>")
     sub, rest = args[0], args[1:]
     conn = db()
     if sub in ("add", "answer"):
@@ -510,8 +510,10 @@ def cmd_q(args):
                 parts.append(a)
         print(f"Q{add_question(conn, tid, sid, ' '.join(parts))}")
     elif sub == "answer":
+        by = hwlib.HERDWRIGHT_ANSWER if "--herdwright" in rest else None
+        rest = [a for a in rest if a != "--herdwright"]
         q = question(conn, rest[0])
-        answer_question(conn, q, " ".join(rest[1:]))
+        answer_question(conn, q, " ".join(rest[1:]), by=by)
         if q["session_id"]:
             print(f"recorded Q{q['id']}: S{q['session_id']} reads it with `hw-employee answers`, or the watcher prompts it once it is idle")
     elif sub == "list":

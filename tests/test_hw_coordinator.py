@@ -1031,19 +1031,64 @@ class RelayTests(CoordinatorCase):
     def test_two_workers_are_both_checked_before_either_is_prompted(self):
         """With the second worker not promptable, the first had already received its answer and nothing was recorded."""
         other, q3 = self.second_worker()
-        self.state.stop()
-        with patch.object(self.z, "session_agent_state", side_effect=lambda s: "gone" if s["id"] == other else "idle"):
+        ts = "2026-10-27 09:00"
+        self.conn.execute("INSERT INTO tasks(id,title,status,created_at,updated_at) VALUES (21,'Other','active',?,?)", (ts, ts))
+        self.conn.execute("UPDATE sessions SET task_id=21 WHERE id=?", (other,))
+        self.conn.execute("UPDATE questions SET task_id=21 WHERE id=?", (q3,))
+        self.conn.commit()
+        capped = lambda conn, tid: "T21 is stopped at its token cap" if tid == 21 else None  # noqa: E731
+        with patch.object(self.z, "token_cap_hold", side_effect=capped):
             self.dies(lambda: self.z.cmd_relay([f"Q{self.q1}", "use port 9196", f"Q{q3}", "eu"]),
-                      f"S{other} has no live agent", "Nothing was sent and nothing recorded.")
+                      "T21 is stopped at its token cap", "Nothing was sent and nothing recorded.")
         self.mock_prompt_worker.assert_not_called()
         self.assertEqual([self.question(q)["status"] for q in (self.q1, q3)], ["open", "open"])
         self.assertNotIn("9196", self.brief.read_text())
+        self.state.stop()
         with patch.object(self.z, "session_agent_state", side_effect=lambda s: "working" if s["id"] == other else "idle"):
             self.z.cmd_relay([f"Q{self.q1}", "use port 9196", f"Q{q3}", "eu"])  # one idle, one working: only the idle one is prompted
         self.state.start()
         self.assertEqual([c.args[0] for c in self.mock_prompt_worker.call_args_list], ["build-t20"])
         self.assertEqual([(self.question(q)["status"], self.question(q)["delivered_at"] is None) for q in (self.q1, q3)],
                          [("answered", False), ("answered", True)])
+
+    def gone(self, spawned=(0, '{"task": "T20", "session": "S9", "agent": "plan-t20"}\n')):
+        """A plan session of the task whose agent is gone, with a question; relay's `bin/hw` children are faked, the
+        spawn answering `spawned`. Returns (session, question, the children's arguments)."""
+        self.conn.execute("UPDATE sessions SET status='closed' WHERE id=?", (self.sid,))  # one writer per worktree
+        self.conn.commit()
+        sid = self.spawn("plan")
+        qid = self.z.add_question(self.conn, 20, sid, "Which copy?")
+        self.conn.commit()
+        self.mock_prompt_worker.reset_mock()  # its first prompt
+        calls = []
+        cli = lambda args: calls.append(args) or ((0, "closed") if args[0] == "close" else spawned)  # noqa: E731
+        for name, kwargs in (("hw_cli", {"side_effect": cli}),
+                             ("session_agent_state", {"side_effect": lambda s: "gone" if s["id"] == sid else "idle"})):
+            self.enterContext(patch.object(self.z, name, **kwargs))
+        return sid, qid, calls
+
+    def test_an_answer_to_a_gone_agent_is_recorded_and_a_fresh_session_of_its_hat_takes_it(self):
+        sid, qid, calls = self.gone()
+        s = self.session(sid)
+        self.z.cmd_relay([f"Q{qid}", "the short one"])
+        self.mock_prompt_worker.assert_not_called()
+        self.assertEqual((self.question(qid)["status"], self.question(qid)["answer"]), ("answered", "the short one"))
+        self.assertIn(f'Q{qid} "Which copy?": "the short one"', self.brief.read_text())
+        self.assertEqual(calls, [["close", f"S{sid}", "keep-worktree"],
+                                 ["spawn", "20", f"repo={s['repo']}", f"base={s['base']}", f"branch={s['branch']}",
+                                  f"brief={s['brief']}", "hat=plan"]])
+        self.assertIn(f"S{sid} had no live agent: closed it, keeping its worktree, and started S9 (plan) on T20, which reads "
+                      f"the answer with `hw-employee answers --task`", self.output.getvalue())
+
+    def test_a_fresh_session_that_does_not_start_is_named_with_its_spawn_line(self):
+        sid, qid, calls = self.gone(spawned=(75, "hw: queued: 3 of 3 sessions are open"))
+        s = self.session(sid)
+        self.z.cmd_relay([f"Q{qid}", "the short one"])
+        self.assertEqual(self.question(qid)["answer"], "the short one")
+        self.assertIn('"the short one"', self.brief.read_text())
+        self.assertIn(f"S{sid} had no live agent: closed it, keeping its worktree; its fresh plan session did not start: it "
+                      f"waits for a slot (queued) (bin/hw spawn 20 repo={s['repo']} base={s['base']} branch={s['branch']} "
+                      f"brief={s['brief']} hat=plan)", self.output.getvalue())
 
     def test_a_prompt_that_fails_for_the_second_worker_leaves_the_first_recorded_and_not_prompted_again(self):
         other, q3 = self.second_worker()
@@ -1080,6 +1125,41 @@ class RelayTests(CoordinatorCase):
         self.dies(lambda: self.z.cmd_relay([f"Q{self.q1}", "  "]), f"no answer given for Q{self.q1}")
         self.assertEqual(self.question(self.q1)["status"], "open")
         self.mock_prompt_worker.assert_not_called()
+
+    def test_herdwrights_own_answer_is_noted_and_sent_as_herdwrights(self):
+        self.z.cmd_relay([f"Q{self.q1}", "use port 9196", "--herdwright"])
+        (agent, text), = [c.args for c in self.mock_prompt_worker.call_args_list]
+        self.assertEqual(text, f"Answer from Herdwright to your question Q{self.q1} (Which port?): use port 9196\nContinue.")
+        self.assertEqual(self.question(self.q1)["answered_by"], "herdwright")
+        brief = self.brief.read_text()
+        users = brief[brief.index("## Decisions already made by the user"):brief.index("## Plan")]
+        self.assertNotIn("9196", users)
+        self.assertRegex(brief, r'\n## Decisions Herdwright made\n- Herdwright \(\d{4}-\d\d-\d\d \d\d:\d\d\), Q%d "Which port\?": '
+                                r'"use port 9196"\n$' % self.q1)
+
+    def test_q_answer_marks_herdwrights_own_answer(self):
+        self.z.cmd_q(["answer", f"Q{self.q1}", "--herdwright", "use port 9196"])
+        q = self.question(self.q1)
+        self.assertEqual((q["answer"], q["answered_by"]), ("use port 9196", "herdwright"))
+        self.z.cmd_q(["answer", f"Q{self.q2}", "No."])
+        self.assertIsNone(self.question(self.q2)["answered_by"])  # the user's
+        with patch.object(self.z, "slot_free", return_value=True):
+            self.z.deliver_answers(self.conn, self.session(self.sid), 1, {})
+        (agent, text), = [c.args for c in self.mock_prompt_worker.call_args_list]
+        self.assertEqual(text, f"Answer from Herdwright to your question Q{self.q1} (Which port?): use port 9196\n"
+                               f"Answer from the user to your question Q{self.q2} (Rename the flag?): No.\nContinue.")
+
+    def test_an_external_sessions_question_is_still_refused(self):
+        self.conn.execute("UPDATE sessions SET external=1 WHERE id=?", (self.sid,))
+        self.conn.commit()
+        for state in ("idle", "gone"):
+            with patch.object(self.z, "session_agent_state", return_value=state):
+                self.dies(lambda: self.z.cmd_relay([f"Q{self.q1}", "use port 9196"]), f"S{self.sid} is external",
+                          "Nothing was sent and nothing recorded.")
+        self.mock_prompt_worker.assert_not_called()
+        self.assertEqual(self.question(self.q1)["status"], "open")
+        self.assertNotIn("9196", self.brief.read_text())
+        self.assertEqual(self.session(self.sid)["status"], "waiting_user")
 
     def test_a_brief_without_the_section_gets_one(self):
         self.brief.write_text("# Brief\n\n## Plan\n- one\n")
