@@ -64,6 +64,19 @@ window with a stubbed bridge (a scenario's name must not be a renderer module's:
 `built-renderer.test.ts` after its build: two test files building `dist` at once clobber it.
 For the same reason a watcher a test stops (`World.stop`, `stop_watcher`) is ended with its whole process group.
 
+## Pull-request checks (T480)
+`.github/workflows/checks.yml` runs on every pull request to `main` as five jobs whose names the maintainer makes required in the
+repo's settings (do not rename them): `format` (`ruff format --check`, `prettier --check`), `lint` (`ruff check`, `compileall`,
+`shellcheck`, `actionlint`, `git diff --check`), `typecheck` (`npm --prefix app run typecheck`), `tests` (`npm --prefix app ci`,
+then `cd tests && python3 -B run_parallel.py`) and `secrets` (`gitleaks` on the pull request's commits). `tests/test_ci_workflow.py`
+guards its shape: pull_request only, no secret, read-only token, timeouts, actions pinned to full commits, tools to exact versions,
+`fetch-depth: 0` (tests build old profiles from release tags). Settings: `ruff.toml` (rules `F`, `E9`; `bin/hw` and `bin/lib/hw/*.py`
+share one namespace, so their cross-file names and imports are exempt: `PARTS` in `bin/hw`) and `.prettierrc.json`, both
+`160` wide, the width that changed the fewest lines. The suite runs on `macos-latest` only: on Linux `bin/hw-setup`'s install lines
+fail under dash (`set -o pipefail`), which makes `test_hw_setup.SetupCase` hang, and more classes fail
+(`ai-workspace/changes/t480-repo-ci/verification.md`). Settings the repo owner makes in GitHub (not in the repo): the five checks
+required to merge, set after the first run lists them, and approval of workflow runs from a fork's first pull request.
+
 ## Docs index
 - `README.md` (repo root): the one-screen front page (at most 300 words); `docs/reference.md`: the full reference
   it links. Every statement in both names the test behind it. `docs/index.html`: the public landing page, same rule.
