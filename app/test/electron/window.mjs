@@ -8,7 +8,7 @@ import { guardNavigation } from "../../dist/main/navigation.js";
 import { renderCardText, renderReply } from "../../dist/main/reply.js";
 
 process.on("unhandledRejection", (error) => { console.log("ERROR " + (error?.stack ?? error)); app.exit(1); });
-setTimeout(() => { console.log("ERROR timed out"); app.exit(1); }, 160_000).unref();
+setTimeout(() => { console.log("ERROR timed out"); app.exit(1); }, 300_000).unref();
 const RENDERER = join(import.meta.dirname, "..", "..", "dist", "renderer");
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -60,6 +60,22 @@ const CHOICES = [ // T455: as the driver gives Claude Code's list
   { value: "claude-opus-5-5", name: "Opus 5.5", description: "Deep work", efforts: ["low", "medium", "high"] },
   { value: "claude-haiku-5-5", name: "Haiku 5.5", description: "Fastest", efforts: [] },
 ];
+
+// T487: what `bin/hw configure --json` and `bin/hw team list --json` hold, as the stub bridge answers the Settings page
+const STEPS = ["plan", "build", "qa", "review", "analyst", "coordinator"];
+const SETTINGS = {
+  state: { runtime: "claude", choice_keys: ["model", "effort"], efforts: ["low", "medium", "high", "xhigh", "max"],
+    every_session: { model: "claude-fable-5-2", effort: "xhigh" }, steps: Object.fromEntries(STEPS.map((name) => [name, { model: null, effort: null }])),
+    max_sessions: 12, plan_approval: true, team_mode: true, go_aheads: { auto_merge: true, auto_plan_approval: true, core_sync_after_merge: true },
+    notes: { coordinator: "The coordinator's choice holds from its next start.", team_mode: "team mode on" } },
+  team: { teammates: [
+    { slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build", "qa"], status: "active", model: null, effort: null },
+    { slug: "ben", name: "Ben", colour: "orange", seniority: "mid", roles: ["review"], status: "active", model: "claude-opus-5-5", effort: "high" },
+    { slug: "iris", name: "Iris", colour: "notacolour", seniority: "mid", roles: ["plan"], status: "paused", model: null, effort: null }], problems: [] },
+};
+const WORDS = "Claude Code keeps the effort 'max' for one session only, never as a setting";
+const openSettings = [["press", "#settings-open"]];
+const openGroup = (group) => [...openSettings, ["press", `#settings-groups [data-group='${group}']`]];
 
 /** Each scenario: what the board and the coordinator say, then a probe (page script) whose value is the result. */
 const SCENARIOS = {
@@ -202,6 +218,22 @@ const SCENARIOS = {
   sentChips: { events: [idle, { type: "user", id: 1, text: "look", queued: false, files: [
     { path: "/Users/me/a.png", name: "a.png", kind: "image", thumbnail: "data:image/png;base64,AA" },
     { path: "/Users/me/b.txt", name: "b.txt", kind: "file" }, { path: "/Users/me/shots", name: "shots", kind: "folder" }] }], probe: "probe.sentChips()" },
+  // T487: the Settings entry and page (plan, Story 4)
+  settingsOpen: { settings: SETTINGS, events: [idle], input: openSettings, probe: "probe.settings()" },
+  settingsToConversation: { settings: SETTINGS, events: opener, input: [...openSettings, ["press", "#conversation-rows .row"]], probe: "probe.settingsLeft()" },
+  settingsToBoard: { settings: SETTINGS, columns: COLUMNS, events: [idle], input: [...openSettings, ["press", "#board-rows .row"]], probe: "probe.settingsLeft()" },
+  settingsSave: { settings: SETTINGS, events: [idle], input: [...openGroup("go-aheads"), ["press", "[data-field='auto_merge']"]], probe: "probe.settingsSave()" },
+  settingsRefused: { settings: SETTINGS, refuse: WORDS, events: [idle], input: [...openGroup("go-aheads"), ["press", "[data-field='auto_merge']"]], probe: "probe.settingsRefused()" },
+  settingsGroups: { settings: SETTINGS, events: [idle], input: openSettings, probe: "probe.settingsGroups()" },
+  settingsModels: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openGroup("models"), ["tabTo", "[data-field='model:qa']"], ["type", "Haiku"]], probe: "probe.settingsModels()" },
+  settingsNoModels: { settings: SETTINGS, events: [idle], input: openGroup("models"), probe: "probe.settingsNoModels()" },
+  settingsTeam: { settings: SETTINGS, events: [idle], input: openSettings, probe: "probe.settingsTeam()" },
+  settingsNobody: { settings: { ...SETTINGS, team: { teammates: [], problems: [] }, state: { ...SETTINGS.state, team_mode: false } }, events: [idle], input: openSettings, probe: "probe.settingsTeam()" },
+  settingsCannotRead: { settings: { problem: "no profile: run `bin/hw first-run`" }, events: [idle], input: openSettings, probe: "probe.settingsCannotRead()" },
+  settings720: { settings: SETTINGS, choices: CHOICES, width: 720, events: [idle], input: openGroup("models"), probe: "probe.settingsLayout()" },
+  settings1360: { settings: SETTINGS, choices: CHOICES, events: [idle], input: openGroup("models"), probe: "probe.settingsLayout()" },
+  settingsLight: { settings: SETTINGS, choices: CHOICES, events: [idle], input: openGroup("models"), probe: "probe.settingsContrast()" },
+  settingsDark: { theme: "dark", settings: SETTINGS, choices: CHOICES, events: [idle], input: openGroup("models"), probe: "probe.settingsContrast()" },
 };
 
 const STUB = `(() => {
@@ -220,6 +252,8 @@ const STUB = `(() => {
   const TINY = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
   window.picked = [];
   window.reports = [];
+  window.reads = 0;
+  window.changes = [];
   window.waits = [];
   window.herdwright = {
     needsYou: (count) => { window.reports.push(count); },
@@ -241,6 +275,20 @@ const STUB = `(() => {
     answerPermission: async (id, allow) => { window.answered = [...(window.answered || []), [id, allow]]; }, open: async () => {}, setup: async () => {},
     modelChoices: async () => S.choices || [], pickModel: async (choice, effort) => { window.picked.push([choice.value, effort ?? null]); },
     startAgain: async () => { window.again++; (S.early || []).forEach(window.emit); return { view: "main", assistant: S.assistant || "Zed", problem: null, stopped: false, ready: false, ...S.again }; },
+    // T487: the page reads and changes the settings through these; a change is applied to a copy the next read shows
+    readSettings: async () => { window.reads++; return window.SETTINGS_NOW ?? (window.SETTINGS_NOW = structuredClone(S.settings)); },
+    changeSetting: async (change) => {
+      window.changes.push(change);
+      if (S.refuse) return { problem: S.refuse };
+      const now = window.SETTINGS_NOW.state, own = change.step ? now.steps[change.step] : now.every_session;
+      if (change.setting === "go-ahead") now.go_aheads[change.name] = change.on;
+      else if (change.setting === "plan-approval") now.plan_approval = change.on;
+      else if (change.setting === "team-mode") now.team_mode = change.on;
+      else if (change.setting === "max-sessions") now.max_sessions = change.value;
+      else own[change.setting] = change.value;
+      return { state: now };
+    },
+    settingsModels: async () => S.choices || [],
     onSetupLine() {}, onToggleList() {}, listShown() {},
   };
   window.emit = (e) => listener && listener(e);
@@ -601,6 +649,79 @@ const PROBE = `window.probe = (() => {
         modelLine: $("#model-line") ? text($("#model-line")) : 0, modelContext: $("#model-line .marked") ? text($("#model-line .marked")) : 0,
       };
     },
+    // T487: the Settings page
+    settings: () => ({ title: $("#content-title").textContent, page: shown($("#settings-view")), chat: shown($("#conversation")), board: shown($("#board-view")),
+      selected: $$(".row[aria-current='true'], #settings-open[aria-current='true']").map((el) => el.id || el.className), entry: $("#settings-open")?.closest(".list-foot") !== null,
+      besideTheme: Boolean($("#settings-open")) && $("#settings-open").parentElement === $("#theme").parentElement }),
+    settingsLeft: async () => ({ page: shown($("#settings-view")), selected: $$(".row[aria-current='true']").map((el) => el.closest("ul").id), entrySelected: $("#settings-open")?.getAttribute("aria-current") === "true",
+      chat: shown($("#conversation")), board: shown($("#board-view")) }),
+    settingsSave: async () => {
+      const box = $("[data-field='auto_merge']"), save = $(".pane:not([hidden]) [data-save]"), discard = $(".pane:not([hidden]) [data-discard]");
+      const held = { checked: box.checked, sent: window.changes.length, save: !save.disabled, discard: !discard.disabled };
+      save.click();
+      await sleep(300);
+      const after = $("[data-field='auto_merge']");
+      return { held, changes: window.changes, checked: after.checked, saveAfter: !$(".pane:not([hidden]) [data-save]").disabled, status: $(".pane:not([hidden]) [data-status]").textContent.trim() };
+    },
+    settingsRefused: async () => {
+      $(".pane:not([hidden]) [data-save]").click();
+      await sleep(300);
+      return { status: $(".pane:not([hidden]) [data-status]").textContent.trim(), checked: $("[data-field='auto_merge']").checked, changes: window.changes.length };
+    },
+    settingsGroups: async () => {
+      const list = () => $$("#settings-groups button").map((b) => [b.dataset.group, b.querySelector(".meta")?.textContent.trim() ?? "", b.getAttribute("aria-current") === "true"]);
+      const first = list();
+      const panes = () => $$("#settings-detail .pane").filter(shown).map((p) => p.dataset.group);
+      const opened = panes();
+      $("#settings-groups [data-group='go-aheads']").click();
+      await sleep(100);
+      $("[data-field='auto_merge']").click();
+      await sleep(100);
+      $("#settings-groups [data-group='sessions']").click();
+      await sleep(100);
+      const sessions = panes();
+      $("#settings-groups [data-group='go-aheads']").click();
+      await sleep(100);
+      return { first, opened, sessions, back: panes(), kept: { unticked: !$("[data-field='auto_merge']").checked, save: !$(".pane:not([hidden]) [data-save]").disabled } };
+    },
+    settingsModels: async () => {
+      const row = (id) => $("[data-field='" + id + "']"), options = (id) => [...row(id).options].map((o) => o.textContent.trim());
+      const seen = { textFields: $$("#settings-detail .pane:not([hidden]) input[type=text], #settings-detail textarea").length, model: row("model:qa").tagName, effort: row("effort:qa").tagName,
+        picked: row("model:qa").selectedOptions[0]?.textContent.trim(), effortOff: row("effort:qa").disabled, note: $("[data-note='effort:qa']")?.textContent.trim() ?? null };
+      const pick = async (text) => { const select = row("model:qa"); select.value = [...select.options].find((o) => o.textContent.trim() === text).value; select.dispatchEvent(new Event("change", { bubbles: true })); await sleep(100); };
+      await pick("Opus 5.5");
+      const opus = { effortOff: row("effort:qa").disabled, efforts: options("effort:qa").slice(1) };
+      $(".pane:not([hidden]) [data-save]").click();
+      await sleep(300);
+      return { ...seen, opus, sent: window.changes };
+    },
+    settingsNoModels: () => ({ model: $("[data-field='model:all']").disabled, effort: $("[data-field='effort:all']").disabled, tag: $("[data-field='model:all']").tagName, line: $("#settings-models-unread")?.textContent.trim() ?? null, retry: Boolean($("#settings-retry")) }),
+    settingsTeam: () => ({ mode: $("[data-field='team-mode']").checked,
+      rows: $$("#settings-detail .people tbody tr").map((tr) => ({ name: tr.querySelector("th").textContent.trim(), colour: tr.querySelector(".colour").textContent.trim(), swatch: shown(tr.querySelector(".swatch")),
+        cells: [...tr.querySelectorAll("td")].map((td) => td.textContent.trim()).filter((_, i) => i !== 0), controls: tr.querySelectorAll("input, select, button").length })),
+      empty: $(".pane[data-group='team'] .note")?.textContent.trim() ?? null, table: shown($("#settings-detail .people")) }),
+    settingsCannotRead: async () => {
+      const seen = { problem: $("#settings-problem")?.textContent.trim() ?? null, retry: shown($("#settings-retry")), fields: $$("[data-field]").filter(shown).length, groups: $$("#settings-groups button").filter(shown).length };
+      window.SETTINGS_NOW = structuredClone(window.SCENARIO.settings);
+      $("#settings-retry").click();
+      await sleep(200);
+      return { ...seen, reads: window.reads };
+    },
+    settingsLayout: () => { const view = $("#settings-view"); return { sideways: view.scrollWidth > view.clientWidth || document.body.scrollWidth > window.innerWidth, shown: shown(view) }; },
+    settingsContrast: async () => {
+      const ratios = {};
+      for (const group of ["go-aheads", "models"]) {
+        $("#settings-groups [data-group='" + group + "']").click();
+        await sleep(100);
+        const pane = ".pane:not([hidden]) ";
+        const parts = { label: $(pane + ".label"), hint: $(pane + ".hint"), intro: $(pane + ".intro"), name: $(pane + ".mt-name"), select: $(pane + "select"), save: $(pane + "[data-save]"), discard: $(pane + "[data-discard]") };
+        for (const [name, el] of Object.entries(parts)) if (el) ratios[group + " " + name] = text(el);
+        const box = parts.select;
+        if (box) ratios[group + " select border"] = ratio(getComputedStyle(box).borderTopColor, bg(box.parentElement));
+      }
+      Object.assign(ratios, { title: text($("#content-title")), group: text($("#settings-groups .title")), meta: text($("#settings-groups .meta")), current: text($("#settings-groups [aria-current='true']")) });
+      return ratios;
+    },
     needsCount: async () => {
       const count = $("#needs-count");
       const seen = { count: shown(count) ? count.textContent : null, sections: $$(".sections h2").map((h) => h.textContent),
@@ -674,15 +795,16 @@ app.whenReady().then(async () => {
   guardNavigation(win.webContents, () => {});
   if (process.env.DEBUG) win.webContents.on("console-message", ({ message }) => console.log("console: " + message));
   for (const [name, scenario] of Object.entries(SCENARIOS)) {
+    if (process.env.ONLY && !name.startsWith(process.env.ONLY)) continue; // ONLY=settings: just those scenarios, to iterate on a few
     writeFileSync(join(site, `${name}.js`), `window.SCENARIO = ${JSON.stringify(scenario)};`);
     writeFileSync(join(site, `${name}.html`), index.replace('<script type="module" src="renderer.js">',
       `<script src="${name}.js"></script><script src="card-html.js"></script><script src="stub.js"></script><script src="probe.js"></script><script type="module" src="renderer.js">`));
     win.setContentSize(scenario.width ?? 1360, 860);
     await win.loadFile(join(site, `${name}.html`));
     await wait(700);
-    for (const [kind, what] of scenario.input ?? []) await INPUT[kind](win.webContents, what);
-    if (scenario.input) await wait(300);
     try {
+      for (const [kind, what] of scenario.input ?? []) await INPUT[kind](win.webContents, what);
+      if (scenario.input) await wait(300);
       results[name] = await win.webContents.executeJavaScript(scenario.probe);
     } catch (error) {
       results[name] = { error: String(error?.message ?? error) };

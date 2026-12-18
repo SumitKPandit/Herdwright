@@ -9,7 +9,7 @@ import { join } from "node:path";
 const APP = join(import.meta.dirname, "..");
 const output = execFileSync(join(APP, "node_modules", ".bin", "electron"), [join(import.meta.dirname, "electron", "window.mjs")], {
   encoding: "utf8",
-  timeout: 180_000,
+  timeout: 330_000,
 });
 const seen = JSON.parse(/^RESULT (.*)$/m.exec(output)?.[1] ?? "null");
 const NOT_SENT = "Not sent: Zed has stopped. Your message is back in the box.";
@@ -636,3 +636,101 @@ test("a sent message shows its words and a chip per file, not the paths", () => 
     ],
   });
 });
+
+// T487 Story 4: the Settings entry and page.
+test("the Settings entry opens the page and the other rows bring theirs back", () => {
+  const open = seen.settingsOpen;
+  assert.deepEqual(
+    { title: open.title, page: open.page, chat: open.chat, board: open.board, entry: open.entry, besideTheme: open.besideTheme },
+    { title: "Settings", page: true, chat: false, board: false, entry: true, besideTheme: true },
+  );
+  assert.deepEqual(open.selected, ["settings-open"], "only the Settings entry is marked selected");
+  assert.deepEqual(seen.settingsToConversation, { page: false, selected: ["conversation-rows"], entrySelected: false, chat: true, board: false });
+  assert.deepEqual(seen.settingsToBoard, { page: false, selected: ["board-rows"], entrySelected: false, chat: false, board: true });
+});
+
+test("an edit is saved by Save through the bridge and shows the answer", () => {
+  const s = seen.settingsSave;
+  assert.deepEqual(s.held, { checked: false, sent: 0, save: true, discard: true }, "nothing is sent before Save");
+  assert.deepEqual(s.changes, [{ setting: "go-ahead", name: "auto_merge", on: false }]);
+  assert.equal(s.checked, false);
+  assert.equal(s.saveAfter, false, "saved: nothing left to save");
+  assert.ok(s.status.length > 0, "the status line says it was saved");
+});
+
+test("a refused value shows the commands words and keeps the stored value", () => {
+  const s = seen.settingsRefused;
+  assert.ok(s.status.includes("Claude Code keeps the effort 'max' for one session only"), JSON.stringify(s));
+  assert.equal(s.checked, true, "the control shows the stored value again");
+  assert.equal(s.changes, 1);
+});
+
+test("a group opens its detail and the list names current values", () => {
+  const g = seen.settingsGroups;
+  assert.deepEqual(
+    g.first.map(([id]: [string]) => id),
+    ["team", "models", "go-aheads", "sessions"],
+  );
+  assert.match(g.first.find(([id]: [string]) => id === "sessions")[1], /12 at once/);
+  assert.deepEqual([g.opened, g.sessions, g.back], [["team"], ["sessions"], ["go-aheads"]]);
+  assert.deepEqual(g.kept, { unticked: true, save: true }, "an unsaved edit survives moving between groups");
+});
+
+test("the model and effort are lists, and the effort follows the model", () => {
+  const m = seen.settingsModels;
+  assert.deepEqual([m.model, m.effort, m.textFields], ["SELECT", "SELECT", 0]);
+  assert.equal(m.picked, "Haiku 5.5");
+  assert.deepEqual([m.effortOff, typeof m.note], [true, "string"], "Haiku 5.5 takes no effort: the control is off and says so");
+  assert.deepEqual(m.opus, { effortOff: false, efforts: ["low", "medium", "high"] });
+  assert.deepEqual(m.sent, [
+    { setting: "model", step: "qa", value: "claude-opus-5-5" },
+    { setting: "effort", step: "qa", value: "high" },
+  ]);
+});
+
+test("with no list of models the Models controls are off and say why", () => {
+  const n = seen.settingsNoModels;
+  assert.deepEqual([n.model, n.effort, n.tag, n.retry], [true, true, "SELECT", true]);
+  assert.ok(n.line, "one plain line says the list could not be read");
+});
+
+test("teammates are listed with no control", () => {
+  const t = seen.settingsTeam;
+  assert.equal(t.mode, true);
+  assert.deepEqual(
+    t.rows.map((r: { name: string; colour: string; swatch: boolean; cells: string[]; controls: number }) => [r.name, r.colour, r.swatch, r.cells, r.controls]),
+    [
+      ["Maya", "teal", true, ["senior", "default", "default"], 0],
+      ["Ben", "orange", true, ["mid", "claude-opus-5-5", "high"], 0],
+      ["Iris", "notacolour", false, ["mid", "default", "default"], 0], // a word the browser cannot read as a colour: the word alone
+    ],
+  );
+  const none = seen.settingsNobody;
+  assert.deepEqual([none.mode, none.rows, none.table], [false, [], false]);
+  assert.ok(none.empty, "an empty team says so");
+});
+
+test("a read that fails says so and offers Try again", () => {
+  const c = seen.settingsCannotRead;
+  assert.deepEqual({ retry: c.retry, fields: c.fields, groups: c.groups }, { retry: true, fields: 0, groups: 0 });
+  assert.match(c.problem, /could not be read.*no profile: run `bin\/hw first-run`$/, "the page says so, in the command's words");
+  assert.equal(c.reads, 2, "Try again reads once more");
+});
+
+for (const theme of ["settingsLight", "settingsDark"]) {
+  test(`the Settings page's contrast holds in ${theme.endsWith("Light") ? "light" : "dark"}`, () => {
+    const ratios = seen[theme] as Record<string, number>;
+    assert.ok(
+      Object.values(ratios).every((r) => typeof r === "number"),
+      JSON.stringify(ratios),
+    );
+    const low = Object.entries(ratios).filter(([name, r]) => r < (name.endsWith("select border") ? 3 : 4.5));
+    assert.deepEqual(low, [], JSON.stringify(ratios));
+  });
+}
+
+for (const width of ["settings720", "settings1360"]) {
+  test(`the Settings page does not scroll sideways at ${width.slice(8)} wide`, () => {
+    assert.deepEqual(seen[width], { sideways: false, shown: true });
+  });
+}

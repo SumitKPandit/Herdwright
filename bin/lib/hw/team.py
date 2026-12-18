@@ -1,14 +1,15 @@
 # bin/hw part: team. It runs inside bin/hw's own namespace (see PARTS there), not as a module of its own.
-TEAM_USAGE = "usage: hw team list | check | pick T<id> <hat> | pin T<id> <hat> <name> | unpin T<id> <hat>"
+TEAM_USAGE = "usage: hw team list [--json] | check | pick T<id> <hat> | pin T<id> <hat> <name> | unpin T<id> <hat>"
 
 
 def cmd_team(args):
-    """team list — the teammates (profile/team/<name>.md) and each file that is not valid.
+    """team list [--json] — the teammates (profile/team/<name>.md) and each file that is not valid; --json prints them as one
+    JSON object for a program (the desktop app's Settings page).
     team check — exit 1 naming each file that cannot be used and why.
     team pick T<id> <hat> — who would be given that step now, and why; starts nothing, writes nothing.
     team pin T<id> <hat> <name> | unpin T<id> <hat> — give a step to one teammate (kept unless the rule forbids it)."""
-    if args[:1] == ["list"] and len(args) == 1:
-        return team_list()
+    if args[:1] == ["list"] and args[1:] in ([], ["--json"]):
+        return team_list(as_json=bool(args[1:]))
     if args[:1] == ["check"] and len(args) == 1:
         return team_check()
     if args[:1] == ["pick"] and len(args) == 3:
@@ -20,9 +21,24 @@ def cmd_team(args):
     die(TEAM_USAGE)
 
 
-def team_list():
+def team_list(as_json=False):
     problems = hwteam.check_team(PROFILE_DIR, install_runtime())
     team = [mate for mate in hwteam.read_team(PROFILE_DIR) if f"{mate.slug}.md" not in dict(problems)]
+    if as_json:
+        mates = [
+            {
+                "slug": m.slug,
+                "name": m.name,
+                "colour": m.colour,
+                "seniority": m.seniority,
+                "roles": sorted(m.roles),
+                "status": m.status,
+                "model": m.model or None,
+                "effort": m.effort or None,
+            }
+            for m in team
+        ]
+        return print(json.dumps({"teammates": mates, "problems": [{"file": name, "problem": problem} for name, problem in problems]}))
     if not team and not problems:
         return print("no team: a teammate is one file, profile/team/<name>.md (docs/reference.md has the template)")
     spent = tokens_this_month(db()) if team else {}

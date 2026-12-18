@@ -6,7 +6,9 @@ import { api, byId, element, type ShownEvent } from "./api.ts";
 import { BoardModel } from "./board.ts";
 import { BoardView } from "./board-view.ts";
 import { ChatView } from "./chat.ts";
-import { BOARD, CONVERSATION, InboxModel, type Row, type Store } from "./inbox.ts";
+import { BOARD, CONVERSATION, InboxModel, SETTINGS, type Row, type Store } from "./inbox.ts";
+import { SettingsView } from "./settings-view.ts";
+import { WORDS } from "./settings-words.ts";
 import { WorkerScreen } from "./workers-view.ts";
 import { WorkersModel } from "./workers.ts";
 import { NEXT_ITEM } from "../shared/messages.ts";
@@ -21,6 +23,7 @@ export class InboxView {
   private needs: NeedsItem[] = []; // the board's items, for a task's open questions (T427)
   private readonly board = new BoardModel();
   private readonly boardView: BoardView;
+  private readonly settings = new SettingsView();
   private readonly screen = new WorkerScreen();
   private readonly workers = new WorkersModel();
   private workersRead = false;
@@ -48,6 +51,7 @@ export class InboxView {
     for (const id of ["assistant", "strip-assistant"]) byId(id).textContent = assistant;
     byId("hide-list").addEventListener("click", () => this.toggleList());
     byId("show-list").addEventListener("click", () => this.toggleList());
+    byId("settings-open").addEventListener("click", () => this.select(SETTINGS));
     for (const id of ["needs-count", "strip-count"]) byId(id).addEventListener("click", () => void this.bringNext());
     api.onToggleList(() => this.toggleList());
     void this.pollBoard();
@@ -164,8 +168,18 @@ export class InboxView {
   /** The selected item in the content area; redrawn only when what it shows changed (keeps the answer box as typed). */
   private drawContent(): void {
     const key = this.model.selected;
-    const kind = key === CONVERSATION ? "conversation" : key === BOARD ? "board" : "worker";
+    const kind = key === CONVERSATION ? "conversation" : key === BOARD ? "board" : key === SETTINGS ? "settings" : "worker";
     byId("conversation").hidden = kind !== "conversation";
+    byId("settings-view").hidden = kind !== "settings";
+    if (kind === "settings") byId("settings-open").setAttribute("aria-current", "true");
+    else byId("settings-open").removeAttribute("aria-current");
+    this.settings.shown(kind === "settings");
+    if (kind === "settings") {
+      byId("content-title").textContent = WORDS.title;
+      byId("content-meta").textContent = "";
+      this.drawnContent = key;
+      return;
+    }
     byId("worker-view").hidden = kind !== "worker";
     byId("board-view").hidden = kind !== "board";
     const worker = this.workers.rows.find((w) => `worker:${w.session}` === key) ?? null;
