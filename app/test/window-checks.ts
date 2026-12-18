@@ -669,7 +669,7 @@ test("a group opens its detail and the list names current values", () => {
   const g = seen.settingsGroups;
   assert.deepEqual(
     g.first.map(([id]: [string]) => id),
-    ["team", "models", "go-aheads", "sessions"],
+    ["team", "levels", "models", "go-aheads", "sessions"],
   );
   assert.match(g.first.find(([id]: [string]) => id === "sessions")[1], /12 at once/);
   assert.deepEqual([g.opened, g.sessions, g.back], [["team"], ["sessions"], ["go-aheads"]]);
@@ -694,20 +694,113 @@ test("with no list of models the Models controls are off and say why", () => {
   assert.ok(n.line, "one plain line says the list could not be read");
 });
 
-test("teammates are listed with no control", () => {
+test("teammates are listed with Edit, Remove and an Add, and no read only tag", () => {
   const t = seen.settingsTeam;
   assert.equal(t.mode, true);
   assert.deepEqual(
-    t.rows.map((r: { name: string; colour: string; swatch: boolean; cells: string[]; controls: number }) => [r.name, r.colour, r.swatch, r.cells, r.controls]),
+    t.rows.map((r: { name: string; colour: string; swatch: boolean; facts: string[]; edit: boolean; remove: boolean }) => [
+      r.name,
+      r.colour,
+      r.swatch,
+      r.facts,
+      r.edit,
+      r.remove,
+    ]),
     [
-      ["Maya", "teal", true, ["senior", "default", "default"], 0],
-      ["Ben", "orange", true, ["mid", "claude-opus-5-5", "high"], 0],
-      ["Iris", "notacolour", false, ["mid", "default", "default"], 0], // a word the browser cannot read as a colour: the word alone
+      ["Maya", "teal", true, ["Senior", "not set", "Build, QA"], true, true],
+      ["Ben", "orange", true, ["Mid", "Opus 5.5, high", "Review"], true, true],
+      ["Iris", "", false, ["Mid", "Opus 5.5, high · from Mid", "Plan"], true, true], // a word the browser cannot read as a colour: no swatch
     ],
   );
+  assert.deepEqual([t.add, t.readOnly], [true, false]);
   const none = seen.settingsNobody;
-  assert.deepEqual([none.mode, none.rows, none.table], [false, [], false]);
+  assert.deepEqual([none.mode, none.rows, none.add], [false, [], true]);
   assert.ok(none.empty, "an empty team says so");
+});
+
+// T489 Story 6: the Team group's dialogs, by real input.
+test("adding a teammate through the real dialog is one team add", () => {
+  const open = seen.rosterAdd;
+  assert.equal(open.dialog.open, true);
+  assert.deepEqual(
+    [open.dialog.title, open.dialog.name, open.dialog.colour, open.dialog.roles, open.dialog.seniority],
+    ["Add a teammate", "Kai", "#2f9e8f", ["all"], ["mid"]],
+  );
+  assert.deepEqual(open.proposed, [[]], "the name and colour were asked of bin/hw");
+  const added = seen.rosterAdded;
+  assert.deepEqual(added.changes, [{ action: "add", name: "Zoe", colour: "#2f9e8f", seniority: "junior", roles: ["build", "qa"] }]);
+  assert.equal(added.dialog.open, false);
+  assert.deepEqual(
+    added.rows.map((r: { name: string }) => r.name),
+    ["Maya", "Ben", "Iris", "Zoe"],
+    "the page read again and lists the new teammate",
+  );
+});
+
+test("a refused add keeps the dialog and shows the command's sentence", () => {
+  const r = seen.rosterRefused;
+  assert.deepEqual([r.dialog.open, r.dialog.problem, r.dialog.name], [true, "Maya is already on the team", "Kai"]);
+  assert.equal(r.changes.length, 1);
+});
+
+test("an edit sends only the roles changed, and says a step in progress carries on", () => {
+  assert.deepEqual(seen.rosterEdited.changes, [{ action: "edit", slug: "ben", roles: ["plan", "review"] }]);
+  const open = seen.rosterEditOpen;
+  assert.deepEqual([open.dialog.open, open.dialog.title, open.dialog.roles], [true, "Edit Ben", ["plan", "review"]]);
+  assert.match(open.dialog.note, /carries on/);
+});
+
+test("a removal names what will happen, and the last teammate's warns while team mode is on", () => {
+  const busy = seen.rosterRemoveBusy.dialog;
+  assert.match(busy.question, /Ben is on the build of T21\. Ben finishes it, then leaves/);
+  assert.deepEqual([busy.confirm, busy.keep], ["Remove Ben", "Keep Ben"]);
+  const removed = seen.rosterRemoved;
+  assert.deepEqual(removed.changes, [{ action: "remove", slug: "iris" }]);
+  assert.deepEqual([removed.dialog.open, removed.former.map(([name]: [string]) => name)], [false, ["Zoe", "Iris"]]);
+  const last = seen.rosterRemoveLast.dialog;
+  assert.match(last.warning, /new steps are refused until a teammate is added or brought back/);
+  assert.equal(last.confirm, "Remove Maya anyway");
+  const off = seen.rosterRemoveLastModeOff.dialog;
+  assert.deepEqual([off.warning, off.confirm], [null, "Remove Maya"]);
+});
+
+test("a leaving teammate has no Edit or Remove, and a former teammate is brought back by one command", () => {
+  const r = seen.rosterFormer;
+  const maya = r.rows.find((row: { name: string }) => row.name === "Maya");
+  assert.deepEqual([maya.edit, maya.remove, maya.leaving], [false, false, "Leaves after the qa of T22"]);
+  assert.deepEqual(r.changes, [{ action: "rehire", slug: "zoe" }]);
+  assert.deepEqual(r.former, []);
+  assert.ok(r.rows.some((row: { name: string }) => row.name === "Zoe"));
+});
+
+test("with nobody on the team Add works", () => {
+  const n = seen.rosterNobody;
+  assert.equal(n.dialog.open, true);
+  assert.ok(n.empty);
+});
+
+test("setting a level through the real page is one configure --level command", () => {
+  const open = seen.levelsOpen;
+  assert.equal(open.shown, true);
+  assert.deepEqual(open.rows, ["Junior", "Mid", "Senior"]);
+  assert.deepEqual(
+    open.tags,
+    [
+      ["SELECT", "SELECT"],
+      ["SELECT", "SELECT"],
+      ["SELECT", "SELECT"],
+    ],
+    "the model and effort are choices, never typed",
+  );
+  assert.match(
+    open.note,
+    /moves every teammate at that level who has no model or effort of their own, from their next step\. A step already running is not changed\./,
+  );
+  const set = seen.levelsSet;
+  assert.deepEqual(set.sent, [
+    { setting: "model", level: "junior", value: "claude-opus-5-5" },
+    { setting: "effort", level: "junior", value: "high" }, // the effort follows the model, as in Models (the same pair of changes)
+  ]);
 });
 
 test("a read that fails says so and offers Try again", () => {

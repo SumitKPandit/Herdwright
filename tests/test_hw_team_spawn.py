@@ -137,6 +137,81 @@ class SpawnForATeammateTests(TeamCase):
         self.mock_require_capacity.assert_called_once()
 
 
+class LevelFollowTests(TeamCase):
+    """T489: a teammate with no model or effort of their own follows their level (configure --level) at every step start:
+    given to spawn, then the teammate's own, then the level's, then the step's configured one, each of model and effort."""
+
+    A, B, OWN = "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"
+    STEP = ("claude-opus-5-5", "high")  # claude.json, which AssignCase writes
+
+    def level(self, level, model=None, effort=None):
+        self.z.cmd_configure(["--level", level, *(["--model", model] if model else []), *(["--effort", effort] if effort else [])])
+
+    def started(self, slug, **extra):
+        """(model, effort) of the build session just started for `slug`, which is then closed."""
+        sid = self.spawn("build", teammate=slug, **extra)
+        s = self.session(sid)
+        self.close(sid)
+        return s["model"], s["effort"]
+
+    def test_a_changed_level_moves_every_teammate_who_follows_it(self):
+        for slug in ("maya", "ben"):
+            self.teammate(slug)
+        self.teammate("iris", seniority="senior")
+        self.level("mid", self.A, "high")
+        self.assertEqual(self.started("ben"), (self.A, "high"))
+        sid = self.spawn("build", teammate="ben")
+        text = self.conn.execute("SELECT text FROM events WHERE kind='spawn' ORDER BY id DESC").fetchone()["text"]
+        self.assertIn("level mid", text)
+        self.assertIn("claude.json", text)
+        self.close(sid)
+        files = {p.name: p.read_bytes() for p in (self.profile / "team").glob("*.md")}
+        self.level("mid", self.B, "low")
+        self.assertEqual(self.started("maya"), (self.B, "low"))
+        self.assertEqual(self.started("iris"), self.STEP)  # senior sets nothing
+        self.assertEqual({p.name: p.read_bytes() for p in (self.profile / "team").glob("*.md")}, files)  # no file was edited
+
+    def test_a_teammates_own_model_or_effort_overrides_the_level_field_by_field(self):
+        self.level("mid", self.A, "medium")
+        self.teammate("ben", model=self.OWN)
+        self.assertEqual(self.started("ben"), (self.OWN, "medium"))
+        self.teammate("ben", model=self.OWN, effort="low")
+        self.assertEqual(self.started("ben"), (self.OWN, "low"))
+        self.assertEqual(self.started("ben", model=self.B), (self.B, "low"))  # given to spawn beats both
+
+    def test_an_unset_level_leaves_the_steps_own_choice(self):
+        self.teammate("ben")
+        self.assertEqual(self.started("ben"), self.STEP)  # no level set: as before
+        self.level("mid", self.A)  # a model and no effort
+        self.assertEqual(self.started("ben"), (self.A, "high"))  # the level's model, the step's effort
+        self.teammate("maya", model=self.OWN)
+        self.assertEqual(self.started("maya"), (self.OWN, "high"))
+
+    def test_a_running_session_keeps_the_model_it_started_with(self):
+        self.teammate("ben")
+        self.level("mid", self.A, "high")
+        sid = self.spawn("build", teammate="ben")
+        self.level("mid", self.B, "low")
+        self.assertEqual((self.session(sid)["model"], self.session(sid)["effort"]), (self.A, "high"))
+        self.close(sid)
+        self.assertEqual(self.started("ben"), (self.B, "low"))
+
+    def test_a_level_the_runtime_refuses_names_the_level_and_opencode_takes_the_variant(self):
+        self.teammate("ben")
+        config = self.profile / "config" / "claude.json"
+        config.write_text(json.dumps({"model": "claude-opus-5-5", "effort": "high", "levels": {"mid": {"effort": "extreme"}}}))
+        self.refused("build", "level mid", teammate="ben")
+        self.settings(team_mode=True, runtime="opencode")  # OpenCode's spawn needs its server: the choice is made by one function
+        (self.profile / "config" / "opencode.json").write_text(json.dumps({"model": "acme/base", "levels": {"mid": {"model": "acme/big", "variant": "low"}}}))
+        [ben] = hwteam.read_team(self.profile)
+        self.assertEqual(self.z.teammate_model(ben, "opencode", "acme/base", None, "opencode.json"), ("acme/big", "low", "level mid in opencode.json"))
+        self.teammate("ben", effort="high")  # a teammate's own effort stays refused on OpenCode
+        [ben] = hwteam.read_team(self.profile)
+        with self.assertRaises(SystemExit):
+            self.z.teammate_model(ben, "opencode", "acme/base", None, "opencode.json")
+        self.assertIn("takes no effort", self.output.getvalue())
+
+
 class TeammateMemoryTests(TeamCase):
     def memory(self, slug="maya"):
         return self.profile / "team" / slug / "learnings.md"

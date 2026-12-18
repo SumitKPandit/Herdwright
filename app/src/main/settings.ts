@@ -25,20 +25,20 @@ function flagsFor(change: SettingChange): string[] | null {
     return Number.isInteger(change.value) && change.value >= 1 ? ["--max-sessions", String(change.value)] : null;
   }
   if (change.setting === "model" || change.setting === "effort" || change.setting === "variant") {
-    if (change.step !== null && !word(change.step)) return null;
+    const scope = "level" in change ? ["--level", change.level] : change.step === null ? [] : ["--step", change.step];
+    if (scope.length && !word(scope[1])) return null;
     if (change.value !== null && !word(change.value)) return null;
-    const step = change.step === null ? [] : ["--step", change.step];
-    return [...step, ...(change.value === null ? ["--clear", change.setting] : [`--${change.setting}`, change.value])];
+    return [...scope, ...(change.value === null ? ["--clear", change.setting] : [`--${change.setting}`, change.value])];
   }
   return null;
 }
 
 /** The command's own sentence: what it printed, less the `hw: ` it starts an error with. */
-const words = (output: string) => output.trim().replace(/^hw: /, "");
+export const words = (output: string) => output.trim().replace(/^hw: /, "");
 
-type Parsed<T> = { value: T } | { problem: string };
+export type Parsed<T> = { value: T } | { problem: string };
 
-async function printed<T>(folder: string, args: string[], deps: SetupDeps): Promise<Parsed<T>> {
+export async function printed<T>(folder: string, args: string[], deps: SetupDeps): Promise<Parsed<T>> {
   const result = await deps.run(`${folder}/bin/hw`, args, { cwd: folder });
   if (result.code !== 0) return { problem: words(result.output) || `bin/hw ${args.join(" ")} could not be run` }; // empty when bin/hw could not even start
   try {

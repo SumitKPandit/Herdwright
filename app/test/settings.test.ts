@@ -14,6 +14,7 @@ const state: SettingsState = {
   efforts: ["low", "medium", "high", "xhigh", "max"],
   every_session: { model: "opus", effort: "high" },
   steps: Object.fromEntries(["plan", "build", "qa", "review", "analyst", "coordinator"].map((s) => [s, { model: null, effort: null }])),
+  levels: Object.fromEntries(["junior", "mid", "senior"].map((s) => [s, { model: null, effort: null }])),
   max_sessions: 12,
   plan_approval: false,
   team_mode: true,
@@ -21,8 +22,15 @@ const state: SettingsState = {
   notes: { coordinator: "holds from its next start", team_mode: "team mode on" },
 };
 const team: TeamList = {
-  teammates: [{ slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build"], status: "active", model: null, effort: null, skills: [] }],
+  teammates: [
+    {
+      ...{ slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build"], status: "active", model: null, effort: null },
+      ...{ open_steps: [], last_active: true, level_model: null, level_effort: null, skills: [] },
+    },
+  ],
   problems: [],
+  former: [],
+  roles: ["plan", "build", "qa", "review", "analyst"],
 };
 const ok = (value: unknown): RunResult => ({ code: 0, output: JSON.stringify(value) + "\n" });
 

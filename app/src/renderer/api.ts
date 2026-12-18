@@ -1,5 +1,15 @@
 // What the preload bridge gives the window (src/preload/preload.cts).
-import type { Attachment, CoordinatorEvent, ModelChoice, SettingChange, SettingsChanged, SettingsRead } from "../shared/types.ts";
+import type {
+  Attachment,
+  CoordinatorEvent,
+  ModelChoice,
+  Proposal,
+  SettingChange,
+  SettingsChanged,
+  SettingsRead,
+  TeamChange,
+  TeamChanged,
+} from "../shared/types.ts";
 import type { MainView } from "../main/main-view.ts";
 
 export type ShownEvent = CoordinatorEvent & { html?: string };
@@ -26,6 +36,8 @@ export type Api = {
   pickModel(choice: ModelChoice, effort?: string): Promise<void>;
   readSettings(): Promise<SettingsRead>; // T487: every setting and the teammates, as `bin/hw` prints them
   changeSetting(change: SettingChange): Promise<SettingsChanged>; // T487: one change, one `bin/hw configure` command
+  changeTeam(change: TeamChange): Promise<TeamChanged>; // T489: one change of the team, one `bin/hw team` command
+  proposeTeammate(shown: string[]): Promise<Proposal | { problem: string }>; // T489: a name and a colour to start the add dialog with
   settingsModels(runtime: "claude" | "opencode"): Promise<ModelChoice[]>; // T487: the models the page may offer; none when unread
   needsYou(count: number): void; // T453: this many new items need the user; the main process chimes and bounces the Dock
   waiting(count: number): void; // T453: how many items wait on the user, for the Dock badge

@@ -326,12 +326,14 @@ updates Herdwright; rebuild the app only for a new version of the app itself.
   permission requests included, and drops as you answer them. The app has no switch and shows no banner: macOS does
   not let the ad-hoc-signed app post notifications.
   <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass -->
-- Settings, in the list's foot, opens one page with what `bin/hw configure` holds, in four groups: Team (the team mode
-  switch and the teammates, read only), Models (the model and effort of every session and of each step, each a choice
-  from the runtime's own list, the effort following the model), Go-aheads (plan approval and the three standing
-  go-aheads) and Sessions (how many may be open). A change is held until its group's Save, which runs one
-  `bin/hw configure` command per changed setting and shows what the command now holds; a value the command refuses
-  shows its words and changes nothing. The page copies no rule of the command.
+- Settings, in the list's foot, opens one page with what `bin/hw configure` holds, in five groups: Team (the team mode
+  switch and the roster: Add a teammate, Edit and Remove on each teammate, and the former teammates with Bring back,
+  each in a dialog that runs one `bin/hw team` command and shows its sentence when it refuses), Levels (the model and
+  effort each of junior, mid and senior sets), Models (the model and effort of every session and of each step, each a
+  choice from the runtime's own list, the effort following the model), Go-aheads (plan approval and the three standing
+  go-aheads) and Sessions (how many may be open). A change to a level, a model, a go-ahead or a session limit is held
+  until its group's Save, which runs one `bin/hw configure` command per changed setting and shows what the command now
+  holds; a value the command refuses shows its words and changes nothing. The page copies no rule of the commands.
   <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_configure.py::ConfigureAsJson.test_a_refused_value_is_the_commands_own_words_and_stores_nothing -->
 - The app starts herdr itself: when its window opens and every 30 s after, `bin/hw runner start` starts herdr's
   server unless one runs, in a session of its own, so closing a terminal or quitting the app leaves it and the workers
@@ -366,6 +368,10 @@ Herdwright ships no model, no effort and no variant, and never picks one for you
   `bin/hw configure --step plan|build|qa|review|coordinator --model <m> --effort <e>`. A worker is started with its
   step's choice; what a step lacks is what holds for every session, and with nothing set anywhere it is as above.
   <!-- test: test_hw_configure.py::OnClaudeCode.test_each_step_runs_on_its_own_model_and_effort_and_what_it_lacks_is_what_holds_for_every_session; test_hw_configure.py::OnOpenCode.test_each_step_runs_on_its_own_model_and_variant_and_what_it_lacks_is_what_holds_for_every_session; test_hw_configure.py::OnClaudeCode.test_a_step_with_nothing_set_anywhere_starts_without_model_or_effort; test_hw_configure.py::OnClaudeCode.test_clearing_a_steps_choice_goes_back_to_what_holds_for_every_session; test_hw_repo_instructions.py::ToolInsideItselfTests.test_the_manual_and_the_skills_run_a_task_in_four_steps_and_say_when_it_is_small -->
+- **Per seniority level.** `bin/hw configure --level junior|mid|senior --model <m> --effort <e>` sets what a teammate of
+  that level runs on when their file sets no model or effort of its own (team mode, below): change it once and every
+  teammate at that level follows from their next step.
+  <!-- test: test_hw_configure.py::ConfigureLevelsTests.test_a_level_is_stored_shown_and_cleared_beside_the_rest; test_hw_team_spawn.py::LevelFollowTests.test_a_changed_level_moves_every_teammate_who_follows_it -->
 - **Sessions at once.** The limit counts Herdwright's own sessions of your runtime: the coordinator and the workers it
   started that are still running. Your own sessions in herdr are not counted, nor is a worker waiting on your answer:
   it does nothing while it waits, unless it asked and carried on, and then it counts while it works. A worker beyond the
@@ -424,14 +430,43 @@ You are warm and precise. You say what you did and what you did not check.
 
 The header's `roles` are hats (`plan`, `build`, `qa`, `review`, `analyst`, comma separated, or `all`); `status` is
 `active`, `paused` or `leaving` (a leaving teammate finishes the step she is on and takes no new one); `seniority`
-(`junior`, `mid`, `senior`) is a label, and her `model` and `effort` are the file's, empty meaning what the step is
-configured with. `skills` is only written down: nothing yet limits a session to them. The text after the header is
-her voice card. `bin/hw team check` exits 1 naming each file that cannot be used and why, and `bin/hw team list` shows
-the team with each bad file marked, nothing skipped silently.
-<!-- test: test_hw_team.py::TeammateFileTests.test_each_bad_file_is_named_with_its_problem -->
+(`junior`, `mid`, `senior`) is the level she follows. Her `model` and `effort` are her own and override her level's;
+empty, she follows her level's (`bin/hw configure --level <level> --model <m> --effort <e>`, read at the start of each
+step, so changing a level moves every teammate who follows it from their next step, never a session already running),
+and a level with nothing set leaves what the step is configured with. `colour` is a colour word or `#rrggbb`. `skills`
+is only written down: nothing yet limits a session to them. The text after the header is her voice card. `bin/hw team
+check` exits 1 naming each file that cannot be used and why, and `bin/hw team list` shows the team with each bad file
+marked, nothing skipped silently; a model or effort that comes from the level is marked with it, `(mid)`.
+<!-- test: test_hw_team.py::TeammateFileTests.test_each_bad_file_is_named_with_its_problem; test_hw_team_hiring.py::RosterListTests.test_the_list_says_where_a_models_comes_from; test_hw_team_spawn.py::LevelFollowTests.test_a_changed_level_moves_every_teammate_who_follows_it; test_hw_team_spawn.py::LevelFollowTests.test_a_teammates_own_model_or_effort_overrides_the_level_field_by_field; test_hw_team_spawn.py::LevelFollowTests.test_an_unset_level_leaves_the_steps_own_choice; test_hw_team_spawn.py::LevelFollowTests.test_a_running_session_keeps_the_model_it_started_with; test_hw_configure.py::ConfigureLevelsTests.test_a_level_is_stored_shown_and_cleared_beside_the_rest; test_hw_configure.py::ConfigureLevelsTests.test_each_refused_level_change_says_why_and_stores_nothing -->
 `bin/hw team list --json` and `bin/hw configure --json` print the same facts as one JSON object for a program, the
-colour and skills of each teammate included; the text output stays as it is.
-<!-- test: test_hw_team.py::TeamListAsJson.test_each_teammate_with_colour_and_each_bad_file_with_its_problem; test_hw_team.py::TeamListAsJson.test_a_teammates_skills_are_listed_none_is_an_empty_list; test_hw_team.py::TeamCommandTests.test_the_text_list_is_pinned_line_for_line; test_hw_configure.py::ConfigureAsJson.test_every_value_is_printed_as_stored_and_nothing_is_written; test_hw_configure.py::TeamModeTests.test_the_whole_text_report_of_a_fully_set_profile_is_pinned -->
+colour and skills of each teammate included; the text output stays as it is. The list also carries what a program needs to draw the
+team without copying a rule: the `roles` there are, each teammate's `open_steps` (the task and hat of each session not
+closed), `last_active` (removing them would leave no active teammate), `level_model` and `level_effort` (what their level
+sets, null when it sets none; `model` and `effort` stay the file's own), and the `former` teammates.
+<!-- test: test_hw_team.py::TeamListAsJson.test_each_teammate_with_colour_and_each_bad_file_with_its_problem; test_hw_team.py::TeamListAsJson.test_a_teammates_skills_are_listed_none_is_an_empty_list; test_hw_team.py::TeamListAsJson.test_no_team_folder_is_an_empty_list; test_hw_team_hiring.py::RosterListTests.test_last_active_is_true_only_when_removing_them_leaves_no_active_teammate; test_hw_team_hiring.py::RosterListTests.test_the_list_names_the_roles_and_each_former_teammate; test_hw_team.py::TeamCommandTests.test_the_text_list_is_pinned_line_for_line; test_hw_configure.py::ConfigureAsJson.test_every_value_is_printed_as_stored_and_nothing_is_written; test_hw_configure.py::TeamModeTests.test_the_whole_text_report_of_a_fully_set_profile_is_pinned -->
+
+**Hire, change, remove and bring back a teammate** with `bin/hw team` (the Settings page's Team group runs these and copies
+none of their rules). `team propose [--json] [--not <handle>]…` gives a name from the built-in list that no teammate, former
+teammate or `--not` has, and a `#rrggbb` colour no teammate holds; it writes nothing. `team add --name N --colour #rrggbb
+--seniority S --roles R [--model M] [--effort E]` writes `team/<handle>.md` (the handle comes from the name; roles are any
+combination of the hats, or `all`; a model or effort only when given, else the teammate follows their level) and the
+folder for their memory. `team edit <handle>` changes only the header lines it names (`--name`, `--colour`, `--roles`,
+`--seniority`, `--model`, `--effort`, `--clear model|effort`) and keeps the rest of the file, the voice card and the
+memory; a new seniority never writes a model or effort, a changed role list applies to steps not yet started, and a step
+already open is left alone. Each command prints one sentence, or `hw: <why>` and exits 1 with the team folder as it was:
+a name already on the team, a colour that is not `#rrggbb`, an effort the runtime does not take, an unknown role.
+Every write is a whole file or nothing.
+<!-- test: test_hw_team_hiring.py::ProposalTests.test_a_proposal_is_free_and_changes_nothing; test_hw_team_hiring.py::ProposalTests.test_another_proposal_skips_the_ones_already_shown; test_hw_team_hiring.py::ProposalTests.test_with_no_name_left_the_user_types_one; test_hw_team_hiring.py::ProposalTests.test_the_starting_colour_is_not_one_a_teammate_holds; test_hw_team_hiring.py::AddTeammateTests.test_an_added_teammate_is_a_valid_file_with_a_memory_folder_and_can_be_picked; test_hw_team_hiring.py::AddTeammateTests.test_roles_are_any_combination_of_the_hats_and_an_unknown_or_no_role_is_refused; test_hw_team_hiring.py::AddTeammateTests.test_a_new_teammate_holds_no_model_or_effort_and_follows_the_level; test_hw_team_hiring.py::AddTeammateTests.test_each_refusal_says_why_and_leaves_nothing_behind; test_hw_team_hiring.py::EditTeammateTests.test_an_edit_changes_only_what_it_names_and_keeps_the_file_and_memory; test_hw_team_hiring.py::EditTeammateTests.test_a_new_seniority_writes_no_model_or_effort_and_keeps_an_override; test_hw_team_hiring.py::EditTeammateTests.test_a_role_change_leaves_the_open_step_alone_and_applies_to_the_next; test_hw_team_hiring.py::EditTeammateTests.test_each_refused_edit_says_why_and_changes_nothing; test_hw_team_hiring.py::WriteSafetyTests.test_a_failed_add_leaves_no_half_written_teammate -->
+
+**Removing a teammate archives their memory and a re-hire restores it.** `team remove <handle>` lets a teammate finish the
+step they are on: with a session open, their file's status becomes `leaving` and nothing moves; the last of their sessions
+to close (`bin/hw close`) archives them. With none open they are archived at once. Archiving moves `team/<handle>.md` and
+`team/<handle>/` (the memory) into `team/.archive/<handle>/`, which nothing reads as a teammate; a teammate who is leaving
+cannot be changed, and removing the last teammate leaves a valid empty team. `team rehire <handle>` brings a former
+teammate back `active` with the memory they had, byte for byte; it refuses when the handle or the name is taken, and an
+add with a former teammate's name is refused with a pointer to it. A late report from a removed teammate's step makes no
+memory folder.
+<!-- test: test_hw_team_hiring.py::RemoveTeammateTests.test_an_idle_teammate_is_archived_with_their_memory_at_once; test_hw_team_hiring.py::RemoveTeammateTests.test_a_teammate_on_a_step_is_marked_leaving_and_not_moved; test_hw_team_hiring.py::LeavingSweepTests.test_a_leaving_teammate_is_archived_when_their_last_session_closes; test_hw_team_hiring.py::LeavingSweepTests.test_closing_a_worker_session_creates_nothing_in_the_team_folder; test_hw_team_hiring.py::RemoveTeammateTests.test_a_late_report_for_a_removed_teammate_makes_no_folder; test_hw_team_hiring.py::RemoveTeammateTests.test_each_refused_removal_says_why_and_a_failed_move_changes_nothing; test_hw_team_hiring.py::RemoveTeammateTests.test_a_move_that_fails_half_way_is_put_back; test_hw_team_hiring.py::RemoveTeammateTests.test_removing_the_last_teammate_leaves_a_valid_empty_team; test_hw_team_hiring.py::RehireTests.test_a_rehired_teammate_returns_active_with_the_same_memory; test_hw_team_hiring.py::RehireTests.test_a_rehire_that_cannot_happen_says_why_and_changes_nothing; test_hw_team_hiring.py::RosterListTests.test_nothing_under_the_archive_is_a_teammate_or_a_problem -->
 
 **Each step goes to a free teammate who fits, chosen by code with no model call.** When a step is due (a plan, a
 build, a review, a QA, an analysis) it goes to an active teammate whose roles include it and who has no session open
@@ -451,7 +486,7 @@ pinned teammate who is busy is waited for.
 <!-- test: test_hw_team.py::PinTests.test_a_pin_is_honoured_and_the_latest_wins; test_hw_team.py::PinTests.test_a_pin_that_breaks_the_rule_is_refused_with_its_reason; test_hw_team.py::PinTests.test_a_pin_and_an_unpin_are_kept_as_events; test_hw_team.py::PinTests.test_a_pinned_teammate_who_is_busy_is_waited_for -->
 
 **A session started for a teammate is hers.** Its handle is `<handle>-<hat>-t<id>` (`maya-review-t9`), it runs on her
-model and effort (what is given to `spawn` still wins), her voice card is the last block of its rules file on both
+model and effort, her own or her level's (what is given to `spawn` still wins), her voice card is the last block of its rules file on both
 runtimes, and the session records which teammate ran it. A teammate starts fresh on each step: her `Learnings:` from a
 finished step are added, by code, to `team/<handle>/learnings.md` as one dated line, once, and a new session starts with
 the newest 1,000 words of it; the file is never cut. `bin/hw team list` also shows what each teammate used this month,

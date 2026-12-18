@@ -51,6 +51,7 @@ export type SettingsState = {
   efforts: string[] | null; // Claude Code's efforts; null on OpenCode
   every_session: Choice;
   steps: Record<string, Choice>; // each step, with what it sets for itself
+  levels: Record<string, Choice>; // T489: junior, mid, senior, with the model and effort a teammate of that level follows
   max_sessions: number | null;
   plan_approval: boolean;
   team_mode: boolean;
@@ -65,11 +66,17 @@ export type Teammate = {
   seniority: string;
   roles: string[];
   status: string;
-  model: string | null;
+  model: string | null; // the file's own; null: the teammate follows their level
   effort: string | null;
+  open_steps: { task: number; hat: string }[]; // the sessions that keep them busy
+  last_active: boolean; // removing them would leave no active teammate
+  level_model: string | null; // what their level sets, null when it sets none
+  level_effort: string | null;
   skills: string[];
 };
-export type TeamList = { teammates: Teammate[]; problems: { file: string; problem: string }[] };
+/** A removed teammate, kept in the archive with their memory until a re-hire (T489). */
+export type FormerTeammate = { slug: string; name: string; colour: string; seniority: string };
+export type TeamList = { teammates: Teammate[]; problems: { file: string; problem: string }[]; former: FormerTeammate[]; roles: string[] };
 export type SettingsRead = { state: SettingsState; team: TeamList } | { problem: string };
 /** The answer to a change: the new state, or the command's own words for why it was refused. */
 export type SettingsChanged = { state: SettingsState } | { problem: string };
@@ -78,4 +85,16 @@ export type SettingChange =
   | { setting: "go-ahead"; name: "auto_merge" | "auto_plan_approval" | "core_sync_after_merge"; on: boolean }
   | { setting: "plan-approval" | "team-mode"; on: boolean }
   | { setting: "max-sessions"; value: number | null }
-  | { setting: "model" | "effort" | "variant"; step: string | null; value: string | null };
+  | { setting: "model" | "effort" | "variant"; step: string | null; value: string | null }
+  | { setting: "model" | "effort" | "variant"; level: string; value: string | null }; // T489: what a seniority level sets
+
+/** T489: a name and a colour to start the add dialog with (`bin/hw team propose`); the name is null when the list has none left. */
+export type Proposal = { name: string | null; slug: string | null; colour: string };
+/** One change of the team the page can name; the main process turns it into one `bin/hw team` command. In an edit a
+ * missing key is left as it is and a null model or effort is cleared (the teammate follows their level again). */
+export type TeamChange =
+  | { action: "add"; name: string; colour: string; seniority: string; roles: string[]; model?: string; effort?: string }
+  | { action: "edit"; slug: string; name?: string; colour?: string; roles?: string[]; seniority?: string; model?: string | null; effort?: string | null }
+  | { action: "remove" | "rehire"; slug: string };
+/** The answer to a team change: the command's sentence, or its own words for why it was refused. */
+export type TeamChanged = { done: string } | { problem: string };

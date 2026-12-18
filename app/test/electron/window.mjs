@@ -63,25 +63,35 @@ const CHOICES = [ // T455: as the driver gives Claude Code's list
 
 // T487: what `bin/hw configure --json` and `bin/hw team list --json` hold, as the stub bridge answers the Settings page
 const STEPS = ["plan", "build", "qa", "review", "analyst", "coordinator"];
+const LEVELS = { junior: { model: "claude-haiku-5-5", effort: null }, mid: { model: "claude-opus-5-5", effort: "high" }, senior: { model: null, effort: null } };
+const OWN = { open_steps: [], last_active: false, skills: [] };
 const SETTINGS = {
   state: { runtime: "claude", choice_keys: ["model", "effort"], efforts: ["low", "medium", "high", "xhigh", "max"],
     every_session: { model: "claude-fable-5-2", effort: "xhigh" }, steps: Object.fromEntries(STEPS.map((name) => [name, { model: null, effort: null }])),
+    levels: structuredClone(LEVELS),
     max_sessions: 12, plan_approval: true, team_mode: true, go_aheads: { auto_merge: true, auto_plan_approval: true, core_sync_after_merge: true },
     notes: { coordinator: "The coordinator's choice holds from its next start.", team_mode: "team mode on" } },
   team: { teammates: [
-    { slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build", "qa"], status: "active", model: null, effort: null, skills: [] },
-    { slug: "ben", name: "Ben", colour: "orange", seniority: "mid", roles: ["review"], status: "active", model: "claude-opus-5-5", effort: "high", skills: [] },
-    { slug: "iris", name: "Iris", colour: "notacolour", seniority: "mid", roles: ["plan"], status: "paused", model: null, effort: null, skills: [] }], problems: [] },
+    { slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build", "qa"], status: "active", model: null, effort: null, ...OWN, level_model: null, level_effort: null },
+    { slug: "ben", name: "Ben", colour: "orange", seniority: "mid", roles: ["review"], status: "active", model: "claude-opus-5-5", effort: "high", ...OWN, level_model: "claude-opus-5-5", level_effort: "high" },
+    { slug: "iris", name: "Iris", colour: "notacolour", seniority: "mid", roles: ["plan"], status: "paused", model: null, effort: null, ...OWN, level_model: "claude-opus-5-5", level_effort: "high" }],
+    problems: [], former: [], roles: ["analyst", "build", "plan", "qa", "review"] },
 };
+// T489: a team with a teammate on a step, one who is leaving, one idle and a former teammate
+const BUSY_TEAM = { ...SETTINGS.team, teammates: [
+  { ...SETTINGS.team.teammates[1], open_steps: [{ task: 21, hat: "build" }], seniority: "mid", model: null, effort: null },
+  { ...SETTINGS.team.teammates[0], status: "leaving", open_steps: [{ task: 22, hat: "qa" }] },
+  SETTINGS.team.teammates[2]], former: [{ slug: "zoe", name: "Zoe", colour: "#7a5af8", seniority: "junior" }] };
+const LAST_TEAM = { ...SETTINGS.team, teammates: [{ ...SETTINGS.team.teammates[0], last_active: true }] };
 // T488: the Team page reads the same answer; the coordinator's own choice is in `steps.coordinator`, its name is the assistant's
 const TEAM = {
   state: { ...SETTINGS.state, steps: { ...SETTINGS.state.steps, coordinator: { model: "sonnet", effort: "high" } } },
-  team: { teammates: [
+  team: { ...SETTINGS.team, teammates: [
     { ...SETTINGS.team.teammates[0], skills: ["plan-change", "implement-change"] },
     SETTINGS.team.teammates[1],
-    SETTINGS.team.teammates[2]], problems: [] }, // Iris: the colour word "notacolour", which the browser cannot read
+    SETTINGS.team.teammates[2]] }, // Iris: the colour word "notacolour", which the browser cannot read
 };
-const none = { teammates: [], problems: [] };
+const none = { ...SETTINGS.team, teammates: [] };
 const openTeam = [["press", "#team-rows .row"]];
 const WORDS = "Claude Code keeps the effort 'max' for one session only, never as a setting";
 const openSettings = [["press", "#settings-open"]];
@@ -255,8 +265,22 @@ const SCENARIOS = {
   settingsGroups: { settings: SETTINGS, events: [idle], input: openSettings, probe: "probe.settingsGroups()" },
   settingsModels: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openGroup("models"), ["tabTo", "[data-field='model:qa']"], ["type", "Haiku"]], probe: "probe.settingsModels()" },
   settingsNoModels: { settings: SETTINGS, events: [idle], input: openGroup("models"), probe: "probe.settingsNoModels()" },
-  settingsTeam: { settings: SETTINGS, events: [idle], input: openSettings, probe: "probe.settingsTeam()" },
-  settingsNobody: { settings: { ...SETTINGS, team: { teammates: [], problems: [] }, state: { ...SETTINGS.state, team_mode: false } }, events: [idle], input: openSettings, probe: "probe.settingsTeam()" },
+  settingsTeam: { settings: SETTINGS, choices: CHOICES, events: [idle], input: openSettings, probe: "probe.settingsTeam()" },
+  settingsNobody: { settings: { ...SETTINGS, team: { teammates: [], problems: [], former: [], roles: SETTINGS.team.roles }, state: { ...SETTINGS.state, team_mode: false } }, choices: CHOICES, events: [idle], input: openSettings, probe: "probe.settingsTeam()" },
+  rosterAdd: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-add]"]], probe: "probe.roster()" },
+  rosterAdded: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-add]"], ["press", "[data-field='roster-name']"], ["key", "End"], ["key", "Backspace"], ["key", "Backspace"], ["key", "Backspace"], ["type", "Zoe"],
+    ["press", "[data-role-chip='build']"], ["press", "[data-role-chip='qa']"], ["press", "[data-seniority-chip='junior']"], ["press", "[data-submit]"]], probe: "probe.roster()" },
+  rosterRefused: { settings: SETTINGS, choices: CHOICES, refuseTeam: "Maya is already on the team", events: [idle], input: [...openSettings, ["press", "[data-add]"], ["press", "[data-submit]"]], probe: "probe.roster()" },
+  rosterEdited: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-edit='ben']"], ["press", "[data-role-chip='plan']"], ["press", "[data-submit]"]], probe: "probe.roster()" },
+  rosterEditOpen: { settings: { ...SETTINGS, team: BUSY_TEAM }, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-edit='ben']"], ["press", "[data-role-chip='plan']"]], probe: "probe.roster()" },
+  rosterRemoveBusy: { settings: { ...SETTINGS, team: BUSY_TEAM }, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-remove='ben']"]], probe: "probe.roster()" },
+  rosterRemoved: { settings: { ...SETTINGS, team: BUSY_TEAM }, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-remove='iris']"], ["press", "[data-confirm]"]], probe: "probe.roster()" },
+  rosterRemoveLast: { settings: { ...SETTINGS, team: LAST_TEAM }, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-remove='maya']"]], probe: "probe.roster()" },
+  rosterRemoveLastModeOff: { settings: { ...SETTINGS, team: LAST_TEAM, state: { ...SETTINGS.state, team_mode: false } }, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-remove='maya']"]], probe: "probe.roster()" },
+  rosterFormer: { settings: { ...SETTINGS, team: BUSY_TEAM }, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-rehire='zoe']"]], probe: "probe.roster()" },
+  rosterNobody: { settings: { ...SETTINGS, team: { ...SETTINGS.team, teammates: [], former: [] }, state: { ...SETTINGS.state, team_mode: false } }, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-add]"]], probe: "probe.roster()" },
+  levelsSet: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openGroup("levels"), ["tabTo", "[data-field='level-model:junior']"], ["type", "Opus"], ["press", ".pane:not([hidden]) [data-save]"]], probe: "probe.levels()" },
+  levelsOpen: { settings: SETTINGS, choices: CHOICES, events: [idle], input: openGroup("levels"), probe: "probe.levels()" },
   settingsCannotRead: { settings: { problem: "no profile: run `bin/hw first-run`" }, events: [idle], input: openSettings, probe: "probe.settingsCannotRead()" },
   settingsReadAfterSave: { settings: SETTINGS, events: [idle], input: openGroup("go-aheads"), probe: "probe.settingsReadAfterSave()" },
   settingsLabels: { settings: SETTINGS, choices: CHOICES, events: [idle], input: openGroup("models"), probe: "probe.settingsLabels()" },
@@ -286,6 +310,8 @@ const STUB = `(() => {
   window.reports = [];
   window.reads = 0;
   window.changes = [];
+  window.teamChanges = [];
+  window.proposed = [];
   window.waits = [];
   window.herdwright = {
     needsYou: (count) => { window.reports.push(count); },
@@ -320,13 +346,31 @@ const STUB = `(() => {
     changeSetting: async (change) => {
       window.changes.push(change);
       if (S.refuse) return { problem: S.refuse };
-      const now = window.SETTINGS_NOW.state, own = change.step ? now.steps[change.step] : now.every_session;
+      const now = window.SETTINGS_NOW.state, own = change.level ? now.levels[change.level] : change.step ? now.steps[change.step] : now.every_session;
       if (change.setting === "go-ahead") now.go_aheads[change.name] = change.on;
       else if (change.setting === "plan-approval") now.plan_approval = change.on;
       else if (change.setting === "team-mode") now.team_mode = change.on;
       else if (change.setting === "max-sessions") now.max_sessions = change.value;
       else own[change.setting] = change.value;
       return { state: now };
+    },
+    // T489: the roster's bridge: a change is applied to the copy the next read shows, as the commands would
+    proposeTeammate: async (shown) => {
+      window.proposed.push(shown);
+      const name = ["Kai", "Noor"].find((n) => !shown.includes(n.toLowerCase())) ?? null;
+      return { name, slug: name?.toLowerCase() ?? null, colour: "#2f9e8f" };
+    },
+    changeTeam: async (change) => {
+      window.teamChanges.push(change);
+      if (S.refuseTeam) return { problem: S.refuseTeam };
+      const team = window.SETTINGS_NOW.team, mate = team.teammates.find((m) => m.slug === change.slug);
+      if (change.action === "add") team.teammates.push({ slug: change.name.toLowerCase(), name: change.name, colour: change.colour, seniority: change.seniority,
+        roles: change.roles[0] === "all" ? team.roles : change.roles, status: "active", model: change.model ?? null, effort: change.effort ?? null, open_steps: [], last_active: false, level_model: null, level_effort: null });
+      if (change.action === "edit" && change.roles) mate.roles = change.roles;
+      if (change.action === "remove") { team.teammates = team.teammates.filter((m) => m.slug !== change.slug); team.former.push({ slug: mate.slug, name: mate.name, colour: mate.colour, seniority: mate.seniority }); }
+      if (change.action === "rehire") { const back = team.former.find((f) => f.slug === change.slug); team.former = team.former.filter((f) => f !== back);
+        team.teammates.push({ ...back, roles: team.roles, status: "active", model: null, effort: null, open_steps: [], last_active: false, level_model: null, level_effort: null }); }
+      return { done: "done" };
     },
     settingsModels: async () => S.choices || [],
     onSetupLine() {}, onToggleList() {}, listShown() {},
@@ -820,9 +864,29 @@ const PROBE = `window.probe = (() => {
     },
     settingsNoModels: () => ({ model: $("[data-field='model:all']").disabled, effort: $("[data-field='effort:all']").disabled, tag: $("[data-field='model:all']").tagName, line: $("#settings-models-unread")?.textContent.trim() ?? null, retry: Boolean($("#settings-retry")) }),
     settingsTeam: () => ({ mode: $("[data-field='team-mode']").checked,
-      rows: $$("#settings-detail .people tbody tr").map((tr) => ({ name: tr.querySelector("th").textContent.trim(), colour: tr.querySelector(".colour").textContent.trim(), swatch: shown(tr.querySelector(".swatch")),
-        cells: [...tr.querySelectorAll("td")].map((td) => td.textContent.trim()).filter((_, i) => i !== 0), controls: tr.querySelectorAll("input, select, button").length })),
-      empty: $(".pane[data-group='team'] .note")?.textContent.trim() ?? null, table: shown($("#settings-detail .people")) }),
+      rows: $$("#settings-detail .roster .mate-row").map((li) => ({ name: li.querySelector(".name").textContent.trim(), colour: li.querySelector(".swatch")?.style.getPropertyValue("--swatch") ?? "", swatch: Boolean(li.querySelector(".swatch")),
+        facts: [...li.querySelectorAll(".facts span")].map((f) => f.textContent.trim()), edit: Boolean(li.querySelector("[data-edit]")), remove: Boolean(li.querySelector("[data-remove]")) })),
+      empty: $(".pane[data-group='team'] .note")?.textContent.trim() ?? null, add: Boolean($("[data-add]")), readOnly: Boolean($(".pane[data-group='team'] .tag")) }),
+    roster: async () => {
+      await sleep(300);
+      const dlg = $("#roster-dialog"), open = Boolean(dlg?.open), at = (selector) => dlg?.querySelector(selector);
+      return { dialog: { open, title: at("h4")?.textContent.trim() ?? null, name: at("[data-field='roster-name']")?.value ?? null, colour: at("[data-field='roster-colour']")?.value ?? null,
+          problem: at("[data-problem]")?.textContent.trim() ?? "", question: at(".question")?.textContent.trim() ?? null, warning: at(".warning")?.textContent.trim() ?? null,
+          confirm: at("[data-confirm]")?.textContent.trim() ?? null, keep: at("[data-keep]")?.textContent.trim() ?? null, note: at("[data-role-note]")?.textContent.trim() ?? null,
+          roles: [...(dlg?.querySelectorAll("[data-role]") ?? [])].filter((c) => c.checked).map((c) => c.dataset.role), seniority: [...(dlg?.querySelectorAll("[data-seniority]") ?? [])].filter((c) => c.checked).map((c) => c.dataset.seniority),
+          models: [...(at("[data-field='roster-model']")?.options ?? [])].map((o) => o.textContent.trim()), submit: at("[data-submit]")?.textContent.trim() ?? null },
+        rows: $$("#settings-detail .roster .mate-row").map((li) => ({ name: li.querySelector(".name").textContent.trim(), facts: [...li.querySelectorAll(".facts span")].map((f) => f.textContent.trim()),
+          edit: Boolean(li.querySelector("[data-edit]")), remove: Boolean(li.querySelector("[data-remove]")), leaving: li.querySelector(".leaving")?.textContent.trim() ?? null })),
+        former: $$("#settings-detail .former .mate-row").map((li) => [li.querySelector(".name").textContent.trim(), Boolean(li.querySelector("[data-rehire]"))]),
+        changes: window.teamChanges, proposed: window.proposed, empty: $(".pane[data-group='team'] .note")?.textContent.trim() ?? null, reads: window.reads };
+    },
+    levels: async () => {
+      await sleep(200);
+      const pane = $(".pane[data-group='levels']"), field = (id) => pane?.querySelector("[data-field='" + id + "']");
+      return { shown: Boolean(pane && shown(pane)), note: pane?.querySelector("p.note")?.textContent.trim() ?? null, rows: $$(".pane[data-group='levels'] .mt-name").map((n) => n.textContent.trim()),
+        tags: ["junior", "mid", "senior"].map((l) => [field("level-model:" + l)?.tagName, field("level-effort:" + l)?.tagName]), junior: [field("level-model:junior")?.value, field("level-effort:junior")?.value],
+        sent: window.changes, status: pane?.querySelector("[data-status]")?.textContent.trim() ?? null };
+    },
     settingsCannotRead: async () => {
       const seen = { problem: $("#settings-problem")?.textContent.trim() ?? null, retry: shown($("#settings-retry")), fields: $$("[data-field]").filter(shown).length, groups: $$("#settings-groups button").filter(shown).length };
       window.SETTINGS_NOW = structuredClone(window.SCENARIO.settings);

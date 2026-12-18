@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import _load  # noqa: F401  (puts bin/lib on sys.path)
 
+import hwemployee as emp
 import hwteam
 from test_hw_assign import AssignCase
 
@@ -287,6 +288,10 @@ class TeamListAsJson(TeamCase):
                     "status": "paused",
                     "model": None,
                     "effort": None,
+                    "open_steps": [],
+                    "last_active": False,
+                    "level_model": None,
+                    "level_effort": None,
                     "skills": [],
                 },
                 {
@@ -298,6 +303,10 @@ class TeamListAsJson(TeamCase):
                     "status": "active",
                     "model": "claude-sonnet-5-5",
                     "effort": "high",
+                    "open_steps": [],
+                    "last_active": True,
+                    "level_model": None,
+                    "level_effort": None,
                     "skills": [],
                 },
             ],
@@ -312,7 +321,7 @@ class TeamListAsJson(TeamCase):
         self.assertEqual(skills, {"ben": [], "maya": ["plan-change", "implement-change"]})
 
     def test_no_team_folder_is_an_empty_list(self):
-        self.assertEqual(self.listed(), {"teammates": [], "problems": []})
+        self.assertEqual(self.listed(), {"teammates": [], "problems": [], "former": [], "roles": list(emp.hat_names())})
         self.assertFalse((self.profile / "team").exists())
 
     def test_the_list_is_the_same_with_team_mode_on_or_off(self):

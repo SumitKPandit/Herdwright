@@ -419,3 +419,21 @@ digest lines.
 Find all: `grep -rn "teammate\|team_mode\|hwteam" bin docs`
 Checked by: `tests/test_hw_team.py`, `tests/test_hw_team_spawn.py`, `tests/test_hw_configure.py: TeamModeTests`,
 `tests/test_hw_conductor.py: TeamSessionTests`, `tests/test_hw_old_profiles.py: TeamAddedTests`
+
+## Hiring, editing and removing a teammate; the levels (T489)
+Rule: `bin/hw team propose|add|edit|remove|rehire` are the only writers of `profile/team/` (the Settings page runs them and
+copies none of their rules); a teammate's file is replaced whole or not at all, a removed teammate and their memory move to
+`team/.archive/<handle>/` (at once if idle, else `status: leaving` until their last session closes: `team_sweep`, called by
+`cmd_close` and `team remove`), and a teammate with no `model`/`effort` of their own follows their seniority level, read at
+each step start: for each of model and effort, given to `spawn`, then the file's own, then the level's, then the step's.
+Levels are `configure --level junior|mid|senior`, stored as `levels` beside `steps` in the runtime's config file.
+Lives in: `bin/lib/hwroster.py` (the writes), `bin/lib/hwteam.py` (`teammate_from_text`, `slug_for`, `COLOUR`, `PROPOSED_NAMES`),
+`bin/lib/hw/team.py` (`team_propose|add|edit|remove|rehire`, `team_sweep`, `team_list`'s `former`, `roles`, `open_steps`,
+`last_active`, `level_model`, `level_effort`, `teammate_model`), `bin/lib/hw/settings.py: level_own_choice` (the one level
+lookup), `bin/lib/hw/configure.py` (`--level`, `levels` in `configure --json`), `bin/lib/hw/sessions.py: cmd_close` (the
+sweep); the app: `app/src/main/team-change.ts`, `settings.ts` (`level` flag), `app/src/renderer/roster-model.ts`,
+`roster-view.ts`, `settings-model.ts` (`GROUPS` levels), `settings-view.ts`, `settings-words.ts`, `app.css`.
+Find all: `grep -rn "level_own_choice\|team_sweep\|hwroster\|level_model\|PROPOSED_NAMES" bin app/src docs`
+Checked by: `tests/test_hw_team_hiring.py`, `tests/test_hw_configure.py: ConfigureLevelsTests`,
+`tests/test_hw_team_spawn.py: LevelFollowTests`, `app/test/roster-model.test.ts`, `levels.test.ts`, `team-change.test.ts`,
+`app/test/window-checks.ts` (the real dialogs)

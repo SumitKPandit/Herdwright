@@ -1,5 +1,11 @@
 # bin/hw part: team. It runs inside bin/hw's own namespace (see PARTS there), not as a module of its own.
-TEAM_USAGE = "usage: hw team list [--json] | check | pick T<id> <hat> | pin T<id> <hat> <name> | unpin T<id> <hat>"
+TEAM_USAGE = (
+    "usage: hw team list [--json] | check | pick T<id> <hat> | pin T<id> <hat> <name> | unpin T<id> <hat> | propose [--json] [--not <name>]… | "
+    "add --name N --colour #rrggbb --seniority S --roles R [--model M] [--effort E] | "
+    "edit <name> [--name N] [--colour #rrggbb] [--roles R] [--seniority S] [--model M | --clear model] [--effort E | --clear effort] | "
+    "remove <name> | rehire <name>"
+)
+EDIT_FLAGS = {"--name": "name", "--colour": "colour", "--roles": "roles", "--seniority": "seniority", "--model": "model", "--effort": "effort"}
 
 
 def cmd_team(args):
@@ -7,7 +13,12 @@ def cmd_team(args):
     JSON object for a program (the desktop app's Settings page).
     team check — exit 1 naming each file that cannot be used and why.
     team pick T<id> <hat> — who would be given that step now, and why; starts nothing, writes nothing.
-    team pin T<id> <hat> <name> | unpin T<id> <hat> — give a step to one teammate (kept unless the rule forbids it)."""
+    team pin T<id> <hat> <name> | unpin T<id> <hat> — give a step to one teammate (kept unless the rule forbids it).
+    team propose [--json] [--not <name>]… — a name of the built-in list and a colour for the next teammate; writes nothing.
+    team add | edit <name> | remove <name> | rehire <name> — write the team: a teammate with no model or effort of their own
+    follows their seniority level (`configure --level`); remove lets a teammate finish the step they are on, then archives
+    their file and memory in team/.archive/<name>/; rehire brings them back. Each write is one sentence, or `hw: <why>` and
+    exit 1 with nothing changed. The slug (the file's name) comes from the name, never from the caller."""
     if args[:1] == ["list"] and args[1:] in ([], ["--json"]):
         return team_list(as_json=bool(args[1:]))
     if args[:1] == ["check"] and len(args) == 1:
@@ -18,13 +29,40 @@ def cmd_team(args):
         return team_pin(task_number(args[1]), args[2], args[3])
     if args[:1] == ["unpin"] and len(args) == 3:
         return team_pin(task_number(args[1]), args[2], hwteam.NO_PIN)
+    if args[:1] == ["propose"]:
+        return team_propose(args[1:])
+    if args[:1] == ["add"]:
+        return team_add(args[1:])
+    if args[:1] == ["edit"] and len(args) > 1:
+        return team_edit(args[1], args[2:])
+    if args[:1] == ["remove"] and len(args) == 2:
+        return team_remove(args[1])
+    if args[:1] == ["rehire"] and len(args) == 2:
+        return team_rehire(args[1])
     die(TEAM_USAGE)
 
 
+def level_choice(runtime, mate):
+    """(model, effort) the seniority level of `mate` sets, None for each it does not (an OpenCode variant is its effort)."""
+    own = level_own_choice(runtime, mate.seniority)
+    return own.get("model"), own.get(MODEL_CONFIG[runtime][1][1])
+
+
+def open_steps(conn, slug):
+    """The `{"task", "hat"}` of each session of `slug` that is not closed or failed: what keeps them busy."""
+    ended = ",".join("?" * len(hwteam.ENDED_SESSION))
+    rows = conn.execute(f"SELECT task_id, hat FROM sessions WHERE teammate=? AND status NOT IN ({ended}) ORDER BY id", (slug, *hwteam.ENDED_SESSION))
+    return [{"task": r["task_id"], "hat": r["hat"]} for r in rows]
+
+
 def team_list(as_json=False):
-    problems = hwteam.check_team(PROFILE_DIR, install_runtime())
+    runtime = install_runtime()
+    problems = hwteam.check_team(PROFILE_DIR, runtime)
     team = [mate for mate in hwteam.read_team(PROFILE_DIR) if f"{mate.slug}.md" not in dict(problems)]
+    former = hwroster.former_teammates(PROFILE_DIR)
+    levels = {m.slug: level_choice(runtime, m) for m in team}
     if as_json:
+        conn = db() if team else None  # nobody to ask about: read only files, as before
         mates = [
             {
                 "slug": m.slug,
@@ -35,23 +73,114 @@ def team_list(as_json=False):
                 "status": m.status,
                 "model": m.model or None,
                 "effort": m.effort or None,
+                "open_steps": open_steps(conn, m.slug),
+                "last_active": m.status == "active" and not any(o.status == "active" for o in team if o is not m),
+                "level_model": levels[m.slug][0],
+                "level_effort": levels[m.slug][1],
                 "skills": list(m.skills),
             }
             for m in team
         ]
-        return print(json.dumps({"teammates": mates, "problems": [{"file": name, "problem": problem} for name, problem in problems]}))
-    if not team and not problems:
+        gone = [{"slug": m.slug, "name": m.name, "colour": m.colour, "seniority": m.seniority} for m in former]
+        listed = {"teammates": mates, "problems": [{"file": name, "problem": problem} for name, problem in problems]}
+        return print(json.dumps(listed | {"former": gone, "roles": list(emp.hat_names())}))
+    if not team and not problems and not former:
         return print("no team: a teammate is one file, profile/team/<name>.md (docs/reference.md has the template)")
     spent = tokens_this_month(db()) if team else {}
     for mate in team:
         roles = "all roles" if mate.roles == set(emp.hat_names()) else "roles " + ", ".join(sorted(mate.roles))
+        own_or_level = lambda own, level: own or (f"{level} ({mate.seniority})" if level else "default")  # noqa: E731
         print(
             f"{mate.slug}  {mate.name} · {mate.seniority} · {roles} · {mate.status} · "
-            f"model {mate.model or 'default'} · effort {mate.effort or 'default'} · "
+            f"model {own_or_level(mate.model, levels[mate.slug][0])} · effort {own_or_level(mate.effort, levels[mate.slug][1])} · "
             f"this month {fmt_usage(spent[mate.slug]) if mate.slug in spent else 'no tokens counted'}"
         )
     for name, problem in problems:
         print(f"{name}: not valid: {problem}")
+    for mate in former:
+        print(f"former: {mate.slug}  {mate.name} · {mate.seniority} · `bin/hw team rehire {mate.slug}` brings them back with their memory")
+
+
+def team_flags(args, flags, repeated=()):
+    """{flag: value} from `--flag value` pairs of `flags`; a flag of `repeated` gives its list. The usage ends the command
+    on anything else: an unknown flag, a flag with no value, a flag twice."""
+    found, rest = {}, list(args)
+    while rest:
+        flag = rest.pop(0)
+        if flag not in flags or not rest or (flag in found and flag not in repeated):
+            die(TEAM_USAGE)
+        found[flag] = [*found.get(flag, []), rest.pop(0)] if flag in repeated else rest.pop(0)
+    return found
+
+
+def roster_write(write):
+    """The result of `write()`, or the command ends with the sentence of what stopped it (nothing was changed)."""
+    require_profile()
+    try:
+        return write()
+    except hwroster.RosterError as e:
+        die(str(e))
+
+
+def model_word(runtime, key, value):
+    if problem := model_problem(runtime, key, value):
+        die(problem)
+    return value
+
+
+def team_propose(args):
+    as_json = "--json" in args
+    shown = team_flags([a for a in args if a != "--json"], {"--not"}, repeated={"--not"}).get("--not", [])
+    proposal = hwroster.propose(PROFILE_DIR, shown)
+    print(json.dumps(proposal) if as_json else f"{proposal['name'] or 'no name left in the list: type one'} {proposal['colour']}")
+
+
+def team_add(args):
+    f = team_flags(args, {"--name", "--colour", "--seniority", "--roles", "--model", "--effort"})
+    if {"--name", "--colour", "--seniority", "--roles"} - set(f):
+        die(TEAM_USAGE)
+    runtime = install_runtime()
+    model = model_word(runtime, "model", f["--model"]) if "--model" in f else ""
+    mate = roster_write(lambda: hwroster.hire(PROFILE_DIR, runtime, f["--name"], f["--colour"], f["--seniority"], f["--roles"], model, f.get("--effort", "")))
+    print(f"{mate.name} joined the team ({mate.seniority}); their memory folder is team/{mate.slug}/")
+
+
+def team_edit(slug, args):
+    f = team_flags(args, {*EDIT_FLAGS, "--clear"}, repeated={"--clear"})
+    changes = {EDIT_FLAGS[flag]: value for flag, value in f.items() if flag != "--clear"}
+    for key in f.get("--clear", []):
+        if key not in ("model", "effort"):
+            die(f"--clear takes model or effort, not '{key}'")
+        if key in changes:
+            die(f"{key} is given twice in one command: say once whether to set it or to clear it")
+        changes[key] = None
+    if not changes:
+        die(TEAM_USAGE)
+    runtime = install_runtime()
+    if changes.get("model"):
+        model_word(runtime, "model", changes["model"])
+    roster_write(lambda: hwroster.amend(PROFILE_DIR, runtime, slug, changes))
+    print(f"{slug} changed: {', '.join(changes)}")
+
+
+def team_remove(slug):
+    print(roster_write(lambda: hwroster.let_go(PROFILE_DIR, slug, open_steps(db(), slug))))
+
+
+def team_rehire(slug):
+    mate = roster_write(lambda: hwroster.rehire(PROFILE_DIR, slug))
+    print(f"{mate.name} is back on the team, with their memory")
+
+
+def team_sweep(conn):
+    """Archive each teammate who is leaving and whose last session just closed (`close` runs this): the one place a step ends."""
+    ended = ",".join("?" * len(hwteam.ENDED_SESSION))
+    busy = {r[0] for r in conn.execute(f"SELECT DISTINCT teammate FROM sessions WHERE teammate IS NOT NULL AND status NOT IN ({ended})", hwteam.ENDED_SESSION)}
+    try:
+        for name in hwroster.sweep(PROFILE_DIR, busy):
+            print(f"  {name} has left the team: their memory is archived")
+    except hwroster.RosterError as e:
+        print(f"note: {e}; `bin/hw team remove <name>` tries again")
 
 
 def team_check():
@@ -141,13 +270,18 @@ def require_teammate(conn, tid, hat, pinned, queue_args):
 
 
 def teammate_model(mate, runtime, model, effort, why):
-    """(model, effort, why) of a session for `mate`: what her file sets, else what the step's config gives."""
+    """(model, effort, why) of a session for `mate`, each of model and effort on its own: what her file sets, else what her
+    seniority level sets (`configure --level`, read now, so a changed level moves everyone who follows it), else what the
+    step's config gives."""
     if mate.effort and runtime == "opencode":
         die(f"{mate.slug}.md sets an effort: runtime=opencode takes no effort, its variant is set in config/opencode.json")
     for key, value in (("model", mate.model), ("effort", mate.effort)):
         if value and (problem := model_problem(runtime, key, value)):
             die(f"{mate.slug}.md: {problem}")
-    return (mate.model or model, mate.effort or effort, f"{mate.slug}.md" if mate.model or mate.effort else why)
+    level_model, level_effort = level_choice(runtime, mate)
+    from_level = (level_model and not mate.model) or (level_effort and not mate.effort)
+    places = [f"{mate.slug}.md"] * bool(mate.model or mate.effort) + [f"level {mate.seniority} in {MODEL_CONFIG[runtime][0].name}"] * bool(from_level)
+    return (mate.model or level_model or model, mate.effort or level_effort or effort, ", ".join(places) or why)
 
 
 def tokens_this_month(conn):

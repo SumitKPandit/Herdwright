@@ -33,6 +33,8 @@ export type Apply = (change: SettingChange) => Promise<SettingsChanged>;
 const GO_AHEADS = ["plan-approval", "auto_plan_approval", "auto_merge", "core_sync_after_merge"];
 const toggle = (id: string): FieldSpec => ({ id, kind: "toggle" });
 const split = (id: string) => id.split(":") as [string, string]; // "model:qa" -> ["model", "qa"]
+const LEVEL = "level-"; // a level's field ids: "level-model:junior"
+const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 /** The stored value of a setting, by its field id. */
 function stored(state: SettingsState, id: string): Value {
@@ -41,6 +43,7 @@ function stored(state: SettingsState, id: string): Value {
   if (id === "max-sessions") return state.max_sessions;
   if (id in state.go_aheads) return state.go_aheads[id as keyof SettingsState["go_aheads"]];
   const [key, step] = split(id);
+  if (key.startsWith(LEVEL)) return state.levels[step]?.[key.slice(LEVEL.length)] ?? null;
   return (step === "all" ? state.every_session : state.steps[step])?.[key] ?? null;
 }
 
@@ -50,6 +53,7 @@ function changeFor(id: string, value: Value): SettingChange {
   if (id === "max-sessions") return { setting: "max-sessions", value: value as number | null };
   if (GO_AHEADS.includes(id)) return { setting: "go-ahead", name: id as "auto_merge", on: value === true };
   const [key, step] = split(id);
+  if (key.startsWith(LEVEL)) return { setting: key.slice(LEVEL.length) as "model", level: step, value: value as string | null };
   return { setting: key as "model", step: step === "all" ? null : step, value: value as string | null };
 }
 
@@ -59,39 +63,52 @@ const optionsOf = (values: string[], labels: (v: string) => string, held: Value)
   return [{ value: null, label: WORDS.models.notSet, listed: true }, ...listed, ...unlisted];
 };
 
-function modelsRows(c: Context): RowSpec[] {
+/** The model and effort fields of one row. `scope` is "" for a step and "level-" for a level: a step with nothing of its
+ * own uses the every-session value, a level with nothing set is not set. */
+function choiceFields(c: Context, scope: string, name: string): FieldSpec[] {
   const unread = !c.models.length;
-  const effective = (step: string) => c.value(`model:${step}`) ?? (step === "all" ? null : c.value("model:all"));
-  return ["all", ...Object.keys(c.state.steps)].map((step) => {
-    const inherited = (key: string) => (step !== "all" && c.value(`${key}:${step}`) === null ? ((c.value(`${key}:all`) as string | null) ?? null) : null);
-    const choice = c.models.find((m) => m.value === effective(step));
-    const efforts = choice?.efforts ?? [];
-    const second = c.state.choice_keys[1];
-    const effort: FieldSpec =
-      second === "variant"
-        ? { id: `variant:${step}`, kind: "clear-only", inherited: inherited("variant") }
-        : {
-            id: `effort:${step}`,
-            kind: "choice",
-            options: optionsOf(efforts, (v) => v, c.value(`effort:${step}`)),
-            off: unread || (choice !== undefined && !efforts.length),
-            note: choice && !efforts.length ? WORDS.models.noEffort : null,
-            inherited: inherited("effort"),
-          };
-    const model: FieldSpec = {
-      id: `model:${step}`,
-      kind: "choice",
-      options: optionsOf(
-        c.models.map((m) => m.value),
-        (v) => c.models.find((m) => m.value === v)!.name,
-        c.value(`model:${step}`),
-      ),
-      off: unread,
-      inherited: inherited("model"),
-    };
-    return { id: step, label: step === "all" ? WORDS.models.everySession : (WORDS.models.steps[step] ?? step), fields: [model, effort] };
-  });
+  const inheriting = scope === "" && name !== "all";
+  const id = (key: string) => `${scope}${key}:${name}`;
+  const inherited = (key: string) => (inheriting && c.value(id(key)) === null ? ((c.value(`${key}:all`) as string | null) ?? null) : null);
+  const modelValue = c.value(id("model")) ?? (inheriting ? c.value("model:all") : null);
+  const choice = c.models.find((m) => m.value === modelValue);
+  const efforts = choice?.efforts ?? [];
+  const second = c.state.choice_keys[1];
+  const effort: FieldSpec =
+    second === "variant"
+      ? { id: id("variant"), kind: "clear-only", inherited: inherited("variant") }
+      : {
+          id: id("effort"),
+          kind: "choice",
+          options: optionsOf(efforts, (v) => v, c.value(id("effort"))),
+          off: unread || (choice !== undefined && !efforts.length),
+          note: choice && !efforts.length ? WORDS.models.noEffort : null,
+          inherited: inherited("effort"),
+        };
+  const model: FieldSpec = {
+    id: id("model"),
+    kind: "choice",
+    options: optionsOf(
+      c.models.map((m) => m.value),
+      (v) => c.models.find((m) => m.value === v)!.name,
+      c.value(id("model")),
+    ),
+    off: unread,
+    inherited: inherited("model"),
+  };
+  return [model, effort];
 }
+
+function modelsRows(c: Context): RowSpec[] {
+  return ["all", ...Object.keys(c.state.steps)].map((step) => ({
+    id: step,
+    label: step === "all" ? WORDS.models.everySession : (WORDS.models.steps[step] ?? step),
+    fields: choiceFields(c, "", step),
+  }));
+}
+
+const levelsRows = (c: Context): RowSpec[] =>
+  Object.keys(c.state.levels).map((level) => ({ id: level, label: capital(level), fields: choiceFields(c, LEVEL, level) }));
 
 export const GROUPS: GroupDefinition[] = [
   {
@@ -102,6 +119,12 @@ export const GROUPS: GroupDefinition[] = [
       { id: "team-mode", label: WORDS.teamMode.label, fields: [toggle("team-mode")] },
       { id: "teammates", label: WORDS.teammates.title, fields: [], teammates: c.team.teammates },
     ],
+  },
+  {
+    id: "levels",
+    title: WORDS.groups.levels,
+    summary: (c) => Object.keys(c.state.levels).map(capital).join(", "),
+    rows: levelsRows,
   },
   {
     id: "models",
@@ -128,7 +151,7 @@ export const GROUPS: GroupDefinition[] = [
 
 export class SettingsModel {
   private state!: SettingsState;
-  private team: TeamList = { teammates: [], problems: [] };
+  private team: TeamList = { teammates: [], problems: [], former: [], roles: [] };
   private models: ModelChoice[] = [];
   private edits = new Map<string, Value>();
   private problems = new Map<string, string>();
@@ -199,11 +222,12 @@ export class SettingsModel {
       throw new Error(`${value} is not one of the choices of ${id}`);
     this.hold(id, value);
     const [key, step] = split(id);
-    if (key !== "model" || value === null) return;
+    const scope = key.startsWith(LEVEL) ? LEVEL : "";
+    if (key !== `${scope}model` || value === null) return;
     // the effort follows the model as in the coordinator's picker: kept when offered, else the model's highest
     const choice = this.models.find((m) => m.value === value);
-    const effortId = `effort:${step}`;
-    const current = (this.value(effortId) ?? (step === "all" ? null : this.value("effort:all"))) as string | null;
+    const effortId = `${scope}effort:${step}`;
+    const current = (this.value(effortId) ?? (step === "all" || scope ? null : this.value("effort:all"))) as string | null;
     const wanted = choice ? effortFor(choice, current ?? undefined) : undefined;
     if (wanted && wanted !== current) this.hold(effortId, wanted);
   }

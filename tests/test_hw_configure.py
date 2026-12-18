@@ -496,6 +496,66 @@ class OnOpenCodeAsJson(OnOpenCode):
         self.assertEqual(state["steps"]["plan"], choices(variant="high"))
 
 
+class LevelCase(ConfigureCase):
+    def refused(self, text, *args):
+        self.output.seek(0)
+        self.output.truncate(0)  # the words must be this command's, not an earlier one's
+        super().refused(text, *args)
+
+
+class ConfigureLevelsTests(LevelCase):
+    """T489: what junior, mid and senior set (a model and an effort each), stored beside the steps in the runtime's config
+    file; a teammate follows their level (test_hw_team_spawn.py: LevelFollowTests)."""
+
+    def state(self, *args):
+        return json.loads("\n".join(self.configure(*args, "--json")))
+
+    def test_a_level_is_stored_shown_and_cleared_beside_the_rest(self):
+        self.configure("--model", "claude-opus-5-5", "--max-sessions", "2")
+        self.configure("--step", "build", "--model", "claude-haiku-5-5")
+        self.assertEqual(self.state()["levels"], {level: choices() for level in ("junior", "mid", "senior")})
+        said = self.configure("--level", "junior", "--model", "claude-sonnet-5-5", "--effort", "medium")
+        self.assertEqual(self.state()["levels"]["junior"], choices("claude-sonnet-5-5", "medium"))
+        self.assertEqual((self.state()["levels"]["mid"], self.state()["levels"]["senior"]), (choices(), choices()))
+        self.assertIn("level junior   model claude-sonnet-5-5, effort medium", said)
+        stored = self.stored()
+        self.assertEqual((stored["model"], stored["max_running"], stored["steps"]), ("claude-opus-5-5", 2, {"build": {"model": "claude-haiku-5-5"}}))
+        self.configure("--clear", "model", "--level", "junior")
+        self.assertEqual(self.state()["levels"]["junior"], choices(None, "medium"))
+        self.configure("--level", "junior", "--clear", "effort")
+        self.assertEqual(self.state()["levels"]["junior"], choices())
+        self.assertNotIn("levels", self.stored())  # a level with nothing left is dropped, as a step is
+        self.assertFalse([line for line in self.configure() if line.startswith("level ")])
+
+    def test_each_refused_level_change_says_why_and_stores_nothing(self):
+        self.configure("--level", "mid", "--model", "claude-sonnet-5-5")
+        before = self.config.read_text()
+        for words, args in (
+            ("--level takes one of junior, mid, senior", ("--level", "guru", "--model", "m")),
+            ("--level", ("--level", "mid", "--step", "build", "--model", "m")),
+            ("the model is a word", ("--level", "mid", "--model", "two words")),
+            ("not an effort of Claude Code", ("--level", "mid", "--effort", "extreme")),
+            ("max-sessions", ("--level", "mid", "--max-sessions", "2")),
+            ("--level mid needs", ("--level", "mid")),
+        ):
+            self.refused(words, *args)
+            self.assertEqual(self.config.read_text(), before, args)
+
+    def test_the_help_lists_the_flag(self):
+        self.assertIn("--level", self.z.cmd_configure.__doc__)
+
+
+class ConfigureLevelsOnOpenCode(LevelCase, OnOpenCode):
+    def test_a_level_holds_a_model_and_a_variant_and_refuses_what_the_runtime_refuses(self):
+        self.configure("--level", "senior", "--model", "acme/big", "--variant", "high")
+        state = json.loads("\n".join(self.configure("--json")))
+        self.assertEqual(state["levels"]["senior"], choices("acme/big", variant="high"))
+        before = self.config.read_text()
+        self.refused("provider/model", "--level", "mid", "--model", "big")
+        self.refused("OpenCode has no effort", "--level", "mid", "--effort", "high")
+        self.assertEqual(self.config.read_text(), before)
+
+
 class StartSaysWhatWorkersRunOn(LoopCase):
     """The real command, as the assistant runs it in its session, on each runtime."""
 

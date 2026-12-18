@@ -51,7 +51,7 @@ def install_runtime():
 
 def model_problem(runtime, key, value):
     """Why `value` cannot be a runtime's model, effort or variant, or None."""
-    if not isinstance(value, str) or not value.strip() or value != value.strip():
+    if not isinstance(value, str) or not value or re.search(r"\s", value):
         return f"the {key} is a word, not {value!r}"
     if runtime == "claude" and key == "effort" and value not in EFFORTS:
         return f"'{value}' is not an effort of Claude Code: {', '.join(EFFORTS)}"
@@ -79,6 +79,18 @@ def step_own_choice(runtime, step):
     for key, value in chosen.items():
         if problem := model_problem(runtime, key, value):
             die(f"{path}, step {step}: {problem}. Set it with `bin/hw configure --step {step} --{key} <{key}>`, or `--clear {key}`.")
+    return chosen
+
+
+def level_own_choice(runtime, level):
+    """{key: value} of what the user set for this seniority level (`configure --level`), holding only what is set. The one
+    place a level's model and effort are read: a teammate who follows their level, `team list` and `configure` all use it."""
+    path, keys = MODEL_CONFIG[runtime]
+    own = (runtime_config(runtime).get("levels") or {}).get(level) or {}
+    chosen = {key: value for key in keys if (value := own.get(key))}
+    for key, value in chosen.items():
+        if problem := model_problem(runtime, key, value):
+            die(f"{path}, level {level}: {problem}. Set it with `bin/hw configure --level {level} --{key} <{key}>`, or `--clear {key}`.")
     return chosen
 
 
