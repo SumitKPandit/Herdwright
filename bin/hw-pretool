@@ -39,6 +39,7 @@ For the coordinator it denies:
     proof against a session that deliberately works around it.
   * an edit-tool call that names no file (it cannot be checked)
   * Agent / Workflow tools (delegate with `bin/hw spawn`; pass --allow-subagents to permit them)
+  * Claude Code's Bash: `bin/hw watch`, which the Stop hook runs itself, unless the stop-guard just asked (watcher_problem)
 Reads are never blocked. One call is denied in every session: a shell command starting with `hw-pretool-canary`,
 which `bin/hw coordinator` uses to prove the OpenCode plugin is live before the session may act as Herdwright.
 
@@ -48,6 +49,7 @@ Test a payload:  echo '<json>' | hw-pretool --explain
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -235,6 +237,23 @@ CANARY_COMMAND = hwdeny.PRETOOL_CANARY
 SUBAGENT_TOOLS = hwdeny.SUBAGENT_TOOLS | {"workflow"}
 
 
+ARMS_WATCHER = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?bin/hw\s+watch\b")
+
+
+def watcher_problem(cmd):
+    """Why the Claude Code coordinator may not run `bin/hw watch` (T477 D1), or None: the Stop hook arms the watcher at
+    the end of each turn, and one the model starts itself only costs another wake. Allowed once after the stop-guard
+    asked for it (its stamp, hwlib.stop_guard_asked_path, is used up here)."""
+    if not ARMS_WATCHER.search(cmd):
+        return None
+    stamp = hwlib.stop_guard_asked_path()
+    if stamp.exists():
+        stamp.unlink(missing_ok=True)
+        return None
+    return ("the Stop hook arms the watcher at the end of this turn: don't run `bin/hw watch` yourself, end your turn. "
+            "Only when the stop-guard says no watcher is running, run it once in the background.")
+
+
 def decide(payload, holder=None, roots=None, allow_subagents=False, protected=None):
     """Reason to deny this tool call, or None to allow it. Tool names are compared in lower case, so Claude Code's
     (`Bash`, `Edit`) and OpenCode's (`shell`, `edit`, `patch`) are checked alike."""
@@ -255,6 +274,8 @@ def decide(payload, holder=None, roots=None, allow_subagents=False, protected=No
             if not allowed(path, roots, protected, cwd):
                 return f"{path} is outside Herdwright's repo, profile and temp dirs. Herdwright does not edit project files: put it in a brief and spawn a worker (bin/hw spawn)."
     elif shell:
+        if payload.get("tool_name") == "Bash" and (refusal := watcher_problem(inp.get("command", ""))):
+            return refusal
         if inp.get("workdir"):  # OpenCode's shell runs in `workdir`, relative to the session's directory
             cwd = os.path.join(cwd, os.path.expanduser(inp["workdir"]))
         return bash_problem(inp.get("command", ""), cwd, roots, protected)

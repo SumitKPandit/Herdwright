@@ -12,6 +12,7 @@ from pathlib import Path
 import _load
 
 import hwdeny
+import hwlib
 import hwshell
 from grammar_cases import ATTACHED_VALUES, PROJECT_WRITES, REFUSED, form_lines, refused_lines
 from probe_git_reads import PROGRAM, probe_repo, repo_state, run_git
@@ -321,6 +322,34 @@ class PretoolTests(unittest.TestCase):
                     "grep -rn foo /code/proj", "gh pr view 1", "bin/hw status"):
             self.assertIsNone(bash(cmd), cmd)
 
+    def test_the_coordinators_other_hw_commands_are_allowed(self):
+        for cmd in ("bin/hw status", "bin/hw start", "bin/hw ack E1", "bin/hw relay Q1 'Blue'", "/hw-home/bin/hw q list",
+                    "bin/hw spawn T1 repo=x branch=b brief=/hw-home/profile/briefs/T1.md"):
+            self.assertIsNone(decide("Bash", command=cmd, run_in_background=True), cmd)
+            self.assertIsNone(bash(cmd), cmd)
+
+    def guard_asked(self, asked):
+        """A profile of the guard's own, whose stop-guard has (or has not) just asked for a watcher."""
+        profile = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(unittest.mock.patch.object(hwlib, "PROFILE_DIR", profile))
+        if asked:
+            hwlib.stop_guard_asked_path().parent.mkdir(parents=True)
+            hwlib.stop_guard_asked_path().touch()
+
+    def test_the_coordinator_does_not_arm_the_watcher_the_stop_hook_arms(self):
+        self.guard_asked(False)
+        for cmd in ("bin/hw watch --once", "/hw-home/bin/hw watch --once 2", "cd /hw-home && bin/hw watch"):
+            for background in (True, False):
+                self.assertIn("the Stop hook arms the watcher at the end of this turn",
+                              decide("Bash", command=cmd, run_in_background=background), cmd)
+        self.assertIsNone(decide("Bash", command="bin/hw watch --once", sid="worker"))  # a worker is not the coordinator
+        self.assertIsNone(decide("bash", command="bin/hw watch --once"))  # OpenCode has no Stop hook to arm it
+
+    def test_the_coordinator_arms_the_watcher_when_the_stop_guard_asks(self):
+        self.guard_asked(True)
+        self.assertIsNone(decide("Bash", command="bin/hw watch --once", run_in_background=True))
+        self.assertIn("the Stop hook arms the watcher", decide("Bash", command="bin/hw watch --once", run_in_background=True))  # once
+
     def test_git_writes(self):
         self.assertIsNone(bash("git commit -m x"))                       # cwd is Herdwright's repo
         self.assertIsNone(bash("git add -A && git commit -qm 'HW | x'"))
@@ -496,8 +525,8 @@ class PretoolTests(unittest.TestCase):
                     commands.add(re.sub(r"<[^>]*>", "x", span).replace("…", "x").replace("...", "x"))
         self.assertGreater(len(commands), 40)
         for command in sorted(commands):
-            with self.subTest(command):
-                self.assertIsNone(bash(command))
+            with self.subTest(command):  # the grammar only: `bin/hw watch` is named for when the stop-guard asks (watcher_problem)
+                self.assertIsNone(pt.bash_problem(command, "/hw-home", ROOTS, PROTECTED))
 
     def test_a_guard_that_trips_over_a_command_refuses_it(self):
         with unittest.mock.patch.object(pt, "commands_problem", side_effect=IndexError("boom")):

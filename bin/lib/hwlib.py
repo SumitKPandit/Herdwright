@@ -159,7 +159,8 @@ SESSION_COLUMNS = [("hat", "TEXT"), ("verdict", "TEXT"), ("verdict_tree", "TEXT"
 
 def ensure_session_schema(conn):
     """Add the columns hat sessions need to the sessions table, a task's `size` to the tasks table (TASK_SIZES), and the one answers need to the questions table
-    (`delivered_at`: when the session that asked was given the answer; empty while it has not read it). Idempotent."""
+    (`delivered_at`: when the session that asked was given the answer; empty while it has not read it; `answered_by`:
+    whose answer it is). Idempotent."""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}
     for col, decl in SESSION_COLUMNS if cols else []:  # no sessions table yet: bin/hw creates it, then calls us again
         if col not in cols:
@@ -173,13 +174,15 @@ def ensure_session_schema(conn):
     if asked and "delivered_at" not in asked:
         conn.execute("ALTER TABLE questions ADD COLUMN delivered_at TEXT")
         conn.execute("UPDATE questions SET delivered_at=answered_at WHERE status='answered'")  # answered before answers were tracked: given then
+    if asked and "answered_by" not in asked:  # NULL: the user's answer; HERDWRIGHT_ANSWER: Herdwright's own (T477)
+        conn.execute("ALTER TABLE questions ADD COLUMN answered_by TEXT")
 
 
 def take_answers(conn, sid, stamp):
     """The user's answers to session `sid`'s questions that it has not been given yet, each claimed for the caller (the
     worker reading them, or the watcher about to prompt it) in the same step, so no answer is given twice: rows of
     (id, question, answer). The caller commits."""
-    rows = conn.execute("SELECT id, question, answer FROM questions WHERE session_id=? AND status='answered' AND delivered_at IS NULL "
+    rows = conn.execute("SELECT id, question, answer, answered_by FROM questions WHERE session_id=? AND status='answered' AND delivered_at IS NULL "
                         "ORDER BY id", (sid,)).fetchall()
     return [r for r in rows
             if conn.execute("UPDATE questions SET delivered_at=? WHERE id=? AND delivered_at IS NULL", (stamp, r["id"])).rowcount]
@@ -189,13 +192,30 @@ def task_answers(conn, task_id, sid):
     """The user's answers to questions that sessions on task `task_id` before session `sid` asked (all of them when
     `sid` is None: a session not yet recorded), oldest first: rows of (id, session_id, question, answer). Read only:
     nothing is marked given."""
-    return conn.execute("SELECT id, session_id, question, answer FROM questions WHERE task_id=? AND (? IS NULL OR session_id < ?) "
+    return conn.execute("SELECT id, session_id, question, answer, answered_by FROM questions WHERE task_id=? AND (? IS NULL OR session_id < ?) "
                         "AND status='answered' ORDER BY id", (task_id, sid, sid)).fetchall()
 
 
-def answer_line(q, answer=None):
-    """How an answer is handed to the worker that asked: its question's id and first line, then the answer verbatim."""
-    return f"Answer from the user to your question Q{q['id']} ({q['question'].splitlines()[0][:120]}): {q['answer'] if answer is None else answer}"
+def stop_guard_asked_path(profile=None):
+    """Touched by the stop-guard hook when it asks the coordinator to arm the watcher: bin/hw-pretool then lets it run
+    `bin/hw watch` once (T477 D1), which it refuses otherwise, the Stop hook arming the watcher by itself."""
+    return (profile or PROFILE_DIR) / ".cache" / "stop-guard-asked.stamp"
+
+
+HERDWRIGHT_ANSWER = "herdwright"  # questions.answered_by of an answer Herdwright gave itself (T477 D3)
+
+
+def answerer(q, by=None):
+    """Who answered `q`, as a worker is told: `by` when given (an answer not recorded yet), else its record."""
+    by = by or (q["answered_by"] if "answered_by" in q.keys() else None)
+    return "Herdwright" if by == HERDWRIGHT_ANSWER else "the user"
+
+
+def answer_line(q, answer=None, by=None):
+    """How an answer is handed to the worker that asked: who gave it, its question's id and first line, then the answer
+    verbatim."""
+    return (f"Answer from {answerer(q, by)} to your question Q{q['id']} ({q['question'].splitlines()[0][:120]}): "
+            f"{q['answer'] if answer is None else answer}")
 
 
 # AI-DLC: a repository runs on the five lifecycle skills wherever all five are installed, at user level or in the
@@ -736,8 +756,31 @@ def plan_event_text(plan, said):
 def plan_recorded(conn, task_id, planned, kind):
     """Whether a `kind` event (`plan-check`, `plan-approve`) about the plan `planned` (a `written_plans` entry) was
     recorded after its plan session finished it."""
-    return any(r["text"].startswith(plan_event_text(planned["plan"], "")) for r in conn.execute(
-        "SELECT text FROM events WHERE task_id=? AND kind=? AND id>?", (task_id, kind, planned["finished"])))
+    return plan_record(conn, task_id, planned, kind) is not None
+
+
+def plan_record(conn, task_id, planned, kind):
+    """The latest `kind` event (ts, text) about the plan `planned` recorded after its plan session finished it, or None."""
+    return next((r for r in conn.execute("SELECT ts, text FROM events WHERE task_id=? AND kind=? AND id>? ORDER BY id DESC",
+                                         (task_id, kind, planned["finished"]))
+                 if r["text"].startswith(plan_event_text(planned["plan"], ""))), None)
+
+
+def plan_records_line(conn, task_id, plan):
+    """What a build's first prompt says of its plan's recorded check and approval (T477), so it cites them instead of
+    asking: "" when no finished plan session wrote `plan` or it has no check."""
+    planned = next((s for s in written_plans(conn, task_id) if session_plan(s) == Path(plan)), None)
+    check = planned and plan_record(conn, task_id, planned, "plan-check")
+    if not check:
+        return ""
+    checked = f'checked ({check["ts"]}: "{check["text"]}")'
+    if approve := plan_record(conn, task_id, planned, "plan-approve"):
+        return (f'Its plan is on record as {checked} and approved ({approve["ts"]}: "{approve["text"]}"): an AI-DLC '
+                "plan's `Status: approved on <date>` cites both. ")
+    if not plan_approval():
+        return (f"Its plan is on record as {checked}; plan approval is off, so it needs no approval: an AI-DLC plan's "
+                "`Status: approved on <date>` cites the check. ")
+    return ""
 
 
 def build_wait_problem(conn, task_id, plan):

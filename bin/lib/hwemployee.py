@@ -204,7 +204,7 @@ def answers(session, today=None, task=False):
         with database() as conn:
             s = conn.execute("SELECT task_id FROM sessions WHERE id=?", (session_number(session),)).fetchone()
             rows = hwlib.task_answers(conn, s["task_id"], session_number(session)) if s else []
-        return [f"Answer from the user to Q{q['id']}, asked by S{q['session_id']} on this task "
+        return [f"Answer from {hwlib.answerer(q)} to Q{q['id']}, asked by S{q['session_id']} on this task "
                 f"({q['question'].splitlines()[0][:120]}): {q['answer']}" for q in rows] or ["no answers to earlier sessions on this task"]
     with database() as conn:
         taken = hwlib.take_answers(conn, session, today or datetime.now().strftime("%Y-%m-%d %H:%M"))

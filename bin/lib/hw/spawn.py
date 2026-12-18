@@ -369,14 +369,10 @@ def cmd_spawn(args):
     brief = Path(kv["brief"]).resolve()
     if not brief.exists():
         die(f"brief not found: {brief}")
-    left = FILL.findall(brief.read_text())
-    if left:
-        die(f"brief {brief.name} still has {len(left)} unfilled placeholder(s), e.g. {left[0]}; fill them before spawning")
-    missing = [h for h in ("## Plan", "## Definition of done") if h not in brief.read_text()]
-    if missing:
-        die(f"brief {brief.name} lacks {', '.join(missing)} (templates/brief.md); no worker starts without a plan")
     hat = kv.get("hat", "build")
-    analyst_paths = analyst_brief_paths(brief) if hat == hwlib.ANALYST_HAT else {}
+    problems, analyst_paths = brief_problems(brief, hat)
+    if problems:
+        die(f"brief {brief.name} is not ready, no worker started; fix every one of these:\n" + "\n".join(f"  - {p}" for p in problems))
     runtime = kv.get("runtime") or install_runtime()
     if runtime not in RUNTIMES:
         die(f"runtime={runtime} is not supported: {' or '.join(RUNTIMES)}")
@@ -435,7 +431,7 @@ def cmd_spawn(args):
         if branch_exists:
             run(["git", "-C", str(repo_path), "worktree", "add", str(worktree), kv["branch"]])
         else:
-            start = branch_start(repo_path, kv["base"], kv.get("from"))
+            start = branch_start(repo_path, kv["base"], kv.get("from"), kv["branch"])
             run(["git", "-C", str(repo_path), "worktree", "add", "-b", kv["branch"], str(worktree), start])
         # Don't let the new branch track the base branch; worker pushes with -u.
         run(["git", "-C", str(worktree), "branch", "--unset-upstream"], check=False)
@@ -443,6 +439,8 @@ def cmd_spawn(args):
         actual = run(["git", "-C", str(worktree), "branch", "--show-current"]).stdout.strip()
         if actual != kv["branch"]:
             die(f"worktree {worktree} is on '{actual}', not '{kv['branch']}'; left untouched")
+        if not created:
+            catch_up(worktree, kv["branch"], branch_start(repo_path, kv["base"], kv.get("from"), kv["branch"]))
         guard = run([sys.executable, str(HW_HOME / "bin" / "hw-guard"), "install", str(worktree), "--repo", kv["repo"],
                      "--base", kv["base"], "--gate", *(["--ticket", t["ticket"]] if t["ticket"] else ["--no-commit-format"])], check=False)
         if guard.returncode and "already pointing" not in guard.stderr:  # a reused worktree keeps its guard
@@ -549,24 +547,58 @@ def cmd_spawn(args):
     return sid
 
 
+def catch_up(worktree, branch, start):
+    """A reused worktree's branch behind `start` (T477 D6): fast-forwarded when it has no commits of its own and no
+    changes to tracked files, else left as it is and named, so its worker need not ask about a stale base."""
+    count = lambda revs: int(run(["git", "-C", str(worktree), "rev-list", "--count", revs]).stdout)  # noqa: E731
+    behind = count(f"HEAD..{start}")
+    if not behind:
+        return
+    commits = f"{behind} commit{'s' if behind > 1 else ''}"
+    changed = run(["git", "-C", str(worktree), "status", "--porcelain", "--untracked-files=no"]).stdout.strip()
+    if count(f"{start}..HEAD") or changed:
+        print(f"{branch} is {commits} behind {start} and has work of its own: left as it is")
+        return
+    run(["git", "-C", str(worktree), "merge", "--ff-only", "--quiet", start])
+    print(f"fast-forwarded {branch} to {start} ({commits}): it had no work of its own")
+
+
+def brief_problems(brief, hat):
+    """(every reason the brief `brief` is not ready for a `hat` session, the analyst's paths): all at once, so one
+    pass fixes them (T477)."""
+    text = brief.read_text()
+    problems = []
+    if left := FILL.findall(text):
+        problems.append(f"it still has {len(left)} unfilled placeholder(s), e.g. {left[0]}; fill them before spawning")
+    if missing := [h for h in ("## Plan", "## Definition of done") if h not in text]:
+        problems.append(f"it lacks {', '.join(missing)} (templates/brief.md); no worker starts without a plan")
+    paths = {}
+    if hat == hwlib.ANALYST_HAT:
+        paths, more = analyst_brief_paths(brief)
+        problems += more
+    return problems, paths
+
+
 def analyst_brief_paths(brief):
-    """{"report": …, "evidence": …}: the report file and evidence folder an analyst's brief names (`## Report`), each
-    a plain path inside the profile; dies otherwise. Its guard lets it write there (hwdeny.PATH_PLACEHOLDERS)."""
+    """({"report": …, "evidence": …}, problems): the report file and evidence folder an analyst's brief names
+    (`## Report`), and why they are not each a plain path inside the profile. Its guard lets it write there
+    (hwdeny.PATH_PLACEHOLDERS)."""
     text = brief.read_text()
     paths = {"report": hwlib.brief_report_file(text), "evidence": hwlib.brief_evidence_folder(text)}
     if None in paths.values():
-        die(f"refused: an analyst brief needs a '## Report' section with `- Report: `<file>`` and "
-            f"`- Evidence folder: `<folder>`` (templates/brief-analyst.md); {brief.name} has not")
+        return paths, [f"an analyst brief needs a '## Report' section with `- Report: `<file>`` and "
+                       f"`- Evidence folder: `<folder>`` (templates/brief-analyst.md); {brief.name} has not"]
     profile = Path(os.path.realpath(PROFILE_DIR))
+    problems = []
     for what, path in paths.items():
         real = Path(os.path.realpath(path))
         if any(c in str(path) for c in "*?[{") or real == profile or profile not in real.parents:
-            die(f"refused: the analyst's {what} {path} must be a plain path inside the profile ({PROFILE_DIR})")
+            problems.append(f"the analyst's {what} {path} must be a plain path inside the profile ({PROFILE_DIR})")
     # its guard opens everything below the evidence folder: a task's own folder, never briefs/, config/ or all evidence
     if profile / ".cache" / "evidence" not in Path(os.path.realpath(paths["evidence"])).parents:
-        die(f"refused: the analyst's evidence {paths['evidence']} must be a folder under .cache/evidence/ in the profile "
-            f"(e.g. .cache/evidence/T<id>), so its guard opens that task's evidence only")
-    return paths
+        problems.append(f"the analyst's evidence {paths['evidence']} must be a folder under .cache/evidence/ in the "
+                        f"profile (e.g. .cache/evidence/T<id>), so its guard opens that task's evidence only")
+    return paths, problems
 
 
 def session_start_state(conn, hat, worktree, scratch, plan=None):

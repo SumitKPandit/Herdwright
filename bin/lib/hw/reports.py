@@ -560,21 +560,19 @@ def queue_turn_started():
         q["running"] = True
 
 
-def queue_end_turn():
-    """A Stop: counts as the end of a turn only when a turn start was recorded since the last one counted."""
+def queue_end_turn(ack=False):
+    """A Stop: counts as the end of a turn only when a turn start was recorded since the last one counted. With `ack`
+    (the arm hook, T477 D2) the events that turn had in front of it are retired: those due by its count (due_by_turn),
+    so one delivered while it ran waits for the turn that reads it."""
     with wake_queue() as q:
         if q["running"]:
             q["turn"], q["running"] = q["turn"] + 1, False
+            for e in q["events"]:
+                e["acked"] = e["acked"] or (ack and due_by_turn(q, e))
 
 
 def due_by_turn(q, e):
     return q["turn"] >= e.get("due_turn", 0)  # an event from before turns were counted is due at once
-
-
-def queue_due():
-    """Whether an un-acked event is due again by Herdwright's turns (Claude Code)."""
-    with wake_queue() as q:
-        return any(not e["acked"] and e["shown"] < MAX_SHOWS and due_by_turn(q, e) for e in q["events"])
 
 
 def queue_represent(due=due_by_turn):

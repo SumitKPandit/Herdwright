@@ -1070,6 +1070,33 @@ class HwTests(unittest.TestCase):
     def shown_again(self):
         return re.findall(r"\[E(\d+)\] \(again", self.output.getvalue())
 
+    def acked(self):
+        with self.z.wake_queue() as q:
+            return [e["id"] for e in q["events"] if e["acked"]]
+
+    def test_an_event_is_retired_when_the_turn_it_was_shown_to_ends(self):
+        self.z.queue_end_turn()
+        self.z.queue_add(["S1 asks"])  # the Stop hook's watcher wakes the idle Herdwright with it
+        self.assertEqual(self.stop(), 0)  # the turn it started ends: nothing to show again
+        self.assertEqual((self.acked(), self.shown_again()), ([1], []))
+        self.assertEqual(self.z.queue_pending(), [])
+
+    def test_an_event_delivered_mid_turn_is_retired_only_after_the_turn_that_read_it(self):
+        self.hook("turn-start")  # the user's prompt starts a turn
+        self.z.queue_add(["S1 asks"])  # a background watcher reports mid-turn
+        self.assertEqual(self.stop(), 0)  # the running turn ends: Herdwright has not read it yet
+        self.assertEqual(self.acked(), [])
+        self.hook("turn-start")
+        self.assertEqual(self.stop(), 0)  # the turn that read it ends
+        self.assertEqual((self.acked(), self.shown_again()), ([1], []))
+
+    def test_a_stop_guard_that_blocks_lets_the_coordinator_arm_the_watcher_once(self):
+        self.assertFalse(self.z.hwlib.stop_guard_asked_path(self.z.PROFILE_DIR).exists())
+        self.assertEqual(self.hook("stop-guard")[0], 2)
+        self.assertTrue(self.z.hwlib.stop_guard_asked_path(self.z.PROFILE_DIR).exists())  # read by bin/hw-pretool
+        self.assertEqual(self.hook("stop-guard", watcher=123)[0], 0)
+        self.assertTrue(self.z.hwlib.stop_guard_asked_path(self.z.PROFILE_DIR).exists())  # a guard that does not block leaves it as it was
+
     def test_an_event_delivered_mid_turn_and_acked_in_the_next_turn_is_never_shown_again(self):
         """The two real cases: delivered while a turn ran, acked in the next one, any delay."""
         self.hook("turn-start")  # the user's prompt starts a turn
@@ -1084,21 +1111,22 @@ class HwTests(unittest.TestCase):
             self.hook("turn-start")
         self.assertEqual(self.shown_again(), [])
 
-    def test_an_event_never_acked_is_shown_at_the_end_of_the_next_full_turn_whatever_else_arrives(self):
+    def test_the_events_a_full_turn_had_in_front_of_it_are_retired_when_it_ends_whatever_else_arrives(self):
         self.z.queue_turn_started()
         self.z.queue_add(["S1 asks"])  # mid-turn
         self.assertEqual(self.stop(), 0)
         self.z.queue_add(["S2 asks", "S3 asks"])  # one wake reaches the idle Herdwright and starts the next turn
         self.z.queue_add(["S4 asks"])  # arrives while that turn runs: it is read only in the turn after
-        self.assertEqual(self.stop(), 2)  # that turn ends with none acked: those it had in front of it are due
-        self.assertEqual(self.shown_again(), ["1", "2", "3"])
+        self.assertEqual(self.stop(), 0)  # that turn ends: those it had in front of it are retired (D2), none shown again
+        self.assertEqual((self.acked(), self.shown_again()), ([1, 2, 3], []))
 
-    def test_an_event_that_woke_an_idle_herdwright_is_due_after_the_one_turn_it_started(self):
+
+    def test_an_event_that_woke_an_idle_herdwright_is_retired_after_the_one_turn_it_started(self):
         """An idle delivery waited a second Stop."""
         self.z.queue_end_turn()
         self.z.queue_add(["S1 asks"])  # the Stop hook's watcher wakes the idle Herdwright with it
-        self.assertEqual(self.stop(), 2)
-        self.assertEqual(self.shown_again(), ["1"])
+        self.assertEqual(self.stop(), 0)
+        self.assertEqual((self.acked(), self.shown_again()), ([1], []))
 
     def test_a_stop_blocked_by_another_hook_is_one_turn_not_two(self):
         """Claude Code fires Stop again in the same turn when a Stop hook blocked the first."""
@@ -1106,10 +1134,10 @@ class HwTests(unittest.TestCase):
         self.z.queue_add(["S1 asks"])  # mid-turn
         self.assertEqual(self.stop(), 0)
         self.assertEqual(self.stop(data={"stop_hook_active": True}), 0)  # the same turn's second Stop counts nothing
-        self.assertEqual(self.shown_again(), [])
+        self.assertEqual(self.acked(), [])
         self.z.queue_turn_started()
-        self.assertEqual(self.stop(), 2)  # the next full turn does
-        self.assertEqual(self.shown_again(), ["1"])
+        self.assertEqual(self.stop(), 0)  # the next full turn does
+        self.assertEqual((self.acked(), self.shown_again()), ([1], []))
 
     def test_a_stop_with_no_tracked_work_still_counts_its_turn(self):
         """`arm` returned before counting when no work was tracked, so `running` stayed set and the
@@ -1138,12 +1166,11 @@ class HwTests(unittest.TestCase):
         self.z.WAKE_QUEUE_PATH.parent.mkdir(parents=True, exist_ok=True)
         self.z.WAKE_QUEUE_PATH.write_text(json.dumps({"next": 2, "events": [  # as the queue is on the day this lands
             {"id": 1, "ts": "2026-11-12 09:43", "text": "S1 asks", "shown": 1, "shown_at": 1, "acked": False}]}))
-        self.assertEqual(self.stop(), 2)
-        self.assertEqual(self.shown_again(), ["1"])
+        self.assertEqual(self.stop(), 0)
+        self.assertEqual((self.acked(), self.shown_again()), ([1], []))  # its first Stop retires it (D2)
         self.assertEqual(self.hook("turn-start", lock=False)[0], 0)
         with self.z.wake_queue() as q:
-            self.assertTrue(q["running"])  # the re-show woke Herdwright: that turn counts
-            q["running"] = False
+            self.assertFalse(q["running"])
         self.hook("turn-start", lock=False)
         with self.z.wake_queue() as q:
             self.assertFalse(q["running"])  # a read-only session's prompts are not Herdwright's turns

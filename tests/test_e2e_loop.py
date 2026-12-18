@@ -66,6 +66,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 from _e2e import BASE, FILL, HOME, MODELS, REPO, RUN_HW, LoopCase, ask, done, per_runtime, store
 
@@ -193,6 +194,73 @@ class Spawn(LoopCase):
         self.w.spawn(tid, BRANCH, start=BASE)
         self.assertEqual(self.w.git("rev-parse", "HEAD", cwd=self.w.worktrees / REPO / "demo").stdout,
                          self.w.git("rev-parse", BASE).stdout)
+
+    def worktree_ahead_of_base(self, branch):
+        """The worktree spawn would use for BRANCH, already there on `branch`, which starts at BASE; then BASE gains a
+        commit, so the worktree is behind it. Returns the worktree."""
+        worktree = self.w.worktrees / REPO / "demo"
+        worktree.parent.mkdir(parents=True)
+        self.w.git("worktree", "add", "-q", "-b", branch, str(worktree), BASE)
+        (self.w.repo / "later.txt").write_text("later\n")
+        self.w.git("add", "-A")
+        self.w.git("commit", "-q", "-m", "Add a later commit")
+        self.w.git("push", "-q", "origin", BASE)
+        return worktree
+
+    def test_a_worktree_on_another_branch_is_left_untouched(self):
+        worktree = self.worktree_ahead_of_base("task/other")
+        head = self.w.git("rev-parse", "HEAD", cwd=worktree).stdout
+        tid = self.w.task()
+        self.w.brief(tid, BRANCH)
+        self.w.script(default={"turns": []})
+        r = self.w.spawn(tid, BRANCH, check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("is on 'task/other', not 'task/demo'; left untouched", r.stderr)
+        self.assertEqual(self.w.git("branch", "--show-current", cwd=worktree).stdout.strip(), "task/other")
+        self.assertEqual(self.w.git("rev-parse", "HEAD", cwd=worktree).stdout, head)
+
+    def spawned(self):
+        """`bin/hw spawn` of a new task on BRANCH; returns the process result, which must succeed."""
+        tid = self.w.task()
+        self.w.brief(tid, BRANCH)
+        self.w.script(default={"turns": []})
+        return self.w.hw("spawn", f"T{tid}", f"repo={REPO}", f"base={BASE}", f"branch={BRANCH}",
+                         f"brief={self.w.profile / 'briefs' / f'T{tid}-{REPO}.md'}")
+
+    def commit(self, name, cwd=None):
+        (Path(cwd or self.w.repo) / name).write_text(f"{name}\n")
+        self.w.git("add", "-A", cwd=cwd)
+        self.w.git("commit", "-q", "-m", f"Add {name}", cwd=cwd)
+
+    def test_a_local_base_ahead_of_origins_is_where_the_branch_starts(self):
+        self.commit("unpushed.txt")  # origin's base is an ancestor of the local one
+        self.spawned()
+        self.assertEqual(self.w.git("rev-parse", "HEAD", cwd=self.w.worktrees / REPO / "demo").stdout,
+                         self.w.git("rev-parse", BASE).stdout)
+
+    def test_a_diverged_local_base_keeps_origin_and_is_named(self):
+        self.commit("pushed.txt")
+        self.w.git("push", "-q", "origin", BASE)
+        pushed = self.w.git("rev-parse", BASE).stdout
+        self.w.git("reset", "-q", "--hard", "HEAD~1")
+        self.commit("local.txt")  # the local base and origin's have diverged
+        r = self.spawned()
+        self.assertEqual(self.w.git("rev-parse", "HEAD", cwd=self.w.worktrees / REPO / "demo").stdout, pushed)
+        self.assertIn(f"local {BASE} and origin/{BASE} have diverged: {BRANCH} starts from origin/{BASE}", r.stdout + r.stderr)
+
+    def test_a_reused_worktree_without_its_own_work_is_fast_forwarded(self):
+        worktree = self.worktree_ahead_of_base(BRANCH)
+        r = self.spawned()
+        self.assertEqual(self.w.git("rev-parse", "HEAD", cwd=worktree).stdout, self.w.git("rev-parse", BASE).stdout)
+        self.assertIn(f"fast-forwarded {BRANCH} to origin/{BASE} (1 commit): it had no work of its own", r.stdout)
+
+    def test_a_reused_worktree_with_its_own_work_is_left_and_named(self):
+        worktree = self.worktree_ahead_of_base(BRANCH)
+        self.commit("own.txt", cwd=worktree)
+        head = self.w.git("rev-parse", "HEAD", cwd=worktree).stdout
+        r = self.spawned()
+        self.assertEqual(self.w.git("rev-parse", "HEAD", cwd=worktree).stdout, head)
+        self.assertIn(f"{BRANCH} is 1 commit behind origin/{BASE} and has work of its own: left as it is", r.stdout)
 
     def test_a_repo_without_an_origin_remote_gets_a_worktree_from_its_local_base(self):
         self.w.git("remote", "remove", "origin")
