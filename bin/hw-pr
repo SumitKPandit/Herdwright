@@ -24,7 +24,8 @@ Usage
       open a core PR of Herdwright, once, with `gh pr create <arguments>` run in <dir> (default .), but only when the core PR
       gate is clean for <ref> against <base-ref> (the branch the PR is against, e.g. origin/main): the full suite passed on
       the head's code (`bin/hw gate suite`), and every task named in the commits <base>..<head> has a clean review and qa
-      by non-authors. Otherwise nothing is opened: every problem is printed, exit 1. HW_GATE_OVERRIDE is not honoured here.
+      by non-authors, and the PR is opened from that exact code: the checkout is on <ref>, and a --head/--base among the
+      arguments names <ref>'s and <base-ref>'s branch. Otherwise nothing is opened: every problem is printed, exit 1. HW_GATE_OVERRIDE is not honoured here.
 
 Waiting never exceeds the Bash tool's 600 s limit with the default --timeout.
 """
@@ -247,8 +248,43 @@ def cmd_ready(a, fetcher=fetch, handles=people_github_handles):
     return 0 if not problems else 1
 
 
+def _git(repo_dir, *args):
+    r = subprocess.run(["git", "-C", repo_dir, *args], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def _branch_name(repo_dir, ref):
+    """The branch a ref names (`origin/main` -> `main`), or the ref itself when git cannot say."""
+    full = _git(repo_dir, "rev-parse", "--symbolic-full-name", ref) or ref
+    return re.sub(r"^refs/(heads|remotes/[^/]+)/", "", full)
+
+
+def _flag_value(arguments, long, short):
+    """The value given for `--long`, `-S` (`--long v`, `--long=v`, `-S v`, `-Sv`) in `gh pr create` arguments, or None."""
+    for i, arg in enumerate(arguments):
+        if arg in (f"--{long}", f"-{short}"):
+            return arguments[i + 1] if i + 1 < len(arguments) else ""
+        if arg.startswith(f"--{long}="):
+            return arg.split("=", 1)[1]
+        if arg.startswith(f"-{short}") and not arg.startswith("--"):
+            return arg[2:]
+    return None
+
+
+def opened_code_problems(repo_dir, head, base, gh_arguments):
+    """Why `gh pr create` would open the PR from other code than the gate vetted (`head`, against `base`), or []."""
+    problems = []
+    if _git(repo_dir, "rev-parse", "HEAD") != _git(repo_dir, "rev-parse", head):
+        problems.append(f"the checked-out code is not {head}: check out {head}, the CLI opens the PR from the checked-out branch")
+    for name, long, short, expected in (("head", "head", "H", head), ("base", "base", "B", base)):
+        given = _flag_value(gh_arguments, long, short)
+        if given is not None and given.rsplit(":", 1)[-1] != _branch_name(repo_dir, expected):
+            problems.append(f"--{name} {given} is not the branch {_branch_name(repo_dir, expected)} the gate vetted")
+    return problems
+
+
 def cmd_create(a):
-    reason = hwgates.pr_gate_reason(a.repo_dir, a.head, a.base)
+    reason = "\n".join(opened_code_problems(a.repo_dir, a.head, a.base, a.gh_arguments)) or hwgates.pr_gate_reason(a.repo_dir, a.head, a.base)
     if reason:
         print(f"hw-pr: not opened, the PR gate is not clean:\n{reason}", file=sys.stderr)
         return 1

@@ -226,9 +226,6 @@ class StateThroughFakeGhTests(unittest.TestCase):
         self.assertIn("review required · mergeable yes (clean)", out)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class CreateTests(unittest.TestCase):
     """`hw-pr create --head <ref> --base <ref> -- <gh pr create arguments>`: opens the PR (the fake `gh` records it) only when
@@ -270,10 +267,14 @@ class CreateTests(unittest.TestCase):
                              (task, str(self.repo), f"{hat}-t{task}", hat))
         conn.close()
 
-    def create(self):
+    def create(self, *gh_arguments):
         return subprocess.run([sys.executable, str(_load.HOME / "bin" / "hw-pr"), "create", "--head", "topic", "--base", "main",
-                               "--repo-dir", str(self.repo), "--", "--draft", "--title", "T7 | Add a thing"],
+                               "--repo-dir", str(self.repo), "--", *(gh_arguments or ("--draft", "--title", "T7 | Add a thing"))],
                               capture_output=True, text=True, env=self.env)
+
+    def assert_refused(self, r, text):
+        self.assertEqual((r.returncode, self.opened()), (1, []), r.stdout + r.stderr)
+        self.assertIn(text, r.stderr)
 
     def opened(self):
         path = self.root / "gh-created.jsonl"
@@ -300,3 +301,35 @@ class CreateTests(unittest.TestCase):
         self.env["HW_GATE_OVERRIDE"] = "a worker's own"
         r = self.create()
         self.assertEqual((r.returncode, self.opened()), (1, []), r.stderr)
+
+    def test_a_checkout_on_other_code_than_the_head_opens_nothing(self):
+        self.reviewed(7, "review", "qa")
+        stamp_suite(self.tree, self.profile)
+        self.git("checkout", "-q", "-b", "evil", "main")
+        self.commit("c.txt", "T9 | Unreviewed")
+        self.assert_refused(self.create(), "checked-out code is not topic")
+
+    def test_a_head_argument_naming_another_branch_opens_nothing(self):
+        self.reviewed(7, "review", "qa")
+        stamp_suite(self.tree, self.profile)
+        for arguments in (("--head", "evil"), ("--head=evil",), ("-H", "evil"), ("-Hevil",), ("--head", "someone:evil")):
+            with self.subTest(arguments):
+                self.assert_refused(self.create("--draft", *arguments), "evil is not the branch topic")
+
+    def test_a_base_argument_naming_another_branch_opens_nothing(self):
+        self.reviewed(7, "review", "qa")
+        stamp_suite(self.tree, self.profile)
+        for arguments in (("--base", "elsewhere"), ("--base=elsewhere",), ("-B", "elsewhere"), ("-Belsewhere",)):
+            with self.subTest(arguments):
+                self.assert_refused(self.create("--draft", *arguments), "--base elsewhere is not the branch main")
+
+    def test_head_and_base_arguments_naming_the_vetted_branches_open_the_pr(self):
+        self.reviewed(7, "review", "qa")
+        stamp_suite(self.tree, self.profile)
+        r = self.create("--head", "someone:topic", "--base", "main", "--title", "T7 | Add a thing")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.opened()), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
