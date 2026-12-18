@@ -264,6 +264,56 @@ class TaskModeTests(TeamCase):
         self.assertIn(reviewer, {"maya", "ben"} - {builder})
 
 
+class TeamListAsJson(TeamCase):
+    """T487: the Settings page lists the team through `team list --json`: what the file says, plus the colour the text omits."""
+
+    def listed(self):
+        return json.loads(self.team_command("list", "--json"))
+
+    def test_each_teammate_with_colour_and_each_bad_file_with_its_problem(self):
+        self.teammate("maya", seniority="senior", colour="teal", model="claude-sonnet-5-5", effort="high")
+        self.teammate("ben", roles="build, qa", status="paused")
+        (self.profile / "team" / "noname.md").write_text("---\ncolour: teal\nroles: all\n---\nHi\n")
+        listed = self.listed()
+        self.assertEqual(
+            listed["teammates"],
+            [
+                {
+                    "slug": "ben",
+                    "name": "Ben",
+                    "colour": "teal",
+                    "seniority": "mid",
+                    "roles": ["build", "qa"],
+                    "status": "paused",
+                    "model": None,
+                    "effort": None,
+                },
+                {
+                    "slug": "maya",
+                    "name": "Maya",
+                    "colour": "teal",
+                    "seniority": "senior",
+                    "roles": sorted(HATS),
+                    "status": "active",
+                    "model": "claude-sonnet-5-5",
+                    "effort": "high",
+                },
+            ],
+        )
+        self.assertEqual(listed["problems"], [{"file": "noname.md", "problem": "the header has no `name:`"}])
+
+    def test_no_team_folder_is_an_empty_list(self):
+        self.assertEqual(self.listed(), {"teammates": [], "problems": []})
+        self.assertFalse((self.profile / "team").exists())
+
+    def test_the_list_is_the_same_with_team_mode_on_or_off(self):
+        self.teammate("maya")
+        on = self.listed()
+        self.settings()
+        self.assertEqual(self.listed(), on)
+        self.assertEqual(len(on["teammates"]), 1)
+
+
 class TeamCommandTests(TeamCase):
     def test_pick_shows_the_pick_and_changes_nothing(self):
         self.teammate("maya")
@@ -276,6 +326,20 @@ class TeamCommandTests(TeamCase):
         self.assertEqual([self.conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("sessions", "events", "tasks")], before)
         self.assertEqual(sorted(p.name for p in (self.profile / "team").rglob("*")), files)
         self.assertEqual(self.herdr_calls, [])
+
+    def test_the_text_list_is_pinned_line_for_line(self):
+        """T487: `team list --json` is added beside the text, which stays as it is: a line per teammate, then each bad file."""
+        self.teammate("maya", seniority="senior", model="claude-sonnet-5-5", effort="high")
+        self.teammate("ben", roles="build, qa", status="paused")
+        (self.profile / "team" / "noname.md").write_text("---\ncolour: teal\nroles: all\n---\nHi\n")
+        self.assertEqual(
+            self.team_command("list").splitlines(),
+            [
+                "ben  Ben · mid · roles build, qa · paused · model default · effort default · this month no tokens counted",
+                "maya  Maya · senior · all roles · active · model claude-sonnet-5-5 · effort high · this month no tokens counted",
+                f"noname.md: not valid: {dict(hwteam.check_team(self.profile, 'claude'))['noname.md']}",
+            ],
+        )
 
     def test_list_shows_each_teammates_tokens_this_month(self):
         self.teammate("maya")

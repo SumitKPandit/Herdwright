@@ -41,3 +41,40 @@ export type CoordinatorEvent =
   | { type: "start-up-check" } // Herdwright's start-up check began, before the opening turn (T436)
   | ({ type: "model" } & AssistantModel)
   | { type: "model-waiting"; waiting: string | null }; // T455: a pick made mid-reply ("Opus 5.5 · high"), null once applied
+
+/** T487: what `bin/hw configure --json` prints: every setting as stored (off is false, a choice never made is null). A
+ * choice holds the runtime's two keys: model and effort (Claude Code) or model and variant (OpenCode). */
+export type Choice = Record<string, string | null>;
+export type SettingsState = {
+  runtime: "claude" | "opencode";
+  choice_keys: string[];
+  efforts: string[] | null; // Claude Code's efforts; null on OpenCode
+  every_session: Choice;
+  steps: Record<string, Choice>; // each step, with what it sets for itself
+  max_sessions: number | null;
+  plan_approval: boolean;
+  team_mode: boolean;
+  go_aheads: { auto_merge: boolean; auto_plan_approval: boolean; core_sync_after_merge: boolean };
+  notes: { coordinator: string; team_mode: string };
+};
+/** One teammate, as `bin/hw team list --json` prints it. */
+export type Teammate = {
+  slug: string;
+  name: string;
+  colour: string;
+  seniority: string;
+  roles: string[];
+  status: string;
+  model: string | null;
+  effort: string | null;
+};
+export type TeamList = { teammates: Teammate[]; problems: { file: string; problem: string }[] };
+export type SettingsRead = { state: SettingsState; team: TeamList } | { problem: string };
+/** The answer to a change: the new state, or the command's own words for why it was refused. */
+export type SettingsChanged = { state: SettingsState } | { problem: string };
+/** One change the page can name; the main process turns it into one `bin/hw configure` command. `step` null is every session. */
+export type SettingChange =
+  | { setting: "go-ahead"; name: "auto_merge" | "auto_plan_approval" | "core_sync_after_merge"; on: boolean }
+  | { setting: "plan-approval" | "team-mode"; on: boolean }
+  | { setting: "max-sessions"; value: number | null }
+  | { setting: "model" | "effort" | "variant"; step: string | null; value: string | null };

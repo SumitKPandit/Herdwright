@@ -1,0 +1,55 @@
+// T487: every word the Settings page shows, in one place: the wording is Design's and changes here alone (plan, D3).
+export const WORDS = {
+  title: "Settings",
+  saved: "Saved",
+  save: "Save",
+  discard: "Discard",
+  reading: "Reading the settings…",
+  cannotRead: "The settings could not be read.",
+  tryAgain: "Try again",
+  groups: { team: "Team", models: "Models", goAheads: "Go-aheads", sessions: "Sessions" },
+  teamMode: {
+    label: "Team mode",
+    hint: "Each step of a new task goes to a free teammate who fits. Off: Herdwright's workers as always. Tasks already running finish the way they started.",
+  },
+  teammates: {
+    title: "Teammates",
+    readOnly: "read only",
+    none: "No teammate yet. A teammate is one file in profile/team/.",
+    columns: ["Name", "Colour", "Seniority", "Model", "Effort"],
+    notSet: "default",
+  },
+  models: {
+    intro: "What each kind of session runs on. A step with nothing of its own uses Every session.",
+    columns: ["Session", "Model", "Effort"],
+    everySession: "Every session",
+    steps: { plan: "Plan", build: "Build", qa: "QA", review: "Review", analyst: "Analyst", coordinator: "Coordinator" } as Record<string, string>,
+    notSet: "Not set",
+    sameAsEverySession: "Same as every session",
+    notInList: "not in the list",
+    noEffort: "This model takes no effort.",
+    unread: "The list of models could not be read, so these cannot be changed here.",
+    variantClear: "Clear",
+    variantNotSet: "Not set",
+  },
+  goAheads: {
+    "plan-approval": { label: "Plan approval", hint: "Every build waits for your approval of its plan." },
+    auto_plan_approval: {
+      label: "Plan approval by rule",
+      hint: "A plan with no product, design or business decision open is approved for you. Counts while plan approval is on.",
+    },
+    auto_merge: { label: "Automatic merge", hint: "A task whose review and QA are clean merges by itself." },
+    core_sync_after_merge: { label: "Core sync after merge", hint: "The core commits of a merge are carried to the local main. Nothing is pushed." },
+  } as Record<string, { label: string; hint: string }>,
+  sessions: {
+    label: "Open sessions at once",
+    hint: "Herdwright's sessions and yours count. With team mode on, the team's size is the limit instead.",
+    none: "No limit",
+    at: (n: number) => `${n} at once`,
+  },
+  summary: {
+    teamMode: (on: boolean) => `Team mode ${on ? "on" : "off"}`,
+    teammates: (n: number) => `${n} teammate${n === 1 ? "" : "s"}`,
+    goAheadsOn: (n: number) => `${n} on`,
+  },
+};
