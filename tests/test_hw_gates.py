@@ -547,17 +547,23 @@ class PullRequestGateTests(GateCase):
         self.row("review", "clean", "t", core_start="u", task=8)  # a review that changed the code is its author
         self.assertIn("review of T8 is not clean", hwgates.pr_problems(self.conn, self.tree, self.commits("T8 | b"))[0])
 
-    def test_a_commit_naming_no_task_is_refused_by_its_sha(self):
+    def test_a_commit_naming_no_task_is_not_a_problem(self):
         self.stamp_suite()
         self.clean_task(7)
-        problems = hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a", "Fix a typo"))
+        self.assertEqual(hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a", "Fix a typo", "no-ticket | b")), [])
+
+    def test_a_task_without_qa_is_still_refused_beside_commits_naming_no_task(self):
+        self.stamp_suite()
+        self.clean_task(7)
+        self.row("build", task=8)
+        self.row("review", "clean", "t", task=8)  # no qa
+        problems = hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a", "Fix a typo", "T8 | b"))
         self.assertEqual(len(problems), 1)
-        self.assertIn(f"{2:040x}"[:10], problems[0])
-        self.assertIn("names no task", problems[0])
+        self.assertIn("T8: no qa verdict", problems[0])
 
     def test_every_problem_is_listed_at_once(self):
         problems = hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a", "Fix a typo"))
-        self.assertEqual(len(problems), 4)  # the suite, the typo's commit, T7's review and its qa
+        self.assertEqual(len(problems), 3)  # the suite, T7's review and its qa; the typo's commit is none
 
     def test_the_users_override_passes_and_is_logged_and_a_workers_does_not(self):
         (self.worktree / "y.txt").write_text("y\n")

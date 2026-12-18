@@ -380,7 +380,7 @@ Checked by: `tests/test_hw_assign.py: FourStepTests`
 ## Core PR gate and the suite stamp (T478)
 Rule: a core PR is opened only when the full suite passed on the head's code and every task in its commits has a clean
 review and QA by non-authors; a merge into a Herdwright checkout needs the suite record too, a push never does. A PR from
-`main` has a tree no verdict names (core reaches it by cherry-picks), so the check is the commits' tasks (`T<n> | `), not the tree.
+`main` has a tree no verdict names (core reaches it by cherry-picks), so the check is the commits' tasks (`T<n> | `), not the tree; a commit that names no task is ignored (T490).
 Lives in: `bin/lib/hwgates.py: suite_stamp, suite_problem, merge_problems(suite=), carried_problems, pr_problems, gate_reason(pr=),
 pr_gate_reason` — the rules; `bin/lib/hw/sessions.py: cmd_gate, gate_suite, cmd_merge` — `gate check --suite|--pr --base`, `gate
 suite` (runs the suite in a clean checkout, writes `<profile>/.cache/suite-passed/<core tree>`), `merge`; `hooks/reference-transaction`
