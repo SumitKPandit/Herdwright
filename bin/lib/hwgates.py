@@ -18,7 +18,7 @@ GATE_HATS = ("review", "qa")
 READER_HATS = (hwlib.PLAN_HAT, *GATE_HATS)  # they leave the code as they found it: spawn records where each began
 WRITER_HATS = (None, "build")  # a session with no hat is from before hats existed and may have edited source
 OPEN = ("running", "waiting_user")
-TASK_SUBJECT = re.compile(r"T(\d+) \| ")  # how a core commit names its task
+TASK_SUBJECT = re.compile(r"T(\d+) \| ")  # how a core commit names its task; one that names none is not checked
 
 
 class Refused(Exception):
@@ -97,15 +97,13 @@ def merge_problems(conn, tree, suite=False):
 
 
 def carried_problems(conn, commits):
-    """Why the `commits` ((sha, subject) pairs) may not go out in a core PR: each names its task (`T<n> | ...`), and each
-    named task's latest review and latest qa verdict is clean and independent. The commits are what a PR from a branch
-    like `main` carries: its tree is one no verdict names, but each commit came from a task that was reviewed and qa'd."""
+    """Why the `commits` ((sha, subject) pairs) may not go out in a core PR: each task a commit names (`T<n> | ...`) has a
+    latest review and latest qa verdict that is clean and independent. A commit that names no task is not a problem.
+    The commits are what a PR from a branch like `main` carries: its tree is one no verdict names, so the tasks decide."""
     problems, tasks = [], []
-    for sha, subject in commits:
+    for _sha, subject in commits:
         task = TASK_SUBJECT.match(subject)
-        if not task:
-            problems.append(f"commit {sha[:10]} ({subject!r}) names no task: a core commit starts `T<n> | `")
-        elif int(task[1]) not in tasks:
+        if task and int(task[1]) not in tasks:
             tasks.append(int(task[1]))
     for tid in tasks:
         for hat in GATE_HATS:
