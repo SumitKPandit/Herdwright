@@ -515,7 +515,13 @@ class BoardPageTests(BoardCase):
         self.assertRegex(page, r"\.card \.title \{[^}]*-webkit-line-clamp: 2")  # titles clamp to two lines
 
     def test_on_a_phone_the_needs_strip_shows_whole(self):
-        phone = self.page().split("@media (max-width: 60rem) {\n  .pinned")[1].split("\n}\n")[0]
+        page = self.page()
+        opened = re.search(r"@media \(max-width: 60rem\) \{(?=\s*\.pinned)", page).end()  # whatever the indentation
+        depth, end = 1, opened
+        while depth:  # the media block runs to its closing brace
+            depth += {"{": 1, "}": -1}.get(page[end], 0)
+            end += 1
+        phone = page[opened:end]
         self.assertRegex(phone, r"\.needs \{[^}]*max-height: none")  # no row clipped (user, 2026-12-12)
 
     def test_the_board_needs_no_node_at_run_time(self):
