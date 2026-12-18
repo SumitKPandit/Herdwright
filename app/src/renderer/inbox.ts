@@ -11,6 +11,9 @@ export type RowKey = string;
 export type Row = { key: RowKey; title: string; meta: string[]; waiting?: boolean; new?: boolean };
 export type Sections = { conversation: Row; board: Row; workers: Row[]; count: string | null };
 
+/** How long a new worker question waits unseen, so the coordinator can answer its own first (T476 D1, Q1430). */
+export const HOLD_MS = 2 * 60_000;
+
 export const LIST_HIDDEN_KEY = "herdwright-app-list-hidden";
 export const CONVERSATION = "conversation";
 export const BOARD = "board";
@@ -39,6 +42,8 @@ export class InboxModel {
   private unread = false;
   private count = 0;
   private seen: Set<string> | null = null; // the items' keys at the last board read; null before the first
+  private held = new Map<string, number>(); // a new question's key to when it first showed, until its hold ends
+  shown: NeedsItem[] = []; // the board's items less the held questions: a task's open questions (T427)
   private asks = 0;
   selected: RowKey = CONVERSATION;
   listHidden: boolean;
@@ -54,13 +59,30 @@ export class InboxModel {
   }
 
   /** The board was read: how many items wait on the user (`/board.json` `needs_count`), and its items.
-   *  Returns the arrivals: items the read before did not list (none on the first read, T453 Q1320). */
-  boardRead(count: number, items: NeedsItem[]): number {
+   *  Returns the arrivals: items the read before did not list (none on the first read, T453 Q1320). A new question
+   *  is held instead: unshown and uncounted until HOLD_MS after it first showed, an arrival then if still listed, and
+   *  never seen at all if answered within it (T476 D1-D3). */
+  boardRead(count: number, items: NeedsItem[], now = Date.now()): number {
     this.opened = true;
-    this.count = count;
-    const keys = new Set(items.map(itemKey));
-    const arrivals = this.seen ? [...keys].filter((key) => !this.seen!.has(key)).length : 0;
+    const byKey = new Map(items.map((item) => [itemKey(item), item]));
+    const keys = new Set(byKey.keys());
+    for (const key of this.held.keys()) if (!keys.has(key)) this.held.delete(key); // answered within its hold
+    let arrivals = 0;
+    for (const [key, item] of byKey) {
+      const since = this.held.get(key);
+      if (since !== undefined && now - since >= HOLD_MS) {
+        this.held.delete(key);
+        arrivals++;
+      } else if (since === undefined && this.seen && !this.seen.has(key)) {
+        if (item.kind === "question") this.held.set(key, now);
+        else arrivals++;
+      }
+    }
     this.seen = keys;
+    this.shown = items.filter((item) => !this.held.has(itemKey(item)));
+    // needs_count counts a question under its task's plan awaiting approval with the plan (status.py one_per_plan)
+    const planned = new Set(items.filter((item) => item.kind === "plan awaiting approval").map((item) => item.task));
+    this.count = count - items.filter((item) => this.held.has(itemKey(item)) && !planned.has(item.task)).length;
     return arrivals;
   }
 
