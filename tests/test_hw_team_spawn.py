@@ -1,5 +1,6 @@
 """Team mode at spawn (T483): a session started for a teammate is hers (name, model, effort, voice card, the record), and
 with no team a spawn is exactly what it was. herdr and the host load check are stubbed as in test_hw_assign."""
+
 import json
 import unittest
 from pathlib import Path
@@ -28,11 +29,11 @@ class SpawnWithoutATeamTests(AssignCase):
         self.assertEqual((s["agent"], s["model"], s["effort"], s["hat"], s["status"]), ("build-t20", "claude-opus-5-5", "high", "build", "running"))
         self.assertIsNone(dict(s).get("teammate"))
         text = self.conn.execute("SELECT text FROM events WHERE task_id=20 AND kind='spawn'").fetchone()["text"]
-        self.assertEqual(text, f"S{sid} build-t20 on api {self.branch} ← main ({self.worktree}); "
-                               "model claude-opus-5-5 effort high (claude.json); wearing build")
+        self.assertEqual(
+            text, f"S{sid} build-t20 on api {self.branch} ← main ({self.worktree}); model claude-opus-5-5 effort high (claude.json); wearing build"
+        )
         printed = json.loads(self.output.getvalue().strip().splitlines()[-1])
-        self.assertEqual(sorted(printed), ["agent", "effort", "model", "model_choice", "pane", "prompt_ok", "session", "task",
-                                           "workspace", "worktree"])
+        self.assertEqual(sorted(printed), ["agent", "effort", "model", "model_choice", "pane", "prompt_ok", "session", "task", "workspace", "worktree"])
 
     def test_the_handle_of_a_worker_is_still_hat_and_task(self):
         first = self.spawn("build")
@@ -84,8 +85,8 @@ class SpawnForATeammateTests(TeamCase):
         rules = self.rules("maya-build-t20")
         plain = self.z.worker_rules_text("build") + "\n\n" + self.z.emp.hat_charter("build")
         self.assertTrue(rules.startswith(plain))
-        self.assertIn("You are Maya", rules[len(plain):])
-        self.assertIn("You are warm and precise.\nYou never pad a sentence.", rules[len(plain):])
+        self.assertIn("You are Maya", rules[len(plain) :])
+        self.assertIn("You are warm and precise.\nYou never pad a sentence.", rules[len(plain) :])
         self.assertEqual(self.session(sid)["teammate"], "maya")
         [maya] = hwteam.read_team(self.profile)
         kit, env = self.z.hat_kit("build", 7, "maya-build-t20", self.worktree, "opencode", teammate=maya)
@@ -123,7 +124,9 @@ class SpawnForATeammateTests(TeamCase):
         for slug in ("maya", "ben", "cara"):
             self.teammate(slug)
         for tid in (21, 22):
-            self.conn.execute("INSERT INTO tasks(id,title,ticket,worktype,status,created_at,updated_at) VALUES (?,'t',?,'story','active','x','x')", (tid, f"ABC-{tid}"))
+            self.conn.execute(
+                "INSERT INTO tasks(id,title,ticket,worktype,status,created_at,updated_at) VALUES (?,'t',?,'story','active','x','x')", (tid, f"ABC-{tid}")
+            )
         self.conn.commit()
         self.spawn("build")
         self.z.cmd_spawn(["21", "repo=api", "base=main", "branch=story/abc-21-other", f"brief={self.brief}", "hat=build"])
@@ -167,7 +170,7 @@ class TeammateMemoryTests(TeamCase):
         before = self.memory().read_text()
         self.spawn("build")
         rules = (self.profile / ".cache" / "hats" / "maya-build-t20-rules.md").read_text()
-        block = rules[rules.index("Your memory"):]
+        block = rules[rules.index("Your memory") :]
         self.assertIn("entry-200", block)
         self.assertNotIn("entry-001", block)
         kept = [line for line in block.splitlines() if line.startswith("- entry-")]
@@ -175,7 +178,6 @@ class TeammateMemoryTests(TeamCase):
         self.assertLessEqual(len(" ".join(kept).split()), hwteam.TEAMMATE_MEMORY_WORDS)
         self.assertEqual(hwteam.TEAMMATE_MEMORY_WORDS, 1000)
         self.assertEqual(self.memory().read_text(), before)  # never cut
-
 
     def test_with_no_team_keep_notes_writes_nothing_but_events(self):
         self.settings()  # team mode off, though a file is there

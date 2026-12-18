@@ -28,9 +28,11 @@ def team_list():
     spent = tokens_this_month(db()) if team else {}
     for mate in team:
         roles = "all roles" if mate.roles == set(emp.hat_names()) else "roles " + ", ".join(sorted(mate.roles))
-        print(f"{mate.slug}  {mate.name} · {mate.seniority} · {roles} · {mate.status} · "
-              f"model {mate.model or 'default'} · effort {mate.effort or 'default'} · "
-              f"this month {fmt_usage(spent[mate.slug]) if mate.slug in spent else 'no tokens counted'}")
+        print(
+            f"{mate.slug}  {mate.name} · {mate.seniority} · {roles} · {mate.status} · "
+            f"model {mate.model or 'default'} · effort {mate.effort or 'default'} · "
+            f"this month {fmt_usage(spent[mate.slug]) if mate.slug in spent else 'no tokens counted'}"
+        )
     for name, problem in problems:
         print(f"{name}: not valid: {problem}")
 
@@ -87,9 +89,11 @@ def team_pick(tid, hat):
     conn = db()
     get_task(conn, tid)
     pick = pick_for(conn, tid, hat)
-    print(f"T{tid} {hat}: " + {"pick": f"{pick.teammate} ({pick.reason})", "wait": f"waits: {pick.reason}",
-                                "refuse": f"refused: {pick.reason}"}[pick.outcome]
-          + ("" if hwlib.team_mode_on() else " [team mode is off: nothing is picked at spawn]"))
+    print(
+        f"T{tid} {hat}: "
+        + {"pick": f"{pick.teammate} ({pick.reason})", "wait": f"waits: {pick.reason}", "refuse": f"refused: {pick.reason}"}[pick.outcome]
+        + ("" if hwlib.team_mode_on() else " [team mode is off: nothing is picked at spawn]")
+    )
 
 
 def team_task(conn, tid, kv):
@@ -109,7 +113,10 @@ def require_teammate(conn, tid, hat, pinned, queue_args):
     if pick.outcome == "refuse":
         die(f"refused: {pick.reason}")
     if pick.outcome == "wait":
-        print(f"hw: queued: {pick.reason}. T{tid} {hat} {hwconductor.TEAM_WAIT}; the watcher starts it when a teammate's session closes (`bin/hw team list`).", file=sys.stderr)
+        print(
+            f"hw: queued: {pick.reason}. T{tid} {hat} {hwconductor.TEAM_WAIT}; the watcher starts it when a teammate's session closes (`bin/hw team list`).",
+            file=sys.stderr,
+        )
         log_event(conn, tid, "queued", hwconductor.queue_text(hat, queue_args))
         conn.commit()
         sys.exit(75)
