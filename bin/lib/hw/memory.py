@@ -135,6 +135,7 @@ def fold_answer(raw):
 
 
 def write_topics(topics):
+    """Add each topic's entry to its file; the slugs written (the fold counts them as used and writes the index)."""
     folder = long_memory_dir()
     folder.mkdir(parents=True, exist_ok=True)
     for t in topics:
@@ -143,15 +144,32 @@ def write_topics(topics):
         with path.open("a") as f:
             f.write((f"# {t['title'].strip()}\n" if new else "") + f"\n## {now()[:10]}\n{t['text'].strip()}\n")
         consolidate(path)
-    write_index()
+    return [t["slug"] for t in topics]
+
+
+MEMORY_FORGET_AFTER_FOLDS = 10  # a topic unused for this many folds (about as many sessions) leaves the start index (T481)
+
+
+def use_record():
+    """What memory has used and how many folds ago, in .cache (not committed); a lost record forgets nothing."""
+    return hwuse.UseRecord(PROFILE_DIR / ".cache" / "memory-use.db")
+
+
+def forgotten_topics():
+    """Slugs of the topics unused for MEMORY_FORGET_AFTER_FOLDS folds: out of the start index, still searchable."""
+    slugs = [p.stem for p in long_memory_dir().glob("*.md") if p.name != "index.md"]
+    return use_record().forgotten(slugs, MEMORY_FORGET_AFTER_FOLDS)
 
 
 def write_index():
-    """Write the start index: the newest topics (by when they last changed), at most MEMORY_INDEX_LINES and only as
-    many as the room left in the context budget allows (Q1376), none and no file when there is no room. Returns how
-    many topics are left out (found with `memory search`)."""
+    """Write the start index: the newest topics (by when they last changed) that were used within the last
+    MEMORY_FORGET_AFTER_FOLDS folds, at most MEMORY_INDEX_LINES and only as many as the room left in the context
+    budget allows (Q1376), none and no file when there is no room. Returns (older topics left out, forgotten topics
+    left out); both are found with `memory search`."""
     index = long_memory_dir() / "index.md"
-    topics = sorted((p for p in long_memory_dir().glob("*.md") if p != index), key=lambda p: -p.stat().st_mtime_ns)
+    unused = forgotten_topics()
+    topics = sorted((p for p in long_memory_dir().glob("*.md") if p != index and p.stem not in unused),
+                    key=lambda p: -p.stat().st_mtime_ns)
     words, budget = context_words()
     room = budget - sum(n for name, n in words.items() if name != index.name) - len(MEMORY_INDEX_HEADING.split())
     lines = []
@@ -164,7 +182,7 @@ def write_index():
         index.write_text("\n".join([MEMORY_INDEX_HEADING, *lines]) + "\n")
     else:
         index.unlink(missing_ok=True)
-    return len(topics) - len(lines)
+    return len(topics) - len(lines), len(unused)
 
 
 MEMORY_TOPIC_WORDS = 1500  # size cap of one topic file; past it its oldest entries are condensed (Q1375)
@@ -190,11 +208,28 @@ def consolidate(path):
         kept.insert(0, entry)
         words += len(entry.split())
     old = entries[:len(entries) - len(kept)]
-    if not old:
-        return
+    if old:
+        condense(path, title, old, kept)
+
+
+def condense(path, title, old, kept):
+    """Rewrite a topic file as its title, one dated summary of the entries `old`, then the entries `kept`."""
     up_to = re.match(r"## (?:Summary of entries up to )?(\S+)", old[-1]).group(1)
     summary = f"## Summary of entries up to {up_to}\n{condense_model(''.join(old)).strip()}\n\n"
     path.write_text(title + summary + "".join(kept))
+
+
+def condense_forgotten_topics():
+    """A forgotten topic is condensed into one summary, once (it is then a single summary, which is skipped). A failure
+    does not undo the fold that found it: the topic is tried again at the next fold."""
+    for slug in forgotten_topics():
+        path = long_memory_dir() / f"{slug}.md"
+        title, *entries = re.split(r"(?m)^(?=## )", path.read_text())
+        if entries and not (len(entries) == 1 and entries[0].startswith("## Summary of entries up to ")):
+            try:
+                condense(path, title, entries, [])
+            except (OSError, ValueError, subprocess.SubprocessError) as e:
+                print(f"hw: memory: could not condense the forgotten topic {slug}: {e}; tried again at the next fold", file=sys.stderr)
 
 
 def memory_index():
@@ -224,11 +259,13 @@ def memory_search(words):
     (PROFILE_DIR / ".cache").mkdir(parents=True, exist_ok=True)
     conn = memory_index()
     try:
-        for slug, title, snip in conn.execute("SELECT slug, title, snippet(topics, 2, '', '', '…', 12) FROM topics "
-                                              "WHERE topics MATCH ? ORDER BY bm25(topics, 0, 5, 1) LIMIT 10", (query,)):
-            print(f"{slug}: {title} — {' '.join(snip.split())}")
+        hits = conn.execute("SELECT slug, title, snippet(topics, 2, '', '', '…', 12) FROM topics "
+                            "WHERE topics MATCH ? ORDER BY bm25(topics, 0, 5, 1) LIMIT 10", (query,)).fetchall()
     finally:
         conn.close()
+    for slug, title, snip in hits:
+        print(f"{slug}: {title} — {' '.join(snip.split())}")
+    use_record().mark_used([slug for slug, _, _ in hits])
 
 
 def lessons_waiting_file():
@@ -272,12 +309,17 @@ def memory_fold(path):
     try:
         topics, lessons, knowledge = fold_answer(fold_model(folding.read_text()))
         write_lessons(lessons)
-        write_topics(topics)
+        written = write_topics(topics)
         write_knowledge(knowledge)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
         folding.rename(path)
         die(f"memory fold {path.name}: {e}; the short-term file is kept for the next start")
+    use = use_record()  # only after every write succeeded: a failed fold is folded again and must not count twice
+    use.count_fold()
+    use.mark_used(written)
     folding.unlink()
+    condense_forgotten_topics()
+    write_index()
 
 
 def cmd_memory(args):
@@ -291,5 +333,6 @@ def cmd_memory(args):
         if not path.exists():
             die(f"no topic {args[1]!r} in {long_memory_dir()} (its index.md names them)")
         print(path.read_text(), end="")
+        use_record().mark_used([args[1]])
         return
     die("memory fold <file> | memory show <topic> | memory search <words>")
