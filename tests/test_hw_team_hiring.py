@@ -238,6 +238,7 @@ class EditTeammateTests(HiringCase):
             ("usage", ()),
             ("no teammate nobody", ("nobody", "--name", "Zed")),
             ("Maya is already on the team", ("cara", "--name", "maya")),
+            ("Maya is already on the team", ("cara", "--name", "Maya!")),  # another handle for the same slug
             ("#rrggbb", ("cara", "--colour", "teal")),
             ("model", ("cara", "--model", "two words")),
             ("leaving", ("ben", "--name", "Benny")),
@@ -422,6 +423,10 @@ class RosterListTests(HiringCase):
         self.assertIn("iris", self.team_command("list"))  # the text list gains a line only for a former teammate
         self.team_command("rehire", "iris")
         self.assertNotIn("former", self.team_command("list"))
+
+    def test_a_list_of_nobody_opens_no_database(self):
+        with patch.object(self.z, "db", side_effect=AssertionError("the database was opened")):
+            self.assertEqual(self.listed()["teammates"], [])
 
     def test_last_active_is_true_only_when_removing_them_leaves_no_active_teammate(self):
         self.teammate("maya")
