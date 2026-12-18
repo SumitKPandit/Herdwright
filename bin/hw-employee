@@ -27,6 +27,7 @@ Usage
 
 Exit codes: 0 ok · 1 refused (the reason is printed) · 2 usage or unknown hat
 """
+
 import argparse
 import json
 import os

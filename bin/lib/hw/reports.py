@@ -6,18 +6,18 @@ BLOCK_START = re.compile(r"^HW:(QUESTION|DONE|BLOCKED|WAITING)\s*$")  # WAITING:
 # OpenCode (v2.2.7): the line naming agent, model and time ("Build · <model> · 1.6s"), then the barred input box.
 BLOCK_END = re.compile(r"^(```|[─━╭╰❯⏵✻✢✽┃╹]|.*\besc to\b|\S+ · .+ · \d+(\.\d+)?(ms|s|m|h)\b)")
 MESSAGE_START = re.compile(r"^\s*[⏺●]")  # Claude Code starts each message and tool call with a bullet: a new one ends a block
-INPUT_BOX = re.compile(r"^[❯┃╹]")       # the input box: with the footer under it, all the screen shows after a turn's end
-BLOCK_MAX_LINES = 80           # a marker with more text than this after it is old output, not a final report
+INPUT_BOX = re.compile(r"^[❯┃╹]")  # the input box: with the footer under it, all the screen shows after a turn's end
+BLOCK_MAX_LINES = 80  # a marker with more text than this after it is old output, not a final report
 DONE_FIELDS = ("Summary", "Branch", "PR", "QA", "Follow-ups", "Learnings")
 NO_QA = re.compile(r"^\W*(none|n/?a|not (run|done|tested)|skipped|no qa|-)?\W*$", re.I)
 # A PR URL named in prose (the Summary): only a GitHub PR URL counts there (the shape bin/hw-pr
 # validates), or any https link in the summary would be registered as the task's PR. The PR: field
 # keeps its any-URL search in record_block.
 SUMMARY_PR_URL = re.compile(r"https?://github\.com/[^/\s]+/[^/\s]+/pull/\d+")
-WORKING_SCAN = 10              # seconds between looks at a working worker's screen for a new HW block
-LAPSE_GRACE = 30               # seconds a worker must stay idle without an HW block before it is nudged
+WORKING_SCAN = 10  # seconds between looks at a working worker's screen for a new HW block
+LAPSE_GRACE = 30  # seconds a worker must stay idle without an HW block before it is nudged
 LAPSE_NUDGE = "Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING."
-YOUNG_SECONDS = 180            # a worker this new may be idle only because it has not started on its brief yet
+YOUNG_SECONDS = 180  # a worker this new may be idle only because it has not started on its brief yet
 
 
 def is_young(s):
@@ -115,8 +115,14 @@ def status_blocks(lines):
         else:
             summary = re.split(r";\s*(?:pr|qa)=", text, maxsplit=1)[0].strip()
             pr, qa = re.search(r";\s*pr=([^\s;]+)", text), re.search(r";\s*qa=(.*)$", text)
-            out.append({"kind": "DONE", "items": [], "text": text,
-                        "fields": {"Summary": summary, "PR": pr.group(1) if pr else "", "QA": qa.group(1).strip() if qa else ""}})
+            out.append(
+                {
+                    "kind": "DONE",
+                    "items": [],
+                    "text": text,
+                    "fields": {"Summary": summary, "PR": pr.group(1) if pr else "", "QA": qa.group(1).strip() if qa else ""},
+                }
+            )
     if questions:
         out.insert(0, {"kind": "QUESTION", "items": questions, "fields": {}, "text": "\n".join(questions)})
     return out
@@ -173,8 +179,7 @@ def block_known(conn, s, block):
     """Whether the bookkeeping for this block was already done (e.g. from the status file)."""
     if block["kind"] == "DONE":
         summary = block["fields"].get("Summary", "").strip()
-        return bool(conn.execute("SELECT 1 FROM events WHERE task_id=? AND kind='done' AND text=?",
-                                 (s["task_id"], summary)).fetchone())
+        return bool(conn.execute("SELECT 1 FROM events WHERE task_id=? AND kind='done' AND text=?", (s["task_id"], summary)).fetchone())
     prefix = "BLOCKED: " if block["kind"] == "BLOCKED" else ""
     return all(asked_before(conn, s["id"], prefix + t) for t in block["items"])
 
@@ -193,8 +198,12 @@ def asked_again(conn, s, block, seen, from_status):
     if from_status:
         seen["asked_again"] = ids
     conn.execute(f"UPDATE questions SET delivered_at=NULL WHERE id IN ({','.join('?' * len(ids))})", ids)
-    log_event(conn, s["task_id"], "auto", f"S{s['id']} asked {', '.join(f'Q{i}' for i in ids)} again; the user has answered: "
-                                          "the answer goes to it again from the record")
+    log_event(
+        conn,
+        s["task_id"],
+        "auto",
+        f"S{s['id']} asked {', '.join(f'Q{i}' for i in ids)} again; the user has answered: the answer goes to it again from the record",
+    )
     return ids
 
 
@@ -220,8 +229,9 @@ def record_block(conn, s, block, again=()):
     if not conn.execute("SELECT 1 FROM events WHERE task_id=? AND kind='done' AND text=?", (tid, summary)).fetchone():
         log_event(conn, tid, "done", summary or "(no summary)")
     keep_notes(conn, s, block)
-    conn.execute("UPDATE sessions SET status='finished', summary=COALESCE(?, summary), updated_at=? WHERE id=?",
-                 (summary or None, now(), sid))  # whose summary it is, for `ready` (T375)
+    conn.execute(
+        "UPDATE sessions SET status='finished', summary=COALESCE(?, summary), updated_at=? WHERE id=?", (summary or None, now(), sid)
+    )  # whose summary it is, for `ready` (T375)
     out = [f"HW:DONE · {summary}"]
     url = done_pr_url(f)
     qa = f.get("QA", "").strip()
@@ -239,13 +249,11 @@ def record_block(conn, s, block, again=()):
     elif s["hat"] == hwlib.PLAN_HAT:
         out.append(f"Plan written: check it against the brief before the build (`bin/hw plan check T{tid}`)")
     elif s["hat"] == hwlib.ANALYST_HAT:
-        out.append(f"Report: {emp.session_report(s)} — an analyst needs no review, QA or merge: read the report, then "
-                   f"`bin/hw close S{sid}`")
+        out.append(f"Report: {emp.session_report(s)} — an analyst needs no review, QA or merge: read the report, then `bin/hw close S{sid}`")
     for k in ("Follow-ups", "Learnings"):
         if f.get(k) and f[k].strip().lower() not in ("none", "-"):
             out.append(f"{k}: {f[k]}")
-    if not problem and closes_on_done(conn, tid) and conn.execute(
-            "UPDATE tasks SET status='done' WHERE id=? AND status!='cancelled'", (tid,)).rowcount:
+    if not problem and closes_on_done(conn, tid) and conn.execute("UPDATE tasks SET status='done' WHERE id=? AND status!='cancelled'", (tid,)).rowcount:
         log_event(conn, tid, "close", f"closed on S{sid}'s DONE")
         out.append(f"T{tid} closed: an analyst or review task is done once it reports")
     touch_task(conn, tid)
@@ -291,9 +299,11 @@ def done_tokens_line(conn, s):
     token_index(refresh=True)  # the session's last turns count too
     tt, mine = task_tokens(conn, s["task_id"]), session_tokens(s)
     task = fmt_usage(tt["total"]) if tt["counted"] else "none counted"
-    return (f"Tokens: task T{s['task_id']} so far {task}"
-            + (f" ({not_counted_note(tt['not_counted'])})" if tt["not_counted"] else "")
-            + f"; this session {fmt_usage(mine) if mine else 'not counted'}")
+    return (
+        f"Tokens: task T{s['task_id']} so far {task}"
+        + (f" ({not_counted_note(tt['not_counted'])})" if tt["not_counted"] else "")
+        + f"; this session {fmt_usage(mine) if mine else 'not counted'}"
+    )
 
 
 def closes_on_done(conn, tid):
@@ -401,8 +411,7 @@ def scan_working(conn, s, alerts):
 
 PR_POLL_SECONDS = 300  # how often the watcher looks at a session's open PR (gh: no model tokens)
 PR_UNREAD_LOOKS = 3  # PR looks in a row gh fails on before the watcher says so (~15 min)
-OPEN_PRS = ("SELECT * FROM sessions WHERE pr_url IS NOT NULL AND status!='closed' AND external=0 "
-            "AND COALESCE(pr_state,'open')='open'")
+OPEN_PRS = "SELECT * FROM sessions WHERE pr_url IS NOT NULL AND status!='closed' AND external=0 AND COALESCE(pr_state,'open')='open'"
 
 
 def pr_events(conn, s, alerts):
@@ -419,15 +428,18 @@ def pr_events(conn, s, alerts):
         seen["pr_unread"] = seen.get("pr_unread", 0) + 1
         if seen["pr_unread"] != PR_UNREAD_LOOKS:
             return []
-        out = [f"{tag} cannot be read: gh failed on {PR_UNREAD_LOOKS} looks in a row (about "
-               f"{PR_UNREAD_LOOKS * PR_POLL_SECONDS // 60} min); its merge, reviews and checks go unseen until it can"]
+        out = [
+            f"{tag} cannot be read: gh failed on {PR_UNREAD_LOOKS} looks in a row (about "
+            f"{PR_UNREAD_LOOKS * PR_POLL_SECONDS // 60} min); its merge, reviews and checks go unseen until it can"
+        ]
         log_event(conn, s["task_id"], "pr", out[0])
         return out
     out = [f"{tag} can be read again"] if seen.pop("pr_unread", 0) >= PR_UNREAD_LOOKS else []
     before, seen["pr"] = seen.get("pr"), snap
-    conn.execute("UPDATE sessions SET pr_seen=? WHERE id=?", (json.dumps(
-        {"checks": snap["checks"], "review_decision": snap.get("review_decision"), "mergeable": snap.get("mergeable"),
-         "at": now()}), s["id"]))
+    conn.execute(
+        "UPDATE sessions SET pr_seen=? WHERE id=?",
+        (json.dumps({"checks": snap["checks"], "review_decision": snap.get("review_decision"), "mergeable": snap.get("mergeable"), "at": now()}), s["id"]),
+    )
     if snap["state"] != "open":
         conn.execute("UPDATE sessions SET pr_state=? WHERE id=?", (snap["state"], s["id"]))
         out.append(f"{tag} was {snap['state']} (the task is the user's to mark done; `wrap-up` when ready)")
@@ -465,14 +477,20 @@ def lapse_tick(s, state, seq, alerts):
         hwrunner.prompt(s["agent"], LAPSE_NUDGE)
         return ("nudge", f"S{s['id']} idle with no HW block; sent the standard nudge")
     seen["nudges"] += 1
-    return ("wake", f"S{s['id']} T{s['task_id']} {s['agent']} · PROTOCOL LAPSE again: idle with no HW block after a nudge "
-                    "(read its screen; it may be waiting on something or lost)")
+    return (
+        "wake",
+        f"S{s['id']} T{s['task_id']} {s['agent']} · PROTOCOL LAPSE again: idle with no HW block after a nudge "
+        "(read its screen; it may be waiting on something or lost)",
+    )
 
 
 def resume_session(conn, sid):
     """A worker waiting on the user that was just prompted works again, once none of its questions is open."""
-    conn.execute("UPDATE sessions SET status='running', updated_at=? WHERE id=? AND status='waiting_user' AND NOT EXISTS "
-                 "(SELECT 1 FROM questions WHERE session_id=? AND status='open')", (now(), sid, sid))
+    conn.execute(
+        "UPDATE sessions SET status='running', updated_at=? WHERE id=? AND status='waiting_user' AND NOT EXISTS "
+        "(SELECT 1 FROM questions WHERE session_id=? AND status='open')",
+        (now(), sid, sid),
+    )
 
 
 def deliver_answers(conn, s, seq, alerts):
@@ -503,8 +521,10 @@ def deliver_answers(conn, s, seq, alerts):
     seen["answers_failed"] = seq
     conn.execute(f"UPDATE questions SET delivered_at=NULL WHERE id IN ({','.join('?' * len(taken))})", [q["id"] for q in taken])
     conn.commit()  # given back now: an error later in this look must not leave them marked as given
-    return (f"S{s['id']} T{s['task_id']} {s['agent']} · the answers to {ids} could not be prompted to it ({error.strip()[:200]}): "
-            "they stay recorded for `hw-employee answers`; read its screen")
+    return (
+        f"S{s['id']} T{s['task_id']} {s['agent']} · the answers to {ids} could not be prompted to it ({error.strip()[:200]}): "
+        "they stay recorded for `hw-employee answers`; read its screen"
+    )
 
 
 _watcher_lock = None  # held open for the life of this watcher; the kernel drops it when the process dies
@@ -620,6 +640,7 @@ def due_by_reply(record):
         if wake.get("via") == "api":
             return wake["message"] in turn_ended
         return time.time() - e.get("shown_at", 0) >= REPRESENT_SECONDS
+
     return due
 
 

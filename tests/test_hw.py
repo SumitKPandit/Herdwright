@@ -42,14 +42,14 @@ class HwTests(unittest.TestCase):
 
     def test_a_patch_on_the_loaded_hw_reaches_every_command_group(self):
         """bin/hw's parts share its one namespace, so a test patch by name reaches commands defined in any part."""
+
         class Reached(Exception):
             pass
 
         def reached(*a, **k):
             raise Reached
 
-        commands = {"task": ["add", "x"], "session": ["set", "S1"], "merge": ["T1"], "watch": [], "ack": ["T1"],
-                    "close": ["S1"], "relay": ["S1", "x"]}
+        commands = {"task": ["add", "x"], "session": ["set", "S1"], "merge": ["T1"], "watch": [], "ack": ["T1"], "close": ["S1"], "relay": ["S1", "x"]}
         with patch.object(self.z, "require_lock", reached):
             for name, args in commands.items():
                 with self.subTest(command=name), self.assertRaises(Reached):
@@ -64,12 +64,12 @@ class HwTests(unittest.TestCase):
 
     def test_legacy_lock_identity(self):
         self.assertTrue(self.z.same_holder({"claude_session": "old"}, {"agent_session": "old"}))
-        self.assertFalse(self.z.same_holder({"agent_session": "a", "pid": 1},
-                                          {"agent_session": "b", "pid": 1}))
+        self.assertFalse(self.z.same_holder({"agent_session": "a", "pid": 1}, {"agent_session": "b", "pid": 1}))
         self.assertTrue(self.z.same_holder({"pid": 2}, {"pid": 2}))
 
     def pane(self, session=None, gone=False, fail=False, missing=False):
         """A fake `herdr pane get` answering for one pane (missing: no herdr binary)."""
+
         def fake(cmd, check=True, cwd=None):
             if missing:
                 raise FileNotFoundError("herdr")
@@ -79,6 +79,7 @@ class HwTests(unittest.TestCase):
                 return subprocess.CompletedProcess(cmd, 127, "", "herdr: not found")
             pane = {"agent_session": {"value": session}} if session else {}
             return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": {"pane": pane}}), "")
+
         return patch.object(self.z.hwrunner, "run", side_effect=fake)
 
     def test_me_takes_the_session_from_the_herdr_pane(self):
@@ -94,7 +95,7 @@ class HwTests(unittest.TestCase):
             self.assertEqual(self.z.me()["agent_session"], "helper")  # outside herdr: env only
 
     def test_holder_alive_trusts_the_pane_not_the_recorded_pid(self):
-        holder = {"pane": "w1:p1", "agent_session": "real", "pid": 2 ** 22 + 12345}  # a dead helper pid
+        holder = {"pane": "w1:p1", "agent_session": "real", "pid": 2**22 + 12345}  # a dead helper pid
         with self.pane("real"):
             self.assertTrue(self.z.holder_alive(holder))
         with self.pane("other"):
@@ -142,8 +143,7 @@ class HwTests(unittest.TestCase):
         self.z.LOCK_PATH.write_text(json.dumps(legacy))
         with patch.dict(os.environ, env, clear=True), self.pane("real"), contextlib.redirect_stderr(io.StringIO()):
             self.assertTrue(self.z.holds_lock())
-        self.assertEqual(self.z.read_lock(), {"pane": "w1:p1", "agent_session": "real",
-                                              "pid": 4242, "acquired_at": "t0"})
+        self.assertEqual(self.z.read_lock(), {"pane": "w1:p1", "agent_session": "real", "pid": 4242, "acquired_at": "t0"})
         self.assertFalse(self.z.LOCK_PATH.with_suffix(".tmp").exists())
 
     def test_healthy_lock_is_not_rewritten_or_announced(self):
@@ -229,8 +229,7 @@ class HwTests(unittest.TestCase):
         # the checkout's profile (which a fresh clone has no db under): token_index must use bin/hw's paths.
         self.z.db().close()  # this profile's db exists; the hwlib-bound checkout profile has none in a fresh clone
         bogus = self.root / "bogus-profile"
-        with patch.object(self.z.hwlib, "DB_PATH", bogus / "db" / "hw.db"), \
-                patch.object(self.z.hwlib, "PROFILE_DIR", bogus):
+        with patch.object(self.z.hwlib, "DB_PATH", bogus / "db" / "hw.db"), patch.object(self.z.hwlib, "PROFILE_DIR", bogus):
             index = self.z.token_index(refresh=True)
         self.assertEqual(index["sessions"], {})
         self.assertTrue((self.z.PROFILE_DIR / ".cache" / "history" / "index.json").is_file())
@@ -238,8 +237,7 @@ class HwTests(unittest.TestCase):
 
     def test_record_coordinator_uses_bin_hw_own_profile_path(self):
         bogus = self.root / "bogus-profile"
-        with patch.object(self.z.hwlib, "DB_PATH", bogus / "db" / "hw.db"), \
-                patch.object(self.z.hwlib, "PROFILE_DIR", bogus):
+        with patch.object(self.z.hwlib, "DB_PATH", bogus / "db" / "hw.db"), patch.object(self.z.hwlib, "PROFILE_DIR", bogus):
             self.z.record_coordinator({"agent_session": "coord-1"})
         record = self.z.PROFILE_DIR / ".cache" / "history" / "coordinators.json"
         self.assertEqual([c["session"] for c in json.loads(record.read_text())], ["coord-1"])
@@ -248,10 +246,14 @@ class HwTests(unittest.TestCase):
     def test_schema_renames_the_jira_column_to_ticket_and_keeps_its_rows(self):
         self.z.DB_PATH.parent.mkdir()
         conn = sqlite3.connect(self.z.DB_PATH)
-        conn.execute("CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, jira TEXT, worktype TEXT, description TEXT, "
-                     "status TEXT NOT NULL DEFAULT 'intake', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
-        conn.executemany("INSERT INTO tasks(id,title,jira,worktype,status,created_at,updated_at) VALUES (?,?,?,'story','active','t0','t1')",
-                         [(1, "With a ticket", "ABC-7"), (2, "Without one", None)])
+        conn.execute(
+            "CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, jira TEXT, worktype TEXT, description TEXT, "
+            "status TEXT NOT NULL DEFAULT 'intake', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        conn.executemany(
+            "INSERT INTO tasks(id,title,jira,worktype,status,created_at,updated_at) VALUES (?,?,?,'story','active','t0','t1')",
+            [(1, "With a ticket", "ABC-7"), (2, "Without one", None)],
+        )
         conn.commit()
         conn.close()
         conn = self.z.db()
@@ -260,8 +262,7 @@ class HwTests(unittest.TestCase):
         self.assertIn("ticket", columns)
         self.assertNotIn("jira", columns)
         rows = [tuple(r) for r in conn.execute("SELECT id,title,ticket,worktype,status,created_at,updated_at FROM tasks ORDER BY id")]
-        self.assertEqual(rows, [(1, "With a ticket", "ABC-7", "story", "active", "t0", "t1"),
-                                (2, "Without one", None, "story", "active", "t0", "t1")])
+        self.assertEqual(rows, [(1, "With a ticket", "ABC-7", "story", "active", "t0", "t1"), (2, "Without one", None, "story", "active", "t0", "t1")])
         self.z.db().close()  # migrating twice is harmless
         self.z.cmd_task(["list"])
         self.assertIn("ABC-7", self.output.getvalue())
@@ -294,10 +295,15 @@ class HwTests(unittest.TestCase):
     def test_a_task_id_that_is_no_number_is_refused_in_words(self):
         """`hw plan approve repo=demo` (the task forgotten) and `hw task show foo` ended in a traceback."""
         with patch.object(self.z, "require_lock"):
-            for command, args in ((self.z.cmd_task, ["show", "foo"]), (self.z.cmd_task, ["set", "Tx", "ticket=A-1"]),
-                                  (self.z.cmd_task, ["show", "\uff11"]),  # a full-width 1 is a digit to `\d`
-                                  (self.z.cmd_plan, ["approve", "repo=demo", "go"]), (self.z.cmd_plan, ["check", "foo"]),
-                                  (self.z.cmd_log, ["foo", "note", "text"]), (self.z.cmd_spawn, ["foo", "repo=r"])):
+            for command, args in (
+                (self.z.cmd_task, ["show", "foo"]),
+                (self.z.cmd_task, ["set", "Tx", "ticket=A-1"]),
+                (self.z.cmd_task, ["show", "\uff11"]),  # a full-width 1 is a digit to `\d`
+                (self.z.cmd_plan, ["approve", "repo=demo", "go"]),
+                (self.z.cmd_plan, ["check", "foo"]),
+                (self.z.cmd_log, ["foo", "note", "text"]),
+                (self.z.cmd_spawn, ["foo", "repo=r"]),
+            ):
                 with self.assertRaises(SystemExit) as e:
                     command(args)
                 self.assertEqual(e.exception.code, 1, args)
@@ -308,19 +314,20 @@ class HwTests(unittest.TestCase):
         conn = self.z.db()
         self.addCleanup(conn.close)
         conn.execute("INSERT INTO tasks (title, created_at, updated_at) VALUES ('t', 'now', 'now')")
-        conn.execute("INSERT INTO sessions (task_id, repo, base, branch, worktree, agent, created_at, updated_at) "
-                     "VALUES (1, 'r', 'b', 'br', 'w', 'a', 'now', 'now')")
+        conn.execute(
+            "INSERT INTO sessions (task_id, repo, base, branch, worktree, agent, created_at, updated_at) VALUES (1, 'r', 'b', 'br', 'w', 'a', 'now', 'now')"
+        )
         row = conn.execute("SELECT hat, verdict, verdict_tree, core_start FROM sessions").fetchone()
         self.assertEqual(tuple(row), (None, None, None, None))
 
     def test_delayed_prompt_activity_does_not_resubmit_the_brief(self):
-        for after in ({"agent_status": "working"},
-                      {"agent_status": "done", "state_change_seq": 12}):
+        for after in ({"agent_status": "working"}, {"agent_status": "done", "state_change_seq": 12}):
             with self.subTest(after=after):
                 before = {"result": {"agent": {"state_change_seq": 10}}}
-                with patch.object(self.z, "herdr_json", side_effect=[before, {"result": {"agent": after}}]), \
-                        patch.object(self.z.hwrunner, "run", return_value=subprocess.CompletedProcess(
-                            [], 1, "", "agent_prompt_stalled")) as run:
+                with (
+                    patch.object(self.z, "herdr_json", side_effect=[before, {"result": {"agent": after}}]),
+                    patch.object(self.z.hwrunner, "run", return_value=subprocess.CompletedProcess([], 1, "", "agent_prompt_stalled")) as run,
+                ):
                     self.assertEqual(self.z.prompt_worker("qa", "brief"), (True, ""))
                     run.assert_called_once()
 
@@ -337,8 +344,7 @@ class HwTests(unittest.TestCase):
 
         gets = iter([{"state_change_seq": 10}, *states])
         get = lambda args: {"result": {"agent": next(gets, states[-1] if states else None)}}
-        with patch.object(self.z.hwrunner, "run", side_effect=run), patch.object(self.z, "herdr_json", side_effect=get), \
-                patch.object(self.z.time, "sleep"):
+        with patch.object(self.z.hwrunner, "run", side_effect=run), patch.object(self.z, "herdr_json", side_effect=get), patch.object(self.z.time, "sleep"):
             result = self.z.prompt_worker("qa", "brief")
         enters = [c for c in calls if c[2:] == ["send-keys", "qa", "enter"]]
         return result, len(enters), [e["text"] for e in self.z.queue_pending()]
@@ -360,18 +366,22 @@ class HwTests(unittest.TestCase):
         self.assertIn("qa · prompt not picked up", queued[0])
 
     def test_prompt_failure_is_reported(self):
-        with patch.object(self.z, "herdr_json", return_value={"result": {"agent": {}}}), \
-                patch.object(self.z.hwrunner, "run", return_value=subprocess.CompletedProcess([], 1, "", "agent_blocked")):
+        with (
+            patch.object(self.z, "herdr_json", return_value={"result": {"agent": {}}}),
+            patch.object(self.z.hwrunner, "run", return_value=subprocess.CompletedProcess([], 1, "", "agent_blocked")),
+        ):
             self.assertEqual(self.z.prompt_worker("qa", "brief"), (False, "agent_blocked"))
 
     def session(self):
         conn = self.z.db()
         self.addCleanup(conn.close)
         conn.execute("INSERT INTO tasks(title,created_at,updated_at) VALUES ('QA','now','now')")
-        conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,"
-                     "brief,plan,created_at,updated_at) VALUES (1,'scratch','main','feature/qa',?,'qa','qa-ws','qa:p1',"
-                     "?,?,'2000-01-01 00:00','2000-01-01 00:00')",
-                     (str(self.root), str(self.root / "profile.md"), str(self.root / "briefs" / "T1-scratch-plan.md")))
+        conn.execute(
+            "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,"
+            "brief,plan,created_at,updated_at) VALUES (1,'scratch','main','feature/qa',?,'qa','qa-ws','qa:p1',"
+            "?,?,'2000-01-01 00:00','2000-01-01 00:00')",
+            (str(self.root), str(self.root / "profile.md"), str(self.root / "briefs" / "T1-scratch-plan.md")),
+        )
         conn.commit()
         return conn
 
@@ -386,9 +396,12 @@ class HwTests(unittest.TestCase):
     def test_watch_reports_fast_turns_once_and_records_first_idle(self):
         self.session()
         agent = {"agent_status": "idle", "state_change_seq": 10}
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={"qa:p1": agent}), \
-                patch.object(self.z, "read_screen", return_value="HW:QUESTION\nWhich greeting?") as screen:
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "live_agents", return_value={"qa:p1": agent}),
+            patch.object(self.z, "read_screen", return_value="HW:QUESTION\nWhich greeting?") as screen,
+        ):
             self.z.cmd_watch(["--once", "0.01"])
             self.assertIn("at watch start", self.output.getvalue())
             self.z.cmd_ack(["--all"])  # handled; an un-acked event would be shown again
@@ -420,9 +433,12 @@ class HwTests(unittest.TestCase):
                 agent["state_change_seq"] = seq + 2
             return block
 
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "live_agents", side_effect=lambda: {"qa:p1": dict(agent)}), \
-                patch.object(self.z, "read_screen", side_effect=screen):
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "live_agents", side_effect=lambda: {"qa:p1": dict(agent)}),
+            patch.object(self.z, "read_screen", side_effect=screen),
+        ):
             self.z.cmd_watch(["--once", "0.01"])
         return self.output.getvalue()
 
@@ -441,8 +457,7 @@ class HwTests(unittest.TestCase):
         self.assertEqual(out.count("Red or blue?"), 1)
 
     def test_watch_exits_when_lock_is_lost(self):
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=False), \
-                patch.object(self.z, "read_lock", return_value=None):
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=False), patch.object(self.z, "read_lock", return_value=None):
             with self.assertRaises(SystemExit) as error:
                 self.z.cmd_watch(["--once"])
         self.assertEqual(error.exception.code, 3)
@@ -465,11 +480,13 @@ class HwTests(unittest.TestCase):
     def test_a_block_ends_at_opencodes_chrome(self):
         """What `herdr agent read` showed of OpenCode v2.2.7 (2026-11-12) after a turn that ended in a question: without
         an end at its chrome the last item took the footer with it and was recorded as a second question."""
-        screen = ("  ┃  Formatting test. Reply with exactly these four lines:\n  ┃  HW:QUESTION" + " " * 60 + "10,605 tokens\n"
-                  "  ┃  1. Not this one: it is the echo of a prompt\n  ┃\n\n     Noted.\n     HW:QUESTION\n\n"
-                  "     1. Red or blue? I recommend red.\n     2. Round or square corners?\n\n"
-                  "     Build · Claude Haiku 5.5 · 1.6s · 26.7 tok/s\n\n\n  ┃\n  ┃\n  ┃\n"
-                  "  ┃  Build auto · Claude Haiku 5.5 GitHub Copilot · low\n  ╹▀▀▀▀▀▀▀▀\n  /…/work  10.6K (1%) · $0.00  ctrl+p commands\n")
+        screen = (
+            "  ┃  Formatting test. Reply with exactly these four lines:\n  ┃  HW:QUESTION" + " " * 60 + "10,605 tokens\n"
+            "  ┃  1. Not this one: it is the echo of a prompt\n  ┃\n\n     Noted.\n     HW:QUESTION\n\n"
+            "     1. Red or blue? I recommend red.\n     2. Round or square corners?\n\n"
+            "     Build · Claude Haiku 5.5 · 1.6s · 26.7 tok/s\n\n\n  ┃\n  ┃\n  ┃\n"
+            "  ┃  Build auto · Claude Haiku 5.5 GitHub Copilot · low\n  ╹▀▀▀▀▀▀▀▀\n  /…/work  10.6K (1%) · $0.00  ctrl+p commands\n"
+        )
         self.assertEqual(self.z.parse_block(screen)["items"], ["Red or blue? I recommend red.", "Round or square corners?"])
         done = self.z.parse_block("     HW:DONE\n     Summary: Added it\n     QA: ran it\n\n     Build · Some Model · 2m 13s\n  ┃\n")
         self.assertEqual(done["fields"], {"Summary": "Added it", "QA": "ran it"})
@@ -530,8 +547,7 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        self.z.record_block(conn, s, self.z.parse_block(
-            "HW:DONE\nSummary: built it, notes at https://example.com/docs\nPR: not raised\nQA: ran it"))
+        self.z.record_block(conn, s, self.z.parse_block("HW:DONE\nSummary: built it, notes at https://example.com/docs\nPR: not raised\nQA: ran it"))
         row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
         self.assertEqual(tuple(row), (None, "active"))
 
@@ -539,8 +555,9 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        self.z.record_block(conn, s, self.z.parse_block(
-            "HW:DONE\nSummary: opened https://github.com/o/r/pull/7\nPR: https://github.com/o/r/pull/8\nQA: ran it"))
+        self.z.record_block(
+            conn, s, self.z.parse_block("HW:DONE\nSummary: opened https://github.com/o/r/pull/7\nPR: https://github.com/o/r/pull/8\nQA: ran it")
+        )
         row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
         self.assertEqual(tuple(row), ("https://github.com/o/r/pull/8", "pr_open"))
 
@@ -548,8 +565,7 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        text = self.z.record_block(conn, s, self.z.parse_block(
-            "HW:DONE\nSummary: opened https://github.com/o/r/pull/7\nQA: ran it"))
+        text = self.z.record_block(conn, s, self.z.parse_block("HW:DONE\nSummary: opened https://github.com/o/r/pull/7\nQA: ran it"))
         self.assertIn("PR: https://github.com/o/r/pull/7", text)
         row = conn.execute("SELECT s.pr_url, s.status, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
         self.assertEqual(tuple(row), ("https://github.com/o/r/pull/7", "finished", "pr_open"))
@@ -558,8 +574,7 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        self.z.record_block(conn, s, self.z.parse_block(
-            "HW:DONE\nSummary: opened https://github.com/o/r/pull/9.\nPR: not raised\nQA: ran it"))
+        self.z.record_block(conn, s, self.z.parse_block("HW:DONE\nSummary: opened https://github.com/o/r/pull/9.\nPR: not raised\nQA: ran it"))
         row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
         self.assertEqual(tuple(row), ("https://github.com/o/r/pull/9", "pr_open"))
 
@@ -567,8 +582,7 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        text = self.z.record_block(conn, s, self.z.parse_block(
-            "HW:DONE\nSummary: opened https://github.com/o/r/pull/10\nQA: none"))
+        text = self.z.record_block(conn, s, self.z.parse_block("HW:DONE\nSummary: opened https://github.com/o/r/pull/10\nQA: none"))
         self.assertIn("PR: https://github.com/o/r/pull/10", text)
         self.assertIn("⚠", text)
         row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
@@ -602,8 +616,10 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
         for _ in range(3):
-            conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) "
-                         "VALUES (1,'scratch','main','b','w','old','closed','now','now')")
+            conn.execute(
+                "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) "
+                "VALUES (1,'scratch','main','b','w','old','closed','now','now')"
+            )
         self.z.log_event(conn, 1, "note", "spawned the build\nwith a second line")
         conn.commit()
         out = self.status_output()
@@ -619,8 +635,11 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
         for status in ("finished", "closed"):
-            conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) "
-                         "VALUES (1,'scratch','main','b','w','old',?,'now','now')", (status,))
+            conn.execute(
+                "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) "
+                "VALUES (1,'scratch','main','b','w','old',?,'now','now')",
+                (status,),
+            )
         conn.commit()
         self.assertIn("1 running/1 finished/1 closed sessions", self.status_output())
 
@@ -628,8 +647,11 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
         for status in ("failed", "closed"):
-            conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) "
-                         "VALUES (1,'scratch','main','b','w','old',?,'now','now')", (status,))
+            conn.execute(
+                "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) "
+                "VALUES (1,'scratch','main','b','w','old',?,'now','now')",
+                (status,),
+            )
         conn.commit()
         self.assertIn("1 running/0 finished/1 failed/1 closed sessions", self.status_output())
 
@@ -696,8 +718,10 @@ class HwTests(unittest.TestCase):
         self.z.add_question(conn, 1, 1, "Which log entry keeps one?\n* Keep it: a shown message never changes\n- Merge it: the old way")
         self.z.add_question(conn, 1, 1, "A later question")
         conn.commit()
-        self.assertEqual(self.next_item(), "1 of 2 · T1 · question\n\n```question Q1\nWhich log entry keeps one?\n"
-                                           "* Keep it: a shown message never changes\n- Merge it: the old way\n```\n")
+        self.assertEqual(
+            self.next_item(),
+            "1 of 2 · T1 · question\n\n```question Q1\nWhich log entry keeps one?\n* Keep it: a shown message never changes\n- Merge it: the old way\n```\n",
+        )
 
     def test_next_brings_a_plan_with_its_open_questions_and_an_approve_block(self):
         conn = self.session()
@@ -705,8 +729,7 @@ class HwTests(unittest.TestCase):
         conn.commit()
         with patch.object(self.z, "plan_awaits_approval", lambda conn, tid: tid == 1):
             out = self.next_item()
-        self.assertEqual(out, "1 of 1 · T1 · plan to approve: QA\n\n```plan T1\n```\n\n```question Q1\nKeep or merge?\n```\n\n"
-                              "```approve T1\n```\n")
+        self.assertEqual(out, "1 of 1 · T1 · plan to approve: QA\n\n```plan T1\n```\n\n```question Q1\nKeep or merge?\n```\n\n```approve T1\n```\n")
         self.assertNotIn("bin/hw", out)
 
     def test_next_brings_a_pr_with_its_link(self):
@@ -772,8 +795,7 @@ class HwTests(unittest.TestCase):
         conn.execute("UPDATE tasks SET status='active'")
         conn.execute("UPDATE sessions SET hat='analyst'")
         (self.root / "briefs").mkdir(exist_ok=True)
-        (self.root / "briefs" / "T1-scratch-plan.md").write_text("## Steps\n- [x] 1. Read — done when read. ~5m\n"
-                                                                 "- [ ] 2. Report — done when reported. ~5m\n")
+        (self.root / "briefs" / "T1-scratch-plan.md").write_text("## Steps\n- [x] 1. Read — done when read. ~5m\n- [ ] 2. Report — done when reported. ~5m\n")
         self.assertIn("incomplete plan", self.done_without_pr(conn))
         self.assertEqual(conn.execute("SELECT status FROM tasks").fetchone()[0], "active")
 
@@ -781,8 +803,10 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
         conn.execute("UPDATE sessions SET hat='analyst'")
-        conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,hat,status,created_at,updated_at) "
-                     "VALUES (1,'other','main','b','/x','qa2','analyst','running','now','now')")
+        conn.execute(
+            "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,hat,status,created_at,updated_at) "
+            "VALUES (1,'other','main','b','/x','qa2','analyst','running','now','now')"
+        )
         self.done_without_pr(conn)
         self.assertEqual(conn.execute("SELECT status FROM tasks").fetchone()[0], "active")
 
@@ -827,8 +851,7 @@ class HwTests(unittest.TestCase):
             self.assertIsNone(self.z.record_block(conn, s, block), repeat)
         mixed = self.z.record_block(conn, s, self.z.parse_block("HW:QUESTION\n1. which greeting\n2. Which greeting, hello or hi?"))
         self.assertEqual(mixed, "HW:QUESTION\nQ2: Which greeting, hello or hi?")
-        self.assertEqual([r["question"] for r in conn.execute("SELECT question FROM questions")],
-                         ["Which greeting?", "Which greeting, hello or hi?"])
+        self.assertEqual([r["question"] for r in conn.execute("SELECT question FROM questions")], ["Which greeting?", "Which greeting, hello or hi?"])
         blocked = {"kind": "BLOCKED", "items": ["Which greeting?"], "fields": {}, "text": "Which greeting?"}
         self.assertEqual(self.z.record_block(conn, s, blocked), "HW:BLOCKED\nQ3: BLOCKED: Which greeting?")  # a blocker is not the question
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM events WHERE kind='question'").fetchone()[0], 3)
@@ -863,15 +886,18 @@ class HwTests(unittest.TestCase):
             run.assert_called_once()  # no second nudge
         alerts[1]["lapse"] = {"seq": 7, "since": 0}
         self.assertIsNone(self.z.lapse_tick(s, "working", 7, alerts))  # woke up on its own
-        alerts[1]["lapse"] = {"seq": 7, "since": 10 ** 12}
+        alerts[1]["lapse"] = {"seq": 7, "since": 10**12}
         self.assertIsNone(self.z.lapse_tick(s, "idle", 7, alerts))  # still inside the grace period
 
     def test_watch_records_the_block_and_puts_it_in_the_event(self):
         conn = self.session()
         agent = {"agent_status": "idle", "state_change_seq": 10}
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={"qa:p1": agent}), \
-                patch.object(self.z, "read_screen", return_value=self.DONE_SCREEN):
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "live_agents", return_value={"qa:p1": agent}),
+            patch.object(self.z, "read_screen", return_value=self.DONE_SCREEN),
+        ):
             self.z.cmd_watch(["--once", "0.01"])
         out = self.output.getvalue()
         self.assertIn("HW:DONE · Added the digest label", out)
@@ -886,10 +912,14 @@ class HwTests(unittest.TestCase):
         self.assertIn("8 more omitted", brief)
         self.assertIn("S1 T1 qa running/idle", brief)
         commands, real_run = [], self.z.run
-        with patch.object(self.z, "cmd_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
-                patch.object(self.z, "script_findings", return_value=[]), \
-                patch.object(self.z, "run", side_effect=lambda cmd, *a, **k: commands.append(cmd) or real_run(cmd, *a, **k)):
+        with (
+            patch.object(self.z, "cmd_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "live_agents", return_value={}),
+            patch.object(self.z, "watcher_alive", return_value=None),
+            patch.object(self.z, "script_findings", return_value=[]),
+            patch.object(self.z, "run", side_effect=lambda cmd, *a, **k: commands.append(cmd) or real_run(cmd, *a, **k)),
+        ):
             self.output.truncate(0)
             self.z.cmd_start([])
         self.assertIn("watcher: NOT RUNNING", self.output.getvalue())
@@ -898,14 +928,20 @@ class HwTests(unittest.TestCase):
             self.assertNotIn(f"bin/{script}", started)
 
     def start_digest(self, settings):
-        self.enterContext(patch.object(self.z.hwlib, "PROFILE_DIR", self.root))  # the cached hwlib module keeps the checkout's profile path (AssignCase patches it the same way)
+        self.enterContext(
+            patch.object(self.z.hwlib, "PROFILE_DIR", self.root)
+        )  # the cached hwlib module keeps the checkout's profile path (AssignCase patches it the same way)
         (self.root / "config").mkdir(exist_ok=True)
         (self.root / "config" / "settings.json").write_text(json.dumps(settings))
         real_run = self.z.run
-        with patch.object(self.z, "cmd_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
-                patch.object(self.z, "script_findings", return_value=[]), \
-                patch.object(self.z, "run", side_effect=lambda cmd, *a, **k: real_run(cmd, *a, **k)):
+        with (
+            patch.object(self.z, "cmd_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "live_agents", return_value={}),
+            patch.object(self.z, "watcher_alive", return_value=None),
+            patch.object(self.z, "script_findings", return_value=[]),
+            patch.object(self.z, "run", side_effect=lambda cmd, *a, **k: real_run(cmd, *a, **k)),
+        ):
             self.output.seek(0)
             self.output.truncate(0)
             self.z.cmd_start([])
@@ -948,8 +984,11 @@ class HwTests(unittest.TestCase):
                 self.assertIn("profile.template/config/settings.json", out)
 
     def test_second_watcher_is_refused(self):
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "claim_watcher", return_value=False), \
-                patch.object(self.z, "watcher_alive", return_value=999):
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "claim_watcher", return_value=False),
+            patch.object(self.z, "watcher_alive", return_value=999),
+        ):
             with self.assertRaises(SystemExit) as e:
                 self.z.cmd_watch(["--once"])
         self.assertEqual(e.exception.code, 4)
@@ -960,8 +999,9 @@ class HwTests(unittest.TestCase):
         conn.execute("UPDATE tasks SET ticket='ABC-9', description='Add a label'")
         conn.commit()
         (self.root / "config").mkdir(exist_ok=True)
-        (self.root / "config" / "projects.json").write_text(json.dumps({
-            "worktree_root": str(self.root / "wt"), "repos": {"r": {"path": str(self.root / "r"), "role": "backend"}}}))
+        (self.root / "config" / "projects.json").write_text(
+            json.dumps({"worktree_root": str(self.root / "wt"), "repos": {"r": {"path": str(self.root / "r"), "role": "backend"}}})
+        )
         notes = self.root / "knowledge" / "repos"
         notes.mkdir(parents=True)
         (notes / "r.md").write_text("# r\n## Setup\nnpm ci\n## History\nold stuff\n## Test logins\nadmin / from vault\n")
@@ -982,8 +1022,9 @@ class HwTests(unittest.TestCase):
     def test_the_brief_claims_no_push_or_pr_of_its_own_the_delivery_is_worded_from_the_users_rules(self):
         self.session()
         (self.root / "config").mkdir(exist_ok=True)
-        (self.root / "config" / "projects.json").write_text(json.dumps({
-            "worktree_root": str(self.root / "wt"), "repos": {"r": {"path": str(self.root / "r"), "role": "backend"}}}))
+        (self.root / "config" / "projects.json").write_text(
+            json.dumps({"worktree_root": str(self.root / "wt"), "repos": {"r": {"path": str(self.root / "r"), "role": "backend"}}})
+        )
         self.z.cmd_brief(["T1", "repo=r", "base=main", "branch=b"])
         done = (self.root / "briefs" / "T1-r.md").read_text().split("## Definition of done")[1]
         delivery = next(line for line in done.splitlines() if line.startswith("- QA done"))
@@ -1015,12 +1056,15 @@ class HwTests(unittest.TestCase):
 
     def hook(self, mode, data=None, lock=True, tracked=True, watcher=None, watch=None):
         """Run `hw hook <mode>`; returns the exit code (0 when it simply returns)."""
-        with patch.object(self.z, "hook_input", return_value=data or {}), \
-                patch.object(self.z, "holds_lock", return_value=lock), \
-                patch.object(self.z, "has_tracked_work", return_value=tracked), \
-                patch.object(self.z, "watcher_alive", return_value=watcher), \
-                patch.object(self.z, "cmd_watch", side_effect=watch or (lambda args: False)) as cmd_watch, \
-                patch.object(self.z, "GUARD_WAIT", 0), patch.object(self.z, "ARM_MIN_SECONDS", 0):
+        with (
+            patch.object(self.z, "hook_input", return_value=data or {}),
+            patch.object(self.z, "holds_lock", return_value=lock),
+            patch.object(self.z, "has_tracked_work", return_value=tracked),
+            patch.object(self.z, "watcher_alive", return_value=watcher),
+            patch.object(self.z, "cmd_watch", side_effect=watch or (lambda args: False)) as cmd_watch,
+            patch.object(self.z, "GUARD_WAIT", 0),
+            patch.object(self.z, "ARM_MIN_SECONDS", 0),
+        ):
             try:
                 self.z.cmd_hook([mode])
             except SystemExit as e:
@@ -1063,8 +1107,12 @@ class HwTests(unittest.TestCase):
         """A Stop whose arm hook runs the real one-shot watcher (no worker tracked, so it goes idle at once): where
         an earlier version showed un-acked events again, at the watcher's start."""
         real = self.z.cmd_watch
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "claim_watcher", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z.time, "sleep"):
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "claim_watcher", return_value=True),
+            patch.object(self.z, "live_agents", return_value={}),
+            patch.object(self.z.time, "sleep"),
+        ):
             return self.hook("arm", watch=real)[0]
 
     def shown_again(self):
@@ -1120,7 +1168,6 @@ class HwTests(unittest.TestCase):
         self.assertEqual(self.stop(), 0)  # that turn ends: those it had in front of it are retired (D2), none shown again
         self.assertEqual((self.acked(), self.shown_again()), ([1, 2, 3], []))
 
-
     def test_an_event_that_woke_an_idle_herdwright_is_retired_after_the_one_turn_it_started(self):
         """An idle delivery waited a second Stop."""
         self.z.queue_end_turn()
@@ -1157,6 +1204,7 @@ class HwTests(unittest.TestCase):
         def ack_meanwhile(seconds):
             with patch.object(self.z, "require_lock"):
                 self.z.cmd_ack(["E1"])
+
         with patch.object(self.z.time, "sleep", side_effect=ack_meanwhile):
             code, cmd_watch = self.hook("arm")
         self.assertEqual((code, self.shown_again()), (0, []))
@@ -1164,8 +1212,16 @@ class HwTests(unittest.TestCase):
 
     def test_turn_start_marks_a_turn_only_for_the_lock_holder_and_an_old_queue_counts_its_first_stop(self):
         self.z.WAKE_QUEUE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        self.z.WAKE_QUEUE_PATH.write_text(json.dumps({"next": 2, "events": [  # as the queue is on the day this lands
-            {"id": 1, "ts": "2026-11-12 09:43", "text": "S1 asks", "shown": 1, "shown_at": 1, "acked": False}]}))
+        self.z.WAKE_QUEUE_PATH.write_text(
+            json.dumps(
+                {
+                    "next": 2,
+                    "events": [  # as the queue is on the day this lands
+                        {"id": 1, "ts": "2026-11-12 09:43", "text": "S1 asks", "shown": 1, "shown_at": 1, "acked": False}
+                    ],
+                }
+            )
+        )
         self.assertEqual(self.stop(), 0)
         self.assertEqual((self.acked(), self.shown_again()), ([1], []))  # its first Stop retires it (D2)
         self.assertEqual(self.hook("turn-start", lock=False)[0], 0)
@@ -1188,8 +1244,16 @@ class HwTests(unittest.TestCase):
         """What `hook turn-start` prints for a session whose transcript's last model call held `context` tokens."""
         path = self.root / "coordinator.jsonl"
         with path.open("a") as fh:
-            fh.write(json.dumps({"type": "assistant", "timestamp": "2026-12-16T10:00:00Z", "message": {
-                "id": f"msg_{fh.tell()}", "usage": {"input_tokens": 10, "cache_read_input_tokens": context - 10}}}) + "\n")
+            fh.write(
+                json.dumps(
+                    {
+                        "type": "assistant",
+                        "timestamp": "2026-12-16T10:00:00Z",
+                        "message": {"id": f"msg_{fh.tell()}", "usage": {"input_tokens": 10, "cache_read_input_tokens": context - 10}},
+                    }
+                )
+                + "\n"
+            )
         before = len(self.output.getvalue())
         with patch.dict(os.environ):
             os.environ.pop("HW_DESKTOP_APP", None)
@@ -1225,8 +1289,10 @@ class HwTests(unittest.TestCase):
 
     def closed_session_with_an_unpushed_commit(self):
         """A closed session (S1 of T1) whose worktree holds a commit on no remote; returns the worktree."""
+
         def git(*args, cwd=self.root):
             subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True, capture_output=True)
+
         worktree = self.root / "wt"
         git("init", "-q", "--bare", "-b", "main", str(self.root / "origin.git"))
         git("clone", "-q", str(self.root / "origin.git"), str(worktree))
@@ -1262,8 +1328,12 @@ class HwTests(unittest.TestCase):
 
     def test_closed_work_check_keeps_an_accepted_finding_quiet(self):
         worktree, git = self.closed_session_with_an_unpushed_commit()
-        accepted = subprocess.run([str(HOME / "bin" / "hw-crew"), "accept", "S1", "kept on purpose"], capture_output=True,
-                                  text=True, env={**os.environ, "HW_PROFILE_DIR": str(self.root)})
+        accepted = subprocess.run(
+            [str(HOME / "bin" / "hw-crew"), "accept", "S1", "kept on purpose"],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "HW_PROFILE_DIR": str(self.root)},
+        )
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
         self.assertEqual(self.closed_work_check(), [])
         git("commit", "-q", "--allow-empty", "-m", "more work", cwd=worktree)
@@ -1287,18 +1357,26 @@ class HwTests(unittest.TestCase):
         with patch.object(self.z, "start_closed_work_check") as asked, patch.object(self.z, "non_interactive", return_value=False):
             self.start_digest({})
             self.assertEqual(asked.call_count, 1)  # by start, for the lock holder
-            with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                    patch.object(self.z, "claim_watcher", return_value=True), \
-                    patch.object(self.z, "live_agents", return_value={"qa:p1": {"agent_status": "idle", "state_change_seq": 10}}), \
-                    patch.object(self.z, "read_screen", return_value=self.DONE_SCREEN):
+            with (
+                patch.object(self.z, "require_lock"),
+                patch.object(self.z, "holds_lock", return_value=True),
+                patch.object(self.z, "claim_watcher", return_value=True),
+                patch.object(self.z, "live_agents", return_value={"qa:p1": {"agent_status": "idle", "state_change_seq": 10}}),
+                patch.object(self.z, "read_screen", return_value=self.DONE_SCREEN),
+            ):
                 self.z.cmd_watch(["--once", "0.01"])
             self.assertEqual(asked.call_count, 2)  # and by a look of the watcher
 
     def test_start_without_the_lock_starts_no_closed_work_check(self):
         self.session()
-        with patch.object(self.z, "start_closed_work_check") as asked, patch.object(self.z, "non_interactive", return_value=False), \
-                patch.object(self.z, "cmd_lock"), patch.object(self.z, "holds_lock", return_value=False), \
-                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None):
+        with (
+            patch.object(self.z, "start_closed_work_check") as asked,
+            patch.object(self.z, "non_interactive", return_value=False),
+            patch.object(self.z, "cmd_lock"),
+            patch.object(self.z, "holds_lock", return_value=False),
+            patch.object(self.z, "live_agents", return_value={}),
+            patch.object(self.z, "watcher_alive", return_value=None),
+        ):
             self.z.cmd_start([])
         asked.assert_not_called()
 
@@ -1307,8 +1385,12 @@ class HwTests(unittest.TestCase):
         self.z.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
         self.z.DB_PATH.write_bytes(b"not a database at all " * 100)
         for said, code in (({}, 2), ({"stop_hook_active": True}, 0)):  # once per stop: never loops
-            with self.subTest(said=said), patch.object(self.z, "hook_input", return_value=said), \
-                    patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "GUARD_WAIT", 0):
+            with (
+                self.subTest(said=said),
+                patch.object(self.z, "hook_input", return_value=said),
+                patch.object(self.z, "holds_lock", return_value=True),
+                patch.object(self.z, "GUARD_WAIT", 0),
+            ):
                 try:
                     self.z.cmd_hook(["stop-guard"])
                     self.assertEqual(code, 0)
@@ -1354,10 +1436,14 @@ class HwTests(unittest.TestCase):
         self.addCleanup(self.z._watcher_lock.close)
         self.assertEqual(self.z.watcher_alive(), os.getpid())
         self.assertTrue(self.z.claim_watcher())  # idempotent in the watcher itself
-        other = subprocess.run([sys.executable, "-c", (
-            "import fcntl,sys; f=open(sys.argv[1],'a')\n"
-            "try: fcntl.flock(f, fcntl.LOCK_EX|fcntl.LOCK_NB)\n"
-            "except BlockingIOError: sys.exit(7)"), str(self.z.WATCHER_LOCK_PATH)])
+        other = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                ("import fcntl,sys; f=open(sys.argv[1],'a')\ntry: fcntl.flock(f, fcntl.LOCK_EX|fcntl.LOCK_NB)\nexcept BlockingIOError: sys.exit(7)"),
+                str(self.z.WATCHER_LOCK_PATH),
+            ]
+        )
         self.assertEqual(other.returncode, 7)  # another process can't claim it
 
     def test_block_printed_while_still_working_is_reported_once(self):
@@ -1418,12 +1504,18 @@ class HwTests(unittest.TestCase):
         def check(minutes_later, clock_then, clock_now):
             alerts = {}
             for at, clock in ((ticked + timedelta(minutes=1), clock_then), (ticked + timedelta(minutes=minutes_later), clock_now)):
+
                 class At(datetime):
                     @classmethod
                     def now(cls, tz=None):
                         return at
-                with patch.object(self.z, "datetime", At), patch.object(self.z, "time_asleep", return_value=clock), \
-                        patch.object(self.z, "output_files_since", return_value=0), patch.object(self.z, "note_session_id"):
+
+                with (
+                    patch.object(self.z, "datetime", At),
+                    patch.object(self.z, "time_asleep", return_value=clock),
+                    patch.object(self.z, "output_files_since", return_value=0),
+                    patch.object(self.z, "note_session_id"),
+                ):
                     out = self.z.health_events(conn, s, None, "working", alerts)
             return out
 
@@ -1446,8 +1538,7 @@ class HwTests(unittest.TestCase):
         self.assertIsNone(line)
         self.assertIn("lapse", alerts[s["id"]])
         self.assertNotIn("waiting", alerts[s["id"]])
-        self.assertEqual([r[0] for r in self._conn.execute("SELECT text FROM events WHERE kind='waiting'")],
-                         ["S1 waiting: the full test suite"])  # logged once
+        self.assertEqual([r[0] for r in self._conn.execute("SELECT text FROM events WHERE kind='waiting'")], ["S1 waiting: the full test suite"])  # logged once
 
     # What a turn that ends with HW:WAITING leaves on a Claude Code screen: the block, then the input box and footer.
     WAIT = "⏺ Started the run in the background.\n\n  HW:WAITING\n  the full test suite\n"
@@ -1459,8 +1550,12 @@ class HwTests(unittest.TestCase):
         conn = self.session() if not hasattr(self, "_conn") else self._conn
         self._conn = conn
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        with patch.object(self.z, "read_screen", return_value=screen), patch.object(self.z, "LAPSE_GRACE", 0), \
-                patch.object(self.z, "is_young", return_value=False), patch.object(self.z.hwrunner, "run") as run:
+        with (
+            patch.object(self.z, "read_screen", return_value=screen),
+            patch.object(self.z, "LAPSE_GRACE", 0),
+            patch.object(self.z, "is_young", return_value=False),
+            patch.object(self.z.hwrunner, "run") as run,
+        ):
             line = self.z.settle_turn(conn, s, screen, alerts, "S1 T1 qa → idle", seq, screen, self.z.turn_text(s))
             tick = self.z.lapse_tick(s, "idle", seq, alerts)
         return line, tick, [c.args[0] for c in run.call_args_list]
@@ -1534,8 +1629,11 @@ class HwTests(unittest.TestCase):
         if texts:
             lines = [{"type": "user", "message": {"role": "user", "content": "Start."}}]
             for t in texts:
-                lines += [{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": t}]}},
-                          {"type": "system", "subtype": "stop_hook_summary"}, {"type": "system", "subtype": "turn_duration"}]
+                lines += [
+                    {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": t}]}},
+                    {"type": "system", "subtype": "stop_hook_summary"},
+                    {"type": "system", "subtype": "turn_duration"},
+                ]
             (folder / f"{sid}.jsonl").write_text("".join(json.dumps(l) + "\n" for l in lines))
         env = patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(home)})
         env.start()
@@ -1590,10 +1688,15 @@ class HwTests(unittest.TestCase):
         class LookDone(BaseException):
             pass
 
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "live_agents", side_effect=agents), patch.object(self.z, "run"), \
-                patch.object(self.z, "read_screen", side_effect=lambda *_: read.append(1) or screen), \
-                patch.object(self.z.time, "sleep", side_effect=LookDone), self.assertRaises(LookDone):
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "live_agents", side_effect=agents),
+            patch.object(self.z, "run"),
+            patch.object(self.z, "read_screen", side_effect=lambda *_: read.append(1) or screen),
+            patch.object(self.z.time, "sleep", side_effect=LookDone),
+            self.assertRaises(LookDone),
+        ):
             self.z.cmd_watch(["--once", "0.01"])  # one look: no event, so it would look again
         self.assertEqual(self.waits_logged(), [])
         self.assertIn("lapse", json.loads(self.z.WATCH_STATE_PATH.with_name("watch-alerts.json").read_text())["1"])
@@ -1616,9 +1719,13 @@ class HwTests(unittest.TestCase):
                 raise Stopped
             return write_text(path, text, *args, **kwargs)
 
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={}), \
-                patch.object(Path, "write_text", stopped_while_writing), self.assertRaises(Stopped):
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "live_agents", return_value={}),
+            patch.object(Path, "write_text", stopped_while_writing),
+            self.assertRaises(Stopped),
+        ):
             self.z.cmd_watch(["--once", "0.01"])
         self.assertEqual(json.loads(state.read_text()), {"1": {"state": "idle", "sequence": 3}})
         self.assertEqual(json.loads(alerts.read_text()), {"1": {}})
@@ -1660,8 +1767,11 @@ class HwTests(unittest.TestCase):
         with patch.object(self.z, "output_files_since", return_value=0), patch.object(self.z, "note_session_id"):
             first = self.z.health_events(self._conn, s, None, "idle", alerts)
             self.assertEqual(len(first), 1)
-            self.assertRegex(first[0], r"^S1 T1 \S+ · STALL: waiting on the full test suite, no plan file yet for \d+ min "
-                                       r"\(read its screen: is that still running\?\)$")
+            self.assertRegex(
+                first[0],
+                r"^S1 T1 \S+ · STALL: waiting on the full test suite, no plan file yet for \d+ min "
+                r"\(read its screen: is that still running\?\)$",
+            )
             for _ in range(2):
                 self.assertEqual(self.z.health_events(self._conn, s, None, "idle", alerts), [])
         self.assertEqual(self.waits_logged(), ["S1 waiting: the full test suite"])
@@ -1671,8 +1781,11 @@ class HwTests(unittest.TestCase):
         alerts, real, later = {}, time.time(), [0]
         self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
         s = self._conn.execute("SELECT * FROM sessions").fetchone()
-        with patch.object(self.z, "output_files_since", return_value=0), patch.object(self.z, "note_session_id"), \
-                patch.object(self.z.time, "time", side_effect=lambda: real + later[0]):
+        with (
+            patch.object(self.z, "output_files_since", return_value=0),
+            patch.object(self.z, "note_session_id"),
+            patch.object(self.z.time, "time", side_effect=lambda: real + later[0]),
+        ):
             self.assertEqual(len(self.z.health_events(self._conn, s, None, "idle", alerts)), 1)
             later[0] = 59 * 60
             self.assertEqual(self.z.health_events(self._conn, s, None, "idle", alerts), [])
@@ -1720,11 +1833,15 @@ class HwTests(unittest.TestCase):
         conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))  # recent: no STALL event
         conn.commit()
         agent = {"agent_status": "working", "state_change_seq": 3}
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "claim_watcher", return_value=True), patch.object(self.z, "WORKING_SCAN", 0), \
-                patch.object(self.z, "live_agents", return_value={"qa:p1": agent}), \
-                patch.object(self.z, "read_screen", return_value="HW:BLOCKED\nNeed a login"), \
-                patch.object(self.z.time, "sleep"):
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "claim_watcher", return_value=True),
+            patch.object(self.z, "WORKING_SCAN", 0),
+            patch.object(self.z, "live_agents", return_value={"qa:p1": agent}),
+            patch.object(self.z, "read_screen", return_value="HW:BLOCKED\nNeed a login"),
+            patch.object(self.z.time, "sleep"),
+        ):
             self.z.cmd_watch(["--once", "0.01"])
         self.assertIn("new HW:BLOCKED while still working", self.output.getvalue())
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0], 1)
@@ -1748,8 +1865,7 @@ class HwTests(unittest.TestCase):
         self.assertEqual([b["kind"] for b in more], ["DONE", "BLOCKED"])
         self.assertEqual(self.z.new_status_lines(s, alerts), [])
         done = self.z.status_blocks(["done: Added label; pr=https://github.com/o/r/pull/3; qa=playwright, happy path"])[0]
-        self.assertEqual(done["fields"], {"Summary": "Added label", "PR": "https://github.com/o/r/pull/3",
-                                          "QA": "playwright, happy path"})
+        self.assertEqual(done["fields"], {"Summary": "Added label", "PR": "https://github.com/o/r/pull/3", "QA": "playwright, happy path"})
         # the same question later printed as an HW block is already known: no second event
         self.assertTrue(self.z.block_known(conn, s, self.z.parse_block("HW:QUESTION\n1. Which greeting?")))
         conn.commit()
@@ -1757,8 +1873,7 @@ class HwTests(unittest.TestCase):
         line, _ = self.settle("HW:QUESTION\n1. Which greeting?", {})
         self.assertIsNone(line)
 
-    REWORDED = ("HW:QUESTION\n1. Should the button be red or blue? I would go with red, as the home\n"
-                "   page uses it already.\n")
+    REWORDED = "HW:QUESTION\n1. Should the button be red or blue? I would go with red, as the home\n   page uses it already.\n"
 
     def status_asked(self, *lines):
         """A worker whose status file has `lines`, read by the watcher as one look does: (conn, session, alerts)."""
@@ -1821,15 +1936,19 @@ class HwTests(unittest.TestCase):
         self.z.STATUS_DIR.mkdir(parents=True)
 
         def look(seq, screen):
-            with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                    patch.object(self.z, "claim_watcher", return_value=True), \
-                    patch.object(self.z, "live_agents", return_value={"qa:p1": {"agent_status": "idle", "state_change_seq": seq}}), \
-                    patch.object(self.z, "read_screen", return_value=screen), \
-                    patch.object(self.z.time, "sleep", side_effect=KeyboardInterrupt):  # one look, with an event or not
+            with (
+                patch.object(self.z, "require_lock"),
+                patch.object(self.z, "holds_lock", return_value=True),
+                patch.object(self.z, "claim_watcher", return_value=True),
+                patch.object(self.z, "live_agents", return_value={"qa:p1": {"agent_status": "idle", "state_change_seq": seq}}),
+                patch.object(self.z, "read_screen", return_value=screen),
+                patch.object(self.z.time, "sleep", side_effect=KeyboardInterrupt),
+            ):  # one look, with an event or not
                 try:
                     self.z.cmd_watch(["--once", "0.01"])
                 except KeyboardInterrupt:
                     pass
+
         look(3, "HW:QUESTION\n1. Should the button be red or blue?\n")  # the turn ends: its screen block is Q1
         (self.z.STATUS_DIR / "S1.log").write_text("needs-decision: Red or blue?\n")  # its status line, read late
         look(3, "HW:QUESTION\n1. Should the button be red or blue?\n")
@@ -1843,10 +1962,13 @@ class HwTests(unittest.TestCase):
         self.z.STATUS_DIR.mkdir(parents=True)
         (self.z.STATUS_DIR / "S1.log").write_text("needs-decision: Which greeting?\n")
         agent = {"agent_status": "working", "state_change_seq": 3}
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "claim_watcher", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={"qa:p1": agent}), \
-                patch.object(self.z, "read_screen", return_value="busy"):
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "claim_watcher", return_value=True),
+            patch.object(self.z, "live_agents", return_value={"qa:p1": agent}),
+            patch.object(self.z, "read_screen", return_value="busy"),
+        ):
             self.z.cmd_watch(["--once", "0.01"])
         self.assertIn("status file: HW:QUESTION", self.output.getvalue())
         self.assertIn("Q1: Which greeting?", self.output.getvalue())
@@ -1864,11 +1986,15 @@ class HwTests(unittest.TestCase):
             if e := next(looks, None):
                 raise e
             return []
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "claim_watcher", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={"qa:p1": agent}), \
-                patch.object(self.z, "read_screen", return_value="busy"), \
-                patch.object(self.z.hwconductor, "tick", side_effect=tick):
+
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "claim_watcher", return_value=True),
+            patch.object(self.z, "live_agents", return_value={"qa:p1": agent}),
+            patch.object(self.z, "read_screen", return_value="busy"),
+            patch.object(self.z.hwconductor, "tick", side_effect=tick),
+        ):
             self.z.cmd_watch(["--once", "0.01"])
         stored = [r[0] for r in self.z.db().execute("SELECT question FROM questions")]
         self.assertEqual(stored, ["Which greeting?"])
@@ -1889,11 +2015,15 @@ class HwTests(unittest.TestCase):
                 c.commit()
                 raise RuntimeError("child run failed")
             return ["a later look"] if len(looks) >= 3 else []
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "claim_watcher", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={"qa:p1": agent}), \
-                patch.object(self.z, "read_screen", return_value="busy"), \
-                patch.object(self.z.hwconductor, "tick", side_effect=tick):
+
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "claim_watcher", return_value=True),
+            patch.object(self.z, "live_agents", return_value={"qa:p1": agent}),
+            patch.object(self.z, "read_screen", return_value="busy"),
+            patch.object(self.z.hwconductor, "tick", side_effect=tick),
+        ):
             self.z.cmd_watch(["--once", "0.01"])
         stored = [r[0] for r in self.z.db().execute("SELECT question FROM questions")]
         self.assertEqual(stored, ["Which greeting?"])
@@ -1918,11 +2048,16 @@ class HwTests(unittest.TestCase):
             sleeps.append(1)
             if len(sleeps) > 5:
                 raise AssertionError("the question was never stored in 5 more looks")
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "claim_watcher", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={"qa:p1": agent}), \
-                patch.object(self.z, "read_screen", return_value="busy"), \
-                patch.object(self.z, "record_block", side_effect=flaky), patch.object(self.z.time, "sleep", side_effect=sleep):
+
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "claim_watcher", return_value=True),
+            patch.object(self.z, "live_agents", return_value={"qa:p1": agent}),
+            patch.object(self.z, "read_screen", return_value="busy"),
+            patch.object(self.z, "record_block", side_effect=flaky),
+            patch.object(self.z.time, "sleep", side_effect=sleep),
+        ):
             self.z.cmd_watch(["--once", "0.01"])
         self.assertEqual([r[0] for r in self.z.db().execute("SELECT question FROM questions")], ["Which greeting?"])
         self.assertEqual(self.output.getvalue().count("Q1: Which greeting?"), 1)
@@ -1936,11 +2071,15 @@ class HwTests(unittest.TestCase):
             if e := next(looks, None):
                 raise e
             return []
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "claim_watcher", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={"qa:p1": agent}), \
-                patch.object(self.z, "read_screen", return_value="HW:QUESTION\n1. Which greeting?"), \
-                patch.object(self.z.hwconductor, "tick", side_effect=tick):
+
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "claim_watcher", return_value=True),
+            patch.object(self.z, "live_agents", return_value={"qa:p1": agent}),
+            patch.object(self.z, "read_screen", return_value="HW:QUESTION\n1. Which greeting?"),
+            patch.object(self.z.hwconductor, "tick", side_effect=tick),
+        ):
             self.z.cmd_watch(["--once", "0.01"])
         stored = [r[0] for r in self.z.db().execute("SELECT question FROM questions")]
         self.assertEqual(stored, ["Which greeting?"], "announced, then rolled back")
@@ -1979,8 +2118,11 @@ class HwTests(unittest.TestCase):
         self.session()
         self.z.queue_add(["S1 T1 qa asked something"])
         self.end_turns(2)
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "claim_watcher", return_value=True), \
-                patch.object(self.z, "live_agents", side_effect=AssertionError("must not poll")):
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "claim_watcher", return_value=True),
+            patch.object(self.z, "live_agents", side_effect=AssertionError("must not poll")),
+        ):
             self.assertTrue(self.z.cmd_watch(["--once"]))
         self.assertIn("[E1] (again, un-acked", self.output.getvalue())
         self.assertIn("asked something", self.output.getvalue())
@@ -1988,10 +2130,13 @@ class HwTests(unittest.TestCase):
     def test_watch_events_are_queued_with_ids(self):
         self.session()
         agent = {"agent_status": "idle", "state_change_seq": 10}
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "claim_watcher", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={"qa:p1": agent}), \
-                patch.object(self.z, "read_screen", return_value=self.DONE_SCREEN):
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "claim_watcher", return_value=True),
+            patch.object(self.z, "live_agents", return_value={"qa:p1": agent}),
+            patch.object(self.z, "read_screen", return_value=self.DONE_SCREEN),
+        ):
             self.z.cmd_watch(["--once", "0.01"])
         self.assertRegex(self.output.getvalue(), r"\[E1\] S1 T1 qa is idle")
         self.assertEqual(len(self.z.queue_pending()), 1)
@@ -2003,14 +2148,16 @@ class HwTests(unittest.TestCase):
         state.write_text('{"1": {"sta')  # a kill or a full disk mid-write
         alerts.write_text("")
         agent = {"agent_status": "idle", "state_change_seq": 10}
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "claim_watcher", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={"qa:p1": agent}), \
-                patch.object(self.z, "read_screen", return_value=self.DONE_SCREEN):
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "claim_watcher", return_value=True),
+            patch.object(self.z, "live_agents", return_value={"qa:p1": agent}),
+            patch.object(self.z, "read_screen", return_value=self.DONE_SCREEN),
+        ):
             self.assertTrue(self.z.cmd_watch(["--once", "0.01"]))
             self.z.cmd_ack(["--all"])
-            with patch.object(self.z.time, "sleep", side_effect=InterruptedError("no new event")), \
-                    self.assertRaises(InterruptedError):
+            with patch.object(self.z.time, "sleep", side_effect=InterruptedError("no new event")), self.assertRaises(InterruptedError):
                 self.z.cmd_watch(["--once", "0.01"])
         out = self.output.getvalue()
         for path in (state, alerts):
@@ -2031,9 +2178,11 @@ class HwTests(unittest.TestCase):
 
     def test_one_failing_session_does_not_hide_the_others(self):
         conn = self.session()
-        conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,brief,plan,created_at,"
-                     "updated_at) SELECT task_id,repo,base,branch,worktree,'qa2','qa-ws','qa:p2',brief,plan,?,? FROM sessions",
-                     (self.z.now(), self.z.now()))
+        conn.execute(
+            "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,brief,plan,created_at,"
+            "updated_at) SELECT task_id,repo,base,branch,worktree,'qa2','qa-ws','qa:p2',brief,plan,?,? FROM sessions",
+            (self.z.now(), self.z.now()),
+        )
         conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
         conn.commit()
         self.z.STATUS_DIR.mkdir(parents=True)
@@ -2043,11 +2192,14 @@ class HwTests(unittest.TestCase):
         self.addCleanup(unreadable.chmod, 0o644)
         (self.z.STATUS_DIR / "S2.log").write_text("needs-decision: Which greeting?\n")
         agent = {"agent_status": "working", "state_change_seq": 3}
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "claim_watcher", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={"qa:p1": agent, "qa:p2": agent}), \
-                patch.object(self.z, "read_screen", return_value="busy"), \
-                patch.object(self.z.time, "sleep", side_effect=InterruptedError("the look reported nothing")):
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "claim_watcher", return_value=True),
+            patch.object(self.z, "live_agents", return_value={"qa:p1": agent, "qa:p2": agent}),
+            patch.object(self.z, "read_screen", return_value="busy"),
+            patch.object(self.z.time, "sleep", side_effect=InterruptedError("the look reported nothing")),
+        ):
             self.assertTrue(self.z.cmd_watch(["--once", "0.01"]))
             self.assertNotIn("could not look", self.output.getvalue())  # once may pass: it is read again next look
             self.assertTrue(self.z.cmd_watch(["--once", "0.01"]))  # it lasts: told
@@ -2078,8 +2230,9 @@ class HwTests(unittest.TestCase):
         self.config({"effort": "extreme"})
         with self.assertRaises(SystemExit):
             self.z.pick_model("bug")
-        self.assertIn("'extreme' is not an effort of Claude Code: low, medium, high, xhigh, max. Set it with `bin/hw configure --effort <effort>`",
-                      self.output.getvalue())
+        self.assertIn(
+            "'extreme' is not an effort of Claude Code: low, medium, high, xhigh, max. Set it with `bin/hw configure --effort <effort>`", self.output.getvalue()
+        )
 
     def test_max_running_counts_only_herdwrights_own_sessions_and_queues_the_rest(self):
         conn = self.session()  # one worker of Herdwright's, running in pane qa:p1
@@ -2094,14 +2247,18 @@ class HwTests(unittest.TestCase):
                 self.z.require_capacity(conn, 7, "claude", "qa")
             self.assertEqual(e.exception.code, 75)
             # recorded, so the watcher can say a slot is free when a session closes (hwconductor.waiting_for_slot)
-            self.assertEqual([tuple(r) for r in conn.execute("SELECT task_id, kind, text FROM events WHERE kind='queued'")],
-                             [(7, "queued", "qa waits for a slot")])
+            self.assertEqual(
+                [tuple(r) for r in conn.execute("SELECT task_id, kind, text FROM events WHERE kind='queued'")], [(7, "queued", "qa waits for a slot")]
+            )
             with self.assertRaises(SystemExit):  # with the spawn's arguments: kept, so the conductor can start it itself
                 self.z.require_capacity(conn, 7, "claude", "qa", ["7", "repo=api", "hat=qa"])
-            self.assertEqual(conn.execute("SELECT text FROM events WHERE kind='queued' ORDER BY id DESC").fetchone()[0],
-                             self.z.hwconductor.queue_text("qa", ["7", "repo=api", "hat=qa"]))
-            self.assertIn("hw: queued: 2 of Herdwright's Claude Code sessions are open (the coordinator and its workers; "
-                          "your own are not counted", self.output.getvalue())
+            self.assertEqual(
+                conn.execute("SELECT text FROM events WHERE kind='queued' ORDER BY id DESC").fetchone()[0],
+                self.z.hwconductor.queue_text("qa", ["7", "repo=api", "hat=qa"]),
+            )
+            self.assertIn(
+                "hw: queued: 2 of Herdwright's Claude Code sessions are open (the coordinator and its workers; your own are not counted", self.output.getvalue()
+            )
             self.config({"max_running": 3})
             self.z.require_capacity(conn, 7, "claude", "qa")  # five sessions of the user's own do not hold the task back
         with patch.object(self.z, "live_agents", return_value=users):  # the worker's agent has gone: it holds no place
@@ -2180,8 +2337,7 @@ class HwTests(unittest.TestCase):
         with patch.object(self.z, "pr_snapshot", return_value={"state": "open", "reviews": 0, "checks": None}):
             blockers = self.z.landed_blockers(conn, s())
         text = "\n".join(blockers)
-        for part in ("2 uncommitted file(s): b.txt, c.txt", "1 commit(s) not pushed", "PR still open", "plan has 1 of 2 steps left",
-                     "1 open question(s)"):
+        for part in ("2 uncommitted file(s): b.txt, c.txt", "1 commit(s) not pushed", "PR still open", "plan has 1 of 2 steps left", "1 open question(s)"):
             self.assertIn(part, text)
         with patch.object(self.z, "pr_snapshot", return_value={"state": "merged", "reviews": 0, "checks": None}):
             self.assertNotIn("PR still open", "\n".join(self.z.landed_blockers(conn, s())))
@@ -2196,7 +2352,8 @@ class HwTests(unittest.TestCase):
         conn.commit()
         (self.root / "briefs").mkdir(exist_ok=True)
         (self.root / "briefs" / "T1-scratch-plan.md").write_text(
-            "- [x] 1. Read. Done when: read (~5 min) Evidence: x\n- [x] 2. Run hw-employee finish and report (HW:DONE)\n")
+            "- [x] 1. Read. Done when: read (~5 min) Evidence: x\n- [x] 2. Run hw-employee finish and report (HW:DONE)\n"
+        )
         s = lambda: conn.execute("SELECT * FROM sessions").fetchone()
         self.assertEqual(self.z.landed_blockers(conn, s()), [])
         (work / "notes.txt").write_text("left behind")
@@ -2205,8 +2362,9 @@ class HwTests(unittest.TestCase):
     def test_an_analyst_brief_has_report_and_evidence_fields_and_no_pr_or_qa_lines(self):
         self.session()
         (self.root / "config").mkdir(exist_ok=True)
-        (self.root / "config" / "projects.json").write_text(json.dumps({
-            "worktree_root": str(self.root / "wt"), "repos": {"r": {"path": str(self.root / "r"), "role": "backend"}}}))
+        (self.root / "config" / "projects.json").write_text(
+            json.dumps({"worktree_root": str(self.root / "wt"), "repos": {"r": {"path": str(self.root / "r"), "role": "backend"}}})
+        )
         self.z.cmd_brief(["T1", "repo=r", "base=main", "branch=b", "hat=analyst"])
         brief, profile = (self.root / "briefs" / "T1-r.md").read_text(), self.z.PROFILE_DIR
         self.assertEqual(self.z.hwlib.brief_report_file(brief), profile / "briefs" / "T1-r-report.md")
@@ -2268,8 +2426,7 @@ class HwTests(unittest.TestCase):
         conn.execute("UPDATE sessions SET worktree=?", (str(work),))
         conn.commit()
         conn.close()
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "project", return_value={}), \
-                patch.object(self.z, "close_workspace") as close_ws:
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "project", return_value={}), patch.object(self.z, "close_workspace") as close_ws:
             with self.assertRaises(SystemExit):
                 self.z.cmd_close(["1"])
             self.assertIn("not landed", self.output.getvalue())
@@ -2286,8 +2443,7 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         conn.execute("UPDATE sessions SET hat='build', status='finished'")
         conn.commit()
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "project", return_value={}), \
-                patch.object(self.z, "close_workspace") as close_ws:
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "project", return_value={}), patch.object(self.z, "close_workspace") as close_ws:
             for extra in ([], ["keep-worktree"], ["keep-worktree", "force"]):
                 with self.assertRaises(SystemExit):
                     self.z.cmd_close(["1", *extra])
@@ -2300,9 +2456,12 @@ class HwTests(unittest.TestCase):
             conn.commit()
             self.z.cmd_close(["1", "keep-worktree"])
             close_ws.assert_called_once()
-            conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,hat,status,"
-                         "created_at,updated_at) VALUES (1,'scratch','main','b',?,'b2','b2-ws','b2:p1','build','finished',"
-                         "'2000-01-01 00:00','2000-01-01 00:00')", (str(self.root),))
+            conn.execute(
+                "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,hat,status,"
+                "created_at,updated_at) VALUES (1,'scratch','main','b',?,'b2','b2-ws','b2:p1','build','finished',"
+                "'2000-01-01 00:00','2000-01-01 00:00')",
+                (str(self.root),),
+            )
             conn.commit()
             self.z.cmd_close(["2", "keep-worktree", "force-unfinished"])
         self.assertEqual([r[0] for r in conn.execute("SELECT status FROM sessions ORDER BY id")], ["closed", "closed"])
@@ -2312,8 +2471,7 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         conn.execute("UPDATE sessions SET hat='analyst', status='finished'")
         conn.commit()
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "project", return_value={}), \
-                patch.object(self.z, "close_workspace") as close_ws:
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "project", return_value={}), patch.object(self.z, "close_workspace") as close_ws:
             with self.assertRaises(SystemExit):
                 self.z.cmd_close(["1", "keep-worktree"])
             close_ws.assert_not_called()
@@ -2325,11 +2483,12 @@ class HwTests(unittest.TestCase):
         self.assertEqual(conn.execute("SELECT status FROM sessions").fetchone()[0], "closed")
 
     def test_pr_snapshot_reads_github_only(self):
-        gh = json.dumps({"state": "OPEN", "reviews": [{}], "comments": [{}, {}],
-                         "statusCheckRollup": [{"conclusion": "SUCCESS"}, {"conclusion": "FAILURE"}]})
+        gh = json.dumps({"state": "OPEN", "reviews": [{}], "comments": [{}, {}], "statusCheckRollup": [{"conclusion": "SUCCESS"}, {"conclusion": "FAILURE"}]})
         with patch.object(self.z.hwlib, "run_bounded", return_value=subprocess.CompletedProcess([], 0, gh, "")):
-            self.assertEqual(self.z.pr_snapshot("https://github.com/o/r/pull/1"),
-                             {"state": "open", "reviews": 3, "checks": "failing", "review_decision": None, "mergeable": None})
+            self.assertEqual(
+                self.z.pr_snapshot("https://github.com/o/r/pull/1"),
+                {"state": "open", "reviews": 3, "checks": "failing", "review_decision": None, "mergeable": None},
+            )
         with patch.object(self.z.hwlib, "run_bounded", return_value=subprocess.CompletedProcess([], 1, "", "no")):
             self.assertIsNone(self.z.pr_snapshot("https://github.com/o/r/pull/1"))
         with patch.object(self.z.hwlib, "run_bounded") as run:
@@ -2346,6 +2505,7 @@ class HwTests(unittest.TestCase):
             if cmd and cmd[0] == "gh":
                 raise AssertionError("status called gh")
             return subprocess.CompletedProcess(cmd, 1, "", "")
+
         with patch.object(self.z, "run", side_effect=no_gh), patch.object(self.z.hwlib, "run_bounded", side_effect=no_gh):
             self.assertIn("PR https://github.com/acme/web-app/pull/1", self.z.render_status(conn, live={}))
 
@@ -2355,6 +2515,7 @@ class HwTests(unittest.TestCase):
         def gh(cmd, *a, **kw):
             asked.append(cmd[cmd.index("--json") + 1])
             return subprocess.CompletedProcess(cmd, 1, "", "no")
+
         with patch.object(self.z.hwlib, "run_bounded", side_effect=gh):
             self.z.pr_snapshot("https://github.com/acme/web-app/pull/1")
         pr = _load.load("hw-pr")
@@ -2373,11 +2534,11 @@ class HwTests(unittest.TestCase):
         with patch.object(self.z, "PR_POLL_SECONDS", 0), patch.object(self.z, "pr_snapshot", return_value=snap):
             self.z.pr_events(conn, s(), {})
         seen = json.loads(s()["pr_seen"])
-        self.assertEqual({k: seen[k] for k in ("checks", "review_decision", "mergeable")},
-                         {"checks": "failing", "review_decision": "APPROVED", "mergeable": "CONFLICTING"})
+        self.assertEqual(
+            {k: seen[k] for k in ("checks", "review_decision", "mergeable")}, {"checks": "failing", "review_decision": "APPROVED", "mergeable": "CONFLICTING"}
+        )
         self.assertTrue(seen["at"])
-        with patch.object(self.z, "PR_POLL_SECONDS", 0), \
-                patch.object(self.z, "pr_snapshot", return_value=dict(snap, state="merged", checks="passing")):
+        with patch.object(self.z, "PR_POLL_SECONDS", 0), patch.object(self.z, "pr_snapshot", return_value=dict(snap, state="merged", checks="passing")):
             self.z.pr_events(conn, s(), {})
         self.assertEqual(json.loads(s()["pr_seen"])["checks"], "passing")  # the last look, at the merge, is kept
 
@@ -2402,11 +2563,15 @@ class HwTests(unittest.TestCase):
         conn.commit()
         s = lambda: conn.execute("SELECT * FROM sessions").fetchone()
         alerts = {}
-        snaps = iter([{"state": "open", "reviews": 1, "checks": "pending"},    # baseline: silent
-                      {"state": "open", "reviews": 1, "checks": "pending"},    # unchanged: silent
-                      {"state": "open", "reviews": 3, "checks": "failing"},    # 2 new + failing
-                      {"state": "open", "reviews": 3, "checks": "failing"},    # same failure: silent
-                      {"state": "merged", "reviews": 3, "checks": "passing"}])
+        snaps = iter(
+            [
+                {"state": "open", "reviews": 1, "checks": "pending"},  # baseline: silent
+                {"state": "open", "reviews": 1, "checks": "pending"},  # unchanged: silent
+                {"state": "open", "reviews": 3, "checks": "failing"},  # 2 new + failing
+                {"state": "open", "reviews": 3, "checks": "failing"},  # same failure: silent
+                {"state": "merged", "reviews": 3, "checks": "passing"},
+            ]
+        )
         with patch.object(self.z, "PR_POLL_SECONDS", 0), patch.object(self.z, "pr_snapshot", side_effect=lambda url: next(snaps)):
             self.assertEqual(self.z.pr_events(conn, s(), alerts), [])
             self.assertEqual(self.z.pr_events(conn, s(), alerts), [])
@@ -2426,10 +2591,14 @@ class HwTests(unittest.TestCase):
         conn.execute("UPDATE sessions SET pr_url='https://github.com/o/r/pull/1', status='finished'")
         conn.commit()
         self.assertTrue(self.z.has_tracked_work())
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "claim_watcher", return_value=True), patch.object(self.z, "PR_POLL_SECONDS", 0), \
-                patch.object(self.z, "live_agents", return_value={}), \
-                patch.object(self.z, "pr_snapshot", return_value={"state": "closed", "reviews": 0, "checks": None}):
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "claim_watcher", return_value=True),
+            patch.object(self.z, "PR_POLL_SECONDS", 0),
+            patch.object(self.z, "live_agents", return_value={}),
+            patch.object(self.z, "pr_snapshot", return_value={"state": "closed", "reviews": 0, "checks": None}),
+        ):
             self.assertTrue(self.z.cmd_watch(["--once", "0.01"]))
         self.assertIn("was closed", self.output.getvalue())
         self.assertFalse(self.z.has_tracked_work())
@@ -2438,11 +2607,15 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         conn.execute("UPDATE sessions SET pr_url='https://github.com/o/r/pull/1', status='finished'")
         conn.commit()
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "claim_watcher", return_value=True), patch.object(self.z, "PR_POLL_SECONDS", 0), \
-                patch.object(self.z, "live_agents", return_value={}), \
-                patch.object(self.z, "pr_snapshot", return_value={"state": "open", "reviews": 0, "checks": None}), \
-                patch.object(self.z.hwconductor, "tick", return_value=["S9 conductor wake"]) as tick:
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "claim_watcher", return_value=True),
+            patch.object(self.z, "PR_POLL_SECONDS", 0),
+            patch.object(self.z, "live_agents", return_value={}),
+            patch.object(self.z, "pr_snapshot", return_value={"state": "open", "reviews": 0, "checks": None}),
+            patch.object(self.z.hwconductor, "tick", return_value=["S9 conductor wake"]) as tick,
+        ):
             self.assertTrue(self.z.cmd_watch(["--once", "0.01"]))
         self.assertIn("S9 conductor wake", self.output.getvalue())
         self.assertIs(tick.call_args.args[2], self.z.hw_cli)
@@ -2456,8 +2629,7 @@ class HwTests(unittest.TestCase):
     # ---- cleanup at close
 
     def git(self, path, *args):
-        return subprocess.run(["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@t", *args],
-                              check=True, capture_output=True, text=True).stdout
+        return subprocess.run(["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True, text=True).stdout
 
     def repo_with_worktree(self):
         repo = self.root / "repo"
@@ -2474,9 +2646,13 @@ class HwTests(unittest.TestCase):
 
     def closing(self, conn, repo, *args, in_place=False):
         proj = {"path": str(repo), **({"worktrees": False} if in_place else {})}
-        with patch.object(self.z, "db", return_value=conn), patch.object(self.z, "require_lock"), \
-                patch.object(self.z, "project", return_value=proj), patch.object(self.z, "close_workspace"), \
-                patch.object(self.z, "read_screen"):
+        with (
+            patch.object(self.z, "db", return_value=conn),
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "project", return_value=proj),
+            patch.object(self.z, "close_workspace"),
+            patch.object(self.z, "read_screen"),
+        ):
             self.z.cmd_close(["S1", *args])
 
     def worktree_session(self, repo, wt, scratch=None):
@@ -2656,19 +2832,16 @@ class HwTests(unittest.TestCase):
         self.assertIsNone(self.z.own_scratch(conn.execute("SELECT * FROM sessions").fetchone()))
 
     def watch_once(self, *args):
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={}):
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "live_agents", return_value={}):
             self.z.cmd_watch(["--once", *args])
 
     def task(self, conn, status="active", title="QA"):
-        cur = conn.execute("INSERT INTO tasks(title,status,created_at,updated_at) VALUES (?,?,'2026-10-26 12:00','2026-10-26 12:00')",
-                           (title, status))
+        cur = conn.execute("INSERT INTO tasks(title,status,created_at,updated_at) VALUES (?,?,'2026-10-26 12:00','2026-10-26 12:00')", (title, status))
         conn.commit()
         return cur.lastrowid
 
     def question(self, conn, task_id=1, status="open"):
-        cur = conn.execute("INSERT INTO questions(task_id,question,status,asked_at) VALUES (?,'Ship it?',?,'2026-10-26 12:00')",
-                           (task_id, status))
+        cur = conn.execute("INSERT INTO questions(task_id,question,status,asked_at) VALUES (?,'Ship it?',?,'2026-10-26 12:00')", (task_id, status))
         conn.commit()
         return cur.lastrowid
 
@@ -2678,15 +2851,17 @@ class HwTests(unittest.TestCase):
             self.assertEqual(self.z.herdr_agents(), {"w1:p1": {"pane_id": "w1:p1", "agent_status": "idle"}})
         with patch.object(self.z.hwrunner, "run", return_value=listing([])):
             self.assertEqual(self.z.herdr_agents(), {})
-        for unreachable in (subprocess.CompletedProcess([], 1, "", "server_unavailable"),
-                            subprocess.CompletedProcess([], 0, "not json", ""),
-                            subprocess.CompletedProcess([], 0, "{}", ""), FileNotFoundError("herdr")):
+        for unreachable in (
+            subprocess.CompletedProcess([], 1, "", "server_unavailable"),
+            subprocess.CompletedProcess([], 0, "not json", ""),
+            subprocess.CompletedProcess([], 0, "{}", ""),
+            FileNotFoundError("herdr"),
+        ):
             with self.subTest(unreachable=unreachable):
                 effect = {"side_effect": unreachable} if isinstance(unreachable, Exception) else {"return_value": unreachable}
                 with patch.object(self.z.hwrunner, "run", **effect):
                     self.assertIsNone(self.z.herdr_agents())
                     self.assertEqual(self.z.live_agents(), {})
-
 
     # ---- T401 (fault drill second tier, F5 to F11)
 
@@ -2739,13 +2914,11 @@ class HwTests(unittest.TestCase):
                 self.assertEqual((lines, calls), ([], []))
                 lines, calls = self.look_gone(conn, s, alerts, self.OTHER, 3)
                 self.assertEqual(calls, [["close", "S1", "keep-worktree", "keep-scratch"]])
-                self.assertEqual(lines, [f"S1 T1 qa · GONE: its agent has been gone for {n} looks; closed the session, "
-                                         f"worktree kept at {self.root}"])
+                self.assertEqual(lines, [f"S1 T1 qa · GONE: its agent has been gone for {n} looks; closed the session, worktree kept at {self.root}"])
 
     def test_a_gone_session_that_cannot_be_closed_is_reported_once(self):
         conn, s = self.gone_session()
-        lines, calls = self.look_gone(conn, s, {}, self.OTHER, self.z.GONE_LOOKS + 3,
-                                      answer=(1, "hw: S1 is not landed …\n  - more\n"))
+        lines, calls = self.look_gone(conn, s, {}, self.OTHER, self.z.GONE_LOOKS + 3, answer=(1, "hw: S1 is not landed …\n  - more\n"))
         self.assertEqual(len(calls), 1)
         self.assertEqual(len(lines), 1)
         self.assertIn("could not be closed: hw: S1 is not landed …", lines[0])
@@ -2779,10 +2952,15 @@ class HwTests(unittest.TestCase):
         conn, s = self.gone_session(external=1)
         self.assertEqual(self.look_gone(conn, s, {}, self.OTHER, 2 * self.z.GONE_LOOKS), ([], []))
         agent = {"agent_status": "working", "state_change_seq": 1}
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "claim_watcher", return_value=True), patch.object(self.z, "hw_cli") as cli, \
-                patch.object(self.z, "note_session_id"), patch.object(self.z, "output_files_since", return_value=1), \
-                patch.object(self.z, "live_agents", side_effect=[{"qa:p1": agent, **self.OTHER}, self.OTHER]):
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "claim_watcher", return_value=True),
+            patch.object(self.z, "hw_cli") as cli,
+            patch.object(self.z, "note_session_id"),
+            patch.object(self.z, "output_files_since", return_value=1),
+            patch.object(self.z, "live_agents", side_effect=[{"qa:p1": agent, **self.OTHER}, self.OTHER]),
+        ):
             self.z.cmd_watch(["--once", "0.01"])
         self.assertIn("S1 T1 qa → gone", self.output.getvalue())
         cli.assert_not_called()
@@ -2840,8 +3018,7 @@ class HwTests(unittest.TestCase):
         self.z.LOCK_PATH.write_text(self.CORRUPT) if not self.z.LOCK_PATH.exists() else None
         env = {"CLAUDE_PID": str(os.getpid()), "CLAUDE_CODE_SESSION_ID": "mine", "HERDR_PANE_ID": "w2:p2"}
         out = io.StringIO()
-        with patch.dict(os.environ, env, clear=True), self.pane("mine"), \
-                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        with patch.dict(os.environ, env, clear=True), self.pane("mine"), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             try:
                 self.z.cmd_lock(list(args))
                 code = 0
@@ -2875,8 +3052,7 @@ class HwTests(unittest.TestCase):
     def test_the_watcher_says_a_corrupt_lock_is_corrupt(self):
         self.z.LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
         self.z.LOCK_PATH.write_text(self.CORRUPT)
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "claim_watcher", return_value=True), \
-                self.assertRaises(SystemExit):
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "claim_watcher", return_value=True), self.assertRaises(SystemExit):
             self.z.cmd_watch(["--once", "0.01"])
         self.assertIn("LOCK LOST: the lock file is corrupt", self.output.getvalue())
 
@@ -2884,8 +3060,11 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         s, alerts, real = conn.execute("SELECT * FROM sessions").fetchone(), {}, time.time()
         later = [0]
-        with patch.object(self.z, "output_files_since", return_value=0), patch.object(self.z, "note_session_id"), \
-                patch.object(self.z.time, "time", side_effect=lambda: real + later[0]):
+        with (
+            patch.object(self.z, "output_files_since", return_value=0),
+            patch.object(self.z, "note_session_id"),
+            patch.object(self.z.time, "time", side_effect=lambda: real + later[0]),
+        ):
             self.assertEqual(len(self.z.health_events(conn, s, None, "working", alerts)), 1)
             later[0] = 59 * 60
             self.assertEqual(self.z.health_events(conn, s, None, "working", alerts), [])
@@ -2898,6 +3077,7 @@ class HwTests(unittest.TestCase):
     def test_a_held_lock_guard_ends_lock_with_the_holders_pid(self):
         import fcntl
         import threading
+
         self.z.LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
         guard = open(self.z.LOCK_PATH.with_suffix(".guard"), "w")
         self.addCleanup(guard.close)
@@ -2908,6 +3088,7 @@ class HwTests(unittest.TestCase):
 
         def lock_status():
             result["out"] = self.lock_as_another("status")
+
         with patch.object(self.z, "LOCK_GUARD_WAIT", 0.2, create=True):
             t = threading.Thread(target=lock_status, daemon=True)
             t.start()
@@ -2920,15 +3101,20 @@ class HwTests(unittest.TestCase):
     def start_with_the_lock_guard_held(self):
         """Hold the lock guard as pid 4242 would, run `hw start`; returns what it printed."""
         import fcntl
+
         self.z.LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
         guard = open(self.z.LOCK_PATH.with_suffix(".guard"), "w")
         self.addCleanup(guard.close)
         fcntl.flock(guard, fcntl.LOCK_EX)
         guard.write("4242\n")
         guard.flush()
-        with patch.object(self.z, "LOCK_GUARD_WAIT", 0.2), patch.object(self.z, "non_interactive", return_value=False), \
-                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
-                patch.object(self.z, "script_findings", return_value=[]):
+        with (
+            patch.object(self.z, "LOCK_GUARD_WAIT", 0.2),
+            patch.object(self.z, "non_interactive", return_value=False),
+            patch.object(self.z, "live_agents", return_value={}),
+            patch.object(self.z, "watcher_alive", return_value=None),
+            patch.object(self.z, "script_findings", return_value=[]),
+        ):
             self.z.cmd_start([])
         return self.output.getvalue()
 
@@ -2952,6 +3138,7 @@ class HwTests(unittest.TestCase):
 
 class DatabaseFailureTests(unittest.TestCase):
     """T400: a database that is locked or corrupt is named in one plain line, never a traceback (drill T398, F4)."""
+
     setUp = HwTests.setUp
 
     def test_other_errors_are_not_reworded(self):
@@ -2992,16 +3179,20 @@ class DatabaseFailureTests(unittest.TestCase):
 
 class QueueCommandTests(unittest.TestCase):
     """`bin/hw queue list | first <T> [hat=] | drop <T> [hat=]`: what waits for a slot, in the order it will start."""
+
     setUp = HwTests.setUp
 
     def queued(self, *waits):
         conn = self.z.db()
         self.addCleanup(conn.close)
-        conn.execute("INSERT OR IGNORE INTO tasks(id,title,ticket,worktype,status,created_at,updated_at) VALUES (20,'Role guard','ABC-20','story','active','x','x')")
+        conn.execute(
+            "INSERT OR IGNORE INTO tasks(id,title,ticket,worktype,status,created_at,updated_at) VALUES (20,'Role guard','ABC-20','story','active','x','x')"
+        )
         conn.execute("INSERT OR IGNORE INTO tasks(id,title,worktype,status,created_at,updated_at) VALUES (21,'Other','story','active','x','x')")
         for tid, hat in waits:
-            conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (?,'x','queued',?)",
-                         (tid, self.z.hwconductor.queue_text(hat, [str(tid), f"hat={hat}"])))
+            conn.execute(
+                "INSERT INTO events(task_id, ts, kind, text) VALUES (?,'x','queued',?)", (tid, self.z.hwconductor.queue_text(hat, [str(tid), f"hat={hat}"]))
+            )
         conn.commit()
         return conn
 
@@ -3083,8 +3274,10 @@ class QueueCommandTests(unittest.TestCase):
         conn = self.queued((20, "qa"), (21, "qa"))
         self.queue("drop", "T20")
         self.assertEqual(self.order(conn), [(21, "qa")])
-        self.assertEqual(tuple(conn.execute("SELECT kind, text FROM events WHERE task_id=20 ORDER BY id DESC").fetchone()),
-                         ("conductor", "qa no longer waits for a slot: dropped by the user"))
+        self.assertEqual(
+            tuple(conn.execute("SELECT kind, text FROM events WHERE task_id=20 ORDER BY id DESC").fetchone()),
+            ("conductor", "qa no longer waits for a slot: dropped by the user"),
+        )
 
     def test_changing_the_queue_needs_the_lock(self):
         conn = self.queued((20, "qa"))
@@ -3107,8 +3300,14 @@ def throwaway_checkout(root):
     for name in ("profile.template", "templates"):
         shutil.copytree(HOME / name, checkout / name)
     env = os.environ | GIT_ID
-    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "Start"], ["init", "-q", "--bare", str(origin)],
-                 ["remote", "add", "origin", str(origin)], ["push", "-q", "origin", "main"]):
+    for args in (
+        ["init", "-q", "-b", "main"],
+        ["add", "-A"],
+        ["commit", "-qm", "Start"],
+        ["init", "-q", "--bare", str(origin)],
+        ["remote", "add", "origin", str(origin)],
+        ["push", "-q", "origin", "main"],
+    ):
         subprocess.run(["git", "-C", str(checkout), *args], check=True, capture_output=True, env=env)
     return checkout
 
@@ -3147,15 +3346,26 @@ class FirstRunTests(unittest.TestCase):
         return subprocess.run(["git", "-C", str(self.checkout), *args], capture_output=True, text=True).stdout.strip()
 
     def refused(self, name, text):
-        before = (self.git("branch", "--show-current"), self.git("for-each-ref"), self.git("status", "--porcelain"),
-                  sorted(p.relative_to(self.checkout) for p in self.checkout.rglob("*") if ".git" not in p.parts))
+        before = (
+            self.git("branch", "--show-current"),
+            self.git("for-each-ref"),
+            self.git("status", "--porcelain"),
+            sorted(p.relative_to(self.checkout) for p in self.checkout.rglob("*") if ".git" not in p.parts),
+        )
         self.output.truncate(0)
         with self.assertRaises(SystemExit) as e:
             self.z.cmd_first_run([name] if name is not None else [])
         self.assertEqual(e.exception.code, 1)
         self.assertIn(text, self.output.getvalue())
-        self.assertEqual(before, (self.git("branch", "--show-current"), self.git("for-each-ref"), self.git("status", "--porcelain"),
-                                  sorted(p.relative_to(self.checkout) for p in self.checkout.rglob("*") if ".git" not in p.parts)))
+        self.assertEqual(
+            before,
+            (
+                self.git("branch", "--show-current"),
+                self.git("for-each-ref"),
+                self.git("status", "--porcelain"),
+                sorted(p.relative_to(self.checkout) for p in self.checkout.rglob("*") if ".git" not in p.parts),
+            ),
+        )
 
     def test_first_run_makes_the_profile_branch_and_a_minimal_profile(self):
         self.z.cmd_first_run(["sam"])
@@ -3199,11 +3409,18 @@ class FirstRunTests(unittest.TestCase):
     def test_no_git_identity_is_refused_before_anything_changes(self):
         """The commit would fail after the branch and files are made; first-run says what to run instead."""
         no_identity = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {
-            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.useConfigOnly", "GIT_CONFIG_VALUE_0": "true"}
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "user.useConfigOnly",
+            "GIT_CONFIG_VALUE_0": "true",
+        }
         with patch.dict(os.environ, no_identity, clear=True):
-            self.refused("sam", 'git has no user name or email: run `git config --global user.name "Your Name"` and '
-                                '`git config --global user.email you@example.com`, then `bin/hw first-run sam` again')
+            self.refused(
+                "sam",
+                'git has no user name or email: run `git config --global user.name "Your Name"` and '
+                '`git config --global user.email you@example.com`, then `bin/hw first-run sam` again',
+            )
 
 
 class RepoAddTests(unittest.TestCase):
@@ -3246,11 +3463,14 @@ class RepoAddTests(unittest.TestCase):
 
     def test_a_repo_is_recorded_with_its_path_and_base(self):
         (self.profile / "config").mkdir()
-        (self.profile / "config" / "projects.json").write_text(json.dumps(
-            {"worktree_root": "/w", "repos": {"api": {"path": "/a", "dev_base": "dev", "role": "the API"}}}))
+        (self.profile / "config" / "projects.json").write_text(
+            json.dumps({"worktree_root": "/w", "repos": {"api": {"path": "/a", "dev_base": "dev", "role": "the API"}}})
+        )
         self.assertIn(f"recorded repo app: {self.app}, base main", self.run_repo("add", "app", f"path={self.app}", "base=main"))
-        self.assertEqual(self.projects(), {"worktree_root": "/w", "repos": {
-            "api": {"path": "/a", "dev_base": "dev", "role": "the API"}, "app": {"path": str(self.app), "dev_base": "main"}}})
+        self.assertEqual(
+            self.projects(),
+            {"worktree_root": "/w", "repos": {"api": {"path": "/a", "dev_base": "dev", "role": "the API"}, "app": {"path": str(self.app), "dev_base": "main"}}},
+        )
         self.assertEqual(self.z.project("app"), {"path": str(self.app), "dev_base": "main"})
 
     def test_a_path_that_is_not_a_repo_or_a_missing_base_is_refused(self):
@@ -3263,8 +3483,7 @@ class RepoAddTests(unittest.TestCase):
 
     def test_a_folder_inside_a_repo_is_refused_naming_the_repos_top(self):
         (self.app / "sub").mkdir()
-        self.refused(["add", "app", f"path={self.app / 'sub'}", "base=main"],
-                     f"{self.app / 'sub'} is inside the repo {self.app}: give its top folder")
+        self.refused(["add", "app", f"path={self.app / 'sub'}", "base=main"], f"{self.app / 'sub'} is inside the repo {self.app}: give its top folder")
 
     def test_a_name_that_is_not_a_plain_name_is_refused(self):
         for name in ("../x", "my app", "a/b", ".hidden"):

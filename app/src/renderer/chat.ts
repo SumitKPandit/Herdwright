@@ -169,8 +169,12 @@ export class ChatView {
     const fold = this.activity.fold(group);
     const summary = line.querySelector("summary")!;
     const icon = byId<HTMLTemplateElement>("fold-icon").content.cloneNode(true);
-    summary.replaceChildren(icon, element("b", undefined, fold.label), ` · ${fold.count}`,
-      element("time", undefined, fold.from === fold.to ? fold.from : `${fold.from}–${fold.to}`));
+    summary.replaceChildren(
+      icon,
+      element("b", undefined, fold.label),
+      ` · ${fold.count}`,
+      element("time", undefined, fold.from === fold.to ? fold.from : `${fold.from}–${fold.to}`),
+    );
     return body;
   }
 
@@ -195,7 +199,10 @@ export class ChatView {
       item.append(element("p", "answered", allow ? "You allowed it." : "You denied it."));
       void api.answerPermission(request.id, allow);
     };
-    for (const [label, allow] of [["Allow", true], ["Deny", false]] as const) {
+    for (const [label, allow] of [
+      ["Allow", true],
+      ["Deny", false],
+    ] as const) {
       const button = element("button", allow ? "primary" : undefined, label);
       button.type = "button";
       button.addEventListener("click", () => answer(allow));
@@ -208,12 +215,15 @@ export class ChatView {
   /** A `plan T<n>` block: the plan awaiting approval, read from the board and formatted (T434 Story 3). */
   private readPlan(place: HTMLElement): void {
     const task = place.dataset.plan!;
-    void api.board(`/plan/${task}`).then(async (answer) => {
-      if (!answer.ok) return void place.replaceChildren(element("p", "state-note", `${task}'s plan is no longer waiting for approval.`));
-      const plan = element("div", "prose");
-      plan.innerHTML = await api.renderCard(answer.body);
-      place.replaceChildren(plan);
-    }).catch(() => place.replaceChildren(element("p", "state-note", `${task}'s plan could not be read.`)));
+    void api
+      .board(`/plan/${task}`)
+      .then(async (answer) => {
+        if (!answer.ok) return void place.replaceChildren(element("p", "state-note", `${task}'s plan is no longer waiting for approval.`));
+        const plan = element("div", "prose");
+        plan.innerHTML = await api.renderCard(answer.body);
+        place.replaceChildren(plan);
+      })
+      .catch(() => place.replaceChildren(element("p", "state-note", `${task}'s plan could not be read.`)));
   }
 
   /** A click in a reply's question block: an option, or Send under the free-text box (plan T422, Q1a). */
@@ -324,8 +334,7 @@ export class ChatView {
     const images = [...(event.clipboardData?.files ?? [])].filter((file) => file.type.startsWith("image/"));
     if (!images.length) return;
     event.preventDefault();
-    void Promise.all(images.map(async (file) => api.savePastedImage(new Uint8Array(await file.arrayBuffer()))))
-      .then((files) => this.attach(files));
+    void Promise.all(images.map(async (file) => api.savePastedImage(new Uint8Array(await file.arrayBuffer())))).then((files) => this.attach(files));
   }
 
   /** Files dragged over the conversation show the drop state; dropped, they are attached, and the window stays. */

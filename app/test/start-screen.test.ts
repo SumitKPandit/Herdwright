@@ -15,8 +15,19 @@ const notice = (text: string): CoordinatorEvent => ({ type: "notice", text, take
 function screen() {
   const timers: { run: () => void; ms: number }[] = [];
   let drawn = 0;
-  const start = new StartScreen(() => drawn++, (run, ms) => void timers.push({ run, ms }));
-  return { start, timers, drawn: () => drawn, after: (...events: CoordinatorEvent[]) => { events.forEach((e) => start.take(e)); return start; } };
+  const start = new StartScreen(
+    () => drawn++,
+    (run, ms) => void timers.push({ run, ms }),
+  );
+  return {
+    start,
+    timers,
+    drawn: () => drawn,
+    after: (...events: CoordinatorEvent[]) => {
+      events.forEach((e) => start.take(e));
+      return start;
+    },
+  };
 }
 
 test("the line says what the assistant is doing, one fixed phrase per stage", () => {
@@ -66,7 +77,10 @@ test("the screen is drawn again after each event until it is ready", () => {
 test("getting ready is late only after 90 seconds", () => {
   const { start, timers } = screen();
   assert.equal(LATE_AFTER_MS, 90_000);
-  assert.deepEqual(timers.map((t) => t.ms), [LATE_AFTER_MS]);
+  assert.deepEqual(
+    timers.map((t) => t.ms),
+    [LATE_AFTER_MS],
+  );
   assert.equal(start.late, false);
   timers[0].run();
   assert.equal(start.late, true);

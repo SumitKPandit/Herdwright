@@ -16,7 +16,17 @@ import { keepRunnerServer } from "./runner-server.ts";
 import { renderCardText, renderReply } from "./reply.ts";
 import { describeFile, removeOldPastes, savePastedImage } from "./attachments.ts";
 import {
-  checkTools, cloneFolder, findFolder, installTools, makeProfile, modelChoices, pickFolder, runtimeChoice, saveAssistantChoice, storeModel, type SetupDeps,
+  checkTools,
+  cloneFolder,
+  findFolder,
+  installTools,
+  makeProfile,
+  modelChoices,
+  pickFolder,
+  runtimeChoice,
+  saveAssistantChoice,
+  storeModel,
+  type SetupDeps,
   type SetupReport,
 } from "./setup.ts";
 import { useLoginShellPath } from "./shell-path.ts";
@@ -60,22 +70,23 @@ export function setupDeps(): SetupDeps {
       }
     },
     remembered,
-    run: (command, args, options) => new Promise((resolve) => {
-      const child = execFile(command, args, { cwd: options.cwd, maxBuffer: 16 * 1024 * 1024 }, (error) => {
-        resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, output });
-      });
-      let output = "";
-      let partial = "";
-      const take = (chunk: Buffer) => {
-        output += chunk;
-        const lines = (partial + chunk).split("\n");
-        partial = lines.pop() ?? "";
-        for (const line of lines) options.onLine?.(line);
-      };
-      child.stdout?.on("data", take);
-      child.stderr?.on("data", take);
-      child.on("close", () => partial && options.onLine?.(partial));
-    }),
+    run: (command, args, options) =>
+      new Promise((resolve) => {
+        const child = execFile(command, args, { cwd: options.cwd, maxBuffer: 16 * 1024 * 1024 }, (error) => {
+          resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, output });
+        });
+        let output = "";
+        let partial = "";
+        const take = (chunk: Buffer) => {
+          output += chunk;
+          const lines = (partial + chunk).split("\n");
+          partial = lines.pop() ?? "";
+          for (const line of lines) options.onLine?.(line);
+        };
+        child.stdout?.on("data", take);
+        child.stderr?.on("data", take);
+        child.on("close", () => partial && options.onLine?.(partial));
+      }),
   };
 }
 
@@ -89,8 +100,11 @@ function tell(event: CoordinatorEvent): void {
   window?.webContents.send("coordinator", shown);
 }
 
-const started = new CoordinatorStart((runtime, heard, compactAt) => new Coordinator(driverFor(runtime, folder!), heard, compactAt,
-  (model, effort) => saveAssistantChoice(folder!, model, effort, setupDeps())), tell);
+const started = new CoordinatorStart(
+  (runtime, heard, compactAt) =>
+    new Coordinator(driverFor(runtime, folder!), heard, compactAt, (model, effort) => saveAssistantChoice(folder!, model, effort, setupDeps())),
+  tell,
+);
 
 function openWindow(): void {
   window = new BrowserWindow({
@@ -115,7 +129,10 @@ ipcMain.handle("window:ready", async () => {
   const view = await openMainView(hw, started);
   if (view.view === "main" && !lookingAfterRunner) {
     lookingAfterRunner = true;
-    keepRunnerServer(() => hw("runner", "start"), (problem) => tell({ type: "notice", text: problem, takeOver: false }));
+    keepRunnerServer(
+      () => hw("runner", "start"),
+      (problem) => tell({ type: "notice", text: problem, takeOver: false }),
+    );
   }
   return view;
 });
@@ -135,7 +152,7 @@ ipcMain.handle("files:paste", (_event, bytes: Uint8Array) => describeFile(savePa
 ipcMain.handle("model:choices", () => started.coordinator?.choices() ?? []);
 ipcMain.handle("model:pick", (_event, choice: ModelChoice, effort?: string) => started.coordinator?.pick(choice, effort));
 ipcMain.handle("permission:answer", (_event, id: string, allow: boolean) => started.coordinator?.answerPermission(id, allow));
-ipcMain.handle("board:get", (_event, path: string) => folder ? boardGet(join(folder, "profile"), path) : { ok: false, problem: "no Herdwright folder" });
+ipcMain.handle("board:get", (_event, path: string) => (folder ? boardGet(join(folder, "profile"), path) : { ok: false, problem: "no Herdwright folder" }));
 ipcMain.handle("open:external", (_event, url: string) => {
   if (isWebLink(url)) void shell.openExternal(url);
 });
@@ -167,20 +184,27 @@ ipcMain.handle("setup:install", (_event, runtime: Runtime | null) => installTool
 ipcMain.handle("setup:runtime", (_event, report: SetupReport) => {
   const installed = (name: string) => report.ok.some((line) => line === name || line.startsWith(`${name} (`));
   const configured = readJson(join(folder!, "profile", "config", "settings.json")).runtime;
-  return runtimeChoice({ claude: installed("claude"), opencode: installed("opencode") },
-    configured === "claude" || configured === "opencode" ? configured : null);
+  return runtimeChoice(
+    { claude: installed("claude"), opencode: installed("opencode") },
+    configured === "claude" || configured === "opencode" ? configured : null,
+  );
 });
-ipcMain.handle("setup:modelNeeded", (_event, runtime: Runtime) => runtime === "opencode" && !readJson(join(folder!, "profile", "config", "opencode.json")).model);
+ipcMain.handle(
+  "setup:modelNeeded",
+  (_event, runtime: Runtime) => runtime === "opencode" && !readJson(join(folder!, "profile", "config", "opencode.json")).model,
+);
 ipcMain.handle("setup:models", () => modelChoices(folder!, setupDeps()));
 ipcMain.handle("setup:storeModel", (_event, model: string, variant: string | null) => storeModel(folder!, model, variant, setupDeps()));
 ipcMain.handle("setup:profile", () => existsSync(join(folder!, "profile", "profile.md")));
 ipcMain.handle("setup:makeProfile", (_event, user: string, assistant: string) => makeProfile(folder!, user, assistant, setupDeps()));
 ipcMain.handle("setup:finish", () => window?.reload());
 const GLASS = "/System/Library/Sounds/Glass.aiff";
-ipcMain.on("needs:arrived", (_event, count: unknown) => announceArrivals(count, {
-  chime: () => execFile("afplay", [GLASS], () => {}), // shortcut: no chime when the sound or afplay is missing; nothing else depends on it
-  bounce: () => app.dock?.bounce("informational"),
-}));
+ipcMain.on("needs:arrived", (_event, count: unknown) =>
+  announceArrivals(count, {
+    chime: () => execFile("afplay", [GLASS], () => {}), // shortcut: no chime when the sound or afplay is missing; nothing else depends on it
+    bounce: () => app.dock?.bounce("informational"),
+  }),
+);
 ipcMain.on("needs:waiting", (_event, count: unknown) => showWaiting(count, { badge: (n) => app.setBadgeCount(n) }));
 
 app.whenReady().then(() => {

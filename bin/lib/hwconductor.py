@@ -8,6 +8,7 @@ that handed over (`hw-employee handover`) is closed once its turn ends and a fre
 A task of Herdwright's own checkout whose review and QA are clean is merged (merge_clean) and its core commits carried
 to the local main, never pushed: the standing go-aheads the user switched on (T447).
 """
+
 import hashlib
 import os
 import re
@@ -45,8 +46,11 @@ def finished_sessions(conn):
 
 def handed_over_sessions(conn, idle):
     """Builds that recorded a hand-over (`hw-employee handover`) and whose turn has ended (their id in idle)."""
-    return [s for s in conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user') AND external=0 "
-                                    "AND hat='build' ORDER BY id") if s["id"] in idle and hwlib.handed_over(conn, s["id"])]
+    return [
+        s
+        for s in conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user') AND external=0 AND hat='build' ORDER BY id")
+        if s["id"] in idle and hwlib.handed_over(conn, s["id"])
+    ]
 
 
 def replace_handed_over(conn, cli, s, mine):
@@ -63,8 +67,7 @@ def replace_handed_over(conn, cli, s, mine):
     rc, out = _run(conn, cli, ["spawn", *args])
     if rc == 0:
         new = conn.execute("SELECT text FROM events WHERE task_id=? AND kind='spawn' ORDER BY id DESC", (s["task_id"],)).fetchone()
-        _event(conn, s["task_id"], f"S{s['id']} handed over: closed; started {new[0].split()[0] if new else 'a fresh build'} "
-                                   "on its worktree")
+        _event(conn, s["task_id"], f"S{s['id']} handed over: closed; started {new[0].split()[0] if new else 'a fresh build'} on its worktree")
         return None
     why = "it waits for a slot (queued)" if rc == 75 else (out.strip().splitlines() or [f"spawn exited {rc}"])[-1]
     _event(conn, s["task_id"], f"S{s['id']} handed over: closed; fresh build not started: {why}")
@@ -76,8 +79,16 @@ def fresh_session_args(s, hat):
     brief, runtime and, for a teammate's, the teammate (the build goes on in her hands)."""
     rid = s["claude_session_id"] or ""
     runtime = ["runtime=" + ("opencode" if rid.startswith("ses_") else "claude")] if rid else []  # unknown: the install's
-    return [str(s["task_id"]), f"repo={s['repo']}", f"base={s['base']}", f"branch={s['branch']}", f"brief={s['brief']}",
-            f"hat={hat}", *runtime, *([f"teammate={s['teammate']}"] if s["teammate"] else [])]
+    return [
+        str(s["task_id"]),
+        f"repo={s['repo']}",
+        f"base={s['base']}",
+        f"branch={s['branch']}",
+        f"brief={s['brief']}",
+        f"hat={hat}",
+        *runtime,
+        *([f"teammate={s['teammate']}"] if s["teammate"] else []),
+    ]
 
 
 def takes_done(conn, alerts, s, needs_judgment):
@@ -103,8 +114,7 @@ def start_review_and_qa(conn, cli, s):
         args = [str(s["task_id"]), f"repo={s['repo']}", f"base={s['base']}", f"branch={s['branch']}", f"brief={s['brief']}", f"hat={hat}"]
         rc, out = _run(conn, cli, ["spawn", *args])
         why = (out.strip().splitlines() or [f"spawn exited {rc}"])[-1]
-        said.append(f"{hat} started" if rc == 0 else f"{hat} waits for a slot" if rc == 75 else
-                    f"{hat} not started: {why} (bin/hw spawn {shlex.join(args)})")
+        said.append(f"{hat} started" if rc == 0 else f"{hat} waits for a slot" if rc == 75 else f"{hat} not started: {why} (bin/hw spawn {shlex.join(args)})")
     _event(conn, s["task_id"], f"S{s['id']} build finished: " + "; ".join(said))
     failed = [line for line in said if " not started: " in line]
     return f"S{s['id']} T{s['task_id']} build finished and was closed; " + "; ".join(failed) if failed else None
@@ -148,8 +158,9 @@ def queued_spawn(text):
     return args, None
 
 
-END_OF_WAIT = ("(kind = 'spawn' AND text || ';' LIKE '%; wearing ' || {hat} || ';%') OR "
-               "(kind = 'conductor' AND text LIKE {hat} || ' no longer waits for a slot%')")
+END_OF_WAIT = (
+    "(kind = 'spawn' AND text || ';' LIKE '%; wearing ' || {hat} || ';%') OR (kind = 'conductor' AND text LIKE {hat} || ' no longer waits for a slot%')"
+)
 MOVED = " moved to the head of the queue"
 
 
@@ -165,7 +176,8 @@ def waiting_for_slot(conn):
         f"(SELECT COALESCE(MAX(id), 0) FROM events WHERE task_id = q.task_id AND kind = 'conductor' AND text = {hat} || '{MOVED}') AS moved, "
         f"COALESCE((SELECT MAX(id) FROM events WHERE task_id = q.task_id AND ({END_OF_WAIT.format(hat=hat)})), 0) AS ended "
         "FROM events q JOIN tasks t ON t.id = q.task_id "
-        "WHERE q.kind = 'queued' AND t.status NOT IN ('done', 'cancelled') AND q.id > ended ORDER BY q.id").fetchall()
+        "WHERE q.kind = 'queued' AND t.status NOT IN ('done', 'cancelled') AND q.id > ended ORDER BY q.id"
+    ).fetchall()
     waits = {}
     for tid, h, text, ticketed, moved, ended in rows:
         rank = (-moved,) if moved > ended else (0, not ticketed)  # a move counts only for the wait it was made for
@@ -214,8 +226,7 @@ def start_waiting(conn, cli, closed):
         return []
     if not closed and not started and not skipped:
         return []  # no slot after all: nothing changed, nothing to say
-    parts = ([f"started {', '.join(started)}"] if started else []) + skipped + (
-        [f"still waiting for a slot: {', '.join(left)}"] if left else [])
+    parts = ([f"started {', '.join(started)}"] if started else []) + skipped + ([f"still waiting for a slot: {', '.join(left)}"] if left else [])
     return [(f"{', '.join(closed)} closed: " if closed else "") + "a slot is free; " + "; ".join(parts)]
 
 
@@ -223,10 +234,11 @@ def held_answers(conn, idle, may_prompt):
     """Whether a worker waiting on the user has answers it was not yet given and the watcher can give now (its turn has
     ended, in `idle`, and `may_prompt` allows its task): they take the next free slot (T456, the user: the answered
     session goes before a queued spawn). One it cannot give (pane gone or working, task at its token cap) holds no slot."""
-    rows = conn.execute("SELECT DISTINCT s.id, s.task_id FROM questions q JOIN sessions s ON s.id=q.session_id "
-                        "WHERE s.status='waiting_user' AND q.status='answered' AND q.delivered_at IS NULL").fetchall()
+    rows = conn.execute(
+        "SELECT DISTINCT s.id, s.task_id FROM questions q JOIN sessions s ON s.id=q.session_id "
+        "WHERE s.status='waiting_user' AND q.status='answered' AND q.delivered_at IS NULL"
+    ).fetchall()
     return any(sid in idle and may_prompt(tid) for sid, tid in rows)
-
 
 
 def close_failed(mine, s, rc, out, starts_checks):
@@ -254,10 +266,11 @@ def _once(mine, kind, tid, line):
 
 def core_sync_in(home):
     """The default `sync`: `bin/hw-core-sync <args>` run in Herdwright's checkout (not a `bin/hw` command)."""
+
     def sync(args):
-        r = subprocess.run([sys.executable, str(Path(home) / "bin" / "hw-core-sync"), *args], cwd=home,
-                           capture_output=True, text=True)
+        r = subprocess.run([sys.executable, str(Path(home) / "bin" / "hw-core-sync"), *args], cwd=home, capture_output=True, text=True)
         return r.returncode, r.stdout + r.stderr
+
     return sync
 
 
@@ -308,8 +321,7 @@ def merge_clean(conn, cli, sync, home, tid, mine):
     return []
 
 
-def tick(conn, alerts, cli, clock=time.time, idle=frozenset(), free=lambda: False, may_prompt=lambda tid: True,
-         sync=None, home=hwlib.HW_HOME):
+def tick(conn, alerts, cli, clock=time.time, idle=frozenset(), free=lambda: False, may_prompt=lambda tid: True, sync=None, home=hwlib.HW_HOME):
     """One conductor pass for the watcher. Replaces each handed-over build whose turn ended (idle: the ids of sessions
     idle or done at this look) with a fresh one (replace_handed_over). Closes finished sessions that ran `finish`
     (keeping their worktree: review and QA read it) and flags one that has not after FINISH_WAIT. A close that frees a slot while a spawn waits for one
@@ -352,7 +364,9 @@ def tick(conn, alerts, cli, clock=time.time, idle=frozenset(), free=lambda: Fals
         first = waiting_since.setdefault(str(s["id"]), clock())
         if clock() - first >= FINISH_WAIT and not mine.setdefault("flagged", {}).get(str(s["id"])):
             mine["flagged"][str(s["id"])] = True
-            wakes.append(f"S{s['id']} T{s['task_id']} {s['hat']} reported DONE {FINISH_WAIT} s ago and has not run "
-                         "`hw-employee finish`: it is not closed; send it back to finish")
+            wakes.append(
+                f"S{s['id']} T{s['task_id']} {s['hat']} reported DONE {FINISH_WAIT} s ago and has not run "
+                "`hw-employee finish`: it is not closed; send it back to finish"
+            )
     conn.commit()
     return wakes

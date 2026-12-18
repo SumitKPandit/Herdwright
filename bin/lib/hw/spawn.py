@@ -10,9 +10,21 @@ CLAUDE_IN_CHROME = "Claude in Chrome"  # the one name in `worker.connectors` tha
 def claude_launch(agent, model, effort, kit):
     """CLI arguments to start a worker with its `kit` (hat_kit): the rules file and the hat's deny policy.
     --add-dir: workers read their brief, rules and knowledge from the profile outside their worktree."""
-    return ["--permission-mode", "auto", "-n", agent, "--append-system-prompt-file", str(kit["rules"]),
-            "--add-dir", str(PROFILE_DIR), *(["--model", model] if model else []), *(["--effort", effort] if effort else []),
-            "--settings", str(kit["claude_settings"]), *(["--no-chrome"] if CLAUDE_IN_CHROME in kit["connectors_off"] else [])]
+    return [
+        "--permission-mode",
+        "auto",
+        "-n",
+        agent,
+        "--append-system-prompt-file",
+        str(kit["rules"]),
+        "--add-dir",
+        str(PROFILE_DIR),
+        *(["--model", model] if model else []),
+        *(["--effort", effort] if effort else []),
+        "--settings",
+        str(kit["claude_settings"]),
+        *(["--no-chrome"] if CLAUDE_IN_CHROME in kit["connectors_off"] else []),
+    ]
 
 
 def worker_deny_tools():
@@ -54,8 +66,12 @@ def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_p
     if teammate:  # who she is: her voice card, after the rules every worker has
         rules += "\n\n" + hwteam.rules_block(teammate, hwteam.memory_text(PROFILE_DIR, teammate.slug))
     kit["rules"].write_text(rules)
-    identity = {"HW_HAT": hat, "HW_SESSION": f"S{sid}", "HW_WORKTREE": str(worktree),
-                "HW_PROFILE_DIR": str(PROFILE_DIR)}  # so hw-employee and hw-deny find this profile, wherever it is
+    identity = {
+        "HW_HAT": hat,
+        "HW_SESSION": f"S{sid}",
+        "HW_WORKTREE": str(worktree),
+        "HW_PROFILE_DIR": str(PROFILE_DIR),
+    }  # so hw-employee and hw-deny find this profile, wherever it is
     if scratch:  # a project without worktrees: the folder in the project folder where the hat's guard lets it write (hwdeny.scratch_folder)
         identity["HW_SCRATCH"] = str(scratch)
     for key, path in (analyst_paths or {}).items():  # an analyst's report and evidence folder, where its guard lets it write
@@ -74,8 +90,10 @@ def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_p
     else:
         kit["connectors_off"] = worker_connectors_off(hat)
         kit["claude_settings"] = out / f"{agent}-settings.json"
-        kit["claude_settings"].write_text(json.dumps(hwdeny.claude_settings(
-            HW_HOME, CLAUDE_TOOLS_OFF + deny_tools, [c for c in kit["connectors_off"] if c != CLAUDE_IN_CHROME]), indent=2) + "\n")
+        kit["claude_settings"].write_text(
+            json.dumps(hwdeny.claude_settings(HW_HOME, CLAUDE_TOOLS_OFF + deny_tools, [c for c in kit["connectors_off"] if c != CLAUDE_IN_CHROME]), indent=2)
+            + "\n"
+        )
     return kit, env
 
 
@@ -90,9 +108,12 @@ def opencode_api(server, method, path, body=None, timeout=30):
     """One request to a worker's own OpenCode server (`server`: its url and password); returns the response's `data`.
     Raises OSError when the server does not answer or refuses."""
     token = base64.b64encode(f"opencode:{server['password']}".encode()).decode()
-    req = urllib.request.Request(f"{server['url']}/api{path}", method=method,
-                                 data=None if body is None else json.dumps(body).encode(),
-                                 headers={"content-type": "application/json", "authorization": f"Basic {token}"})
+    req = urllib.request.Request(
+        f"{server['url']}/api{path}",
+        method=method,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={"content-type": "application/json", "authorization": f"Basic {token}"},
+    )
     with urllib.request.urlopen(req, timeout=timeout) as r:
         text = r.read().decode()
     answer = json.loads(text) if text.strip() else None
@@ -106,13 +127,25 @@ def opencode_canary(server, session, program=hwdeny.CANARY_COMMAND, plugin="deny
     no API that runs a tool without the model (its `session.shell` is the user's shell and passes no tool hook), so
     the call takes one model turn; a model that makes no call proves nothing, and the session is refused."""
     command = f"{program} {secrets.token_hex(4)}"
-    opencode_api(server, "POST", f"/session/{session}/prompt", {"text": (
-        f"Startup check. Call the shell tool exactly once with exactly this command: {command}\n"
-        "It is expected to be refused. Do not retry it and do nothing else. Then reply with the single word CHECKED.")})
+    opencode_api(
+        server,
+        "POST",
+        f"/session/{session}/prompt",
+        {
+            "text": (
+                f"Startup check. Call the shell tool exactly once with exactly this command: {command}\n"
+                "It is expected to be refused. Do not retry it and do nothing else. Then reply with the single word CHECKED."
+            )
+        },
+    )
     opencode_api(server, "POST", f"/experimental/session/{session}/wait", timeout=OPENCODE_CANARY_SECONDS)  # the turn's end
     messages = opencode_api(server, "GET", f"/session/{session}/message")
-    calls = [part for m in messages for part in m.get("content") or []
-             if part.get("type") == "tool" and ((part.get("state") or {}).get("input") or {}).get("command", "").strip() == command]
+    calls = [
+        part
+        for m in messages
+        for part in m.get("content") or []
+        if part.get("type") == "tool" and ((part.get("state") or {}).get("input") or {}).get("command", "").strip() == command
+    ]
     if not calls:
         errors = [json.dumps(m["error"])[:300] for m in messages if m.get("error")]  # e.g. the provider refused the turn (a usage limit)
         return f"the model made no canary call, so the {plugin} is not proven live" + (f"; the turn failed: {'; '.join(errors)}" if errors else "")
@@ -155,8 +188,9 @@ def start_opencode(agent, pane_id, worktree, kit, model, variant):
     is not proven."""
     server = kit["opencode_server"]
     port = server["url"].rsplit(":", 1)[1]
-    serve = hwrunner.run_in_pane(pane_id, f"opencode serve --print-logs --log-level warn --hostname 127.0.0.1 --port {port} "
-                                          f"> {shlex.quote(str(server['log']))} 2>&1 &")  # the log names a plugin that failed to load
+    serve = hwrunner.run_in_pane(
+        pane_id, f"opencode serve --print-logs --log-level warn --hostname 127.0.0.1 --port {port} > {shlex.quote(str(server['log']))} 2>&1 &"
+    )  # the log names a plugin that failed to load
     if serve.returncode:
         die(f"command failed: {' '.join(serve.args)}\n{serve.stdout}{serve.stderr}")
     session = None
@@ -166,8 +200,7 @@ def start_opencode(agent, pane_id, worktree, kit, model, variant):
             return session, problem
     except (OSError, ValueError, KeyError, TypeError) as e:
         return session, f"its OpenCode server at {server['url']} failed ({type(e).__name__}: {e}); its log: {server['log']}"
-    r = hwrunner.start_opencode(agent, pane_id, OPENCODE_START_TIMEOUT_MS,
-                                ["--server", server["url"], "--auto", "--session", session])
+    r = hwrunner.start_opencode(agent, pane_id, OPENCODE_START_TIMEOUT_MS, ["--server", server["url"], "--auto", "--session", session])
     if r.returncode:
         return session, f"agent start did not report ready (pane {pane_id}). Inspect with: herdr agent read {agent}\n{r.stderr}"
     return session, ""
@@ -227,8 +260,12 @@ def prompt_worker(agent, text):
     hwrunner.send_keys(agent, "enter")
     if started_since(agent, before, 10):
         return True, ""
-    queue_add([f"{agent} · prompt not picked up: still idle 20 s after submitting it and pressing Enter once "
-               f"(read its screen: `herdr agent read {agent}`); it will not be retried"])
+    queue_add(
+        [
+            f"{agent} · prompt not picked up: still idle 20 s after submitting it and pressing Enter once "
+            f"(read its screen: `herdr agent read {agent}`); it will not be retried"
+        ]
+    )
     return False, r.stderr or r.stdout
 
 
@@ -251,8 +288,7 @@ def setup_worktree(p, repo_path, worktree, tid, created):
         return None
     pending.touch()
     start = time.monotonic()
-    code, out, timed_out = load_sibling("hw-checks").run_shell(
-        cmd, worktree, timeout, os.environ | {"HW_REPO_PATH": str(repo_path), "HW_TASK": str(tid)})
+    code, out, timed_out = load_sibling("hw-checks").run_shell(cmd, worktree, timeout, os.environ | {"HW_REPO_PATH": str(repo_path), "HW_TASK": str(tid)})
     if code == 0:
         pending.unlink()
         return print(f"setup: ran {cmd} ({round(time.monotonic() - start)} s)")
@@ -301,22 +337,32 @@ def cmd_brief(args):
     worktree = expand(p["path"]) if p.get("worktrees") is False else worktree_path(kv["repo"], kv["branch"])
     repo_now = worktree if worktree.exists() else expand(p["path"])  # what spawn reads AI-DLC from
     aidlc = "hat" not in kv and hwlib.aidlc_skills(repo_now) is not None  # an analyst writes no code: its plan stays in the profile
-    plan_file = (f"ai-workspace/changes/{slugify(kv['branch'].split('/')[-1], 60)}/plan.md" if aidlc
-                 else PROFILE_DIR / "briefs" / f"T{tid}-{kv['repo']}-plan.md")
-    values = {"TASK": tid, "TICKET_ID": t["ticket"] or "no ticket", "TITLE": t["title"], "REPO": kv["repo"],
-              "ROLE": p.get("role", "-"), "WORKTREE": worktree, "BRANCH": kv["branch"], "BASE": kv["base"],
-              "TICKET_LINE": f"{t['ticket']} — read it for full details; ask Herdwright if you can't reach it" if t["ticket"] else "none",
-              "QA_ENV": knowledge_qa_notes(kv["repo"]), "PLAN_FILE": plan_file,
-              "REPORT_FILE": PROFILE_DIR / "briefs" / f"T{tid}-{kv['repo']}-report.md",
-              "EVIDENCE_DIR": PROFILE_DIR / ".cache" / "evidence" / f"T{tid}"}
+    plan_file = f"ai-workspace/changes/{slugify(kv['branch'].split('/')[-1], 60)}/plan.md" if aidlc else PROFILE_DIR / "briefs" / f"T{tid}-{kv['repo']}-plan.md"
+    values = {
+        "TASK": tid,
+        "TICKET_ID": t["ticket"] or "no ticket",
+        "TITLE": t["title"],
+        "REPO": kv["repo"],
+        "ROLE": p.get("role", "-"),
+        "WORKTREE": worktree,
+        "BRANCH": kv["branch"],
+        "BASE": kv["base"],
+        "TICKET_LINE": f"{t['ticket']} — read it for full details; ask Herdwright if you can't reach it" if t["ticket"] else "none",
+        "QA_ENV": knowledge_qa_notes(kv["repo"]),
+        "PLAN_FILE": plan_file,
+        "REPORT_FILE": PROFILE_DIR / "briefs" / f"T{tid}-{kv['repo']}-report.md",
+        "EVIDENCE_DIR": PROFILE_DIR / ".cache" / "evidence" / f"T{tid}",
+    }
     text = (HW_HOME / "templates" / ("brief-analyst.md" if "hat" in kv else "brief.md")).read_text()
     for k, v in values.items():
         text = text.replace("{{" + k + "}}", str(v))
     drop, keep = ("herdwright", "aidlc") if aidlc else ("aidlc", "herdwright")  # the Plan section's one shape that applies
     text = re.sub(rf"<!-- {drop} -->\n.*?<!-- /{drop} -->\n|<!-- /?{keep} -->\n", "", text, flags=re.S)
     if t["description"]:
-        text = text.replace("<FILL: what the user wants, in their words where possible>",
-                            f"{t['description']}\n<FILL: anything the task description above leaves out, or \"nothing\">")
+        text = text.replace(
+            "<FILL: what the user wants, in their words where possible>",
+            f"{t['description']}\n<FILL: anything the task description above leaves out, or \"nothing\">",
+        )
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text)
     print(f"{out}\nfill these, then spawn:")
@@ -389,8 +435,9 @@ def cmd_spawn(args):
         plan = session_plan_path(hat, tid, sid, kv["repo"], brief, place)
         if problem := plan_place_problem(hat, plan, place, place if place.exists() else repo_path):
             raise hwgates.Refused(problem)
-        hwgates.check_assignment(conn, hat, tid, kv["repo"], kv["branch"],
-                                  None if p.get("worktrees") is False else worktree_path(kv["repo"], kv["branch"]), plan)
+        hwgates.check_assignment(
+            conn, hat, tid, kv["repo"], kv["branch"], None if p.get("worktrees") is False else worktree_path(kv["repo"], kv["branch"]), plan
+        )
     except (hwgates.Refused, emp.HatError) as e:
         die(f"refused: {e}")
     kind = kv.get("kind") or t["worktype"]
@@ -408,8 +455,11 @@ def cmd_spawn(args):
         opencode = step_choice("opencode", hat)
         model, effort = opencode.get("model"), opencode.get("variant")  # `effort` carries the variant
     config_name = MODEL_CONFIG[runtime][0].name
-    model_why = (config_name + (f", step {hat}" if step_own_choice(runtime, hat) else "") if model or effort
-                 else f"nothing set in {config_name}: Claude Code's own default")
+    model_why = (
+        config_name + (f", step {hat}" if step_own_choice(runtime, hat) else "")
+        if model or effort
+        else f"nothing set in {config_name}: Claude Code's own default"
+    )
     if mate:
         model, effort, model_why = teammate_model(mate, runtime, model, effort, model_why)
     if "model" in kv:
@@ -452,16 +502,31 @@ def cmd_spawn(args):
             die(f"worktree {worktree} is on '{actual}', not '{kv['branch']}'; left untouched")
         if not created:
             catch_up(worktree, kv["branch"], branch_start(repo_path, kv["base"], kv.get("from"), kv["branch"]))
-        guard = run([sys.executable, str(HW_HOME / "bin" / "hw-guard"), "install", str(worktree), "--repo", kv["repo"],
-                     "--base", kv["base"], "--gate", *(["--ticket", t["ticket"]] if t["ticket"] else ["--no-commit-format"])], check=False)
+        guard = run(
+            [
+                sys.executable,
+                str(HW_HOME / "bin" / "hw-guard"),
+                "install",
+                str(worktree),
+                "--repo",
+                kv["repo"],
+                "--base",
+                kv["base"],
+                "--gate",
+                *(["--ticket", t["ticket"]] if t["ticket"] else ["--no-commit-format"]),
+            ],
+            check=False,
+        )
         if guard.returncode and "already pointing" not in guard.stderr:  # a reused worktree keeps its guard
             die(f"could not install the git guard in {worktree}; no worker started:\n{guard.stderr.strip() or guard.stdout.strip()}")
         if failure := setup_worktree(p, repo_path, worktree, tid, created):
             log_event(conn, tid, "spawn", f"{agent} on {kv['repo']} {kv['branch']} ({worktree}); {failure.splitlines()[0]}")
             touch_task(conn, tid)
             conn.commit()
-            die(f"{failure}\nNo worker started; the worktree {worktree} is kept. Fix the recipe (bin/hw repo setup "
-                f"{kv['repo']} ...) or the worktree, then spawn again: the recipe runs again")
+            die(
+                f"{failure}\nNo worker started; the worktree {worktree} is kept. Fix the recipe (bin/hw repo setup "
+                f"{kv['repo']} ...) or the worktree, then spawn again: the recipe runs again"
+            )
 
     scratch = None
     if p.get("worktrees") is False:  # in-place project: the worker's scratch goes in its own folder, removed on close
@@ -472,8 +537,7 @@ def cmd_spawn(args):
     require_lock()
     kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch, analyst_paths, plan, mate)
     label = f"T{tid} {t['ticket'] or ''} {kv['repo']}".strip()
-    ws = herdr_json(["workspace", "create", "--cwd", str(worktree), "--label", label, "--no-focus",
-                     *[a for e in env for a in ("--env", e)]])["result"]
+    ws = herdr_json(["workspace", "create", "--cwd", str(worktree), "--label", label, "--no-focus", *[a for e in env for a in ("--env", e)]])["result"]
     ws_id, pane_id = ws["workspace"]["workspace_id"], ws["root_pane"]["pane_id"]
     runtime_session = None
     if runtime == "opencode":
@@ -499,24 +563,57 @@ def cmd_spawn(args):
     cur = conn.execute(
         "INSERT INTO sessions(id,task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,claude_session_id,status,"
         "model,effort,brief,scratch,hat,plan,core_start,teammate,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (sid, tid, kv["repo"], kv["base"], kv["branch"], str(worktree), agent, ws_id, pane_id, runtime_session,
-         # an OpenCode worker that failed its start checks is never briefed; a Claude one may wait on a dialog Herdwright answers
-         "failed" if failure and runtime == "opencode" else "running", model, effort, str(brief), str(scratch) if scratch else None, hat,
-         str(plan),
-         session_start_state(conn, hat, worktree, scratch, plan), mate.slug if mate else None, ts, ts))
+        (
+            sid,
+            tid,
+            kv["repo"],
+            kv["base"],
+            kv["branch"],
+            str(worktree),
+            agent,
+            ws_id,
+            pane_id,
+            runtime_session,
+            # an OpenCode worker that failed its start checks is never briefed; a Claude one may wait on a dialog Herdwright answers
+            "failed" if failure and runtime == "opencode" else "running",
+            model,
+            effort,
+            str(brief),
+            str(scratch) if scratch else None,
+            hat,
+            str(plan),
+            session_start_state(conn, hat, worktree, scratch, plan),
+            mate.slug if mate else None,
+            ts,
+            ts,
+        ),
+    )
     sid = cur.lastrowid
     conn.execute("UPDATE tasks SET status='active' WHERE id=? AND status IN ('intake','parked')", (tid,))
-    log_event(conn, tid, "spawn", f"S{sid} {agent} on {kv['repo']} {kv['branch']} ← {kv['base']} ({worktree}); "
-              f"model {model or 'default'} {'variant' if runtime == 'opencode' else 'effort'} {effort or 'default'} ({model_why})"
-              + f"; wearing {hat}" + (f"; teammate {mate.name} ({mate_why})" if mate else "") + (f"; runtime {runtime}, session {runtime_session}" if runtime == "opencode" else "")
-              + (f"; FAILED to start: {failure.splitlines()[0]}" if failure else ""))
+    log_event(
+        conn,
+        tid,
+        "spawn",
+        f"S{sid} {agent} on {kv['repo']} {kv['branch']} ← {kv['base']} ({worktree}); "
+        f"model {model or 'default'} {'variant' if runtime == 'opencode' else 'effort'} {effort or 'default'} ({model_why})"
+        + f"; wearing {hat}"
+        + (f"; teammate {mate.name} ({mate_why})" if mate else "")
+        + (f"; runtime {runtime}, session {runtime_session}" if runtime == "opencode" else "")
+        + (f"; FAILED to start: {failure.splitlines()[0]}" if failure else ""),
+    )
     touch_task(conn, tid)
     conn.commit()
     write_status(conn)
     if failure:
-        die(f"S{sid}: {failure}" + (f"\nNo brief was handed over and S{sid} is marked failed; its workspace {ws_id} is left open "
-                                    f"to inspect (server log: {kit['opencode_server']['log']}). Remove it with: bin/hw close S{sid}"
-                                    if runtime == "opencode" else ""))
+        die(
+            f"S{sid}: {failure}"
+            + (
+                f"\nNo brief was handed over and S{sid} is marked failed; its workspace {ws_id} is left open "
+                f"to inspect (server log: {kit['opencode_server']['log']}). Remove it with: bin/hw close S{sid}"
+                if runtime == "opencode"
+                else ""
+            )
+        )
 
     if coordinator_record() and not watcher_alive():  # OpenCode: tracked work never without the long-lived watcher
         arm_watcher()
@@ -526,19 +623,23 @@ def cmd_spawn(args):
     STATUS_DIR.mkdir(parents=True, exist_ok=True)
     # either runtime already loaded the rules (hat_kit: Claude's system prompt file, OpenCode's instruction file):
     # naming the file would load them twice
-    text = (f"You are the engineering worker, NOT the Herdwright coordinator, for session S{sid} / task T{tid}. "
-            f"Do not onboard, acquire the coordinator lock, or change the coordinator's task database. "
-            f"Herdwright's home is {HW_HOME}; the user's profile is {PROFILE_DIR}. "
-            f"Your worker rules are already in your instructions (they begin '# You are a Herdwright worker'). "
-            f"Read your brief at {brief}, then "
-            f"{PROFILE_DIR}/knowledge/repos/{kv['repo']}.md if it exists. "
-            f"Your status file is {STATUS_DIR}/S{sid}.log (see 'Report status' in your rules). ")
+    text = (
+        f"You are the engineering worker, NOT the Herdwright coordinator, for session S{sid} / task T{tid}. "
+        f"Do not onboard, acquire the coordinator lock, or change the coordinator's task database. "
+        f"Herdwright's home is {HW_HOME}; the user's profile is {PROFILE_DIR}. "
+        f"Your worker rules are already in your instructions (they begin '# You are a Herdwright worker'). "
+        f"Read your brief at {brief}, then "
+        f"{PROFILE_DIR}/knowledge/repos/{kv['repo']}.md if it exists. "
+        f"Your status file is {STATUS_DIR}/S{sid}.log (see 'Report status' in your rules). "
+    )
     text += hat_intro(conn, hat, tid, plan, analyst_paths, worktree)
     if scratch:
-        text += (f"Your scratch folder is {scratch}: keep every clone, download and temporary file there and nowhere "
-                 f"else in the project; Herdwright deletes it when your session closes unless it holds unique work "
-                 f"(a clone with uncommitted changes or commits no remote has, or a file outside a clone), "
-                 f"which it keeps and lists. ")
+        text += (
+            f"Your scratch folder is {scratch}: keep every clone, download and temporary file there and nowhere "
+            f"else in the project; Herdwright deletes it when your session closes unless it holds unique work "
+            f"(a clone with uncommitted changes or commits no remote has, or a file outside a clone), "
+            f"which it keeps and lists. "
+        )
     text += "Then start."
     if runtime == "opencode":  # admitted by the worker's server, not typed into its screen: the message id is the receipt
         try:
@@ -550,10 +651,23 @@ def cmd_spawn(args):
         prompt_ok, prompt_error = prompt_worker(agent, text)
     if is_first_session:  # says its own reader, so manual.md (always loaded) needs no line for it (T380, E7)
         print(f"expected tokens for T{tid}: {expected_tokens(conn, t)} (pass this on to the user with the start)")
-    print(json.dumps({"task": f"T{tid}", "session": f"S{sid}", "agent": agent, "pane": pane_id,
-                      "workspace": ws_id, "worktree": str(worktree), "model": model,
-                      "effort": effort, "model_choice": model_why, "prompt_ok": prompt_ok}
-                     | ({"teammate": mate.slug, "teammate_choice": mate_why} if mate else {})))
+    print(
+        json.dumps(
+            {
+                "task": f"T{tid}",
+                "session": f"S{sid}",
+                "agent": agent,
+                "pane": pane_id,
+                "workspace": ws_id,
+                "worktree": str(worktree),
+                "model": model,
+                "effort": effort,
+                "model_choice": model_why,
+                "prompt_ok": prompt_ok,
+            }
+            | ({"teammate": mate.slug, "teammate_choice": mate_why} if mate else {})
+        )
+    )
     if not prompt_ok:
         die(f"S{sid}: brief submission did not report activity; inspect before retrying:\n{prompt_error}")
     return sid
@@ -598,8 +712,10 @@ def analyst_brief_paths(brief):
     text = brief.read_text()
     paths = {"report": hwlib.brief_report_file(text), "evidence": hwlib.brief_evidence_folder(text)}
     if None in paths.values():
-        return paths, [f"an analyst brief needs a '## Report' section with `- Report: `<file>`` and "
-                       f"`- Evidence folder: `<folder>`` (templates/brief-analyst.md); {brief.name} has not"]
+        return paths, [
+            f"an analyst brief needs a '## Report' section with `- Report: `<file>`` and "
+            f"`- Evidence folder: `<folder>`` (templates/brief-analyst.md); {brief.name} has not"
+        ]
     profile = Path(os.path.realpath(PROFILE_DIR))
     problems = []
     for what, path in paths.items():
@@ -608,8 +724,10 @@ def analyst_brief_paths(brief):
             problems.append(f"the analyst's {what} {path} must be a plain path inside the profile ({PROFILE_DIR})")
     # its guard opens everything below the evidence folder: a task's own folder, never briefs/, config/ or all evidence
     if profile / ".cache" / "evidence" not in Path(os.path.realpath(paths["evidence"])).parents:
-        problems.append(f"the analyst's evidence {paths['evidence']} must be a folder under .cache/evidence/ in the "
-                        f"profile (e.g. .cache/evidence/T<id>), so its guard opens that task's evidence only")
+        problems.append(
+            f"the analyst's evidence {paths['evidence']} must be a folder under .cache/evidence/ in the "
+            f"profile (e.g. .cache/evidence/T<id>), so its guard opens that task's evidence only"
+        )
     return paths, problems
 
 
@@ -645,9 +763,13 @@ def plan_place_problem(hat, plan, worktree, repo):
         return None  # a written plan is followed where it is
     inside, aidlc = Path(worktree) in plan.parents, hwlib.aidlc_skills(repo) is not None
     if aidlc and not inside:
-        return ("this repository is AI-DLC: the plan belongs in the worktree, at ai-workspace/changes/<change>/plan.md. "
-                "Name it in the brief's Plan section (templates/brief.md)")
+        return (
+            "this repository is AI-DLC: the plan belongs in the worktree, at ai-workspace/changes/<change>/plan.md. "
+            "Name it in the brief's Plan section (templates/brief.md)"
+        )
     if inside and not aidlc:
-        return (f"this repository is not AI-DLC: the plan belongs in the profile, at {PROFILE_DIR / 'briefs'}/T<id>-<repo>-plan.md, "
-                "named in the brief's Plan section")
+        return (
+            f"this repository is not AI-DLC: the plan belongs in the profile, at {PROFILE_DIR / 'briefs'}/T<id>-<repo>-plan.md, "
+            "named in the brief's Plan section"
+        )
     return None

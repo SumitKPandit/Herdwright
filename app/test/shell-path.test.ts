@@ -11,7 +11,9 @@ test("the login shell's PATH replaces the app's", () => {
 
 test("a login shell that fails or times out leaves the usual tool folders on the PATH", () => {
   const env = { PATH: "/usr/bin:/bin", HOME: "/Users/someone" };
-  useLoginShellPath(env, () => { throw new Error("spawnSync /bin/zsh ETIMEDOUT"); });
+  useLoginShellPath(env, () => {
+    throw new Error("spawnSync /bin/zsh ETIMEDOUT");
+  });
   assert.equal(env.PATH, "/usr/bin:/bin:/Users/someone/.local/bin:/opt/homebrew/bin:/usr/local/bin");
 });
 

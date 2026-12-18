@@ -29,6 +29,7 @@ Usage
 
 Waiting never exceeds the Bash tool's 600 s limit with the default --timeout.
 """
+
 import argparse
 import json
 import re
@@ -43,7 +44,7 @@ import hwgates  # noqa: E402
 import hwlib  # noqa: E402
 import hwpr  # noqa: E402
 
-TITLE_PATTERN = r"^[A-Z][A-Z0-9]*-\d+ \| \S.*"   # default title rule: `TICKET-ID | Description`
+TITLE_PATTERN = r"^[A-Z][A-Z0-9]*-\d+ \| \S.*"  # default title rule: `TICKET-ID | Description`
 PASS_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 GH_STATUS_PASS = {"SUCCESS"}
 GH_STATUS_PENDING = {"PENDING", "EXPECTED"}
@@ -84,8 +85,10 @@ def summarize_github_checks(rollup):
 
 def latest_reviews(j):
     """Each reviewer's latest review as {login, verdict, at}, newest first."""
-    out = [{"login": (r.get("author") or {}).get("login") or "?", "verdict": r.get("state") or "?", "at": r.get("submittedAt") or ""}
-           for r in j.get("latestReviews") or []]
+    out = [
+        {"login": (r.get("author") or {}).get("login") or "?", "verdict": r.get("state") or "?", "at": r.get("submittedAt") or ""}
+        for r in j.get("latestReviews") or []
+    ]
     return sorted(out, key=lambda r: r["at"], reverse=True)
 
 
@@ -97,15 +100,24 @@ def fetch(url):
     j = json.loads(r.stdout)
     requested = [(x.get("login") or x.get("slug") or "").lower() for x in j.get("reviewRequests") or []]
     reviewed = [(x.get("author") or {}).get("login", "").lower() for x in j.get("latestReviews") or []]
-    return {"url": url, "state": j["state"], "draft": j["isDraft"], "title": j["title"],
-            "base": j["baseRefName"], "head": j["headRefOid"], "author": ((j.get("author") or {}).get("login") or "").lower(),
-            "conflicts": {"CONFLICTING": True, "MERGEABLE": False}.get(j.get("mergeable")),
-            "changes_requested": j.get("reviewDecision") == "CHANGES_REQUESTED",
-            "checks": summarize_github_checks(j.get("statusCheckRollup")),
-            "reviewers": sorted(set(requested + reviewed) - {""}),
-            "reviews": latest_reviews(j), "review_decision": j.get("reviewDecision") or None,
-            "mergeable": j.get("mergeable"), "merge_state": j.get("mergeStateStatus"),
-            "merge_commit": (j.get("mergeCommit") or {}).get("oid")}
+    return {
+        "url": url,
+        "state": j["state"],
+        "draft": j["isDraft"],
+        "title": j["title"],
+        "base": j["baseRefName"],
+        "head": j["headRefOid"],
+        "author": ((j.get("author") or {}).get("login") or "").lower(),
+        "conflicts": {"CONFLICTING": True, "MERGEABLE": False}.get(j.get("mergeable")),
+        "changes_requested": j.get("reviewDecision") == "CHANGES_REQUESTED",
+        "checks": summarize_github_checks(j.get("statusCheckRollup")),
+        "reviewers": sorted(set(requested + reviewed) - {""}),
+        "reviews": latest_reviews(j),
+        "review_decision": j.get("reviewDecision") or None,
+        "mergeable": j.get("mergeable"),
+        "merge_state": j.get("mergeStateStatus"),
+        "merge_commit": (j.get("mergeCommit") or {}).get("oid"),
+    }
 
 
 def verdict(pr):
@@ -130,8 +142,10 @@ def verdict(pr):
 def render_state(pr):
     v = verdict(pr)
     c = pr["checks"]
-    lines = [f"{v}{' (draft)' if pr['draft'] and pr['state'] == 'OPEN' else ''}: {pr['url']} "
-             f"[checks {c['passing']} pass / {len(c['failing'])} fail / {len(c['pending'])} pending]"]
+    lines = [
+        f"{v}{' (draft)' if pr['draft'] and pr['state'] == 'OPEN' else ''}: {pr['url']} "
+        f"[checks {c['passing']} pass / {len(c['failing'])} fail / {len(c['pending'])} pending]"
+    ]
     if c["failing"]:
         lines.append("  failing: " + ", ".join(c["failing"]))
     if c["pending"]:
@@ -141,8 +155,10 @@ def render_state(pr):
     if pr["state"] == "OPEN" and pr["changes_requested"]:
         lines.append("  changes requested by a reviewer")
     merge = f" ({pr['merge_state'].lower()})" if pr.get("merge_state") not in (None, "UNKNOWN") else ""
-    lines.append(f"  review {hwpr.decision_word(pr.get('review_decision'))} · mergeable {hwpr.mergeable_word(pr.get('mergeable'))}{merge}"
-                 f" · head {(pr['head'] or '?')[:7]}")
+    lines.append(
+        f"  review {hwpr.decision_word(pr.get('review_decision'))} · mergeable {hwpr.mergeable_word(pr.get('mergeable'))}{merge}"
+        f" · head {(pr['head'] or '?')[:7]}"
+    )
     if pr.get("merge_commit"):
         lines.append(f"  merged as {pr['merge_commit'][:7]}")
     if pr.get("reviews"):
@@ -209,7 +225,7 @@ def people_github_handles(path=None):
         return []
     for i, ln in enumerate(lines):
         if "GitHub handles" in ln:
-            return [h.lower() for h in re.findall(r"`([^`]+)`", " ".join(lines[i:i + 3]))]
+            return [h.lower() for h in re.findall(r"`([^`]+)`", " ".join(lines[i : i + 3]))]
     return []
 
 

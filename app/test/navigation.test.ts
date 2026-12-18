@@ -7,7 +7,9 @@ import { guardNavigation } from "../src/main/navigation.ts";
 function fakeContents() {
   const contents = Object.assign(new EventEmitter(), {
     openHandler: null as null | ((details: { url: string; postBody?: unknown }) => { action: string }),
-    setWindowOpenHandler(handler: (details: { url: string; postBody?: unknown }) => { action: string }) { contents.openHandler = handler; },
+    setWindowOpenHandler(handler: (details: { url: string; postBody?: unknown }) => { action: string }) {
+      contents.openHandler = handler;
+    },
   });
   return contents;
 }

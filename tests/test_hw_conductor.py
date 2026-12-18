@@ -1,5 +1,6 @@
 """The lifecycle conductor: a finished hat session is closed once it has run `finish`. The DB, the spawn path and the git
 worktree are real (throwaway profile); only the `bin/hw` child process is a recording fake."""
+
 import contextlib
 import io
 import json
@@ -39,8 +40,10 @@ class Cli:
                     child.execute("UPDATE sessions SET status='closed' WHERE id=?", (int(args[1][1:]),))
                 if args[0] == "spawn":
                     hat = next(a[4:] for a in args if a.startswith("hat="))
-                    child.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (?,'x','spawn',?)",
-                                  (int(args[1]), f"S99 x; wearing {hat}" + ("; FAILED to start: pane not ready" if rc else "")))
+                    child.execute(
+                        "INSERT INTO events(task_id, ts, kind, text) VALUES (?,'x','spawn',?)",
+                        (int(args[1]), f"S99 x; wearing {hat}" + ("; FAILED to start: pane not ready" if rc else "")),
+                    )
             child.close()
         except sqlite3.OperationalError as e:
             return 1, str(e)
@@ -114,8 +117,11 @@ class FinishedSessionTests(ConductorCase):
 
     def test_a_finished_review_qa_plan_or_analyst_starts_no_session(self):
         for hat in ("review", "qa", "plan", "analyst"):
-            cur = self.conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,brief,created_at,updated_at) "
-                                    "VALUES (20,'api','main',?,'w',?,'finished',?,?,'x','x')", (self.branch, f"{hat}-t20", hat, str(self.brief)))
+            cur = self.conn.execute(
+                "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,brief,created_at,updated_at) "
+                "VALUES (20,'api','main',?,'w',?,'finished',?,?,'x','x')",
+                (self.branch, f"{hat}-t20", hat, str(self.brief)),
+            )
             self.ran_finish(cur.lastrowid)
         cli = self.cli()
         self.assertEqual(self.tick(cli), [])
@@ -126,8 +132,11 @@ class FinishedSessionTests(ConductorCase):
         running = self.spawn("build")
         self.ran_finish(running)
         for hat, extra in ((None, ""), ("build", ", external=1")):
-            cur = self.conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,created_at,updated_at) "
-                                    "VALUES (20,'api','main','b','w','odd','finished',?,'x','x')", (hat,))
+            cur = self.conn.execute(
+                "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,created_at,updated_at) "
+                "VALUES (20,'api','main','b','w','odd','finished',?,'x','x')",
+                (hat,),
+            )
             self.conn.execute(f"UPDATE sessions SET status='finished'{extra} WHERE id=?", (cur.lastrowid,))
             self.ran_finish(cur.lastrowid)
         cli = self.cli()
@@ -164,8 +173,7 @@ class ReviewAndQaAfterBuildTests(ConductorCase):
         cli = self.cli(spawn=[(1, "hw: refused:\nhw: refused: T20 is stopped at its token cap"), (0, "ok")])
         wake = self.tick(cli)
         self.assertEqual(len(wake), 1)
-        for part in (f"S{sid} T20", "review not started: hw: refused: T20 is stopped at its token cap",
-                     f"(bin/hw spawn {' '.join(self.args('review'))})"):
+        for part in (f"S{sid} T20", "review not started: hw: refused: T20 is stopped at its token cap", f"(bin/hw spawn {' '.join(self.args('review'))})"):
             self.assertIn(part, wake[0])
         self.assertNotIn("qa not started", wake[0])
         self.assertEqual(self.tick(cli), [])  # once
@@ -222,8 +230,11 @@ class ReviewAndQaAfterBuildTests(ConductorCase):
 
     def test_the_done_of_any_other_session_is_never_the_conductors(self):
         for hat, external in (("review", 0), ("qa", 0), ("plan", 0), ("analyst", 0), (None, 0), ("build", 1)):
-            cur = self.conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,external,created_at,updated_at) "
-                                    "VALUES (20,'api','main','b','w','odd','finished',?,?,'x','x')", (hat, external))
+            cur = self.conn.execute(
+                "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,external,created_at,updated_at) "
+                "VALUES (20,'api','main','b','w','odd','finished',?,?,'x','x')",
+                (hat, external),
+            )
             self.ran_finish(cur.lastrowid)
             self.assertFalse(self.takes(cur.lastrowid))
 
@@ -239,8 +250,7 @@ class FreedSlotTests(ConductorCase):
 
     def waits(self, tid, hat):
         """What `require_capacity` records when it refuses a spawn for lack of a slot."""
-        self.conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (?,'x','queued',?)",
-                          (tid, hwconductor.queue_text(hat, self.args(tid, hat))))
+        self.conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (?,'x','queued',?)", (tid, hwconductor.queue_text(hat, self.args(tid, hat))))
         self.conn.commit()
 
     def closable(self, hat="plan"):
@@ -282,8 +292,7 @@ class FreedSlotTests(ConductorCase):
         return sid
 
     def free_tick(self, cli, free, idle=frozenset(), may_prompt=lambda tid: True):
-        return hwconductor.tick(self.conn, self.alerts, cli, clock=lambda: self.clock[0], idle=idle, free=lambda: free,
-                                may_prompt=may_prompt)
+        return hwconductor.tick(self.conn, self.alerts, cli, clock=lambda: self.clock[0], idle=idle, free=lambda: free, may_prompt=may_prompt)
 
     def test_a_worker_that_asks_frees_its_slot_for_a_waiting_spawn(self):
         self.asked()
@@ -504,8 +513,9 @@ class HandoverTests(ConductorCase):
 
     def handed_over(self):
         sid = self.spawn("build")
-        self.conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (20,'x','handover',?)",
-                          (f"S{sid} handed over: note {hwlib.handover_note(20, sid)}",))
+        self.conn.execute(
+            "INSERT INTO events(task_id, ts, kind, text) VALUES (20,'x','handover',?)", (f"S{sid} handed over: note {hwlib.handover_note(20, sid)}",)
+        )
         self.conn.commit()
         return sid
 
@@ -518,9 +528,13 @@ class HandoverTests(ConductorCase):
         self.conn.commit()
         cli = self.cli()
         self.assertEqual(self.tick(cli, idle={sid}), [])
-        self.assertEqual(cli.calls, [["close", f"S{sid}", "keep-worktree"],
-                                     ["spawn", "20", "repo=api", "base=main", f"branch={self.branch}",
-                                      f"brief={self.brief}", "hat=build", "runtime=claude"]])
+        self.assertEqual(
+            cli.calls,
+            [
+                ["close", f"S{sid}", "keep-worktree"],
+                ["spawn", "20", "repo=api", "base=main", f"branch={self.branch}", f"brief={self.brief}", "hat=build", "runtime=claude"],
+            ],
+        )
         events = self.conn.execute("SELECT text FROM events WHERE task_id=20 AND kind='conductor'").fetchall()
         self.assertEqual(len(events), 1)
         self.assertIn(f"S{sid} handed over", events[0]["text"])
@@ -646,14 +660,14 @@ class AutomaticMergeTests(ConductorCase):
         cur = self.conn.execute(
             "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,verdict,verdict_tree,core_start,created_at,updated_at) "
             "VALUES (20,'api',?,?,?,?,'finished',?,?,?,?,'x','x')",
-            (base, self.branch, str(self.worktree), f"{hat}-t20", hat, verdict, tree, tree))
+            (base, self.branch, str(self.worktree), f"{hat}-t20", hat, verdict, tree, tree),
+        )
         self.ran_finish(cur.lastrowid)
         return cur.lastrowid
 
     def tick(self, cli, sync=None, home=None):
         self.sync = sync or Sync()
-        return hwconductor.tick(self.conn, self.alerts, cli, clock=lambda: self.clock[0],
-                                sync=self.sync, home=home or self.home)
+        return hwconductor.tick(self.conn, self.alerts, cli, clock=lambda: self.clock[0], sync=self.sync, home=home or self.home)
 
     def merges(self, cli):
         return [c for c in cli.calls if c[0] == "merge"]

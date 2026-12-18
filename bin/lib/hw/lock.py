@@ -90,8 +90,13 @@ def heal_lock(h, caller):
     caller sits in the holder's pane and that pane's session is the caller's, record the caller as holder.
     pane_session is asked again on purpose: me() also falls back to the env id, which is no proof."""
     pane = h.get("pane")
-    if not (pane and pane == caller.get("pane") and caller.get("agent_session")
-            and session_of(h) != caller["agent_session"] and pane_session(pane) == caller["agent_session"]):
+    if not (
+        pane
+        and pane == caller.get("pane")
+        and caller.get("agent_session")
+        and session_of(h) != caller["agent_session"]
+        and pane_session(pane) == caller["agent_session"]
+    ):
         return h
     if read_lock() != h:  # changed since it was read (e.g. a take-over): not ours to overwrite
         return h
@@ -100,8 +105,7 @@ def heal_lock(h, caller):
     tmp = LOCK_PATH.with_suffix(".tmp")  # not write_state: the lock is kept indented, as `acquire` writes it
     tmp.write_text(json.dumps(healed, indent=2) + "\n")
     os.replace(tmp, LOCK_PATH)
-    print(f"hw: lock in pane {pane} healed: session {session_of(h) or '-'} -> {caller['agent_session']}",
-          file=sys.stderr)
+    print(f"hw: lock in pane {pane} healed: session {session_of(h) or '-'} -> {caller['agent_session']}", file=sys.stderr)
     return healed
 
 
@@ -114,8 +118,7 @@ def holds_lock():
 def describe(h):
     if h.get("corrupt"):
         return f"the lock file {LOCK_PATH} is corrupt, so who holds it is unknown"
-    return (f"pane {h.get('pane') or '-'}, Claude session {session_of(h) or '-'}, "
-            f"pid {h.get('pid')}, since {h.get('acquired_at')}")
+    return f"pane {h.get('pane') or '-'}, Claude session {session_of(h) or '-'}, pid {h.get('pid')}, since {h.get('acquired_at')}"
 
 
 def require_lock():
@@ -125,8 +128,10 @@ def require_lock():
     if h and h.get("corrupt"):
         die(f"{describe(h)}. This session is read-only: to become Herdwright run `bin/hw lock acquire --take-over`.")
     if h and holder_alive(h):
-        die(f"another session is acting as Herdwright for this profile ({describe(h)}). This session is "
-            "read-only: status/list/show work; to become Herdwright run `bin/hw lock acquire --take-over`.")
+        die(
+            f"another session is acting as Herdwright for this profile ({describe(h)}). This session is "
+            "read-only: status/list/show work; to become Herdwright run `bin/hw lock acquire --take-over`."
+        )
     die("this session doesn't hold the Herdwright lock for this profile; run `bin/hw lock acquire` first.")
 
 
@@ -164,8 +169,10 @@ def take_lock_guard(guard):
         except BlockingIOError:
             if time.monotonic() >= deadline:
                 guard.seek(0)
-                msg = (f"the lock guard {guard.name} has been held for over {LOCK_GUARD_WAIT} s by pid "
-                       f"{guard.read().strip() or 'unknown'}: if that process is hung, stop it and run this again")
+                msg = (
+                    f"the lock guard {guard.name} has been held for over {LOCK_GUARD_WAIT} s by pid "
+                    f"{guard.read().strip() or 'unknown'}: if that process is hung, stop it and run this again"
+                )
                 print(f"hw: {msg}", file=sys.stderr)
                 raise LockGuardHeld(msg) from None
             time.sleep(0.1)
@@ -191,14 +198,14 @@ def cmd_lock(args):
             print(f"cleared stale lock ({describe(h)})")
             h = None
         if sub == "status":
-            print(json.dumps({"holder": h, "holder_alive": alive if h else None,
-                              "you_hold_it": bool(h) and same_holder(h, caller), "you": caller}, indent=2))
+            print(json.dumps({"holder": h, "holder_alive": alive if h else None, "you_hold_it": bool(h) and same_holder(h, caller), "you": caller}, indent=2))
         elif sub == "acquire":
             if h and not same_holder(h, caller) and "--take-over" not in args:
-                print(f"hw: {describe(h)}." if h.get("corrupt") else f"hw: the lock is held by a live session ({describe(h)}).",
-                      "Choose: stay read-only, "
-                      "or `bin/hw lock acquire --take-over` (its watcher will exit and it must step down).",
-                      file=sys.stderr)
+                print(
+                    f"hw: {describe(h)}." if h.get("corrupt") else f"hw: the lock is held by a live session ({describe(h)}).",
+                    "Choose: stay read-only, or `bin/hw lock acquire --take-over` (its watcher will exit and it must step down).",
+                    file=sys.stderr,
+                )
                 sys.exit(2)
             record_coordinator(caller)
             if h and same_holder(h, caller):

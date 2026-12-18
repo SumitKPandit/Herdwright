@@ -1,5 +1,6 @@
 """The board (T378, slice 1): a read-only page on this machine that `bin/hw start` starts, with a Needs input strip and
 the task stage columns, read from the database on every request."""
+
 import contextlib
 import fcntl
 import http.client
@@ -61,8 +62,7 @@ class BoardCase(unittest.TestCase):
         (self.root / "config" / "settings.json").write_text(json.dumps(data))
 
     def task(self, status="active", title="Widget", updated="2026-12-12 10:00"):
-        cur = self.conn.execute("INSERT INTO tasks(title,status,created_at,updated_at) VALUES (?,?,?,?)",
-                                (title, status, updated, updated))
+        cur = self.conn.execute("INSERT INTO tasks(title,status,created_at,updated_at) VALUES (?,?,?,?)", (title, status, updated, updated))
         self.conn.commit()
         return cur.lastrowid
 
@@ -70,8 +70,8 @@ class BoardCase(unittest.TestCase):
         cur = self.conn.execute(
             "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,hat,status,claude_session_id,pr_url,plan,"
             "created_at,updated_at) VALUES (?,'widget','main','feature/w',?,?,?,?,?,?,?,'now','now')",
-            (task, str(self.root / "worktrees" / f"t{task}-{hat}"), f"{hat}-t{task}", hat, status, runtime_id, pr_url,
-             plan))
+            (task, str(self.root / "worktrees" / f"t{task}-{hat}"), f"{hat}-t{task}", hat, status, runtime_id, pr_url, plan),
+        )
         self.conn.commit()
         return self.conn.execute("SELECT * FROM sessions WHERE id=?", (cur.lastrowid,)).fetchone()
 
@@ -81,8 +81,7 @@ class BoardCase(unittest.TestCase):
         return cur.lastrowid
 
     def event(self, task, kind, text):
-        cur = self.conn.execute("INSERT INTO events(task_id,ts,kind,text) VALUES (?,'2026-12-12 10:00',?,?)",
-                                (task, kind, text))
+        cur = self.conn.execute("INSERT INTO events(task_id,ts,kind,text) VALUES (?,'2026-12-12 10:00',?,?)", (task, kind, text))
         self.conn.commit()
         return cur.lastrowid
 
@@ -90,8 +89,7 @@ class BoardCase(unittest.TestCase):
         folder = self.home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", s["worktree"])
         folder.mkdir(parents=True, exist_ok=True)
         rid = s["claude_session_id"]
-        (folder / f"{rid}.jsonl").write_text(
-            "".join(json.dumps(assistant(f"{rid}-m{n}", u)) + "\n" for n, u in enumerate(usages)))
+        (folder / f"{rid}.jsonl").write_text("".join(json.dumps(assistant(f"{rid}-m{n}", u)) + "\n" for n, u in enumerate(usages)))
 
     def board(self):
         return self.z.board_data(self.conn)
@@ -153,9 +151,11 @@ class BoardColumnTests(BoardCase):
 
     # T423: a question in the option form (plan, "The option form") gives the board its ask and options.
     ASK = "Engineering: Which cache?"
-    OPTIONS = [{"label": "Redis", "why": "already deployed", "recommended": True},
-               {"label": "Memcached", "why": "lighter", "recommended": False},
-               {"label": "None", "why": "the pages are fast enough", "recommended": False}]
+    OPTIONS = [
+        {"label": "Redis", "why": "already deployed", "recommended": True},
+        {"label": "Memcached", "why": "lighter", "recommended": False},
+        {"label": "None", "why": "the pages are fast enough", "recommended": False},
+    ]
 
     def recorded(self, block):
         """The question of `block`, recorded as the watcher does for a running worker session, and its board item."""
@@ -171,8 +171,7 @@ class BoardColumnTests(BoardCase):
         self.assertEqual(item["options"], [self.OPTIONS[0], self.OPTIONS[1], self.OPTIONS[2]])
 
     def test_a_block_question_with_options_gives_the_board_the_same_options(self):
-        screen = (f"HW:QUESTION\n1. {self.ASK}\n   - Memcached: lighter\n   * Redis: already deployed\n"
-                  "   - None: the pages are fast enough\n")
+        screen = f"HW:QUESTION\n1. {self.ASK}\n   - Memcached: lighter\n   * Redis: already deployed\n   - None: the pages are fast enough\n"
         item = self.recorded(self.z.parse_block(screen))
         self.assertEqual(item["text"], f"Q1 {self.ASK}")
         self.assertEqual(item["options"], self.OPTIONS)
@@ -248,10 +247,8 @@ class BoardColumnTests(BoardCase):
     def test_a_task_whose_done_summary_named_its_pr_needs_input_as_ready_for_review(self):
         t = self.task()
         s = self.session(t, "build")
-        self.z.record_block(self.conn, s, self.z.parse_block(
-            "HW:DONE\nSummary: opened https://github.com/o/r/pull/3\nQA: ran the suite"))
-        self.assertEqual([(i["kind"], i["url"]) for i in self.needs() if i["task"] == f"T{t}"],
-                         [("ready for review", "https://github.com/o/r/pull/3")])
+        self.z.record_block(self.conn, s, self.z.parse_block("HW:DONE\nSummary: opened https://github.com/o/r/pull/3\nQA: ran the suite"))
+        self.assertEqual([(i["kind"], i["url"]) for i in self.needs() if i["task"] == f"T{t}"], [("ready for review", "https://github.com/o/r/pull/3")])
 
     def test_not_started_and_parked_tasks_are_in_the_backlog(self):
         intake, parked, active = self.task("intake"), self.task("parked"), self.task("active")
@@ -265,8 +262,7 @@ class BoardColumnTests(BoardCase):
         for hat, t in tasks.items():
             self.session(t, hat)
         board = self.board()
-        self.assertEqual([self.where(t, board) for t in tasks.values()],
-                         [["Planning"], ["Building"], ["Verifying"], ["Reviewing"], ["Building"]])
+        self.assertEqual([self.where(t, board) for t in tasks.values()], [["Planning"], ["Building"], ["Verifying"], ["Reviewing"], ["Building"]])
 
     def test_between_steps_a_task_stays_in_its_last_steps_column(self):
         t = self.task()
@@ -416,7 +412,6 @@ class BoardServerTests(BoardServerCase):
             self.assertEqual(self.request(path=path)[0], 404, path)
 
 
-
 class WorkerRouteTests(BoardServerCase):
     """T417: the desktop app's Workers pane reads the running workers and a worker's screen from the board server."""
 
@@ -427,9 +422,13 @@ class WorkerRouteTests(BoardServerCase):
         self.session(done, "qa", "closed")
         status, body = self.request(path="/workers.json")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body), [
-            {"session": f"S{s1['id']}", "task": f"T{one}", "title": "One", "hat": "build", "state": "running"},
-            {"session": f"S{s2['id']}", "task": f"T{two}", "title": "Two", "hat": "review", "state": "waiting_user"}])
+        self.assertEqual(
+            json.loads(body),
+            [
+                {"session": f"S{s1['id']}", "task": f"T{one}", "title": "One", "hat": "build", "state": "running"},
+                {"session": f"S{s2['id']}", "task": f"T{two}", "title": "Two", "hat": "review", "state": "waiting_user"},
+            ],
+        )
 
     def test_screen_route_returns_the_workers_screen_and_404s_an_unknown_one(self):
         t = self.task()
@@ -452,6 +451,7 @@ class WorkerRouteTests(BoardServerCase):
                 self.assertNotIn(b"Widget", body)
                 for method in ("POST", "PUT", "DELETE", "PATCH"):
                     self.assertEqual(self.request(method, path)[0], 405, (method, path))
+
 
 class PlanRouteTests(BoardServerCase):
     """T422 (design F4): a plan card shows the plan it asks the user to approve, read from the board while it awaits approval."""
@@ -532,7 +532,6 @@ class BoardPageTests(BoardCase):
         for code in (self.z.board_server, self.z.serve_board, self.z.board_line):
             self.assertNotRegex(inspect.getsource(code), r"\b(node|npx|npm)\b")
 
-
     def test_every_font_the_page_loads_is_bundled_and_licensed(self):
         fonts = re.findall(r'url\("/fonts/([A-Za-z0-9-]+\.ttf)"\)', self.page())
         self.assertTrue(fonts)
@@ -562,9 +561,14 @@ class BoardStartTests(BoardCase):
     def start(self):
         self.output.seek(0)
         self.output.truncate(0)
-        with patch.object(self.z, "cmd_lock"), patch.object(self.z, "holds_lock", return_value=True), \
-                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
-                patch.object(self.z, "queue_pending", return_value=[]), patch.object(self.z, "script_findings", return_value=[]):
+        with (
+            patch.object(self.z, "cmd_lock"),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "live_agents", return_value={}),
+            patch.object(self.z, "watcher_alive", return_value=None),
+            patch.object(self.z, "queue_pending", return_value=[]),
+            patch.object(self.z, "script_findings", return_value=[]),
+        ):
             self.z.cmd_start([])
         return self.output.getvalue()
 
@@ -594,8 +598,7 @@ class BoardStartTests(BoardCase):
             port = taken.getsockname()[1]
             self.settings({"runtime": "claude", "board_port": port})
             out = self.start()
-        self.assertIn(f"\nboard: not started: port {port} is taken by another program "
-                      "(choose another with board_port in config/settings.json)\n", out)
+        self.assertIn(f"\nboard: not started: port {port} is taken by another program (choose another with board_port in config/settings.json)\n", out)
         self.assertIsNone(self.z.board_alive())
 
     def test_start_says_so_when_a_program_listens_on_every_address_at_the_port(self):
@@ -621,8 +624,10 @@ class BoardStartTests(BoardCase):
 
     def test_serve_board_waits_briefly_for_the_lock(self):
         """Review S1423: a `board_alive` poll holding the lock for a moment must not stop the new server."""
+
         class Served(Exception):
             pass
+
         self.z.BOARD_LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
         poll = open(self.z.BOARD_LOCK_PATH, "a")
         fcntl.flock(poll, fcntl.LOCK_EX)

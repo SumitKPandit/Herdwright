@@ -1,6 +1,7 @@
 # bin/hw part: settings. It runs inside bin/hw's own namespace (see PARTS there), not as a module of its own.
 # ---------------------------------------------------------------- Claude settings
 
+
 def runtime_config(runtime):
     """The profile's config file for `runtime`: config/claude.json {"model", "effort" (also the ceiling of
     effort_by_kind), "effort_by_kind", "max_running"} or config/opencode.json {"model", "variant", "max_running"}."""
@@ -142,8 +143,10 @@ def branch_start(repo_path, base, start=None, branch="the branch"):
     if start:
         return start
     if not has_ref(repo_path, f"refs/heads/{base}"):
-        die(f"{repo_path} has no `origin` remote and no local branch '{base}' to start from: give an existing branch as "
-            f"base=, or name the start with from=<ref>; no worker started")
+        die(
+            f"{repo_path} has no `origin` remote and no local branch '{base}' to start from: give an existing branch as "
+            f"base=, or name the start with from=<ref>; no worker started"
+        )
     return base
 
 
@@ -162,8 +165,11 @@ def require_capacity(conn, tid, runtime, hat, args=None):
     cap = runtime_config(runtime).get("max_running")
     n = running_count(conn, runtime)
     if cap is not None and n >= cap:
-        print(f"hw: queued: {n} of Herdwright's {RUNTIME_NAMES[runtime]} sessions are open (the coordinator and its workers; your own are not counted; max_running {cap} in "
-              f"{MODEL_CONFIG[runtime][0].name}). T{tid} stays queued{'; the watcher starts it when it closes a finished session' if args else '; spawn it again when one finishes'} (`bin/hw session list`).", file=sys.stderr)
+        print(
+            f"hw: queued: {n} of Herdwright's {RUNTIME_NAMES[runtime]} sessions are open (the coordinator and its workers; your own are not counted; max_running {cap} in "
+            f"{MODEL_CONFIG[runtime][0].name}). T{tid} stays queued{'; the watcher starts it when it closes a finished session' if args else '; spawn it again when one finishes'} (`bin/hw session list`).",
+            file=sys.stderr,
+        )
         log_event(conn, tid, "queued", hwconductor.queue_text(hat, args) if args else f"{hat} waits for a slot")
         conn.commit()
         sys.exit(75)
@@ -186,8 +192,10 @@ def expand(path):
     return Path(os.path.expandvars(os.path.expanduser(path)))
 
 
-SETUP_PENDING = ("SETUP PENDING: account checks were skipped at first run. Optional: back up your profile to a private "
-                 "remote of your own; nothing is pushed unless you say yes. Say \"set up my profile\" to run onboarding.")
+SETUP_PENDING = (
+    "SETUP PENDING: account checks were skipped at first run. Optional: back up your profile to a private "
+    "remote of your own; nothing is pushed unless you say yes. Say \"set up my profile\" to run onboarding."
+)
 
 
 def cmd_setup_done(args):
@@ -215,8 +223,7 @@ def cmd_repo(args):
         store_config(PROJECTS_PATH, {"repos": known["repos"] | {name: entry | {"setup": recipe}}})
         return print(f"recorded the setup of {name}: {recipe}" if recipe else f"recorded that {name} needs no setup")
     if args[:1] != ["add"] or len(args) < 2 or set(kv := parse_kv(args[2:])) != {"path", "base"}:
-        die("usage: hw repo add <name> path=<git repo> base=<branch>, or hw repo worktrees --set <path>, "
-            "or hw repo setup <name> <command>|none")
+        die("usage: hw repo add <name> path=<git repo> base=<branch>, or hw repo worktrees --set <path>, or hw repo setup <name> <command>|none")
     name, path, base = args[1], expand(kv["path"]).resolve(), kv["base"]
     if entry := known.get("repos", {}).get(name):
         die(f"repo '{name}' is already recorded: {entry['path']}, base {entry.get('dev_base')}")
@@ -227,15 +234,16 @@ def cmd_repo(args):
         die(f"{path} is not a git repo")
     if Path(top.stdout.strip()).resolve() != path:  # a subfolder would put worktree_root inside the repo
         die(f"{path} is inside the repo {Path(top.stdout.strip()).resolve()}: give its top folder")
-    if not any(hwlib.git(path, "rev-parse", "--verify", "-q", ref).returncode == 0
-               for ref in (f"refs/heads/{base}", f"refs/remotes/origin/{base}")):
+    if not any(hwlib.git(path, "rev-parse", "--verify", "-q", ref).returncode == 0 for ref in (f"refs/heads/{base}", f"refs/remotes/origin/{base}")):
         die(f"{path} has no branch '{base}'")
     values = {"repos": known.get("repos", {}) | {name: {"path": str(path), "dev_base": base}}}
     if not known.get("worktree_root"):
         values["worktree_root"] = str(path.parent / ".worktrees")
     store_config(PROJECTS_PATH, values)
-    print(f"recorded repo {name}: {path}, base {base}" + (f"\nworktrees go in {values['worktree_root']} (change it: "
-                                                         "bin/hw repo worktrees --set <path>)" if "worktree_root" in values else ""))
+    print(
+        f"recorded repo {name}: {path}, base {base}"
+        + (f"\nworktrees go in {values['worktree_root']} (change it: bin/hw repo worktrees --set <path>)" if "worktree_root" in values else "")
+    )
 
 
 def parse_kv(args):

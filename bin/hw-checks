@@ -35,6 +35,7 @@ Usage
   hw-checks show <repo> [--json]
       the configured checks, without running them
 """
+
 import argparse
 import contextlib
 import hashlib
@@ -114,8 +115,15 @@ def run_or_skip(check, base, default_timeout, tail, env, stamps):
         return run_check(check, base, default_timeout, tail, env)
     now, path = stamp(check, base), stamp_path(check, base)
     if now and path.is_file() and path.read_text() == now:
-        return {"name": check["name"], "cmd": check["cmd"], "ok": True, "unchanged": True, "exit": None, "seconds": 0,
-                "tail": [f"{', '.join(check['skip_unchanged'])} unchanged since it last passed here"]}
+        return {
+            "name": check["name"],
+            "cmd": check["cmd"],
+            "ok": True,
+            "unchanged": True,
+            "exit": None,
+            "seconds": 0,
+            "tail": [f"{', '.join(check['skip_unchanged'])} unchanged since it last passed here"],
+        }
     res = run_check(check, base, default_timeout, tail, env)
     path.unlink(missing_ok=True)
     if res["ok"] and now and now == stamp(check, base):  # the files the check itself changed are not the ones it ran for
@@ -128,13 +136,19 @@ def run_check(check, base, default_timeout, tail, env=None):
     cwd = check_folder(check, base)
     started = time.monotonic()
     if not cwd.is_dir():
-        return {"name": check["name"], "cmd": check["cmd"], "ok": False, "seconds": 0, "exit": None,
-                "tail": [f"working directory not found: {cwd}"]}
-    code, output, timed_out = run_shell(check["cmd"], cwd, check["timeout"] or default_timeout,
-                                        (env or os.environ) | hwlib.NO_BYTECODE)  # a check leaves no `__pycache__/` in the worktree it checks
+        return {"name": check["name"], "cmd": check["cmd"], "ok": False, "seconds": 0, "exit": None, "tail": [f"working directory not found: {cwd}"]}
+    code, output, timed_out = run_shell(
+        check["cmd"], cwd, check["timeout"] or default_timeout, (env or os.environ) | hwlib.NO_BYTECODE
+    )  # a check leaves no `__pycache__/` in the worktree it checks
     note = [f"timed out after {check['timeout'] or default_timeout}s"] if timed_out else []
-    return {"name": check["name"], "cmd": check["cmd"], "ok": code == 0, "exit": code,
-            "seconds": round(time.monotonic() - started, 1), "tail": note + output.strip().splitlines()[-tail:]}
+    return {
+        "name": check["name"],
+        "cmd": check["cmd"],
+        "ok": code == 0,
+        "exit": code,
+        "seconds": round(time.monotonic() - started, 1),
+        "tail": note + output.strip().splitlines()[-tail:],
+    }
 
 
 def run_shell(cmd, cwd, timeout, env):
@@ -143,8 +157,9 @@ def run_shell(cmd, cwd, timeout, env):
     such as a test runner's worker, can neither keep the check from ending nor outlive it: it returns once the killed
     group is gone (or after GROUP_GONE_WAIT)."""
     with tempfile.TemporaryFile() as out:
-        proc = subprocess.Popen(["/bin/sh", "-c", cmd], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out,
-                                stderr=subprocess.STDOUT, start_new_session=True)
+        proc = subprocess.Popen(
+            ["/bin/sh", "-c", cmd], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True
+        )
         timed_out = False
         try:
             code = proc.wait(timeout=timeout)
@@ -174,8 +189,7 @@ def wait_until_group_gone(group):
         time.sleep(GROUP_GONE_POLL)
 
 
-def run_all(checks, base, default_timeout=DEFAULT_TIMEOUT, tail=15, keep_going=False, env=None, install=None,
-            stamps=True):
+def run_all(checks, base, default_timeout=DEFAULT_TIMEOUT, tail=15, keep_going=False, env=None, install=None, stamps=True):
     """`install` runs first as its own row; when it fails, no check runs. `stamps`: whether `skip_unchanged` applies
     (not in a clone, a new folder every time)."""
     results = []
@@ -205,8 +219,7 @@ def make_clone(source, sha):
     """A new clone of `source` at `sha`, detached, in $HW_SCRATCH or the temp folder. --shared reads the source's
     objects in place (no copy, and any commit the source has, remote-tracking ones included) and writes nothing to it."""
     folder = Path(tempfile.mkdtemp(prefix="hw-checks-", dir=os.environ.get("HW_SCRATCH") or None))
-    for args in (["clone", "--shared", "--no-checkout", "--quiet", str(source), str(folder)],
-                 ["-C", str(folder), "checkout", "--detach", "--quiet", sha]):
+    for args in (["clone", "--shared", "--no-checkout", "--quiet", str(source), str(folder)], ["-C", str(folder), "checkout", "--detach", "--quiet", sha]):
         r = hwlib.run_bounded(["git", *args], timeout=DEFAULT_TIMEOUT)
         if not r.ok:
             shutil.rmtree(folder, ignore_errors=True)
@@ -221,18 +234,24 @@ def node_version(folder, repo_conf):
     nvmrc = folder / ".nvmrc"
     if nvmrc.is_file() and nvmrc.read_text().strip():
         return nvmrc.read_text().strip(), ".nvmrc"
-    raise ChecksError("this is a node repo (package.json) but no node version is set: add a `node` value to the repo "
-                      "in projects.json, or an .nvmrc to the repo")
+    raise ChecksError(
+        "this is a node repo (package.json) but no node version is set: add a `node` value to the repo in projects.json, or an .nvmrc to the repo"
+    )
 
 
 def nvm_node_bin(version, source):
     """The bin/ folder of the node nvm resolves `version` to; nvm's own rules apply, nothing is downloaded."""
     nvm_dir = hwlib.expand(os.environ.get("NVM_DIR") or "~/.nvm")
     if not (nvm_dir / "nvm.sh").is_file():
-        raise ChecksError(f"needs node {version} (from {source}) but nvm is not installed ({nvm_dir}/nvm.sh not "
-                          f"found): install nvm (https://github.com/nvm-sh/nvm), then run: nvm install {version}")
-    r = hwlib.run_bounded(["bash", "-c", '. "$NVM_DIR/nvm.sh" --no-use >/dev/null 2>&1; nvm which "$1"', "hw-checks",
-                           version], timeout=NVM_TIMEOUT, env=os.environ | {"NVM_DIR": str(nvm_dir)})
+        raise ChecksError(
+            f"needs node {version} (from {source}) but nvm is not installed ({nvm_dir}/nvm.sh not "
+            f"found): install nvm (https://github.com/nvm-sh/nvm), then run: nvm install {version}"
+        )
+    r = hwlib.run_bounded(
+        ["bash", "-c", '. "$NVM_DIR/nvm.sh" --no-use >/dev/null 2>&1; nvm which "$1"', "hw-checks", version],
+        timeout=NVM_TIMEOUT,
+        env=os.environ | {"NVM_DIR": str(nvm_dir)},
+    )
     node = Path(r.stdout.strip().splitlines()[-1]) if r.ok and r.stdout.strip() else None
     if not node or not node.is_file():
         raise ChecksError(f"node {version} (from {source}) is not installed in nvm; run: nvm install {version}")
@@ -270,8 +289,7 @@ def prepare_node(folder, sha, repo_conf, checks, default_timeout):
     node_bin = nvm_node_bin(*node_version(folder, repo_conf))
     env = os.environ | {"PATH": f"{node_bin}{os.pathsep}{os.environ.get('PATH', '')}"}
     longest = max((c["timeout"] or 0 for c in checks), default=0)
-    return env, {"name": "install", "cmd": install_command(folder, node_bin, package), "cwd": None,
-                 "timeout": longest if longest > default_timeout else None}
+    return env, {"name": "install", "cmd": install_command(folder, node_bin, package), "cwd": None, "timeout": longest if longest > default_timeout else None}
 
 
 def run_in_clone(source, sha, checks, repo_conf, timeout, tail, keep_going=False, keep=False):
@@ -358,8 +376,7 @@ def main(argv=None):
     source = Path(a.dir).expanduser() if a.dir else hwlib.expand(repo_conf["path"])
     try:
         if a.clone:
-            report = run_in_clone(source, resolve_ref(source, a.ref or "HEAD"), checks, repo_conf, a.timeout, a.tail,
-                                  a.keep_going, a.keep)
+            report = run_in_clone(source, resolve_ref(source, a.ref or "HEAD"), checks, repo_conf, a.timeout, a.tail, a.keep_going, a.keep)
         else:
             report = run_all(checks, source, a.timeout, a.tail, a.keep_going)
     except ChecksError as e:

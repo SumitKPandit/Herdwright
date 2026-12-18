@@ -110,21 +110,32 @@ test("a turn the app did not start is shown as a wake, on OpenCode, and other se
   await runtime.turn("S9 finished step 2.");
   await runtime.end();
   assert.deepEqual(turns(events), [false, true]);
-  assert.equal(events.some((e) => e.type === "reply" && e.text === "not ours"), false);
+  assert.equal(
+    events.some((e) => e.type === "reply" && e.text === "not ours"),
+    false,
+  );
 });
 
-for (const [name, open] of [["Claude Code", onClaudeCode], ["OpenCode", onOpenCode]] as const) {
+for (const [name, open] of [
+  ["Claude Code", onClaudeCode],
+  ["OpenCode", onOpenCode],
+] as const) {
   // T464 D2, D3, D4: the assistant gets the text and a line per file; the window gets the files apart from the text
   test(`a message with files reaches the assistant with their paths, on ${name}`, async (t) => {
     const { coordinator, events, runtime } = await open(t as never);
     await runtime.turn("Hello.");
     await runtime.end();
-    const files = [{ path: "/Users/me/My Shots/a.png", name: "a.png", kind: "image" as const, thumbnail: "data:image/png;base64,AA" },
-      { path: "/Users/me/notes", name: "notes", kind: "folder" as const }];
+    const files = [
+      { path: "/Users/me/My Shots/a.png", name: "a.png", kind: "image" as const, thumbnail: "data:image/png;base64,AA" },
+      { path: "/Users/me/notes", name: "notes", kind: "folder" as const },
+    ];
     await coordinator.send("look", files);
     await until(() => runtime.sent().length === 2, "the message");
     assert.equal(runtime.sent()[1], "look\n\nAttached: /Users/me/My Shots/a.png\nAttached: /Users/me/notes");
-    assert.deepEqual(events.findLast((e) => e.type === "user"), { type: "user", id: 1, text: "look", files, queued: false });
+    assert.deepEqual(
+      events.findLast((e) => e.type === "user"),
+      { type: "user", id: 1, text: "look", files, queued: false },
+    );
   });
 
   test(`a message sent mid-turn is queued and delivered once, on ${name}`, async (t) => {
@@ -132,7 +143,10 @@ for (const [name, open] of [["Claude Code", onClaudeCode], ["OpenCode", onOpenCo
     await runtime.turn("Working on it.");
     await coordinator.send("and T5?");
     assert.deepEqual(runtime.sent(), [OPENING]);
-    assert.deepEqual(events.filter((e) => e.type === "user"), [{ type: "user", id: 1, text: "and T5?", files: [], queued: true }]);
+    assert.deepEqual(
+      events.filter((e) => e.type === "user"),
+      [{ type: "user", id: 1, text: "and T5?", files: [], queued: true }],
+    );
     await runtime.end();
     await until(() => runtime.sent().length === 2, "the queued message");
     assert.deepEqual(runtime.sent(), [OPENING, "and T5?"]);
@@ -147,7 +161,8 @@ for (const [name, open] of [["Claude Code", onClaudeCode], ["OpenCode", onOpenCo
 
 test("the read-only digest is shown with the take-over offer, on Claude Code", async () => {
   const { coordinator, events, fake } = await onClaudeCode();
-  const digest = "NOT THE ACTIVE HERDWRIGHT: the lock is held by another live session. Read-only: no watcher, " +
+  const digest =
+    "NOT THE ACTIVE HERDWRIGHT: the lock is held by another live session. Read-only: no watcher, " +
     "no prompting workers, no commits. Ask the user: stay read-only or `bin/hw start --take-over`.";
   fake.push(sdk.hook("SessionStart", `Herdwright session start: …\n${digest}\n`));
   await until(() => events.some((e) => e.type === "notice"), "the notice");
@@ -167,7 +182,10 @@ test("the start-up check is told to the window when the SessionStart hooks start
   fake.push(sdk.hookStarted("SessionStart"), sdk.hookStarted("Stop"), sdk.hook("SessionStart", `${digest}\n`), sdk.init(), sdk.result());
   await until(() => events.some((e) => e.type === "state" && e.state === "idle"), "the turn's end");
   assert.equal(events.filter((e) => e.type === "start-up-check").length, 1);
-  assert.deepEqual(events.find((e) => e.type === "notice"), { type: "notice", text: digest, takeOver: true });
+  assert.deepEqual(
+    events.find((e) => e.type === "notice"),
+    { type: "notice", text: digest, takeOver: true },
+  );
   fake.end();
 });
 
@@ -175,7 +193,10 @@ test("an active session's start shows no notice, on Claude Code", async () => {
   const { events, fake } = await onClaudeCode();
   fake.push(sdk.hook("SessionStart", "Herdwright session start: …\nboard: http://127.0.0.1:8378/\n"), sdk.init(), sdk.result());
   await until(() => events.some((e) => e.type === "state" && e.state === "idle"), "the turn's end");
-  assert.equal(events.some((e) => e.type === "notice"), false);
+  assert.equal(
+    events.some((e) => e.type === "notice"),
+    false,
+  );
   fake.end();
 });
 
@@ -185,10 +206,16 @@ test("a second OpenCode coordinator is refused and nothing is started", async ()
   const events: CoordinatorEvent[] = [];
   const coordinator = new Coordinator(new OpenCodeDriver({ home: HOME, spawn: serve.spawn as never }), (e) => events.push(e));
   await coordinator.start();
-  assert.deepEqual(events.filter((e) => e.type === "notice"), [{ type: "notice", text: `hw: ${refusal}`, takeOver: false }]);
+  assert.deepEqual(
+    events.filter((e) => e.type === "notice"),
+    [{ type: "notice", text: `hw: ${refusal}`, takeOver: false }],
+  );
   assert.deepEqual(events.at(-1), { type: "state", state: "ended" });
   await coordinator.send("hello");
-  assert.equal(events.some((e) => e.type === "user"), false);
+  assert.equal(
+    events.some((e) => e.type === "user"),
+    false,
+  );
 });
 
 /** The coordinator on a FakeDriver, after the opening message's turn. */
@@ -239,7 +266,10 @@ test("a message sent after the coordinator stopped is refused, so the window kee
   const { driver, events, coordinator } = await onFake();
   driver.emit({ type: "ended", text: "The coordinator stopped." });
   assert.equal(await coordinator.send("hello"), false);
-  assert.equal(events.some((e) => e.type === "user" && e.text === "hello"), false);
+  assert.equal(
+    events.some((e) => e.type === "user" && e.text === "hello"),
+    false,
+  );
 });
 
 test("a message the coordinator takes is accepted", async () => {
@@ -274,8 +304,14 @@ test("a tool use, the model being asked and compacting are passed on as steps, o
 
 test("a tool use's detail is its file, pattern or description, else its input", async () => {
   const { events, fake } = await onClaudeCode();
-  fake.push(sdk.init(), sdk.tool("Read", { file_path: "/a/b.md" }), sdk.tool("Grep", { pattern: "T42[0-9]" }),
-    sdk.tool("Agent", { description: "Find the blocker", prompt: "…" }), sdk.tool("WebFetch", { url: "https://x.test" }), sdk.text("Done."));
+  fake.push(
+    sdk.init(),
+    sdk.tool("Read", { file_path: "/a/b.md" }),
+    sdk.tool("Grep", { pattern: "T42[0-9]" }),
+    sdk.tool("Agent", { description: "Find the blocker", prompt: "…" }),
+    sdk.tool("WebFetch", { url: "https://x.test" }),
+    sdk.text("Done."),
+  );
   await until(() => events.some((e) => e.type === "reply"), "the reply");
   assert.deepEqual(steps(events), [
     { kind: "tool", tool: "Read", detail: "/a/b.md" },
@@ -327,7 +363,10 @@ test("an OpenCode server that answers 404 to other routes still chats", async (t
   await runtime.turn("Two things need you.");
   await runtime.end();
   assert.ok(events.some((e) => e.type === "state" && e.state === "idle"));
-  assert.equal(events.some((e) => e.type === "state" && e.state === "ended"), false);
+  assert.equal(
+    events.some((e) => e.type === "state" && e.state === "ended"),
+    false,
+  );
 });
 
 // --- the model, effort and context use (T428)
@@ -355,7 +394,7 @@ test("a wake turn updates the context use, on Claude Code", async () => {
   const at = await onClaudeCode();
   await turnOnClaudeCode(at, { effort: { level: "high" } });
   at.fake.usage = { percentage: 44 };
-  assert.equal((await turnOnClaudeCode(at, { effort: { level: "high" } }) as { context: number }).context, 44);
+  assert.equal(((await turnOnClaudeCode(at, { effort: { level: "high" } })) as { context: number }).context, 44);
   assert.deepEqual(turns(at.events), [false, true]);
   at.fake.end();
 });
@@ -389,11 +428,17 @@ test("a step's tokens give the context use, on OpenCode, and other sessions are 
   server.stepEnded({ input: 1, cache: { read: 190000, write: 0 } }, "ses_other");
   server.stepEnded({ input: 1000, cache: { read: 70000, write: 5000 } });
   await until(() => told(events).some((e) => "context" in e), "the context use");
-  assert.deepEqual(told(events).filter((e) => "context" in e), [{ type: "model", model: "Claude Haiku 4.5", effort: "high", context: 38 }]);
+  assert.deepEqual(
+    told(events).filter((e) => "context" in e),
+    [{ type: "model", model: "Claude Haiku 4.5", effort: "high", context: 38 }],
+  );
 });
 
 test("what OpenCode does not give is left out", async (t) => {
-  const { events, server, runtime } = await onOpenCode(t, (s) => { s.sessionModel = { id: "claude-haiku-4.5", providerID: "github-copilot" }; s.models = []; });
+  const { events, server, runtime } = await onOpenCode(t, (s) => {
+    s.sessionModel = { id: "claude-haiku-4.5", providerID: "github-copilot" };
+    s.models = [];
+  });
   await until(() => told(events).length > 0, "the model line");
   server.stepEnded({ input: 1000, cache: { read: 70000, write: 5000 } });
   await runtime.turn("Done.");
@@ -403,7 +448,9 @@ test("what OpenCode does not give is left out", async (t) => {
 });
 
 test("the model is read again at each turn's end, on OpenCode", async (t) => {
-  const { events, server, runtime } = await onOpenCode(t, (s) => s.models.push({ id: "gpt-5", providerID: "openai", name: "GPT-5", limit: { context: 400000 } }));
+  const { events, server, runtime } = await onOpenCode(t, (s) =>
+    s.models.push({ id: "gpt-5", providerID: "openai", name: "GPT-5", limit: { context: 400000 } }),
+  );
   await until(() => told(events).length > 0, "the model line");
   server.sessionModel = { id: "gpt-5", providerID: "openai" };
   await runtime.turn("Done.");
@@ -425,11 +472,16 @@ async function idleOnFake(save: (model: string, effort?: string) => Promise<stri
   const driver = new FakeDriver();
   const events: CoordinatorEvent[] = [];
   const saved: string[] = [];
-  const coordinator = new Coordinator(driver, (e) => events.push(e), 0, async (model, effort) => {
-    saved.push(`${model} ${effort ?? "-"}`);
-    driver.log.push(`save ${model} ${effort ?? "-"}`);
-    return save(model, effort);
-  });
+  const coordinator = new Coordinator(
+    driver,
+    (e) => events.push(e),
+    0,
+    async (model, effort) => {
+      saved.push(`${model} ${effort ?? "-"}`);
+      driver.log.push(`save ${model} ${effort ?? "-"}`);
+      return save(model, effort);
+    },
+  );
   await coordinator.start();
   driver.startTurn();
   driver.endTurn();
@@ -460,7 +512,10 @@ test("a pick reaches the running Claude Code session and the line shows it", asy
   at.fake.models = [A, B];
   await turnOnClaudeCode(at, { effort: { level: "low" } });
   await at.coordinator.pick(CHOICE_A, "high");
-  assert.deepEqual(at.fake.switches, [["setModel", "claude-a"], ["applyFlagSettings", { effortLevel: "high" }]]);
+  assert.deepEqual(at.fake.switches, [
+    ["setModel", "claude-a"],
+    ["applyFlagSettings", { effortLevel: "high" }],
+  ]);
   await until(() => (told(at.events).at(-1) as { model?: string }).model === "Model A", "the line after the switch");
   assert.deepEqual(told(at.events).at(-1), { type: "model", model: "Model A", effort: "high", context: 38 });
   await at.coordinator.pick(CHOICE_B);
@@ -500,7 +555,10 @@ test("a failed switch is not saved", async () => {
 test("a failed save is said; the running session keeps the pick", async () => {
   const { coordinator, driver, events } = await idleOnFake(async () => "hw: no profile");
   await coordinator.pick(CHOICE_A, "high");
-  assert.deepEqual(driver.log.filter((l) => l.startsWith("switch")), ["switch claude-a high"]);
+  assert.deepEqual(
+    driver.log.filter((l) => l.startsWith("switch")),
+    ["switch claude-a high"],
+  );
   assert.deepEqual(notices(events), ["The choice was not saved for the next start: hw: no profile"]);
 });
 
@@ -529,7 +587,10 @@ test("a second pick mid-reply replaces the first", async () => {
   await until(() => saved.length > 0, "the save at the turn's end");
   await settle();
   assert.deepEqual(saved, ["claude-b -"]);
-  assert.deepEqual(driver.log.filter((l) => l.startsWith("switch")), ["switch claude-b -"]);
+  assert.deepEqual(
+    driver.log.filter((l) => l.startsWith("switch")),
+    ["switch claude-b -"],
+  );
 });
 
 // T448, Story C: the app compacts the coordinator's conversation at a turn's end past the size.
@@ -546,7 +607,10 @@ test("past the size the conversation is compacted at the turn's end, once, and a
   assert.deepEqual(fake.inputs, [OPENING, "/compact"]);
   assert.ok(working(events));
   assert.deepEqual(steps(events).at(-1), { kind: "compacting" });
-  assert.equal(events.some((e) => e.type === "user"), false); // nothing the user typed
+  assert.equal(
+    events.some((e) => e.type === "user"),
+    false,
+  ); // nothing the user typed
   await coordinator.send("and T5?");
   await settle();
   assert.deepEqual(fake.inputs, [OPENING, "/compact"]);
@@ -563,7 +627,10 @@ test("past the size the conversation is compacted at the turn's end, once, and a
 });
 
 test("below the size, or with the size 0, nothing is compacted, on Claude Code", async () => {
-  for (const [compactAt, totalTokens] of [[SIZE, SIZE - 1], [0, 3 * SIZE]]) {
+  for (const [compactAt, totalTokens] of [
+    [SIZE, SIZE - 1],
+    [0, 3 * SIZE],
+  ]) {
     const { fake, runtime } = await onClaudeCode({ compactAt });
     fake.usage = { percentage: 50, totalTokens };
     await runtime.turn("Two things need you.");
@@ -647,13 +714,21 @@ test("below the size nothing is compacted, on OpenCode", async (t) => {
 });
 
 test("a compaction the runtime refuses is said in the window and the next message still goes out, on OpenCode", async (t) => {
-  const { coordinator, events, server, runtime } = await onOpenCode(t, (s) => { s.compactAnswer = 500; }, SIZE);
+  const { coordinator, events, server, runtime } = await onOpenCode(
+    t,
+    (s) => {
+      s.compactAnswer = 500;
+    },
+    SIZE,
+  );
   server.started();
   server.stepEnded({ input: 1000, cache: { read: SIZE, write: 0 } });
   await runtime.end();
   await until(() => events.some((e) => e.type === "notice"), "the notice");
-  assert.deepEqual(events.filter((e) => e.type === "notice").map((e) => e.text),
-    ["The conversation was not compacted: OpenCode server: POST /api/session/ses_app1/compact answered 500"]);
+  assert.deepEqual(
+    events.filter((e) => e.type === "notice").map((e) => e.text),
+    ["The conversation was not compacted: OpenCode server: POST /api/session/ses_app1/compact answered 500"],
+  );
   assert.equal(working(events), false);
   await coordinator.send("and T5?");
   await until(() => runtime.sent().length === 2, "the next message");

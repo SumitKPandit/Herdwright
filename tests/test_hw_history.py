@@ -19,13 +19,13 @@ ASSIGN = "="  # joined at run time, so the repo's credential-assignment check se
 
 def assistant(mid, ts, model="model-a", tools=(), usage=None):
     """One Claude Code assistant record per content block, as Claude Code writes them (same id, same usage)."""
-    usage = usage or {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 100,
-                      "cache_creation_input_tokens": 20}
+    usage = usage or {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 100, "cache_creation_input_tokens": 20}
     blocks = [{"type": "text", "text": "Reply that quotes " + SECRET}]
     blocks += [{"type": "tool_use", "id": f"{mid}-{n}", "name": name, "input": inp} for n, (name, inp) in enumerate(tools)]
-    return [{"type": "assistant", "timestamp": ts, "sessionId": "x",
-             "message": {"id": mid, "role": "assistant", "model": model, "content": [b], "usage": usage}}
-            for b in blocks]
+    return [
+        {"type": "assistant", "timestamp": ts, "sessionId": "x", "message": {"id": mid, "role": "assistant", "model": model, "content": [b], "usage": usage}}
+        for b in blocks
+    ]
 
 
 def user(ts, text):
@@ -47,15 +47,16 @@ class Fixture:
         self.opencode = self.root / "opencode.db"
         self.index = self.root / "history" / "index.json"
         conn = sqlite3.connect(self.db)
-        conn.execute("CREATE TABLE sessions (id INTEGER PRIMARY KEY, task_id INTEGER, agent TEXT, hat TEXT, model TEXT,"
-                     " claude_session_id TEXT, created_at TEXT, updated_at TEXT, runtime TEXT NOT NULL DEFAULT 'claude')")
+        conn.execute(
+            "CREATE TABLE sessions (id INTEGER PRIMARY KEY, task_id INTEGER, agent TEXT, hat TEXT, model TEXT,"
+            " claude_session_id TEXT, created_at TEXT, updated_at TEXT, runtime TEXT NOT NULL DEFAULT 'claude')"
+        )
         conn.commit()
         conn.close()
 
     def session(self, sid, task, hat, runtime_id, created="2026-11-01 09:00", model=None, runtime="claude"):
         conn = sqlite3.connect(self.db)
-        conn.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?)",
-                     (sid, task, f"{hat}-t{task}", hat, model, runtime_id, created, created, runtime))
+        conn.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?)", (sid, task, f"{hat}-t{task}", hat, model, runtime_id, created, created, runtime))
         conn.commit()
         conn.close()
 
@@ -69,8 +70,7 @@ class Fixture:
 
     def cli(self, *argv):
         out = io.StringIO()
-        args = ["--db", str(self.db), "--claude-dir", str(self.claude), "--opencode-db", str(self.opencode),
-                "--index", str(self.index), *argv]
+        args = ["--db", str(self.db), "--claude-dir", str(self.claude), "--opencode-db", str(self.opencode), "--index", str(self.index), *argv]
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             try:
                 code = history.main(args)
@@ -82,15 +82,22 @@ class Fixture:
 def standard_claude(fx):
     """S1, task 7, build hat: two messages (tokens once per message), Bash x3, Read x1, one sub-agent with a Grep."""
     recs = [user("2026-11-01T09:00:00Z", "please build it, password" + ASSIGN + "hunter2hunter2")]
-    recs += assistant("m1", "2026-11-01T09:01:00Z", tools=[
-        ("Bash", {"command": f"cd /src/widget && git status --short; echo {SECRET}"}),
-        ("Bash", {"command": "GIT_PAGER=cat git log -3"}),
-        ("Read", {"file_path": "/src/widget/secret.txt"})])
+    recs += assistant(
+        "m1",
+        "2026-11-01T09:01:00Z",
+        tools=[
+            ("Bash", {"command": f"cd /src/widget && git status --short; echo {SECRET}"}),
+            ("Bash", {"command": "GIT_PAGER=cat git log -3"}),
+            ("Read", {"file_path": "/src/widget/secret.txt"}),
+        ],
+    )
     recs += assistant("m2", "2026-11-01T09:30:00Z", tools=[("Bash", {"command": f"/usr/bin/python3 -m unittest {SECRET}"})])
     fx.session(1, 7, "build", "aaaa-1111")
     fx.claude_transcript("aaaa-1111", recs)
-    write_jsonl(fx.claude / "-home-dev-widget" / "aaaa-1111" / "subagents" / "agent-1.jsonl",
-                assistant("sub1", "2026-11-01T09:10:00Z", model="model-b", tools=[("Grep", {"pattern": SECRET})]))
+    write_jsonl(
+        fx.claude / "-home-dev-widget" / "aaaa-1111" / "subagents" / "agent-1.jsonl",
+        assistant("sub1", "2026-11-01T09:10:00Z", model="model-b", tools=[("Grep", {"pattern": SECRET})]),
+    )
 
 
 class IndexTests(unittest.TestCase):
@@ -127,24 +134,30 @@ class IndexTests(unittest.TestCase):
 
     def test_index_opencode_session_counts(self):
         conn = sqlite3.connect(self.fx.opencode)
-        conn.execute("CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,"
-                     " time_created INTEGER, time_updated INTEGER, data TEXT)")
+        conn.execute(
+            "CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT)"
+        )
         rows = [
             ("user", {"text": "do it " + SECRET}),
-            ("assistant", {"model": {"id": "model-c"}, "tokens": {"input": 4, "output": 6, "reasoning": 1,
-                                                                  "cache": {"read": 50, "write": 7}},
-                           "content": [{"type": "text", "text": SECRET},
-                                       {"type": "tool", "name": "shell", "state": {"input": {"command": "npm test " + SECRET}}},
-                                       {"type": "tool", "name": "read", "state": {"input": {"filePath": "/x"}}}]}),
+            (
+                "assistant",
+                {
+                    "model": {"id": "model-c"},
+                    "tokens": {"input": 4, "output": 6, "reasoning": 1, "cache": {"read": 50, "write": 7}},
+                    "content": [
+                        {"type": "text", "text": SECRET},
+                        {"type": "tool", "name": "shell", "state": {"input": {"command": "npm test " + SECRET}}},
+                        {"type": "tool", "name": "read", "state": {"input": {"filePath": "/x"}}},
+                    ],
+                },
+            ),
             ("shell", {"command": "ls -la"}),
             ("skill", {"name": "deploy"}),
-            ("assistant", {"model": {"id": "model-c"}, "tokens": {"input": 1, "output": 1, "cache": {"read": 0, "write": 0}},
-                           "content": []}),
+            ("assistant", {"model": {"id": "model-c"}, "tokens": {"input": 1, "output": 1, "cache": {"read": 0, "write": 0}}, "content": []}),
         ]
         for n, (typ, data) in enumerate(rows):
             ms = 1793500000000 + n * 60000
-            conn.execute("INSERT INTO session_message VALUES (?,?,?,?,?,?,?)",
-                         (f"m{n}", "ses_abc", typ, n, ms, ms, json.dumps(data)))
+            conn.execute("INSERT INTO session_message VALUES (?,?,?,?,?,?,?)", (f"m{n}", "ses_abc", typ, n, ms, ms, json.dumps(data)))
         conn.commit()
         conn.close()
         self.fx.session(3, 9, "review", "ses_abc")
@@ -203,20 +216,31 @@ class IndexTests(unittest.TestCase):
         self.fx.session(7, 11, "build", "unknown-7777")
         self.fx.claude_transcript("unknown-7777", [{"kind": "something else", "n": 1}])
         self.fx.session(8, 11, "qa", "half-8888")  # a live session: its last line is cut off mid-write
-        self.fx.claude_transcript("half-8888", assistant("m1", "2026-11-03T09:00:00Z", tools=[("Bash", {"command": "ls"})]),
-                                  tail='{"type": "assistant", "message": {"id": "m2", "con')
+        self.fx.claude_transcript(
+            "half-8888", assistant("m1", "2026-11-03T09:00:00Z", tools=[("Bash", {"command": "ls"})]), tail='{"type": "assistant", "message": {"id": "m2", "con'
+        )
         self.fx.session(12, 11, "qa", "odd-1212")  # fields of an unexpected type are skipped, not fatal
-        self.fx.claude_transcript("odd-1212", [
-            {"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": "many"}, "model": 3,
-                                              "content": [{"type": "tool_use", "name": "Bash", "input": "ls"}, "text"]}},
-            {"type": "assistant", "message": {"id": "m2", "content": "plain"}}])
+        self.fx.claude_transcript(
+            "odd-1212",
+            [
+                {
+                    "type": "assistant",
+                    "message": {
+                        "id": "m1",
+                        "usage": {"input_tokens": "many"},
+                        "model": 3,
+                        "content": [{"type": "tool_use", "name": "Bash", "input": "ls"}, "text"],
+                    },
+                },
+                {"type": "assistant", "message": {"id": "m2", "content": "plain"}},
+            ],
+        )
         self.fx.session(9, 11, "qa", None)
         (self.fx.claude / "-home-dev-widget" / "dir-9999.jsonl").mkdir(parents=True)
         self.fx.session(10, 11, "qa", "dir-9999")
         idx = self.fx.run_index()
         st = {k: v["status"] for k, v in idx["sessions"].items()}
-        self.assertEqual(st, {"S5": "unreadable", "S6": "unreadable", "S7": "unreadable", "S8": "ok", "S9": "no-id",
-                              "S10": "unreadable", "S12": "ok"})
+        self.assertEqual(st, {"S5": "unreadable", "S6": "unreadable", "S7": "unreadable", "S8": "ok", "S9": "no-id", "S10": "unreadable", "S12": "ok"})
         self.assertEqual(idx["sessions"]["S12"]["calls"], {"Bash": 1})
         # created 2026-11-01, before every transcript this test writes
         self.assertEqual(idx["sessions"]["S5"]["reason"], "missing, older than every kept transcript")
@@ -229,7 +253,7 @@ class IndexTests(unittest.TestCase):
 
     def test_missing_older_than_kept_transcripts(self):
         standard_claude(self.fx)  # the only transcript kept, last written 2026-11-05
-        kept = (self.fx.claude / "-home-dev-widget" / "aaaa-1111.jsonl")
+        kept = self.fx.claude / "-home-dev-widget" / "aaaa-1111.jsonl"
         when = datetime(2026, 11, 5, 12, 0).timestamp()
         os.utime(kept, (when, when))
         self.fx.session(5, 11, "build", "old-5555", created="2026-11-03 09:00")  # before it: the runtime's retention
@@ -241,8 +265,7 @@ class IndexTests(unittest.TestCase):
     def test_transcript_in_any_project_folder(self):
         # a worker in a worktree writes to the project folder derived from the worktree, not the main checkout's
         self.fx.session(4, 3, "build", "wt-4444")
-        self.fx.claude_transcript("wt-4444", assistant("w1", "2026-11-01T09:00:00Z", tools=[("Read", {})]),
-                                  project="-home-dev-widget--worktrees-feature")
+        self.fx.claude_transcript("wt-4444", assistant("w1", "2026-11-01T09:00:00Z", tools=[("Read", {})]), project="-home-dev-widget--worktrees-feature")
         self.fx.claude_transcript("other-1", assistant("o1", "2026-11-01T09:00:00Z"), project="-home-dev-other")
         self.assertEqual(self.fx.run_index()["sessions"]["S4"]["calls"], {"Read": 1})
 
@@ -258,11 +281,13 @@ class IndexTests(unittest.TestCase):
         self.fx.run_index()
         code, out = self.fx.cli("usage")
         self.assertEqual(code, 0, out)
-        self.assertIn("unreadable: 3 (missing, older than every kept transcript 2, no record of a known shape 1) · "
-                      "no runtime session id: 3 (copilot 2, claude 1)", out)
+        self.assertIn(
+            "unreadable: 3 (missing, older than every kept transcript 2, no record of a known shape 1) · no runtime session id: 3 (copilot 2, claude 1)", out
+        )
         data = json.loads(self.fx.cli("usage", "--json")[1])
-        self.assertEqual((data["unreadable"], data["unreadable_by_reason"]),
-                         (3, {"missing, older than every kept transcript": 2, "no record of a known shape": 1}))
+        self.assertEqual(
+            (data["unreadable"], data["unreadable_by_reason"]), (3, {"missing, older than every kept transcript": 2, "no record of a known shape": 1})
+        )
         self.assertEqual((data["no_id"], data["no_id_by_runtime"]), (3, {"copilot": 2, "claude": 1}))
         code, out = self.fx.cli("usage", "--task", "T7")
         self.assertIn("unreadable: 0 · no runtime session id: 0 ·", out)
@@ -288,12 +313,11 @@ class IndexTests(unittest.TestCase):
 
     def test_idless_messages_in_subagent_count(self):
         def idless(ts, n):
-            return {"type": "assistant", "timestamp": ts, "message": {"role": "assistant", "content": [],
-                                                                    "usage": {"input_tokens": n}}}
+            return {"type": "assistant", "timestamp": ts, "message": {"role": "assistant", "content": [], "usage": {"input_tokens": n}}}
+
         self.fx.session(2, 8, "build", "bbbb-2222")
         self.fx.claude_transcript("bbbb-2222", [idless("2026-11-02T10:00:00Z", 7)])
-        write_jsonl(self.fx.claude / "-home-dev-widget" / "bbbb-2222" / "subagents" / "agent-1.jsonl",
-                    [idless("2026-11-02T10:01:00Z", 7)])
+        write_jsonl(self.fx.claude / "-home-dev-widget" / "bbbb-2222" / "subagents" / "agent-1.jsonl", [idless("2026-11-02T10:01:00Z", 7)])
         self.assertEqual(self.fx.run_index()["sessions"]["S2"]["tokens"]["input"], 14)
 
     def test_write_atomic_cleans_up_on_failure(self):
@@ -335,8 +359,7 @@ class IndexTests(unittest.TestCase):
             self.assertEqual(h(data_first), data_first.split()[0])
         self.assertEqual(h("export TOKEN" + ASSIGN + SECRET), "export")
         self.assertEqual(h(f"curl {SECRET}"), "curl")
-        for host_or_db in ("ssh buildhost", "scp notes buildhost", "psql ordersdb", "mysql somedb",
-                           "curl localhost", "wget example"):
+        for host_or_db in ("ssh buildhost", "scp notes buildhost", "psql ordersdb", "mysql somedb", "curl localhost", "wget example"):
             self.assertEqual(h(host_or_db), host_or_db.split()[0])
         self.assertEqual(h(f"{SECRET} run"), None)
         self.assertEqual(h('"quoted" thing'), None)
@@ -350,10 +373,15 @@ class UsageTests(unittest.TestCase):
         self.fx = Fixture(self.tmp.name)
         standard_claude(self.fx)
         self.fx.session(2, 8, "qa", "bbbb-2222", created="2026-11-02 10:00", model="model-q")
-        self.fx.claude_transcript("bbbb-2222", assistant("q1", "2026-11-02T10:00:00Z", tools=[("Bash", {"command": "make test"})],
-                                                         usage={"input_tokens": 70, "output_tokens": 5,
-                                                                "cache_read_input_tokens": 0,
-                                                                "cache_creation_input_tokens": 0}))
+        self.fx.claude_transcript(
+            "bbbb-2222",
+            assistant(
+                "q1",
+                "2026-11-02T10:00:00Z",
+                tools=[("Bash", {"command": "make test"})],
+                usage={"input_tokens": 70, "output_tokens": 5, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0},
+            ),
+        )
         self.fx.run_index()
 
     def tearDown(self):
@@ -408,9 +436,23 @@ class UsageTests(unittest.TestCase):
     def test_help_is_complete(self):
         code, out = self.fx.cli("--help")
         self.assertEqual(code, 0)
-        for word in ("index", "usage", "insights", "--since", "--task", "--by", "task|hat|model|day", "--json", "unreadable",
-                     "OpenCode", "Claude Code", "never", ".cache/history",
-                     "creation date", "transcript gone"):
+        for word in (
+            "index",
+            "usage",
+            "insights",
+            "--since",
+            "--task",
+            "--by",
+            "task|hat|model|day",
+            "--json",
+            "unreadable",
+            "OpenCode",
+            "Claude Code",
+            "never",
+            ".cache/history",
+            "creation date",
+            "transcript gone",
+        ):
             self.assertIn(word, out)
 
 
@@ -431,23 +473,31 @@ class ContextTests(unittest.TestCase):
 
     def test_context_is_the_last_call_of_the_own_transcript(self):
         self.fx.session(1, 7, "build", "aaaa-1111")
-        self.fx.claude_transcript("aaaa-1111", assistant("m1", "2026-11-01T09:01:00Z", usage=context_usage(100_000))
-                                  + assistant("m2", "2026-11-01T09:30:00Z", usage=context_usage(320_000)))
-        write_jsonl(self.fx.claude / "-home-dev-widget" / "aaaa-1111" / "subagents" / "agent-1.jsonl",
-                    assistant("sub1", "2026-11-01T09:40:00Z", usage=context_usage(900_000)))
+        self.fx.claude_transcript(
+            "aaaa-1111",
+            assistant("m1", "2026-11-01T09:01:00Z", usage=context_usage(100_000)) + assistant("m2", "2026-11-01T09:30:00Z", usage=context_usage(320_000)),
+        )
+        write_jsonl(
+            self.fx.claude / "-home-dev-widget" / "aaaa-1111" / "subagents" / "agent-1.jsonl",
+            assistant("sub1", "2026-11-01T09:40:00Z", usage=context_usage(900_000)),
+        )
         self.assertEqual(self.fx.run_index()["sessions"]["S1"]["context"], 320_000)
 
     def test_opencode_context_is_its_last_assistant_row(self):
         conn = sqlite3.connect(self.fx.opencode)
-        conn.execute("CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,"
-                     " time_created INTEGER, time_updated INTEGER, data TEXT)")
-        rows = [("assistant", {"tokens": {"input": 10, "output": 5, "cache": {"read": 99_970, "write": 20}}}),
-                ("shell", {"command": "ls"}),
-                ("assistant", {"tokens": {"input": 10, "output": 5, "cache": {"read": 319_970, "write": 20}}}),
-                ("user", {"text": "go on"})]
+        conn.execute(
+            "CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT)"
+        )
+        rows = [
+            ("assistant", {"tokens": {"input": 10, "output": 5, "cache": {"read": 99_970, "write": 20}}}),
+            ("shell", {"command": "ls"}),
+            ("assistant", {"tokens": {"input": 10, "output": 5, "cache": {"read": 319_970, "write": 20}}}),
+            ("user", {"text": "go on"}),
+        ]
         for n, (typ, data) in enumerate(rows):
-            conn.execute("INSERT INTO session_message VALUES (?,?,?,?,?,?,?)",
-                         (f"m{n}", "ses_ctx", typ, n, 1793500000000 + n, 1793500000000 + n, json.dumps(data)))
+            conn.execute(
+                "INSERT INTO session_message VALUES (?,?,?,?,?,?,?)", (f"m{n}", "ses_ctx", typ, n, 1793500000000 + n, 1793500000000 + n, json.dumps(data))
+            )
         conn.commit()
         conn.close()
         self.fx.session(3, 9, "build", "ses_ctx", runtime="opencode")
@@ -470,9 +520,13 @@ class LastTextTests(unittest.TestCase):
 
     def test_the_last_turn_ends_with_its_last_text(self):
         text = {"type": "text", "text": "HW:WAITING\nthe suite"}
-        self.write(self.said("user", {"type": "text", "text": "Go"}),
-                   self.said("assistant", {"type": "thinking", "thinking": "..."}), self.said("assistant", text),
-                   {"type": "system", "subtype": "turn_duration"}, {"type": "last-prompt"})
+        self.write(
+            self.said("user", {"type": "text", "text": "Go"}),
+            self.said("assistant", {"type": "thinking", "thinking": "..."}),
+            self.said("assistant", text),
+            {"type": "system", "subtype": "turn_duration"},
+            {"type": "last-prompt"},
+        )
         self.assertEqual(history.last_text(self.dir, "abcd-1234"), "HW:WAITING\nthe suite")
 
     def test_a_one_line_transcript_and_odd_records_are_read(self):
@@ -482,11 +536,13 @@ class LastTextTests(unittest.TestCase):
         self.assertEqual(history.last_text(self.dir, "abcd-1234"), "")  # a text block with no text is not a text
 
     def test_a_turn_that_did_not_end_with_text_gives_empty(self):
-        self.write(self.said("assistant", {"type": "text", "text": "HW:WAITING\nold"}),
-                   {"type": "user", "message": {"role": "user", "content": "Continue."}},
-                   self.said("assistant", {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}),
-                   self.said("user", {"type": "tool_result", "tool_use_id": "t1", "content": "ok"}),
-                   self.said("assistant", {"type": "text", "text": "sub-agent's"}, isSidechain=True))
+        self.write(
+            self.said("assistant", {"type": "text", "text": "HW:WAITING\nold"}),
+            {"type": "user", "message": {"role": "user", "content": "Continue."}},
+            self.said("assistant", {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}),
+            self.said("user", {"type": "tool_result", "tool_use_id": "t1", "content": "ok"}),
+            self.said("assistant", {"type": "text", "text": "sub-agent's"}, isSidechain=True),
+        )
         self.assertEqual(history.last_text(self.dir, "abcd-1234"), "")
 
     def test_no_or_unreadable_transcript_is_unknown(self):

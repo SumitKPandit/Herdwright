@@ -2,6 +2,7 @@
 """A fake `gh`, so no test ever reaches GitHub. `gh pr view <url> --json ...` answers from `$FAKE_HERDR_DIR/prs.json`
 ({url: {"state": "OPEN", "reviews": [], "comments": [], "statusCheckRollup": []}}); `gh pr create ...` appends its
 arguments, as one JSON list, to `$FAKE_HERDR_DIR/gh-created.jsonl` and prints a PR URL; anything else fails."""
+
 import json
 import os
 import sys

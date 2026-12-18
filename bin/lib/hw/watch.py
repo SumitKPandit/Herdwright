@@ -38,9 +38,17 @@ def cmd_watch(args):
     while True:
         if not holds_lock():
             h = read_lock()
-            lost = ("LOCK LOST: " + ("the lock file is corrupt, so who holds it is unknown" if h and h.get("corrupt") else
-                                     f"another session took over as Herdwright ({describe(h)})" if h else "the Herdwright lock was released")
-                    + ". Stop acting as Herdwright: no watcher, relaying or commits; read-only from now on.")
+            lost = (
+                "LOCK LOST: "
+                + (
+                    "the lock file is corrupt, so who holds it is unknown"
+                    if h and h.get("corrupt")
+                    else f"another session took over as Herdwright ({describe(h)})"
+                    if h
+                    else "the Herdwright lock was released"
+                )
+                + ". Stop acting as Herdwright: no watcher, relaying or commits; read-only from now on."
+            )
             print(lost, flush=True)
             if daemon and server_alive(record):
                 wake_coordinator(record, pane, [lost])
@@ -125,8 +133,7 @@ def cmd_watch(args):
                     alerts.get(s["id"], {}).pop("look_error", None)
             for s in open_prs:
                 events.extend(pr_events(conn, s, alerts))
-            events += hwconductor.tick(conn, alerts, hw_cli, idle=idle, free=lambda: slot_free(conn),
-                                       may_prompt=lambda tid: not token_cap_hold(conn, tid))
+            events += hwconductor.tick(conn, alerts, hw_cli, idle=idle, free=lambda: slot_free(conn), may_prompt=lambda tid: not token_cap_hold(conn, tid))
             first = False
             conn.commit()
             conn.close()
@@ -158,7 +165,7 @@ PROMPT_LINE = re.compile(r"(\?\s*$|^\s*(Read|Bash|Edit|Write|Fetch|Update|Agent|
 
 def prompt_summary(screen):
     """The pending permission prompt in a worker's screen, condensed to one line (what it wants, the options)."""
-    lines = [l.strip(" │┃") .strip() for l in (screen or "").splitlines()[-30:]]
+    lines = [l.strip(" │┃").strip() for l in (screen or "").splitlines()[-30:]]
     keep = [l for l in lines if l and PROMPT_LINE.search(l) and "Tip:" not in l]
     return " | ".join(keep)[:600]
 
@@ -281,12 +288,14 @@ def health_events(conn, s, a, state, alerts):
         idle = int(((now - last).total_seconds() - asleep) // 60)
         what = "no plan file yet" if not plans else "no plan progress"
         producing = idle >= STALL_MINUTES and output_files_since(s["worktree"], time.time() - STALL_MINUTES * 60) > 0
-        again = (seen.get("stall") == last.isoformat()
-                 and time.time() - seen.setdefault("stall_at", time.time()) >= 2 * STALL_MINUTES * 60)
+        again = seen.get("stall") == last.isoformat() and time.time() - seen.setdefault("stall_at", time.time()) >= 2 * STALL_MINUTES * 60
         if idle >= STALL_MINUTES and not producing and (seen.get("stall") != last.isoformat() or again):
             seen["stall"], seen["stall_at"] = last.isoformat(), time.time()  # one that lasts is told again every hour
-            out.append(f"{tag} · STALL: waiting on {waiting}, {what} for {idle} min (read its screen: is that still running?)"
-                       if waiting else f"{tag} · STALL: {what} for {idle} min while working (check for re-tooling or repeated work)")
+            out.append(
+                f"{tag} · STALL: waiting on {waiting}, {what} for {idle} min (read its screen: is that still running?)"
+                if waiting
+                else f"{tag} · STALL: {what} for {idle} min while working (check for re-tooling or repeated work)"
+            )
     if state == "blocked":
         since = datetime.fromisoformat(seen.setdefault("blocked_since", now.isoformat()))
         if (now - since).total_seconds() >= 300 and not seen.get("block_reminded"):
@@ -333,8 +342,10 @@ def compaction_notice(data):
         return None
     COMPACTION_TOLD_PATH.parent.mkdir(parents=True, exist_ok=True)
     COMPACTION_TOLD_PATH.touch()
-    return (f"hw: this session's context is {context:,} tokens, past the {level:,} at which it is compacted: "
-            "tell the user to type /compact (in a terminal only they can)")
+    return (
+        f"hw: this session's context is {context:,} tokens, past the {level:,} at which it is compacted: "
+        "tell the user to type /compact (in a terminal only they can)"
+    )
 
 
 def arm_ran_since(ts):
@@ -347,8 +358,7 @@ def arm_ran_since(ts):
 def has_tracked_work():
     conn = db()
     try:
-        return bool(conn.execute("SELECT COUNT(*) FROM sessions WHERE status IN ('running','waiting_user')").fetchone()[0]
-                    or conn.execute(OPEN_PRS).fetchone())
+        return bool(conn.execute("SELECT COUNT(*) FROM sessions WHERE status IN ('running','waiting_user')").fetchone()[0] or conn.execute(OPEN_PRS).fetchone())
     finally:
         conn.close()
 
@@ -398,9 +408,11 @@ def cmd_hook(args):
                 return
             hwlib.stop_guard_asked_path(PROFILE_DIR).parent.mkdir(parents=True, exist_ok=True)
             hwlib.stop_guard_asked_path(PROFILE_DIR).touch()  # bin/hw-pretool lets the coordinator arm one, once
-            print("hw: sessions are tracked but no watcher is running, so you'd miss a worker finishing or asking. "
-                  "Arm one: run `bin/hw watch --once` in the background (Bash run_in_background), then end your turn.",
-                  file=sys.stderr)
+            print(
+                "hw: sessions are tracked but no watcher is running, so you'd miss a worker finishing or asking. "
+                "Arm one: run `bin/hw watch --once` in the background (Bash run_in_background), then end your turn.",
+                file=sys.stderr,
+            )
             sys.exit(2)
         ARM_STAMP_PATH.parent.mkdir(parents=True, exist_ok=True)
         ARM_STAMP_PATH.touch()
@@ -495,8 +507,11 @@ def session_start_hook(data, which=None, part=None):
     if which is None:
         if data.get("session_id"):  # the hook's own word for the session, where its environment does not carry one
             os.environ.setdefault("CLAUDE_CODE_SESSION_ID", data["session_id"])
-        print("Herdwright session start: the SessionStart hook has run `bin/hw start` for this session. What it printed "
-              "follows; it is the start the manual describes, so act on it before anything else.", flush=True)
+        print(
+            "Herdwright session start: the SessionStart hook has run `bin/hw start` for this session. What it printed "
+            "follows; it is the start the manual describes, so act on it before anything else.",
+            flush=True,
+        )
         cmd_start([], from_hook=True)
         return
     if which == "manual":
@@ -525,8 +540,10 @@ def context_line():
     total = sum(words.values())
     detail = ", ".join(f"{n} {w}" for n, w in sorted(words.items(), key=lambda kv: -kv[1]))
     if total > budget:
-        line = (f"context: OVER BUDGET, {total} words of {budget} always loaded ({detail}). Prune, or move content into a "
-                "skill that loads when needed (`learn` skill); don't grow these files")
+        line = (
+            f"context: OVER BUDGET, {total} words of {budget} always loaded ({detail}). Prune, or move content into a "
+            "skill that loads when needed (`learn` skill); don't grow these files"
+        )
     else:
         line = f"context: {total} of {budget} words always loaded ({detail})"
     return line + ("; `bin/hw tidy` proposes what to prune" if total >= budget * TIDY_SUGGEST_SHARE else "")
@@ -538,6 +555,8 @@ def deny_tools_line():
     would be denied only the built-in tools of `CLAUDE_TOOLS_OFF` and could call a connector's write tools."""
     if worker_deny_tools():
         return None
-    return ("NO WORKER TOOL IS DENIED BY NAME: `config/settings.json` sets no `worker.deny_tools` (or it is empty), so workers "
-            "are denied only the built-in tools Herdwright turns off and may call a connector's write tools. Copy the `worker.deny_tools` list from "
-            "`profile.template/config/settings.json` if your profile uses such a connector.")
+    return (
+        "NO WORKER TOOL IS DENIED BY NAME: `config/settings.json` sets no `worker.deny_tools` (or it is empty), so workers "
+        "are denied only the built-in tools Herdwright turns off and may call a connector's write tools. Copy the `worker.deny_tools` list from "
+        "`profile.template/config/settings.json` if your profile uses such a connector."
+    )

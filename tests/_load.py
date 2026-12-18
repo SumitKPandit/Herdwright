@@ -1,4 +1,5 @@
 """Load a bin/hw-<name> script (no .py extension) as a module for unit tests."""
+
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path

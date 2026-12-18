@@ -15,7 +15,10 @@ const driver = new OpenCodeDriver({
   spawn: (_command, _args, options) => {
     const child = spawnProcess(serve, [], options);
     child.stdout!.on("data", (chunk: Buffer) => {
-      const line = chunk.toString().split("\n").find((l) => l.startsWith("{"));
+      const line = chunk
+        .toString()
+        .split("\n")
+        .find((l) => l.startsWith("{"));
       if (line) opened = JSON.parse(line);
     });
     return child;
@@ -29,9 +32,20 @@ const coordinator = new Coordinator(driver, (event) => {
   ends++;
   if (ends === 1) {
     const { url, password, session } = opened!;
-    spawnProcess("curl", ["-s", "-u", `opencode:${password}`, "-H", "content-type: application/json", "-d",
-      JSON.stringify({ text: "Watcher events for Herdwright. S9 finished. Reply with the single word WOKEN-BY-S9." }),
-      `${url}/api/session/${session}/prompt`], { stdio: "ignore" });
+    spawnProcess(
+      "curl",
+      [
+        "-s",
+        "-u",
+        `opencode:${password}`,
+        "-H",
+        "content-type: application/json",
+        "-d",
+        JSON.stringify({ text: "Watcher events for Herdwright. S9 finished. Reply with the single word WOKEN-BY-S9." }),
+        `${url}/api/session/${session}/prompt`,
+      ],
+      { stdio: "ignore" },
+    );
   } else if (ends === 2) {
     void coordinator.send("Write the single word HELLO to a new file named hello.txt with your edit or write tool, then reply DONE.");
   }

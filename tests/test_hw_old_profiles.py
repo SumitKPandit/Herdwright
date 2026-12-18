@@ -4,6 +4,7 @@ makes them (`tests/old_profiles/make.py`).
 `tests/old_profiles/<tag>/` holds what the release's own `bin/hw` wrote: `profile/...` (every file but `.cache/` and the
 database) and `hw.sql` (a dump of its `db/hw.db`), with paths as `/saved` and one fixed timestamp. Nothing here reads a
 tag: the saved files are committed, so a clone without tags runs the same tests."""
+
 import json
 import os
 import re
@@ -30,9 +31,35 @@ loader.exec_module(make)
 # the tables of the release, as its `bin/hw` SCHEMA wrote them (plus the columns its own `db()` added to an old file)
 TABLES = {
     "tasks": ["id", "title", "ticket", "worktype", "description", "status", "size", "token_cap", "created_at", "updated_at"],
-    "sessions": ["id", "task_id", "repo", "base", "branch", "worktree", "agent", "workspace_id", "pane_id", "claude_session_id",
-                 "pr_url", "status", "external", "model", "effort", "brief", "pr_state", "pr_seen", "scratch", "created_at",
-                 "updated_at", "summary", "hat", "verdict", "verdict_tree", "plan", "core_start"],
+    "sessions": [
+        "id",
+        "task_id",
+        "repo",
+        "base",
+        "branch",
+        "worktree",
+        "agent",
+        "workspace_id",
+        "pane_id",
+        "claude_session_id",
+        "pr_url",
+        "status",
+        "external",
+        "model",
+        "effort",
+        "brief",
+        "pr_state",
+        "pr_seen",
+        "scratch",
+        "created_at",
+        "updated_at",
+        "summary",
+        "hat",
+        "verdict",
+        "verdict_tree",
+        "plan",
+        "core_start",
+    ],
     "questions": ["id", "task_id", "session_id", "question", "answer", "status", "asked_at", "answered_at", "delivered_at"],
     "events": ["id", "task_id", "ts", "kind", "text"],
 }
@@ -57,8 +84,14 @@ class SavedProfileTests(unittest.TestCase):
     def test_each_release_has_its_saved_profile_and_database(self):
         for tag in TAGS:
             with self.subTest(tag):
-                for name in ("hw.sql", "profile/profile.md", "profile/rules.md", "profile/lessons.md",
-                             "profile/config/settings.json", "profile/config/projects.json"):
+                for name in (
+                    "hw.sql",
+                    "profile/profile.md",
+                    "profile/rules.md",
+                    "profile/lessons.md",
+                    "profile/config/settings.json",
+                    "profile/config/projects.json",
+                ):
                     self.assertTrue((SAVED / tag / name).is_file(), f"{tag}: {name} is not saved: python3 tests/old_profiles/make.py {tag}")
 
     def test_the_database_holds_the_tables_of_its_release_and_the_seeded_rows(self):
@@ -67,16 +100,17 @@ class SavedProfileTests(unittest.TestCase):
                 conn = sqlite3.connect(restored(tag, folder) / "db" / "hw.db")
                 self.assertEqual({t: [c[1] for c in conn.execute(f"PRAGMA table_info({t})")] for t in TABLES}, TABLES, tag)
                 self.assertEqual({t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in TABLES}, SEEDED, tag)
-                self.assertEqual([r[0] for r in conn.execute("SELECT title FROM tasks ORDER BY id")],
-                                 ["Add the digest", "Tidy the settings"])
+                self.assertEqual([r[0] for r in conn.execute("SELECT title FROM tasks ORDER BY id")], ["Add the digest", "Tidy the settings"])
                 conn.close()
 
     def test_the_settings_are_the_ones_the_release_stored(self):
         for tag in TAGS:
             with self.subTest(tag):
                 settings = json.loads((SAVED / tag / "profile" / "config" / "settings.json").read_text())
-                self.assertEqual({k: settings[k] for k in ("setup_pending", "plan_approval", "assistant_name")},
-                                 {"setup_pending": True, "plan_approval": True, "assistant_name": "Maple"})
+                self.assertEqual(
+                    {k: settings[k] for k in ("setup_pending", "plan_approval", "assistant_name")},
+                    {"setup_pending": True, "plan_approval": True, "assistant_name": "Maple"},
+                )
 
     def test_the_tables_are_those_of_the_tag(self):
         for tag in TAGS:
@@ -91,7 +125,7 @@ class SavedProfileTests(unittest.TestCase):
                 for table in TABLES:  # what the release's SCHEMA creates is in the saved table (a later column is added by its `db()`)
                     schema_columns = [c[1] for c in conn.execute(f"PRAGMA table_info({table})")]
                     saved_columns = [c[1] for c in saved.execute(f"PRAGMA table_info({table})")]
-                    self.assertEqual(saved_columns[:len(schema_columns)], schema_columns, f"{tag} {table}")
+                    self.assertEqual(saved_columns[: len(schema_columns)], schema_columns, f"{tag} {table}")
                 saved.close()
 
     def test_no_saved_file_holds_a_machine_path_an_email_or_a_deny_listed_term(self):
@@ -103,24 +137,58 @@ class SavedProfileTests(unittest.TestCase):
 
 
 # What a user's coordinator and the desktop app read from a profile: each command exits 0 and prints no traceback.
-READS = [["start"], ["status", "--brief"], ["status", "--full"], ["task", "list"], ["task", "show", "1"], ["task", "show", "2"],
-         ["q", "list"], ["q", "show", "1"], ["q", "show", "2"], ["next"], ["session", "list"], ["queue", "list"], ["doctor"],
-         ["paths"], ["configure"], ["name"], ["runtime"], ["lock", "status"], ["memory", "search", "digest"], ["tidy"],
-         ["ready", "1"], ["compaction-level"], ["team", "list"], ["team", "check"]]
+READS = [
+    ["start"],
+    ["status", "--brief"],
+    ["status", "--full"],
+    ["task", "list"],
+    ["task", "show", "1"],
+    ["task", "show", "2"],
+    ["q", "list"],
+    ["q", "show", "1"],
+    ["q", "show", "2"],
+    ["next"],
+    ["session", "list"],
+    ["queue", "list"],
+    ["doctor"],
+    ["paths"],
+    ["configure"],
+    ["name"],
+    ["runtime"],
+    ["lock", "status"],
+    ["memory", "search", "digest"],
+    ["tidy"],
+    ["ready", "1"],
+    ["compaction-level"],
+    ["team", "list"],
+    ["team", "check"],
+]
 # Commands of `bin/hw` (COMMANDS) that are not in READS, and where they are checked instead or why they are left out.
 # What each shows of the saved profile (the open question only: `q list` lists open ones; the answered one is `q show 1`).
-SHOWS = {"task list": ["Add the digest", "Tidy the settings"], "q list": ["Should it mention parked tasks?"],
-         "q show 1": ["Which day does the digest cover?", "The day before."], "name": ["Maple"],
-         "runtime": ["claude"],  # the saved profile stores none: the install's default
-         "team list": ["no team"],
-         "configure": ["claude-test", "high", "3 open Claude Code sessions", "plan approval on:"], "task show 1": ["Add the digest", "build-t1", "review-t1"]}
+SHOWS = {
+    "task list": ["Add the digest", "Tidy the settings"],
+    "q list": ["Should it mention parked tasks?"],
+    "q show 1": ["Which day does the digest cover?", "The day before."],
+    "name": ["Maple"],
+    "runtime": ["claude"],  # the saved profile stores none: the install's default
+    "team list": ["no team"],
+    "configure": ["claude-test", "high", "3 open Claude Code sessions", "plan approval on:"],
+    "task show 1": ["Add the digest", "build-t1", "review-t1"],
+}
 ELSEWHERE = {c: "written to a saved profile below (WriteOnSavedProfileTests)" for c in ("task", "q", "log", "name", "configure", "setup-done", "ack")}
-ELSEWHERE |= {c: "needs a live herdr pane or agent session: tests/test_e2e_*.py and test_hw_assign.py run it in the fake world"
-              for c in ("spawn", "prompt", "relay", "relay-post", "adopt", "close", "watch", "hook", "coordinator", "runner")}
-ELSEWHERE |= {c: "acts on a repo's worktree and plan files, which a saved profile has none of (its sessions are closed)"
-              for c in ("plan", "gate", "merge", "brief", "landed", "closed-work-check", "repo")}
-ELSEWHERE |= {"board": "serves for ever: its data is read below (BOARD_DATA)", "first-run": "refuses a profile that exists: it is for a new user",
-              "help": "reads no profile"}
+ELSEWHERE |= {
+    c: "needs a live herdr pane or agent session: tests/test_e2e_*.py and test_hw_assign.py run it in the fake world"
+    for c in ("spawn", "prompt", "relay", "relay-post", "adopt", "close", "watch", "hook", "coordinator", "runner")
+}
+ELSEWHERE |= {
+    c: "acts on a repo's worktree and plan files, which a saved profile has none of (its sessions are closed)"
+    for c in ("plan", "gate", "merge", "brief", "landed", "closed-work-check", "repo")
+}
+ELSEWHERE |= {
+    "board": "serves for ever: its data is read below (BOARD_DATA)",
+    "first-run": "refuses a profile that exists: it is for a new user",
+    "help": "reads no profile",
+}
 READ_FIRST_WORDS = {args[0] for args in READS}
 PROGRAM = os.environ.get("FAKE_HW_PROGRAM")  # another checkout's bin/hw, to open the saved profiles with it (BreakingChangeIsCaughtTests)
 BOARD_DATA = """
@@ -134,6 +202,7 @@ print(json.dumps(eval(sys.argv[2])))
 
 class SavedProfileCase(unittest.TestCase):
     """A world whose profile is the saved one of `TAG`, opened by the current code (or the checkout FAKE_HW_PROGRAM names)."""
+
     TAG = None
 
     def setUp(self):
@@ -161,8 +230,11 @@ class SavedProfileCase(unittest.TestCase):
     def files(self):
         """What a user wrote by hand and a release must not touch: the profile's notes, rules, lessons and briefs."""
         folder = self.w.profile
-        return {p.relative_to(folder).as_posix(): p.read_bytes() for p in sorted(folder.rglob("*"))
-                if p.is_file() and p.relative_to(folder).parts[0] in ("profile.md", "rules.md", "lessons.md", "briefs")}
+        return {
+            p.relative_to(folder).as_posix(): p.read_bytes()
+            for p in sorted(folder.rglob("*"))
+            if p.is_file() and p.relative_to(folder).parts[0] in ("profile.md", "rules.md", "lessons.md", "briefs")
+        }
 
     def settings(self):
         return json.loads((self.w.profile / "config" / "settings.json").read_text())
@@ -181,7 +253,9 @@ class SavedProfileCase(unittest.TestCase):
 
     def in_hw(self, expression):
         """The value of a Python expression about the loaded `bin/hw`, as the board's server and the app's reads see it."""
-        r = subprocess.run([sys.executable, "-c", BOARD_DATA, PROGRAM or str(HOME / "bin" / "hw"), expression], env=self.w.env(), capture_output=True, text=True)
+        r = subprocess.run(
+            [sys.executable, "-c", BOARD_DATA, PROGRAM or str(HOME / "bin" / "hw"), expression], env=self.w.env(), capture_output=True, text=True
+        )
         self.assertEqual((r.returncode, "Traceback" in r.stderr), (0, False), r.stdout + r.stderr)
         return json.loads(r.stdout)
 
@@ -197,8 +271,9 @@ class OpenedBy(SavedProfileCase):
 
     def test_every_command_is_read_here_or_named_with_its_reason(self):
         commands = set(self.in_hw("sorted(hw.COMMANDS)"))
-        self.assertEqual(commands - READ_FIRST_WORDS - set(ELSEWHERE), set(),
-                         "a new command of bin/hw: read it in READS on a saved profile, or name its reason in ELSEWHERE")
+        self.assertEqual(
+            commands - READ_FIRST_WORDS - set(ELSEWHERE), set(), "a new command of bin/hw: read it in READS on a saved profile, or name its reason in ELSEWHERE"
+        )
         self.assertEqual((READ_FIRST_WORDS | set(ELSEWHERE)) - commands, set(), "a command that bin/hw no longer has")
 
 
@@ -210,7 +285,7 @@ class NothingLostTests(SavedProfileCase):
         for table, columns in self.saved_columns.items():
             self.assertLessEqual(set(columns), set(after_columns[table]), f"{self.TAG}: a column of {table} is gone")
         for table, rows in self.saved_rows.items():
-            kept = [{c: r[c] for c in self.saved_columns[table]} for r in self.rows()[table][:len(rows)]]
+            kept = [{c: r[c] for c in self.saved_columns[table]} for r in self.rows()[table][: len(rows)]]
             self.assertEqual(kept, rows, f"{self.TAG}: a saved row of {table} changed")
         saved = json.loads((SAVED / self.TAG / "profile" / "config" / "settings.json").read_text())
         self.assertEqual({k: v for k, v in self.settings().items() if k in saved}, saved)
@@ -261,8 +336,12 @@ del _case, _name, _tag  # a leftover name would be collected as a test class its
 def checkout_copy(folder, *edits):
     """A throwaway copy of this checkout's core (not the profile, the app, the docs or the tests) as a git repo, with each
     `(file, old, new)` of `edits` applied: a change someone could make by mistake. Returns its `bin/hw`."""
-    names = subprocess.run(["git", "-C", str(HOME), "ls-files", "-z", "--", ".", ":(exclude)profile", ":(exclude)app",
-                            ":(exclude)docs", ":(exclude)tests"], capture_output=True, text=True, check=True).stdout
+    names = subprocess.run(
+        ["git", "-C", str(HOME), "ls-files", "-z", "--", ".", ":(exclude)profile", ":(exclude)app", ":(exclude)docs", ":(exclude)tests"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
     for name in filter(None, names.split("\0")):
         if (HOME / name).is_file():
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
@@ -272,21 +351,26 @@ def checkout_copy(folder, *edits):
         assert old in text, f"{name} has no {old!r}: the break no longer applies"
         (folder / name).write_text(text.replace(old, new))
     for step in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "copy"]):
-        subprocess.run(["git", "-C", str(folder), "-c", "user.name=T", "-c", "user.email=t@example.invalid", *step],
-                       check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(folder), "-c", "user.name=T", "-c", "user.email=t@example.invalid", *step], check=True, capture_output=True)
     return folder / "bin" / "hw"
 
 
 class BreakingChangeIsCaughtTests(unittest.TestCase):
     """The saved-profile tests run against a copy of the checkout with one deliberate break; they must fail and say which
     profile and command. Run against the copy unbroken they pass, so the failure is the break's."""
+
     def saved_profile_tests_on(self, *cases, edits=()):
         """(exit code, output) of the saved profile of v0.1.0's `cases` run on a copy with `edits`."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         program = checkout_copy(Path(folder.name), *edits)
-        r = subprocess.run([sys.executable, "-B", "-m", "unittest", *(f"test_hw_old_profiles.{c}_v0_1_0" for c in cases)],
-                           cwd=HOME / "tests", env=os.environ | {"FAKE_HW_PROGRAM": str(program)}, capture_output=True, text=True)
+        r = subprocess.run(
+            [sys.executable, "-B", "-m", "unittest", *(f"test_hw_old_profiles.{c}_v0_1_0" for c in cases)],
+            cwd=HOME / "tests",
+            env=os.environ | {"FAKE_HW_PROGRAM": str(program)},
+            capture_output=True,
+            text=True,
+        )
         return r.returncode, r.stderr
 
     def test_the_unbroken_copy_passes(self):
@@ -295,19 +379,20 @@ class BreakingChangeIsCaughtTests(unittest.TestCase):
 
     def test_a_renamed_column_fails_the_commands_that_read_it(self):
         code, out = self.saved_profile_tests_on(
-            "OpenedBy", edits=[(f, "answered_at", "resolved_at") for f in ("bin/lib/hwlib.py", "bin/lib/hw/store.py", "bin/lib/hw/tasks.py")])
+            "OpenedBy", edits=[(f, "answered_at", "resolved_at") for f in ("bin/lib/hwlib.py", "bin/lib/hw/store.py", "bin/lib/hw/tasks.py")]
+        )
         self.assertNotEqual(code, 0)
         self.assertRegex(out, r"\[v0\.1\.0 q show 1\]")  # the profile and the command that cannot read the column
 
     def test_a_settings_key_the_code_stops_reading_fails_the_command_that_shows_it(self):
-        code, out = self.saved_profile_tests_on(
-            "OpenedBy", edits=[("bin/lib/hwlib.py", 'settings().get("assistant_name")', 'settings().get("display_name")')])
+        code, out = self.saved_profile_tests_on("OpenedBy", edits=[("bin/lib/hwlib.py", 'settings().get("assistant_name")', 'settings().get("display_name")')])
         self.assertNotEqual(code, 0)
         self.assertRegex(out, r"\[v0\.1\.0 name\]")
 
     def test_a_settings_key_the_code_drops_when_it_writes_fails_the_write_check(self):
         code, out = self.saved_profile_tests_on(
-            "WriteOnSavedProfileTests", edits=[("bin/lib/hw/board.py", "merged = seed | read_json(path, {}) | values", "merged = seed | values")])
+            "WriteOnSavedProfileTests", edits=[("bin/lib/hw/board.py", "merged = seed | read_json(path, {}) | values", "merged = seed | values")]
+        )
         self.assertNotEqual(code, 0)
         self.assertIn("WriteOnSavedProfileTests_v0_1_0", out)
         self.assertIn("plan_approval", out)
@@ -345,8 +430,7 @@ TINY_HW = textwrap.dedent('''\
 
 
 def git(folder, *args):
-    subprocess.run(["git", "-C", str(folder), "-c", "user.name=T", "-c", "user.email=t@example.invalid", *args],
-                   check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(folder), "-c", "user.name=T", "-c", "user.email=t@example.invalid", *args], check=True, capture_output=True)
 
 
 class GeneratorTests(unittest.TestCase):
@@ -378,10 +462,13 @@ class GeneratorTests(unittest.TestCase):
         make.make(self.repo, "v9.9.9", second)
         profile = (first / "profile" / "profile.md").read_text()
         self.assertIn(f"on 2026-01-01 at {make.SAVED}/profile", profile)
-        self.assertEqual(len(re.findall(r"'2026-01-01 00:00'", (first / "hw.sql").read_text())),
-                         len(make.COMMANDS) - 1 + 2 * len(make.SESSIONS))  # one per event, two per session
-        self.assertEqual({p.relative_to(first): p.read_bytes() for p in first.rglob("*") if p.is_file()},
-                         {p.relative_to(second): p.read_bytes() for p in second.rglob("*") if p.is_file()})
+        self.assertEqual(
+            len(re.findall(r"'2026-01-01 00:00'", (first / "hw.sql").read_text())), len(make.COMMANDS) - 1 + 2 * len(make.SESSIONS)
+        )  # one per event, two per session
+        self.assertEqual(
+            {p.relative_to(first): p.read_bytes() for p in first.rglob("*") if p.is_file()},
+            {p.relative_to(second): p.read_bytes() for p in second.rglob("*") if p.is_file()},
+        )
 
     def test_a_file_that_holds_an_email_is_not_written(self):
         (self.repo / "bin" / "leak").write_text("")

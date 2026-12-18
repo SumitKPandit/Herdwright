@@ -16,16 +16,23 @@ const classic = [...html.matchAll(/<script(?![^>]*type="module")[^>]*src="([^"]+
 /** Runs one built classic script in a page stand-in; returns the theme it set. */
 function themeAfter(file: string, saved: string | null, systemDark: boolean): string | undefined {
   const root = { dataset: {} as Record<string, string> };
-  runInNewContext(readFileSync(join(RENDERER, file), "utf8"), {
-    document: { documentElement: root },
-    localStorage: { getItem: () => saved },
-    matchMedia: () => ({ matches: systemDark }),
-  }, { filename: file });
+  runInNewContext(
+    readFileSync(join(RENDERER, file), "utf8"),
+    {
+      document: { documentElement: root },
+      localStorage: { getItem: () => saved },
+      matchMedia: () => ({ matches: systemDark }),
+    },
+    { filename: file },
+  );
   return root.dataset.theme;
 }
 
 test("the window loads a classic theme script", () => {
-  assert.ok(classic.some((file) => file.startsWith("theme.")), html);
+  assert.ok(
+    classic.some((file) => file.startsWith("theme.")),
+    html,
+  );
 });
 
 test("the theme follows the system when nothing is saved, and the saved choice over it", () => {
@@ -48,8 +55,15 @@ test("the logo and the assistant's name clear the macOS window buttons", () => {
   const top = /<header class="who-bar"[^>]*>([\s\S]*?)<\/header>/.exec(html)?.[1] ?? "";
   assert.match(top, /<svg class="logo"[\s\S]*<\/svg><div class="who"><h1 id="assistant">/, "the logo right before the name");
   const padding = /padding: [^;]* var\(--window-buttons\);/.test(rule(".who-bar")) ? /--window-buttons: (\d+)px/.exec(css)?.[1] : undefined;
-  assert.ok(padding && Number(padding) > WINDOW_BUTTONS_END, `.who-bar {${rule(".who-bar")}} must pad its left by --window-buttons, over ${WINDOW_BUTTONS_END}px`);
-  assert.match(rule(".window.list-hidden .content-head"), /padding-left: var\(--window-buttons\);/, "with the list hidden, the one bar clears them too (design F13)");
+  assert.ok(
+    padding && Number(padding) > WINDOW_BUTTONS_END,
+    `.who-bar {${rule(".who-bar")}} must pad its left by --window-buttons, over ${WINDOW_BUTTONS_END}px`,
+  );
+  assert.match(
+    rule(".window.list-hidden .content-head"),
+    /padding-left: var\(--window-buttons\);/,
+    "with the list hidden, the one bar clears them too (design F13)",
+  );
   assert.doesNotMatch(css, /\n\.bar \{/, "no other bar is drawn under the buttons");
 });
 

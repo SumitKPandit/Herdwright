@@ -34,8 +34,11 @@ export class BoardModel {
     const isOpen = this.opened.has(stage.name);
     const hidden = isOpen ? 0 : Math.max(stage.cards.length - CARDS_SHOWN, 0);
     const button = isOpen ? "Show fewer" : hidden ? `+${hidden + stage.more} more` : null;
-    return { cards: hidden ? stage.cards.slice(0, CARDS_SHOWN) : stage.cards, button,
-      older: stage.more && (!hidden || isOpen) ? `+${stage.more} older` : null };
+    return {
+      cards: hidden ? stage.cards.slice(0, CARDS_SHOWN) : stage.cards,
+      button,
+      older: stage.more && (!hidden || isOpen) ? `+${stage.more} older` : null,
+    };
   }
 
   toggle(stage: string): void {
@@ -61,9 +64,14 @@ export class BoardModel {
     const found = this.task ? this.find(this.task) : null;
     if (!found) return null;
     const sessions = workers.filter((w) => w.task === found.card.task);
-    return { task: found.card.task, title: found.card.title, stage: found.stage, sessions,
+    return {
+      task: found.card.task,
+      title: found.card.title,
+      stage: found.stage,
+      sessions,
       shown: sessions.find((w) => w.session === this.session) ?? sessions[0] ?? null,
-      questions: needs.filter((c) => c.task === found.card.task && c.kind === "question") };
+      questions: needs.filter((c) => c.task === found.card.task && c.kind === "question"),
+    };
   }
 
   private find(task: string): { card: BoardCard; stage: string } | null {
