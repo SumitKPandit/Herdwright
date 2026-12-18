@@ -18,7 +18,7 @@ const word = (value: unknown): value is string => typeof value === "string" && /
 /** The `configure` flags of a named change; null when it is not one the page may make. */
 function flagsFor(change: SettingChange): string[] | null {
   if (typeof change !== "object" || change === null) return null;
-  if (change.setting === "go-ahead") return change.name in GO_AHEADS && onOff(change.on) ? [GO_AHEADS[change.name], onOff(change.on)!] : null;
+  if (change.setting === "go-ahead") return Object.hasOwn(GO_AHEADS, change.name) && onOff(change.on) ? [GO_AHEADS[change.name], onOff(change.on)!] : null;
   if (change.setting === "plan-approval" || change.setting === "team-mode") return onOff(change.on) ? [`--${change.setting}`, onOff(change.on)!] : null;
   if (change.setting === "max-sessions") {
     if (change.value === null) return ["--clear", "max-sessions"];
