@@ -328,7 +328,8 @@ class PretoolTests(unittest.TestCase):
                     "gh --repo=SumitKPandit/Herdwright pr create", "gh -RSumitKPandit/Herdwright pr create",
                     "gh pr -R SumitKPandit/Herdwright create", "gh pr -RSumitKPandit/Herdwright create",
                     "gh pr --repo SumitKPandit/Herdwright create", "gh pr --repo=SumitKPandit/Herdwright create",
-                    "gh -R a/b -R c/d pr create", "gh -R a/b pr --repo c/d create"):
+                    "gh -R a/b -R c/d pr create", "gh -R a/b pr --repo c/d create",
+                    "gh pr --draft create", "gh pr --hostname x create", "gh --help pr create"):
             self.assertIn("bin/hw-pr create", bash(cmd), cmd)  # the refusal names the way that checks the gate
             self.assertIn("bin/hw-pr create", bash(cmd, cwd="/hw-home/docs"), cmd)
         self.assertIsNone(bash("echo gh pr create"))

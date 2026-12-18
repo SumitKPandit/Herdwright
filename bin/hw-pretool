@@ -152,7 +152,7 @@ def commands_problem(toks, cwd, roots, protected, top=True):
             continue
         if name == "git" and (problem := git_problem(words, before, here, roots, protected, moved)):
             return problem
-        if name == "gh" and gh_subcommand(words) == ["pr", "create"] and (
+        if name == "gh" and opens_pr(words) and (
                 here is None or inside(here, roots[:1], "/") or hwlib.is_herdwright_checkout(here)):
             return ("`gh pr create` in a Herdwright checkout skips the core PR gate (the full suite on the head's code, and "
                     "review and qa of every task in its commits): open it with `bin/hw-pr create --head <ref> --base <ref> "
@@ -175,16 +175,10 @@ def commands_problem(toks, cwd, roots, protected, top=True):
     return None
 
 
-def gh_subcommand(words):
-    """The first two words of a `gh` command's subcommand, with every `-R <repo>`, `-R<repo>`, `--repo <repo>` and
-    `--repo=<repo>` dropped wherever it stands (gh accepts the flag before and between the subcommand's words)."""
-    rest, kept = iter(str(w) for w in words[1:]), []
-    for word in rest:
-        if word in ("-R", "--repo"):
-            next(rest, None)
-        elif not (word.startswith("--repo=") or word.startswith("-R")):
-            kept.append(word)
-    return kept[:2]
+def opens_pr(words):
+    """Whether a `gh` command has the word `pr` and, later, the word `create`, with any flags or values around them."""
+    rest = [str(w) for w in words[1:]]
+    return "pr" in rest and "create" in rest[rest.index("pr") + 1:]
 
 
 def git_problem(words, before, here, roots, protected, moved=()):

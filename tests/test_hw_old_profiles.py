@@ -112,7 +112,7 @@ READS = [["start"], ["status", "--brief"], ["status", "--full"], ["task", "list"
 SHOWS = {"task list": ["Add the digest", "Tidy the settings"], "q list": ["Should it mention parked tasks?"],
          "q show 1": ["Which day does the digest cover?", "The day before."], "name": ["Maple"],
          "runtime": ["claude"],  # the saved profile stores none: the install's default
-         "configure": ["claude-test", "high"], "task show 1": ["Add the digest", "build-t1", "review-t1"]}
+         "configure": ["claude-test", "high", "3 open Claude Code sessions", "plan approval on:"], "task show 1": ["Add the digest", "build-t1", "review-t1"]}
 ELSEWHERE = {c: "written to a saved profile below (WriteOnSavedProfileTests)" for c in ("task", "q", "log", "name", "configure", "setup-done", "ack")}
 ELSEWHERE |= {c: "needs a live herdr pane or agent session: tests/test_e2e_*.py and test_hw_assign.py run it in the fake world"
               for c in ("spawn", "prompt", "relay", "relay-post", "adopt", "close", "watch", "hook", "coordinator", "runner")}
