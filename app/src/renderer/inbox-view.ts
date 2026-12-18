@@ -6,9 +6,11 @@ import { api, byId, element, type ShownEvent } from "./api.ts";
 import { BoardModel } from "./board.ts";
 import { BoardView } from "./board-view.ts";
 import { ChatView } from "./chat.ts";
-import { BOARD, CONVERSATION, InboxModel, SETTINGS, type Row, type Store } from "./inbox.ts";
+import { BOARD, CONVERSATION, InboxModel, SETTINGS, TEAM, type Row, type Store } from "./inbox.ts";
 import { SettingsView } from "./settings-view.ts";
 import { WORDS } from "./settings-words.ts";
+import { WORDS as TEAM_WORDS } from "./team-words.ts";
+import { TeamView } from "./team-view.ts";
 import { WorkerScreen } from "./workers-view.ts";
 import { WorkersModel } from "./workers.ts";
 import { NEXT_ITEM } from "../shared/messages.ts";
@@ -24,6 +26,7 @@ export class InboxView {
   private readonly board = new BoardModel();
   private readonly boardView: BoardView;
   private readonly settings = new SettingsView();
+  private readonly team: TeamView;
   private readonly screen = new WorkerScreen();
   private readonly workers = new WorkersModel();
   private workersRead = false;
@@ -47,6 +50,7 @@ export class InboxView {
         this.draw();
       },
     });
+    this.team = new TeamView(assistant);
     this.boardView = new BoardView(this.board, { changed: () => this.draw() });
     for (const id of ["assistant", "strip-assistant"]) byId(id).textContent = assistant;
     byId("hide-list").addEventListener("click", () => this.toggleList());
@@ -140,6 +144,7 @@ export class InboxView {
     this.note("workers-note", this.problems.workers, !this.workersRead ? "Reading workers…" : this.workers.rows.length ? null : "No worker is running.");
     byId("conversation-rows").replaceChildren(this.row(sections.conversation));
     byId("board-rows").replaceChildren(this.row(sections.board));
+    byId("team-rows").replaceChildren(this.row({ key: TEAM, title: TEAM_WORDS.title, meta: [] }));
     byId("worker-rows").replaceChildren(...sections.workers.map((r) => this.row(r)));
   }
 
@@ -168,9 +173,10 @@ export class InboxView {
   /** The selected item in the content area; redrawn only when what it shows changed (keeps the answer box as typed). */
   private drawContent(): void {
     const key = this.model.selected;
-    const kind = key === CONVERSATION ? "conversation" : key === BOARD ? "board" : key === SETTINGS ? "settings" : "worker";
+    const kind = key === CONVERSATION ? "conversation" : key === BOARD ? "board" : key === TEAM ? "team" : key === SETTINGS ? "settings" : "worker";
     byId("conversation").hidden = kind !== "conversation";
     byId("settings-view").hidden = kind !== "settings";
+    byId("team-view").hidden = kind !== "team";
     if (kind === "settings") byId("settings-open").setAttribute("aria-current", "true");
     else byId("settings-open").removeAttribute("aria-current");
     this.settings.shown(kind === "settings");
@@ -182,6 +188,13 @@ export class InboxView {
     }
     byId("worker-view").hidden = kind !== "worker";
     byId("board-view").hidden = kind !== "board";
+    this.team.shown(kind === "team");
+    if (kind === "team") {
+      byId("content-title").textContent = TEAM_WORDS.title;
+      byId("content-meta").textContent = TEAM_WORDS.line;
+      this.drawnContent = key;
+      return;
+    }
     const worker = this.workers.rows.find((w) => `worker:${w.session}` === key) ?? null;
     if (kind === "board") return this.drawBoard();
     this.screen.show(worker);

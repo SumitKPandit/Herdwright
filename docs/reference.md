@@ -430,8 +430,8 @@ her voice card. `bin/hw team check` exits 1 naming each file that cannot be used
 the team with each bad file marked, nothing skipped silently.
 <!-- test: test_hw_team.py::TeammateFileTests.test_each_bad_file_is_named_with_its_problem -->
 `bin/hw team list --json` and `bin/hw configure --json` print the same facts as one JSON object for a program, the
-colour of each teammate included; the text output stays as it is.
-<!-- test: test_hw_team.py::TeamListAsJson.test_each_teammate_with_colour_and_each_bad_file_with_its_problem; test_hw_team.py::TeamCommandTests.test_the_text_list_is_pinned_line_for_line; test_hw_configure.py::ConfigureAsJson.test_every_value_is_printed_as_stored_and_nothing_is_written; test_hw_configure.py::TeamModeTests.test_the_whole_text_report_of_a_fully_set_profile_is_pinned -->
+colour and skills of each teammate included; the text output stays as it is.
+<!-- test: test_hw_team.py::TeamListAsJson.test_each_teammate_with_colour_and_each_bad_file_with_its_problem; test_hw_team.py::TeamListAsJson.test_a_teammates_skills_are_listed_none_is_an_empty_list; test_hw_team.py::TeamCommandTests.test_the_text_list_is_pinned_line_for_line; test_hw_configure.py::ConfigureAsJson.test_every_value_is_printed_as_stored_and_nothing_is_written; test_hw_configure.py::TeamModeTests.test_the_whole_text_report_of_a_fully_set_profile_is_pinned -->
 
 **Each step goes to a free teammate who fits, chosen by code with no model call.** When a step is due (a plan, a
 build, a review, a QA, an analysis) it goes to an active teammate whose roles include it and who has no session open

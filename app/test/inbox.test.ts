@@ -79,6 +79,21 @@ test("the Board row is never handed on, whatever the board holds (T427)", () => 
   assert.equal(model.selected, "board");
 });
 
+test("the Team page stays selected whatever the board and workers hold (T488)", () => {
+  const { model } = inbox();
+  model.workersRead([worker("S1", "T1")]);
+  model.select("worker:S1");
+  model.select("team");
+  assert.equal(model.selected, "team");
+  model.workersRead([]); // a worker's row is handed on when it is gone; the Team page is not
+  model.boardRead(0, []);
+  model.changed();
+  assert.equal(model.selected, "team");
+  assert.deepEqual(Object.keys(model.sections()), ["conversation", "board", "workers", "count"]); // the Team row is no section either
+  model.select("settings");
+  assert.equal(model.selected, "settings");
+});
+
 test("the Settings page stays selected whatever the board and workers hold (T487)", () => {
   const { model } = inbox();
   model.workersRead([worker("S1", "T1")]);
