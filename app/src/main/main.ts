@@ -29,8 +29,9 @@ import {
   type SetupDeps,
   type SetupReport,
 } from "./setup.ts";
+import { changeSetting, listModels, readSettings } from "./settings.ts";
 import { useLoginShellPath } from "./shell-path.ts";
-import type { Attachment, CoordinatorEvent, ModelChoice } from "../shared/types.ts";
+import type { Attachment, CoordinatorEvent, ModelChoice, SettingChange } from "../shared/types.ts";
 
 dropLauncherSession(process.env); // before anything runs bin/hw or the coordinator
 const run = promisify(execFile);
@@ -194,6 +195,11 @@ ipcMain.handle(
   (_event, runtime: Runtime) => runtime === "opencode" && !readJson(join(folder!, "profile", "config", "opencode.json")).model,
 );
 ipcMain.handle("setup:models", () => modelChoices(folder!, setupDeps()));
+ipcMain.handle("settings:read", () => readSettings(folder!, setupDeps()));
+ipcMain.handle("settings:change", (_event, change: SettingChange) => changeSetting(folder!, change, setupDeps()));
+ipcMain.handle("settings:models", (_event, runtime: Runtime) =>
+  listModels(runtime, folder!, setupDeps(), async () => (await started.coordinator?.choices()) ?? []),
+);
 ipcMain.handle("setup:storeModel", (_event, model: string, variant: string | null) => storeModel(folder!, model, variant, setupDeps()));
 ipcMain.handle("setup:profile", () => existsSync(join(folder!, "profile", "profile.md")));
 ipcMain.handle("setup:makeProfile", (_event, user: string, assistant: string) => makeProfile(folder!, user, assistant, setupDeps()));

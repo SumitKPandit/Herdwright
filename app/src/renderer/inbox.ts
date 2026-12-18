@@ -6,7 +6,7 @@ import type { NeedsItem, Worker } from "../shared/types.ts";
 
 export type Store = { getItem(key: string): string | null; setItem(key: string, value: string): void };
 
-/** A row's key: "conversation", "board" or "worker:<session>". */
+/** A row's key: "conversation", "board" or "worker:<session>"; or "settings", the entry in the list's foot. */
 export type RowKey = string;
 export type Row = { key: RowKey; title: string; meta: string[]; waiting?: boolean; new?: boolean };
 export type Sections = { conversation: Row; board: Row; workers: Row[]; count: string | null };
@@ -17,6 +17,7 @@ export const HOLD_MS = 2 * 60_000;
 export const LIST_HIDDEN_KEY = "herdwright-app-list-hidden";
 export const CONVERSATION = "conversation";
 export const BOARD = "board";
+export const SETTINGS = "settings"; // the entry in the list's foot: selected like a row, never handed on, no section
 
 export const WORKER_STATES: Record<string, string> = { running: "working", waiting_user: "waits on you" };
 
@@ -153,7 +154,7 @@ export class InboxModel {
 
   private listed(key: RowKey): boolean {
     if (key.startsWith("worker:")) return this.workers.some((w) => `worker:${w.session}` === key);
-    return key === CONVERSATION || key === BOARD;
+    return key === CONVERSATION || key === BOARD || key === SETTINGS;
   }
 
   private inProgress(): string {

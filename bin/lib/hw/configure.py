@@ -43,6 +43,25 @@ def configure_report(runtime):
     return lines + [f"stored in     {path}"]
 
 
+def configure_state(runtime):
+    """What `configure_report` reads, for a program (`configure --json`, the desktop app's Settings page): every value as
+    stored, off as false and a choice never made as null, with the words the text report adds in `notes`."""
+    keys = MODEL_CONFIG[runtime][1]
+    choice = lambda own: {key: own.get(key) for key in keys}  # noqa: E731
+    return {
+        "runtime": runtime,
+        "choice_keys": list(keys),
+        "efforts": hwlib.EFFORTS if runtime == "claude" else None,
+        "every_session": choice(model_choice(runtime)),
+        "steps": {step: choice(step_own_choice(runtime, step)) for step in STEPS},
+        "max_sessions": runtime_config(runtime).get("max_running"),
+        "plan_approval": hwlib.plan_approval(),
+        "team_mode": hwlib.team_mode_on(),
+        "go_aheads": {key: getattr(hwlib, key + "_on")() for key, _ in GO_AHEADS.values()},
+        "notes": {"coordinator": COORDINATOR_NOTE, "team_mode": TEAM_MODE_LINE},
+    }
+
+
 def go_aheads_line():
     """configure's line on the standing go-aheads: each by name, on or off."""
     return "standing go-aheads  " + " · ".join(f"{name} {'on' if getattr(hwlib, key + '_on')() else 'off'}" for key, name in GO_AHEADS.values())
@@ -63,7 +82,7 @@ def store_step(runtime, step, values):
 def cmd_configure(args):
     """configure [--model <model>] [--effort <effort> | --variant <variant>] [--max-sessions <n>] [--step <step>]
     [--plan-approval on|off] [--team-mode on|off] [--token-cap on|off] [--auto-merge on|off] [--auto-plan-approval on|off]
-    [--core-sync-after-merge on|off] [--clear <key>]…
+    [--core-sync-after-merge on|off] [--clear <key>]… [--json]
     — show, set or clear what the user chose for the sessions Herdwright starts: the model, its effort (Claude Code)
     or variant (OpenCode), and how many sessions may be open at once. Herdwright ships no model, effort or variant:
     what is not set is not passed, so Claude Code's own default applies; OpenCode needs a model, which `coordinator`
@@ -79,8 +98,10 @@ def cmd_configure(args):
     holds each task's own cap again. The standing go-aheads, each on by default: --auto-merge off stops the conductor
     merging a task whose review and QA are clean; --auto-plan-approval off makes every plan wait for the user when plan
     approval is on; --core-sync-after-merge off stops it carrying the merged core commits to the local main.
-    --clear <key> (model, effort, variant, max-sessions) removes a choice. Prints what now holds."""
+    --clear <key> (model, effort, variant, max-sessions) removes a choice. Prints what now holds; --json (anywhere in the
+    arguments) prints it as one JSON object for a program instead of the text."""
     runtime = install_runtime()
+    as_json, args = "--json" in args, [arg for arg in args if arg != "--json"]
     path, keys = MODEL_CONFIG[runtime]
     values, step, approval, team, caps, go_aheads = {}, None, None, None, None, {}
     while args:
@@ -172,6 +193,8 @@ def cmd_configure(args):
         if runtime == "opencode" and values.keys() & {"model", "variant"} and not (runtime_config(runtime) | values).get("model"):
             die(NO_OPENCODE_MODEL)
         store_config(path, values)
+    if as_json:
+        return print(json.dumps(configure_state(runtime)))
     print("\n".join(configure_report(runtime) + ([COORDINATOR_NOTE] if step == COORDINATOR else [])))
 
 

@@ -326,6 +326,13 @@ updates Herdwright; rebuild the app only for a new version of the app itself.
   permission requests included, and drops as you answer them. The app has no switch and shows no banner: macOS does
   not let the ad-hoc-signed app post notifications.
   <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass -->
+- Settings, in the list's foot, opens one page with what `bin/hw configure` holds, in four groups: Team (the team mode
+  switch and the teammates, read only), Models (the model and effort of every session and of each step, each a choice
+  from the runtime's own list, the effort following the model), Go-aheads (plan approval and the three standing
+  go-aheads) and Sessions (how many may be open). A change is held until its group's Save, which runs one
+  `bin/hw configure` command per changed setting and shows what the command now holds; a value the command refuses
+  shows its words and changes nothing. The page copies no rule of the command.
+  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_configure.py::ConfigureAsJson.test_a_refused_value_is_the_commands_own_words_and_stores_nothing -->
 - The app starts herdr itself: when its window opens and every 30 s after, `bin/hw runner start` starts herdr's
   server unless one runs, in a session of its own, so closing a terminal or quitting the app leaves it and the workers
   running. A server you started yourself is used as it is. A server that does not come up is said in the chat once;
@@ -422,6 +429,9 @@ configured with. `skills` is only written down: nothing yet limits a session to 
 her voice card. `bin/hw team check` exits 1 naming each file that cannot be used and why, and `bin/hw team list` shows
 the team with each bad file marked, nothing skipped silently.
 <!-- test: test_hw_team.py::TeammateFileTests.test_each_bad_file_is_named_with_its_problem -->
+`bin/hw team list --json` and `bin/hw configure --json` print the same facts as one JSON object for a program, the
+colour of each teammate included; the text output stays as it is.
+<!-- test: test_hw_team.py::TeamListAsJson.test_each_teammate_with_colour_and_each_bad_file_with_its_problem; test_hw_team.py::TeamCommandTests.test_the_text_list_is_pinned_line_for_line; test_hw_configure.py::ConfigureAsJson.test_every_value_is_printed_as_stored_and_nothing_is_written; test_hw_configure.py::TeamModeTests.test_the_whole_text_report_of_a_fully_set_profile_is_pinned -->
 
 **Each step goes to a free teammate who fits, chosen by code with no model call.** When a step is due (a plan, a
 build, a review, a QA, an analysis) it goes to an active teammate whose roles include it and who has no session open

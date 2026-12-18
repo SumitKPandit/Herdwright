@@ -108,6 +108,27 @@ class TeamModeTests(ConfigureCase):
             ],
         )
 
+    def test_the_whole_text_report_of_a_fully_set_profile_is_pinned(self):
+        """T487: `configure --json` is added beside the text, which the user reads and others rely on: every line stays as it is."""
+        self.configure("--model", "opus", "--effort", "high", "--max-sessions", "4", "--plan-approval", "on", "--team-mode", "on")
+        self.configure("--token-cap", "off", "--auto-merge", "off", "--core-sync-after-merge", "off")
+        self.configure("--step", "qa", "--model", "haiku", "--effort", "low")
+        self.assertEqual(
+            self.configure(),
+            [
+                "runtime       claude (Claude Code)",
+                "model         opus",
+                "effort        high",
+                "step qa       model haiku, effort low",
+                "max sessions  4 open Claude Code sessions at once, Herdwright's and yours included",
+                "plan approval on: a build starts only after you approved its plan",
+                self.z.TEAM_MODE_LINE,
+                "token caps    lifted for every task (`--token-cap on` holds each task's own cap again)",
+                "standing go-aheads  automatic merge off · plan approval by rule on · core sync after merge off",
+                f"stored in     {self.config}",
+            ],
+        )
+
     def test_team_mode_switches_on_and_off_and_touches_nothing_else(self):
         settings = self.profile / "config" / "settings.json"
         self.assertTrue(any(line.startswith("team mode on:") for line in self.configure("--team-mode", "on")))
@@ -402,6 +423,77 @@ class OnOpenCode(ConfigureCase):
         self.refused("an OpenCode model is written provider/model, not 'opus'", "--model", "opus")
         self.refused("OpenCode has no effort: its choices are --model, --variant and --max-sessions", "--effort", "high")
         self.assertEqual(self.stored(), {"max_running": 2, "model": "acme/m-1"})
+
+
+def choices(model=None, effort=None, variant=None):
+    """What `configure --json` holds for one choice on each runtime's second key: unset is null."""
+    return {"model": model, "effort" if variant is None else "variant": effort if variant is None else variant}
+
+
+class ConfigureAsJson(ConfigureCase):
+    """T487: the Settings page reads and changes the settings only through `configure --json`: the stored values,
+    as they are (off as false, never set as null), and the command's own refusals."""
+
+    def state(self, *args):
+        return json.loads("\n".join(self.configure(*args, "--json")))
+
+    def files(self):
+        return {p.name: p.read_text() for p in sorted((self.profile / "config").glob("*.json"))}
+
+    def test_every_value_is_printed_as_stored_and_nothing_is_written(self):
+        self.configure("--model", "opus", "--effort", "high", "--max-sessions", "12", "--plan-approval", "on", "--team-mode", "on", "--auto-merge", "off")
+        self.configure("--step", "qa", "--model", "haiku", "--effort", "low")
+        before = self.files()
+        state = self.state()
+        self.assertEqual(self.files(), before)
+        self.assertEqual((state["runtime"], state["choice_keys"], state["efforts"]), ("claude", ["model", "effort"], hwlib.EFFORTS))
+        self.assertEqual(state["every_session"], choices("opus", "high"))
+        self.assertEqual(state["steps"]["qa"], choices("haiku", "low"))
+        self.assertEqual((state["max_sessions"], state["plan_approval"], state["team_mode"]), (12, True, True))
+        self.assertEqual(state["go_aheads"], {"auto_merge": False, "auto_plan_approval": True, "core_sync_after_merge": True})
+        self.assertEqual(state["notes"]["coordinator"], self.z.COORDINATOR_NOTE)
+
+    def test_nothing_set_reads_as_the_defaults_the_text_report_names(self):
+        state = self.state()
+        self.assertEqual(state["every_session"], choices())
+        self.assertEqual(state["steps"], {step: choices() for step in self.z.STEPS})
+        self.assertEqual((state["max_sessions"], state["plan_approval"], state["team_mode"]), (None, False, False))
+        self.assertEqual(state["go_aheads"], {"auto_merge": True, "auto_plan_approval": True, "core_sync_after_merge": True})
+
+    def test_a_change_is_stored_and_answered_with_the_new_state(self):
+        self.configure("--auto-merge", "on")
+        text_report = self.configure("--auto-merge", "off")
+        self.assertIn("automatic merge off", text_report[-2])  # without --json: today's text
+        self.configure("--auto-merge", "on")
+        state = self.state("--auto-merge", "off")
+        self.assertFalse(state["go_aheads"]["auto_merge"])
+        self.assertEqual(json.loads((self.profile / "config" / "settings.json").read_text())["auto_merge"], False)
+        self.assertEqual(self.state("--team-mode", "on")["team_mode"], True)
+        self.assertEqual(self.state("--step", "plan", "--model", "fable")["steps"]["plan"], choices("fable"))
+        self.assertEqual(self.state("--step", "plan", "--clear", "model")["steps"]["plan"], choices())
+
+    def test_a_refused_value_is_the_commands_own_words_and_stores_nothing(self):
+        before = self.files()
+        self.refused("'turbo' is not an effort of Claude Code: low, medium, high, xhigh, max", "--json", "--effort", "turbo")  # --json may stand anywhere
+        self.assertEqual(self.files(), before)
+        self.assertNotIn("{", self.output.getvalue())
+
+    def test_a_steps_own_choice_is_under_the_step(self):
+        self.configure("--step", "qa", "--model", "m", "--effort", "low")
+        state = self.state()
+        self.assertEqual(state["steps"]["qa"], choices("m", "low"))
+        self.assertEqual({step: own for step, own in state["steps"].items() if step != "qa"}, {s: choices() for s in self.z.STEPS if s != "qa"})
+        self.assertEqual(state["every_session"], choices())
+
+
+class OnOpenCodeAsJson(OnOpenCode):
+    def test_the_second_key_is_the_variant(self):
+        self.configure("--model", "acme/m-1", "--variant", "low")
+        self.configure("--step", "plan", "--variant", "high")
+        state = json.loads("\n".join(self.configure("--json")))
+        self.assertEqual((state["runtime"], state["choice_keys"], state["efforts"]), ("opencode", ["model", "variant"], None))
+        self.assertEqual(state["every_session"], choices("acme/m-1", variant="low"))
+        self.assertEqual(state["steps"]["plan"], choices(variant="high"))
 
 
 class StartSaysWhatWorkersRunOn(LoopCase):

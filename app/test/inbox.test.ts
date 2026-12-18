@@ -79,6 +79,21 @@ test("the Board row is never handed on, whatever the board holds (T427)", () => 
   assert.equal(model.selected, "board");
 });
 
+test("the Settings page stays selected whatever the board and workers hold (T487)", () => {
+  const { model } = inbox();
+  model.workersRead([worker("S1", "T1")]);
+  model.select("worker:S1");
+  model.select("settings");
+  assert.equal(model.selected, "settings");
+  model.workersRead([]); // the worker the selection came from is gone: a worker's row is handed on, Settings is not
+  model.boardRead(0, []);
+  model.changed();
+  assert.equal(model.selected, "settings");
+  assert.deepEqual(Object.keys(model.sections()), ["conversation", "board", "workers", "count"]); // Settings is no section: it sits in the list's foot
+  model.select("conversation");
+  assert.equal(model.selected, "conversation");
+});
+
 test("a new reply marks the conversation row while it is not selected", () => {
   const { model } = inbox();
   model.boardRead(0, []);
