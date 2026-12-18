@@ -144,7 +144,7 @@ Checked by: `tests/test_hw_conductor.py: ReviewAndQaAfterBuildTests`, `tests/tes
 Rule: three settings, each on unless `settings.json` holds `false` (`hwlib.auto_merge_on`, `auto_plan_approval_on`,
 `core_sync_after_merge_on`; `bin/hw configure --auto-merge|--auto-plan-approval|--core-sync-after-merge on|off`).
 With plan approval on, `plan check <T> ok` also records a `plan-approve` event "approved by rule" unless
-`open=<Product|Design|Business>` is given or the task has an open question. When a conductor pass closes a review or
+`open=<Product|Design|Business>` is given, the task has an open question or the judged plan session left follow-ups (T475). When a conductor pass closes a review or
 QA session, it merges the task's branch with `bin/hw merge <branch>` if it belongs to Herdwright's checkout, is based
 on its current branch, is not in it and passes the gate (`clean_unmerged`), then runs `hw-core-sync --apply` (never
 `--push`) and `--check`; a refused merge or stopped sync wakes once per reason. Each logs a `conductor` event the

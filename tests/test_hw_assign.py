@@ -575,6 +575,27 @@ class FourStepTests(AssignCase):
         self.assertEqual(self.approvals(), [])
         self.assertIn(f"Q{qid} is open on T20: the user approves this plan", said)
 
+    def test_a_plan_whose_session_left_follow_ups_waits_for_the_user(self):
+        sid = self.planned()
+        self.approval_by_hand(rule=True)
+        self.z.log_event(self.conn, 20, "follow-ups", f"S{sid}: Design decisions D1-D3 open")
+        self.conn.commit()
+        said = self.hw(self.z.cmd_plan, "check", "T20", "ok")
+        self.assertEqual(self.approvals(), [])
+        self.assertIn(f"S{sid} left follow-ups on T20: the user approves this plan", said)
+        self.refused("build", "plan approval is on and the user has not approved this plan")
+        task = self.conn.execute("SELECT * FROM tasks WHERE id=20").fetchone()
+        self.assertIn("plan awaiting approval", [n["kind"] for n in self.z.needs_input(self.conn, [task])])
+
+    def test_follow_ups_of_an_earlier_plan_session_do_not_hold_the_plan(self):
+        first = self.planned()
+        self.z.log_event(self.conn, 20, "follow-ups", f"S{first}: Design decisions D1-D3 open")
+        self.conn.commit()
+        self.planned()
+        self.approval_by_hand(rule=True)
+        self.hw(self.z.cmd_plan, "check", "T20", "ok")
+        self.assertEqual(len(self.approvals()), 1)
+
     def test_open_takes_product_design_or_business(self):
         self.planned()
         self.approval_by_hand(rule=True)
