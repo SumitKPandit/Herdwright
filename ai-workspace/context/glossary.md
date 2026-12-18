@@ -2,6 +2,11 @@
 
 | Term | Meaning | Code names | Where |
 |---|---|---|---|
+| teammate | a named agent of the user's optional team: one file `profile/team/<handle>.md` (header and voice card) with a memory folder beside it; the app says teammate, the code says `teammate` for the person and keeps `agent` for the herdr handle | `Teammate`, `sessions.teammate` | `bin/lib/hwteam.py`, `bin/lib/hw/team.py` |
+| team mode | the setting that gives each step of a new task to a free teammate; off by default, `settings.json` `team_mode` | `team_mode_on`, `--team-mode` | `bin/lib/hwlib.py`, `bin/lib/hw/configure.py` |
+| voice card | the text after a teammate file's header: how she speaks and works; the last block of her session's rules file | `Teammate.voice_card`, `rules_block` | `bin/lib/hwteam.py` |
+| picking rule | the code that gives a step to a free teammate whose roles include it, never a task's builder for review or QA | `pick_teammate`, `Pick` | `bin/lib/hwteam.py` |
+| pin | the user's choice of one teammate for one step of a task, kept as a `pin` event unless the picking rule forbids it | `current_pins`, `team pin` | `bin/lib/hwteam.py`, `bin/lib/hw/team.py` |
 | hat | the role a worker session wears: plan, build, review, qa, analyst | `hat`, `HW_HAT` | `templates/hats/`, `bin/lib/hwemployee.py: hat_names` |
 | brief | what a worker is told about its task, with its Plan section | `brief`, `brief_plan_file` | `templates/brief.md`, `bin/lib/hwlib.py` |
 | runner | what workers run in (today herdr): starts, prompts, reads and closes them; only its module runs it | `hwrunner` | `bin/lib/hwrunner.py` |

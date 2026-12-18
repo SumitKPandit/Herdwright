@@ -23,7 +23,7 @@ COMPACTION_TOLD_PATH = PROFILE_DIR / ".cache" / "compaction-told"  # a terminal 
 RUNTIMES = ("claude", "opencode")  # an install runs on one of them, Herdwright and its workers alike: install_runtime()
 RUNTIME_NAMES = {"claude": "Claude Code", "opencode": "OpenCode"}
 # Claude Code workers: the model, effort ceiling and capacity live in <profile>/config/claude.json.
-EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+EFFORTS = hwlib.EFFORTS  # in hwlib: hwteam checks a teammate's effort against it too
 # What the user may choose per runtime: the profile's file and its two keys. Herdwright ships no value for either
 # and never fills one in: a key that is not set is not passed (model_choice()). Claude Code then runs the user's own
 # default; OpenCode's server would pick a model of its own, so there a model must be chosen once (choose_opencode_model()).
