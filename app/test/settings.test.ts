@@ -104,6 +104,7 @@ test("an unknown change runs nothing", async () => {
     { setting: "token-cap", on: false },
     { setting: "go-ahead", name: "--auto-merge", on: true },
     { setting: "go-ahead", name: "auto_merge", on: "off" },
+    { setting: "go-ahead", name: "constructor", on: true },
     { setting: "model", step: "--clear", value: "opus" },
     { setting: "model", step: null, value: "--effort" },
     { setting: "max-sessions", value: 0 },
