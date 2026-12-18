@@ -323,6 +323,13 @@ class CreateTests(unittest.TestCase):
             with self.subTest(arguments):
                 self.assert_refused(self.create("--draft", *arguments), "--base elsewhere is not the branch main")
 
+    def test_a_repository_argument_opens_nothing(self):
+        self.reviewed(7, "review", "qa")
+        stamp_suite(self.tree, self.profile)
+        for arguments in (("-R", "other/repo"), ("--repo", "other/repo"), ("--repo=other/repo",)):
+            with self.subTest(arguments):
+                self.assert_refused(self.create("--draft", *arguments), "other/repo")
+
     def test_head_and_base_arguments_naming_the_vetted_branches_open_the_pr(self):
         self.reviewed(7, "review", "qa")
         stamp_suite(self.tree, self.profile)

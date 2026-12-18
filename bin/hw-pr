@@ -280,6 +280,8 @@ def opened_code_problems(repo_dir, head, base, gh_arguments):
         given = _flag_value(gh_arguments, long, short)
         if given is not None and given.rsplit(":", 1)[-1] != _branch_name(repo_dir, expected):
             problems.append(f"--{name} {given} is not the branch {_branch_name(repo_dir, expected)} the gate vetted")
+    if (repo := _flag_value(gh_arguments, "repo", "R")) is not None:
+        problems.append(f"--repo {repo}: the PR must open in this checkout's own repository, not another one")
     return problems
 
 

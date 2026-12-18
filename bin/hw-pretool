@@ -152,7 +152,7 @@ def commands_problem(toks, cwd, roots, protected, top=True):
             continue
         if name == "git" and (problem := git_problem(words, before, here, roots, protected, moved)):
             return problem
-        if name == "gh" and [str(w) for w in words[1:3]] == ["pr", "create"] and (
+        if name == "gh" and gh_subcommand(words) == ["pr", "create"] and (
                 here is None or inside(here, roots[:1], "/") or hwlib.is_herdwright_checkout(here)):
             return ("`gh pr create` in a Herdwright checkout skips the core PR gate (the full suite on the head's code, and "
                     "review and qa of every task in its commits): open it with `bin/hw-pr create --head <ref> --base <ref> "
@@ -173,6 +173,16 @@ def commands_problem(toks, cwd, roots, protected, top=True):
                         return problem
         moved |= changed_paths(words, here)
     return None
+
+
+def gh_subcommand(words):
+    """The words of a `gh` command from its subcommand on, with a leading `-R <repo>`, `--repo <repo>` or `--repo=<repo>` skipped."""
+    rest = [str(w) for w in words[1:]]
+    if rest[:1] in (["-R"], ["--repo"]):
+        rest = rest[2:]
+    elif rest[:1] and rest[0].startswith("--repo="):
+        rest = rest[1:]
+    return rest[:2]
 
 
 def git_problem(words, before, here, roots, protected, moved=()):
