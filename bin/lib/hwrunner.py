@@ -5,6 +5,7 @@ Each operation returns herdr's own result (a CompletedProcess, or hwlib.Result f
 means stays with the caller. `run` is unbounded, as bin/hw ran herdr before; reads that a watcher or `finish` must never
 hang on go through hwlib.run_bounded with the limit they had.
 """
+
 import json
 import shutil
 import subprocess
@@ -67,6 +68,7 @@ def get_pane(pane):
 
 # bounded reads: the watcher, `finish` and hw-crew must never hang on herdr
 
+
 def list_agents_bounded():
     return hwlib.run_bounded(["herdr", "agent", "list"], timeout=10)
 
@@ -81,6 +83,7 @@ def read_recent(agent, lines):
 
 
 # the runner's server: herdr's headless server, which every command above needs (T441)
+
 
 def installed(herdr=HERDR):
     return shutil.which(herdr[0]) is not None
@@ -103,8 +106,7 @@ def start_server(log, herdr=HERDR, timeout=15):
     log = Path(log)
     with log.open("a") as out:
         written = out.tell()
-        server = subprocess.Popen([*herdr, "server"], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                                  start_new_session=True)
+        server = subprocess.Popen([*herdr, "server"], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if server_running(herdr):

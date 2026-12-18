@@ -3,6 +3,7 @@
 Each returns the reason it refuses, or None / an empty list when the action is allowed, so `bin/hw` stays thin and
 every gate is unit-tested for both outcomes.
 """
+
 import os
 import re
 import subprocess
@@ -15,7 +16,7 @@ import hwlib  # noqa: E402
 
 GATE_HATS = ("review", "qa")
 READER_HATS = (hwlib.PLAN_HAT, *GATE_HATS)  # they leave the code as they found it: spawn records where each began
-WRITER_HATS = (None, "build")      # a session with no hat is from before hats existed and may have edited source
+WRITER_HATS = (None, "build")  # a session with no hat is from before hats existed and may have edited source
 OPEN = ("running", "waiting_user")
 TASK_SUBJECT = re.compile(r"T(\d+) \| ")  # how a core commit names its task
 
@@ -43,15 +44,16 @@ def check_assignment(conn, hat, tid, repo, branch, worktree=None, plan=None):
     if hat in GATE_HATS and (problem := hwlib.plan_gate_problem(conn, tid)):
         raise Refused(f"{hat} waits until the build is complete: {problem}")
     if worktree is not None:
-        others = conn.execute(f"SELECT id, agent, hat FROM sessions WHERE worktree=? AND status IN ({_marks(OPEN)}) ORDER BY id",
-                              (str(worktree), *OPEN)).fetchall()
+        others = conn.execute(
+            f"SELECT id, agent, hat FROM sessions WHERE worktree=? AND status IN ({_marks(OPEN)}) ORDER BY id", (str(worktree), *OPEN)
+        ).fetchall()
         if hat == "build" and others:
-            raise Refused(f"one writer per worktree: S{others[0]['id']} ({others[0]['agent']}) is open on {worktree}; "
-                          f"a build starts only when nothing else is open on it")
+            raise Refused(
+                f"one writer per worktree: S{others[0]['id']} ({others[0]['agent']}) is open on {worktree}; a build starts only when nothing else is open on it"
+            )
         writers = [o for o in others if o["hat"] in WRITER_HATS]
         if hat != "build" and writers:
-            raise Refused(f"one writer per worktree: S{writers[0]['id']} ({writers[0]['agent']}) is writing on {worktree}; "
-                          f"a {hat} starts after it ends")
+            raise Refused(f"one writer per worktree: S{writers[0]['id']} ({writers[0]['agent']}) is writing on {worktree}; a {hat} starts after it ends")
 
 
 def independent(row):
@@ -69,8 +71,10 @@ def suite_problem(tree):
     """Why the code `tree` has no passing full-suite run on record, or None."""
     if suite_stamp(tree).is_file():
         return None
-    return (f"the full suite has not passed on this code ({tree[:10]}): run `bin/hw gate suite` in a clean checkout of it "
-            f"(a qa session runs it in its scratch clone), then ask again")
+    return (
+        f"the full suite has not passed on this code ({tree[:10]}): run `bin/hw gate suite` in a clean checkout of it "
+        f"(a qa session runs it in its scratch clone), then ask again"
+    )
 
 
 def merge_problems(conn, tree, suite=False):
@@ -105,8 +109,7 @@ def carried_problems(conn, commits):
             tasks.append(int(task[1]))
     for tid in tasks:
         for hat in GATE_HATS:
-            last = conn.execute("SELECT * FROM sessions WHERE task_id=? AND hat=? AND verdict_tree IS NOT NULL ORDER BY id DESC",
-                                (tid, hat)).fetchone()
+            last = conn.execute("SELECT * FROM sessions WHERE task_id=? AND hat=? AND verdict_tree IS NOT NULL ORDER BY id DESC", (tid, hat)).fetchone()
             if not last:
                 problems.append(f"T{tid}: no {hat} verdict recorded")
             elif not (last["verdict"] == "clean" and independent(last)):
@@ -144,8 +147,10 @@ def pr_gate_reason(worktree, head, base):
 def prompt_refusal(agent_state, redirect):
     """Prompting a `working` session derails it (playbook); only `--redirect` may, on purpose."""
     if agent_state == "working" and not redirect:
-        return ("the session is working: a prompt is injected mid-task and may drop the rest of its plan. Wait for it to "
-                "go idle/done, or pass --redirect if you mean to change what it is doing")
+        return (
+            "the session is working: a prompt is injected mid-task and may drop the rest of its plan. Wait for it to "
+            "go idle/done, or pass --redirect if you mean to change what it is doing"
+        )
     return None
 
 
@@ -161,8 +166,8 @@ def relay_prompt(words, action):
     if not words or not action:
         raise ValueError("relay-post needs the user's words and the exact action")
     quoted = "\n".join(f"    {line}" for line in words.splitlines())
-    return (f"The user said, verbatim:\n{quoted}\n"
-            f"That is their OK for exactly this action, and nothing wider: {action}\n"
-            "Do it now, then confirm it landed (read it back) and report what you posted.")
-
-
+    return (
+        f"The user said, verbatim:\n{quoted}\n"
+        f"That is their OK for exactly this action, and nothing wider: {action}\n"
+        "Do it now, then confirm it landed (read it back) and report what you posted."
+    )

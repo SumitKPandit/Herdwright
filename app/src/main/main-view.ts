@@ -23,7 +23,13 @@ export function failure(command: string, error: unknown): string {
 /** The main view to show, with any failure in it: the window listens only once it has the view (review S1560).
  * Without herdr it is the setup view instead, and no coordinator starts. */
 export async function openMainView(hw: Hw, start: Started): Promise<MainView | { view: "setup" }> {
-  const [asked, runner] = await Promise.all([ask(hw), hw("runner", "start").then(() => null, (error: unknown) => error)]);
+  const [asked, runner] = await Promise.all([
+    ask(hw),
+    hw("runner", "start").then(
+      () => null,
+      (error: unknown) => error,
+    ),
+  ]);
   if ((runner as { code?: unknown } | null)?.code === NO_RUNNER) return { view: "setup" };
   return mainView(asked, start, runner ? failure("runner start", runner) : null);
 }
@@ -65,9 +71,13 @@ export class CoordinatorStart<C extends { start(): Promise<void> }> implements S
 
   async begin(runtime: Runtime, compactAt: number): Promise<void> {
     if (this.coordinator) return; // the window reloaded, or one is already starting: the coordinator runs on
-    const coordinator: C = this.make(runtime, (event) => {
-      if (this.coordinator === coordinator) this.heard(event); // a replaced one is no longer heard
-    }, compactAt);
+    const coordinator: C = this.make(
+      runtime,
+      (event) => {
+        if (this.coordinator === coordinator) this.heard(event); // a replaced one is no longer heard
+      },
+      compactAt,
+    );
     this.coordinator = coordinator;
     await coordinator.start();
   }

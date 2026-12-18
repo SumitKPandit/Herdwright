@@ -61,7 +61,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(happy, ["A CSV downloads with the current filters", "Button is hidden for read-only users and shown to editors"])
         edge = [t for g, t in cases if g == "Edge cases"]
         self.assertEqual(edge[0], "Large tables over 10k rows")
-        self.assertEqual(len(edge), 1 + len(qa.EDGE_PROMPTS))   # 'none' is dropped
+        self.assertEqual(len(edge), 1 + len(qa.EDGE_PROMPTS))  # 'none' is dropped
         self.assertEqual([g for g, _ in cases][-1], "Regression")
 
     def test_acceptance_criteria_section_and_regression_from_changed_files(self):
@@ -83,14 +83,24 @@ class PlanTests(unittest.TestCase):
             result = qa.check_report(report, Path(d))
             self.assertGreaterEqual(len(result["problems"]), 10)
             with contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(qa.main(["plan", str(brief), "--out", str(Path(d) / "qa")]), 2)   # never over an existing report
+                self.assertEqual(qa.main(["plan", str(brief), "--out", str(Path(d) / "qa")]), 2)  # never over an existing report
                 self.assertEqual(qa.main(["plan", "T99999"]), 2)
 
     def test_plan_regression_cases_from_a_real_branch(self):
         with tempfile.TemporaryDirectory() as d:
-            env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", "PATH": "/usr/bin:/bin:/opt/homebrew/bin"}
+            env = {
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+                "PATH": "/usr/bin:/bin:/opt/homebrew/bin",
+            }
             repo = Path(d) / "repo"
-            for cmd in (["init", "-q", "-b", "main", str(repo)], ["-C", str(repo), "commit", "-q", "--allow-empty", "-m", "a"], ["-C", str(repo), "checkout", "-qb", "feat"]):
+            for cmd in (
+                ["init", "-q", "-b", "main", str(repo)],
+                ["-C", str(repo), "commit", "-q", "--allow-empty", "-m", "a"],
+                ["-C", str(repo), "checkout", "-qb", "feat"],
+            ):
                 subprocess.run(["git", *cmd], check=True, env=env)
             for name in ("app.py", "README.md", "tests/test_app.py"):
                 (repo / name).parent.mkdir(exist_ok=True)

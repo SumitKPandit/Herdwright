@@ -12,8 +12,12 @@ const worker = (session: string, task: string, state = "running"): Worker => ({ 
 
 class MemoryStore implements Store {
   values = new Map<string, string>();
-  getItem(key: string) { return this.values.get(key) ?? null; }
-  setItem(key: string, value: string) { this.values.set(key, value); }
+  getItem(key: string) {
+    return this.values.get(key) ?? null;
+  }
+  setItem(key: string, value: string) {
+    this.values.set(key, value);
+  }
 }
 
 function inbox(store: Store | null = new MemoryStore()) {
@@ -25,7 +29,10 @@ const task = (n: number) => ({ task: `T${n}`, title: `Task ${n}`, ticket: null, 
 const stages = (counts: Record<string, number>): BoardColumn[] => {
   let n = 0;
   return ["Backlog", "Planning", "Building", "Verifying", "Reviewing", "Done"].map((name) => ({
-    name, finished: name === "Done", more: 0, cards: Array.from({ length: counts[name] ?? 0 }, () => task(++n)),
+    name,
+    finished: name === "Done",
+    more: 0,
+    cards: Array.from({ length: counts[name] ?? 0 }, () => task(++n)),
   }));
 };
 
@@ -38,7 +45,10 @@ test("the list's sections, in order: Conversation, Board, Workers; no Needs you 
   assert.equal(s.count, "3 need you");
   assert.equal(s.conversation.title, "Conversation", "the name shows only at the list's top (design F11, Q1205)");
   assert.equal(s.board.title, "Board", "the Board row sits under Conversation (T427 Q2); the view draws it there");
-  assert.deepEqual(s.workers.map((r) => r.key), ["worker:S1", "worker:S2", "worker:S3"]);
+  assert.deepEqual(
+    s.workers.map((r) => r.key),
+    ["worker:S1", "worker:S2", "worker:S3"],
+  );
 
   const empty = inbox();
   empty.model.boardRead(0, []);
@@ -108,7 +118,14 @@ test("the list can be hidden and shown, and stays as left after a restart", () =
   const again = inbox(store);
   again.model.showList();
   assert.equal(again.model.listHidden, false);
-  const throwing: Store = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); } };
+  const throwing: Store = {
+    getItem() {
+      throw new Error("denied");
+    },
+    setItem() {
+      throw new Error("denied");
+    },
+  };
   assert.equal(inbox(throwing).model.listHidden, false);
 });
 
@@ -234,11 +251,21 @@ test("a question answered within the hold never shows (T476 2.4)", () => {
   const { model } = inbox();
   model.boardRead(0, [], 0);
   const seen: unknown[] = [];
-  for (const [items, minutes] of [[[question], 0], [[question], 1], [[], 1.5], [[], 3]] as const) {
+  for (const [items, minutes] of [
+    [[question], 0],
+    [[question], 1],
+    [[], 1.5],
+    [[], 3],
+  ] as const) {
     const arrivals = model.boardRead(items.length, [...items], minutes * MINUTE);
     seen.push([arrivals, model.sections().count, model.waiting, model.shown.length]);
   }
-  assert.deepEqual(seen, [[0, null, 0, 0], [0, null, 0, 0], [0, null, 0, 0], [0, null, 0, 0]]);
+  assert.deepEqual(seen, [
+    [0, null, 0, 0],
+    [0, null, 0, 0],
+    [0, null, 0, 0],
+    [0, null, 0, 0],
+  ]);
 });
 
 test("a held question under a plan awaiting approval does not lower the count (T476 2.5)", () => {

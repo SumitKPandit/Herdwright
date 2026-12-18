@@ -1,5 +1,6 @@
 """`bin/hw configure`: how the user's word about the model, its effort or variant and the number of sessions becomes
 the profile's config, and that the next worker starts with it. Herdwright ships none of these values."""
+
 import json
 import unittest
 from unittest.mock import patch
@@ -74,7 +75,7 @@ class ConfigureCase(AssignCase):
     def launch(self):
         """The arguments the runtime's CLI was started with for the last worker."""
         start = [c for c in self.herdr_calls if c[:3] == ["herdr", "agent", "start"]][-1]
-        return start[start.index("--") + 1:]
+        return start[start.index("--") + 1 :]
 
 
 class TeamModeTests(ConfigureCase):
@@ -82,17 +83,30 @@ class TeamModeTests(ConfigureCase):
         self.assertNotIn("team mode", " ".join(self.configure()).lower())
         self.output.seek(0)
         self.output.truncate(0)
-        with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "cmd_lock"), \
-                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
-                patch.object(self.z, "queue_pending", return_value=[]), patch.object(self.z, "script_findings", return_value=[]):
+        with (
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "cmd_lock"),
+            patch.object(self.z, "live_agents", return_value={}),
+            patch.object(self.z, "watcher_alive", return_value=None),
+            patch.object(self.z, "queue_pending", return_value=[]),
+            patch.object(self.z, "script_findings", return_value=[]),
+        ):
             self.z.cmd_start([])
         self.assertNotIn("team mode", self.output.getvalue().lower())
 
     def test_team_mode_is_off_by_default_and_the_report_is_unchanged(self):
         self.assertFalse(hwlib.team_mode_on())
-        self.assertEqual(self.configure(), ["runtime       claude (Claude Code)", "model         not set: Claude Code's own default applies",
-                                            "effort        not set: Claude Code's own default applies", "max sessions  not set: no limit",
-                                            ALL_GO_AHEADS_ON, f"stored in     {self.config}"])
+        self.assertEqual(
+            self.configure(),
+            [
+                "runtime       claude (Claude Code)",
+                "model         not set: Claude Code's own default applies",
+                "effort        not set: Claude Code's own default applies",
+                "max sessions  not set: no limit",
+                ALL_GO_AHEADS_ON,
+                f"stored in     {self.config}",
+            ],
+        )
 
     def test_team_mode_switches_on_and_off_and_touches_nothing_else(self):
         settings = self.profile / "config" / "settings.json"
@@ -115,9 +129,14 @@ class TeamModeTests(ConfigureCase):
         self.configure("--team-mode", "on")
         self.output.seek(0)
         self.output.truncate(0)
-        with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "cmd_lock"), \
-                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
-                patch.object(self.z, "queue_pending", return_value=[]), patch.object(self.z, "script_findings", return_value=[]):
+        with (
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "cmd_lock"),
+            patch.object(self.z, "live_agents", return_value={}),
+            patch.object(self.z, "watcher_alive", return_value=None),
+            patch.object(self.z, "queue_pending", return_value=[]),
+            patch.object(self.z, "script_findings", return_value=[]),
+        ):
             self.z.cmd_start([])
         lines = [line for line in self.output.getvalue().splitlines() if "team mode" in line]
         self.assertEqual(len(lines), 1)
@@ -127,21 +146,32 @@ class TeamModeTests(ConfigureCase):
 
 class OnClaudeCode(ConfigureCase):
     def test_with_nothing_set_a_worker_is_started_without_model_or_effort_so_claude_codes_own_default_applies(self):
-        self.assertEqual(self.configure(), ["runtime       claude (Claude Code)", "model         not set: Claude Code's own default applies",
-                                            "effort        not set: Claude Code's own default applies", "max sessions  not set: no limit",
-                                            ALL_GO_AHEADS_ON, f"stored in     {self.config}"])
+        self.assertEqual(
+            self.configure(),
+            [
+                "runtime       claude (Claude Code)",
+                "model         not set: Claude Code's own default applies",
+                "effort        not set: Claude Code's own default applies",
+                "max sessions  not set: no limit",
+                ALL_GO_AHEADS_ON,
+                f"stored in     {self.config}",
+            ],
+        )
         sid = self.spawn("build")
         self.assertNotIn("--model", self.launch())
         self.assertNotIn("--effort", self.launch())
         self.assertEqual((self.session(sid)["model"], self.session(sid)["effort"]), (None, None))
-        self.assertIn("model default effort default (nothing set in claude.json: Claude Code's own default)",
-                      self.conn.execute("SELECT text FROM events WHERE kind='spawn'").fetchone()[0])
+        self.assertIn(
+            "model default effort default (nothing set in claude.json: Claude Code's own default)",
+            self.conn.execute("SELECT text FROM events WHERE kind='spawn'").fetchone()[0],
+        )
         self.assertIsNone(self.stored())  # showing and spawning write nothing
 
     def test_what_the_user_asked_for_is_stored_confirmed_and_used_by_every_later_worker(self):
         said = self.configure("--model", "opus", "--effort", "high", "--max-sessions", "4")
-        self.assertEqual(said[1:4], ["model         opus", "effort        high",
-                                     "max sessions  4 open Claude Code sessions at once, Herdwright's and yours included"])
+        self.assertEqual(
+            said[1:4], ["model         opus", "effort        high", "max sessions  4 open Claude Code sessions at once, Herdwright's and yours included"]
+        )
         self.assertEqual(self.stored(), {"model": "opus", "effort": "high", "max_running": 4})
         for effort in ("high", "high", "low"):  # it holds for every later worker, until the user changes it
             if effort == "low":
@@ -163,18 +193,19 @@ class OnClaudeCode(ConfigureCase):
         self.assertEqual(self.launch()[self.launch().index("--effort") + 1], "high")
 
     def test_what_cannot_be_a_choice_is_refused_and_nothing_is_stored(self):
-        for text, args in (("'extreme' is not an effort of Claude Code: low, medium, high, xhigh, max", ("--effort", "extreme")),
-                           ("Claude Code has no variant: its choices are --model, --effort and --max-sessions", ("--variant", "high")),
-                           ("--max-sessions takes a number of sessions, 1 or more, not '0'", ("--max-sessions", "0")),
-                           ("--max-sessions takes a number of sessions, 1 or more, not 'many'", ("--max-sessions", "many")),
-                           ("usage: hw configure [--model <model>]", ("--model",)),
-                           ("usage: hw configure [--model <model>]", ("--colour", "red")),
-                           ("--clear takes one of model, effort, variant, max-sessions, not 'runtime'", ("--clear", "runtime")),
-                           ("model is given twice in one command: say once whether to set it or to clear it",
-                            ("--model", "opus", "--clear", "model")),
-                           ("model is given twice in one command", ("--clear", "model", "--model", "opus")),
-                           ("effort is given twice in one command", ("--effort", "low", "--effort", "high")),
-                           ("the model is a word, not ' '", ("--model", " "))):
+        for text, args in (
+            ("'extreme' is not an effort of Claude Code: low, medium, high, xhigh, max", ("--effort", "extreme")),
+            ("Claude Code has no variant: its choices are --model, --effort and --max-sessions", ("--variant", "high")),
+            ("--max-sessions takes a number of sessions, 1 or more, not '0'", ("--max-sessions", "0")),
+            ("--max-sessions takes a number of sessions, 1 or more, not 'many'", ("--max-sessions", "many")),
+            ("usage: hw configure [--model <model>]", ("--model",)),
+            ("usage: hw configure [--model <model>]", ("--colour", "red")),
+            ("--clear takes one of model, effort, variant, max-sessions, not 'runtime'", ("--clear", "runtime")),
+            ("model is given twice in one command: say once whether to set it or to clear it", ("--model", "opus", "--clear", "model")),
+            ("model is given twice in one command", ("--clear", "model", "--model", "opus")),
+            ("effort is given twice in one command", ("--effort", "low", "--effort", "high")),
+            ("the model is a word, not ' '", ("--model", " ")),
+        ):
             self.refused(text, *args)
             self.assertIsNone(self.stored(), args)
 
@@ -183,8 +214,9 @@ class OnClaudeCode(ConfigureCase):
         said = self.configure("--step", "plan", "--model", "fable", "--effort", "max")
         self.assertIn("step plan     model fable, effort max", said)
         self.configure("--step", "review", "--effort", "low")
-        self.assertEqual(self.stored(), {"model": "opus", "effort": "high",
-                                         "steps": {"plan": {"model": "fable", "effort": "max"}, "review": {"effort": "low"}}})
+        self.assertEqual(
+            self.stored(), {"model": "opus", "effort": "high", "steps": {"plan": {"model": "fable", "effort": "max"}, "review": {"effort": "low"}}}
+        )
         for hat, model, effort in (("plan", "fable", "max"), ("build", "opus", "high"), ("review", "opus", "low"), ("qa", "opus", "high")):
             sid = self.spawn(hat)
             launch = self.launch()
@@ -197,8 +229,9 @@ class OnClaudeCode(ConfigureCase):
         self.configure("--model", "opus", "--effort", "high")
         self.assertIn("step analyst  model fable, effort low", self.configure("--step", "analyst", "--model", "fable", "--effort", "low"))
         report, evidence = self.profile / "briefs" / "T20-api-report.md", self.profile / ".cache" / "evidence" / "T20"
-        self.brief.write_text(f"# Brief\n\n## Report\n- Report: `{report}`\n- Evidence folder: `{evidence}`\n\n"
-                              "## Plan\n- one\n\n## Definition of done\n- done\n")
+        self.brief.write_text(
+            f"# Brief\n\n## Report\n- Report: `{report}`\n- Evidence folder: `{evidence}`\n\n## Plan\n- one\n\n## Definition of done\n- done\n"
+        )
         sid = self.spawn("analyst")
         launch = self.launch()
         self.assertEqual((launch[launch.index("--model") + 1], launch[launch.index("--effort") + 1]), ("fable", "low"))
@@ -217,15 +250,16 @@ class OnClaudeCode(ConfigureCase):
         self.assertNotIn("step qa", " ".join(self.configure()))
 
     def test_what_cannot_be_a_steps_choice_is_refused(self):
-        for text, args in (("--step takes one of plan, build, qa, review, analyst, coordinator, not 'verify'", ("--step", "verify", "--model", "opus")),
-                           ("--step takes one of plan, build, qa, review, analyst, coordinator, not 'once'", ("--step", "once", "--model", "opus")),
-                           ("--step is given twice in one command: one step at a time", ("--step", "plan", "--step", "qa", "--model", "opus")),
-                           ("--plan-approval holds for every build: it is not a step's (leave --step out)",
-                            ("--step", "coordinator", "--plan-approval", "on")),
-                           ("--max-sessions counts every session: it is not a step's", ("--step", "plan", "--max-sessions", "2")),
-                           ("--step plan needs what to set or clear for it", ("--step", "plan")),
-                           ("'extreme' is not an effort of Claude Code", ("--step", "plan", "--effort", "extreme")),
-                           ("--plan-approval takes on or off, not 'maybe'", ("--plan-approval", "maybe"))):
+        for text, args in (
+            ("--step takes one of plan, build, qa, review, analyst, coordinator, not 'verify'", ("--step", "verify", "--model", "opus")),
+            ("--step takes one of plan, build, qa, review, analyst, coordinator, not 'once'", ("--step", "once", "--model", "opus")),
+            ("--step is given twice in one command: one step at a time", ("--step", "plan", "--step", "qa", "--model", "opus")),
+            ("--plan-approval holds for every build: it is not a step's (leave --step out)", ("--step", "coordinator", "--plan-approval", "on")),
+            ("--max-sessions counts every session: it is not a step's", ("--step", "plan", "--max-sessions", "2")),
+            ("--step plan needs what to set or clear for it", ("--step", "plan")),
+            ("'extreme' is not an effort of Claude Code", ("--step", "plan", "--effort", "extreme")),
+            ("--plan-approval takes on or off, not 'maybe'", ("--plan-approval", "maybe")),
+        ):
             self.refused(text, *args)
             self.assertIsNone(self.stored(), args)
 
@@ -252,9 +286,11 @@ class OnClaudeCode(ConfigureCase):
         self.assertNotIn("plan approval on:", " ".join(self.configure("--plan-approval", "off")))
         self.assertFalse(hwlib.plan_approval())
 
-    GO_AHEADS = (("auto-merge", "auto_merge", "automatic merge"),
-                 ("auto-plan-approval", "auto_plan_approval", "plan approval by rule"),
-                 ("core-sync-after-merge", "core_sync_after_merge", "core sync after merge"))
+    GO_AHEADS = (
+        ("auto-merge", "auto_merge", "automatic merge"),
+        ("auto-plan-approval", "auto_plan_approval", "plan approval by rule"),
+        ("core-sync-after-merge", "core_sync_after_merge", "core sync after merge"),
+    )
 
     def settings(self):
         return json.loads((self.profile / "config" / "settings.json").read_text())
@@ -265,6 +301,7 @@ class OnClaudeCode(ConfigureCase):
 
     def test_each_standing_go_ahead_switches_off_and_on_alone(self):
         import hwlib
+
         for option, key, name in self.GO_AHEADS:
             said = " ".join(self.configure(f"--{option}", "off"))
             self.assertIn(f"{name} off", said)
@@ -280,8 +317,7 @@ class OnClaudeCode(ConfigureCase):
     def test_a_standing_go_ahead_takes_on_or_off_and_no_step(self):
         before = self.settings()
         self.refused("--auto-merge takes on or off, not 'maybe'", "--auto-merge", "maybe")
-        self.refused("--auto-merge holds for every task: it is not a step's (leave --step out)",
-                     "--step", "build", "--auto-merge", "off")
+        self.refused("--auto-merge holds for every task: it is not a step's (leave --step out)", "--step", "build", "--auto-merge", "off")
         self.assertEqual(self.settings(), before)
 
     def test_other_keys_of_the_file_stay(self):
@@ -305,9 +341,17 @@ class OnOpenCode(ConfigureCase):
 
     def test_what_the_user_asked_for_is_stored_confirmed_and_used_by_the_next_worker(self):
         said = self.configure("--model", "acme/m-1", "--variant", "low", "--max-sessions", "2")
-        self.assertEqual(said, ["runtime       opencode (OpenCode)", "model         acme/m-1", "variant       low",
-                                "max sessions  2 open OpenCode sessions at once, Herdwright's and yours included", ALL_GO_AHEADS_ON,
-                                f"stored in     {self.config}"])
+        self.assertEqual(
+            said,
+            [
+                "runtime       opencode (OpenCode)",
+                "model         acme/m-1",
+                "variant       low",
+                "max sessions  2 open OpenCode sessions at once, Herdwright's and yours included",
+                ALL_GO_AHEADS_ON,
+                f"stored in     {self.config}",
+            ],
+        )
         self.assertEqual(self.stored(), {"model": "acme/m-1", "variant": "low", "max_running": 2})
         sid = self.spawn("build")
         self.assertEqual(self.created()["model"], {"providerID": "acme", "id": "m-1", "variant": "low"})
@@ -319,9 +363,11 @@ class OnOpenCode(ConfigureCase):
         self.assertIn("step plan     model acme/big, variant high", said)
         self.configure("--step", "qa", "--variant", "minimal")
         self.assertEqual(self.stored()["steps"], {"plan": {"model": "acme/big", "variant": "high"}, "qa": {"variant": "minimal"}})
-        for hat, model in (("plan", {"providerID": "acme", "id": "big", "variant": "high"}),
-                           ("build", {"providerID": "acme", "id": "m-1", "variant": "low"}),
-                           ("qa", {"providerID": "acme", "id": "m-1", "variant": "minimal"})):
+        for hat, model in (
+            ("plan", {"providerID": "acme", "id": "big", "variant": "high"}),
+            ("build", {"providerID": "acme", "id": "m-1", "variant": "low"}),
+            ("qa", {"providerID": "acme", "id": "m-1", "variant": "minimal"}),
+        ):
             self.server = FakeOpenCodeServer(self)  # each worker has its own server
             sid = self.spawn(hat)
             self.assertEqual(self.created()["model"], model, hat)
@@ -380,8 +426,10 @@ class StartSaysWhatWorkersRunOn(LoopCase):
 
     def test_with_nothing_set_start_says_what_applies_on_this_runtime(self):
         (self.w.profile / "config" / f"{self.RUNTIME}.json").write_text("{}")
-        said = {"claude": "model and effort are Claude Code's own defaults",
-                "opencode": "model NOT SET: `bin/hw coordinator` asks for it, or `bin/hw configure --model <provider/model>`"}
+        said = {
+            "claude": "model and effort are Claude Code's own defaults",
+            "opencode": "model NOT SET: `bin/hw coordinator` asks for it, or `bin/hw configure --model <provider/model>`",
+        }
         self.assertIn(f"workers: {said[self.RUNTIME]} · no session limit (change: bin/hw configure)", self.w.start().stdout.splitlines())
 
 

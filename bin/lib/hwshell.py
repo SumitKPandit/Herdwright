@@ -2,14 +2,36 @@
 the guards accept (`tokens`, GRAMMAR) and refuse the rest, split it into simple commands, find the git subcommand and
 its repo, and test whether a path lies inside a set of roots. A hat that edits is not held to the grammar: its
 command lines are read by `loose_tokens`."""
+
 import functools
 import os
 import re
 from itertools import dropwhile, takewhile
 from pathlib import Path
 
-FILE_WRITERS = {"rm", "mv", "cp", "touch", "mkdir", "tee", "ln", "rmdir", "truncate", "chmod", "chown", "install", "rsync",
-                "unlink", "mkfifo", "mknod", "shred", "ditto", "chgrp", "chflags", "mktemp"}
+FILE_WRITERS = {
+    "rm",
+    "mv",
+    "cp",
+    "touch",
+    "mkdir",
+    "tee",
+    "ln",
+    "rmdir",
+    "truncate",
+    "chmod",
+    "chown",
+    "install",
+    "rsync",
+    "unlink",
+    "mkfifo",
+    "mknod",
+    "shred",
+    "ditto",
+    "chgrp",
+    "chflags",
+    "mktemp",
+}
 FIND_RUNS = ("-exec", "-execdir", "-ok", "-okdir")
 FIND_FILES = ("-fprint", "-fprint0", "-fls", "-fprintf")  # GNU find: the next word is a file it writes
 PIPES = {"|", "|&"}
@@ -21,15 +43,38 @@ SYMBOLS = sorted(OPERATORS | REDIRECTS | CASE_ENDS | {"<", "<<<", "<&"}, key=len
 # What may stand before a simple command's program: the opener of a compound command (loose reading only), and
 # programs that run the command that follows them, each with its options that take a value
 OPENERS = {"{", "then", "do", "else", "elif", "if", "while", "until", "!"}
-WRAPPERS = {"builtin": (), "command": (), "exec": ("-a",), "nohup": (), "time": (), "nice": ("-n",), "env": ("-u", "-C", "-P"),
-            "noglob": (), "nocorrect": (), "coproc": (), "repeat": (), "arch": ("-arch", "-e", "-d"), "busybox": (), "unbuffer": (),
-            "ionice": ("-c", "-n", "-p"), "watch": ("-n",),
-            "sudo": ("-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"), "doas": ("-u", "-C"),
-            "xargs": ("-n", "-I", "-P", "-L", "-s", "-d", "-E", "-a", "-J", "-R", "-S"), "timeout": ("-s", "-k"), "gtimeout": ("-s", "-k"),
-            "stdbuf": ("-i", "-o", "-e"), "setsid": (), "caffeinate": ("-t", "-w"),
-            "xcrun": ("--sdk", "-sdk", "--toolchain", "-toolchain"),
-            "taskpolicy": ("-d", "-g", "-c", "-t", "-l", "-S", "-m", "-j"), "lockf": ("-t",), "chronic": (),
-            "flock": ("-w", "--timeout", "-E", "--conflict-exit-code"), "sandbox-exec": ("-f", "-n", "-p", "-D")}
+WRAPPERS = {
+    "builtin": (),
+    "command": (),
+    "exec": ("-a",),
+    "nohup": (),
+    "time": (),
+    "nice": ("-n",),
+    "env": ("-u", "-C", "-P"),
+    "noglob": (),
+    "nocorrect": (),
+    "coproc": (),
+    "repeat": (),
+    "arch": ("-arch", "-e", "-d"),
+    "busybox": (),
+    "unbuffer": (),
+    "ionice": ("-c", "-n", "-p"),
+    "watch": ("-n",),
+    "sudo": ("-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"),
+    "doas": ("-u", "-C"),
+    "xargs": ("-n", "-I", "-P", "-L", "-s", "-d", "-E", "-a", "-J", "-R", "-S"),
+    "timeout": ("-s", "-k"),
+    "gtimeout": ("-s", "-k"),
+    "stdbuf": ("-i", "-o", "-e"),
+    "setsid": (),
+    "caffeinate": ("-t", "-w"),
+    "xcrun": ("--sdk", "-sdk", "--toolchain", "-toolchain"),
+    "taskpolicy": ("-d", "-g", "-c", "-t", "-l", "-S", "-m", "-j"),
+    "lockf": ("-t",),
+    "chronic": (),
+    "flock": ("-w", "--timeout", "-E", "--conflict-exit-code"),
+    "sandbox-exec": ("-f", "-n", "-p", "-D"),
+}
 # words of its own a wrapper takes before the command: the duration, the count, the lock file
 WRAPPER_ARGUMENTS = {"timeout": 1, "gtimeout": 1, "repeat": 1, "lockf": 1, "flock": 1}
 WRAPPER_FILES = {"lockf", "flock"}  # ... which these create: it is checked as a file they write
@@ -39,15 +84,30 @@ WRAPPER_MOVES = {"env": ("-C",), "sudo": ("-D", "-R"), "doas": ("-C",)}
 # take the next word, `--`, and these that take none or hold their value. An option nobody listed could take the
 # next word as its value and so hide the program (`env -P <dir> touch x`), so it is refused. A wrapper's option that
 # changes directory or runs a string (`env -C`, `env -S`, `sudo -D`) is in no set.
-WRAPPER_FLAGS = {"command": r"-[pvV]+", "exec": r"-[cl]+", "time": r"-p", "nice": r"-\d+|--adjustment=-?\d+",
-                 "env": r"-i|-|--ignore-environment|-u\w+|--unset=\w+", "sudo": r"-[nEH]+", "doas": r"-n",
-                 "xargs": r"-[0tprxo]+|-[nIPLsJRS][^-]\S*", "timeout": r"--preserve-status|--foreground|-v|--verbose|--signal=\w+|--kill-after=[\w.]+",
-                 "gtimeout": r"--preserve-status|--foreground|-v|--verbose|--signal=\w+|--kill-after=[\w.]+",
-                 "stdbuf": r"-[ioe](L|\d+[KMG]?)|--(input|output|error)=\w+", "caffeinate": r"-[dimsu]+",
-                 "arch": r"-(arm64e?|x86_64h?|i386|32|64|c)", "ionice": r"-t|-[cnp]\d+", "watch": r"-[dt]+|-n[\d.]+",
-                 "unbuffer": r"-p", "xcrun": r"--run", "setsid": r"-[wf]+", "taskpolicy": r"-[bBas]+", "lockf": r"-[knsw]+",
-                 "chronic": r"-[ev]+",
-                 "flock": r"-[sxeunoF]+|--(shared|exclusive|unlock|nonblock|nb|close|no-fork|verbose)|--timeout=[\d.]+|--conflict-exit-code=\d+"}
+WRAPPER_FLAGS = {
+    "command": r"-[pvV]+",
+    "exec": r"-[cl]+",
+    "time": r"-p",
+    "nice": r"-\d+|--adjustment=-?\d+",
+    "env": r"-i|-|--ignore-environment|-u\w+|--unset=\w+",
+    "sudo": r"-[nEH]+",
+    "doas": r"-n",
+    "xargs": r"-[0tprxo]+|-[nIPLsJRS][^-]\S*",
+    "timeout": r"--preserve-status|--foreground|-v|--verbose|--signal=\w+|--kill-after=[\w.]+",
+    "gtimeout": r"--preserve-status|--foreground|-v|--verbose|--signal=\w+|--kill-after=[\w.]+",
+    "stdbuf": r"-[ioe](L|\d+[KMG]?)|--(input|output|error)=\w+",
+    "caffeinate": r"-[dimsu]+",
+    "arch": r"-(arm64e?|x86_64h?|i386|32|64|c)",
+    "ionice": r"-t|-[cnp]\d+",
+    "watch": r"-[dt]+|-n[\d.]+",
+    "unbuffer": r"-p",
+    "xcrun": r"--run",
+    "setsid": r"-[wf]+",
+    "taskpolicy": r"-[bBas]+",
+    "lockf": r"-[knsw]+",
+    "chronic": r"-[ev]+",
+    "flock": r"-[sxeunoF]+|--(shared|exclusive|unlock|nonblock|nb|close|no-fork|verbose)|--timeout=[\d.]+|--conflict-exit-code=\d+",
+}
 ASSIGNMENT = re.compile(r"\w+\+?=.*", re.S)
 # A word of options before find's paths, GNU's and BSD's: flags alone or grouped (`-EX`, BSD), `-O<level>` (GNU), `--`,
 # and a group may end in -D <debug> (GNU) or -f <path> (BSD), which take the rest of the word or the next one.
@@ -87,8 +147,8 @@ def first_name(path):
         return there
     while not os.path.lexists(there) and there != DATA_VOLUME:
         there = os.path.dirname(there)
-    short = there[len(DATA_VOLUME):]
-    return str(path)[len(DATA_VOLUME):] if short and os.path.exists(short) and os.path.samefile(there, short) else str(path)
+    short = there[len(DATA_VOLUME) :]
+    return str(path)[len(DATA_VOLUME) :] if short and os.path.exists(short) and os.path.samefile(there, short) else str(path)
 
 
 def inside(path, roots, cwd):
@@ -107,6 +167,7 @@ class Word(str):
     the shell knows (`$NAME`; in the loose reading any expansion); `glob`: an unquoted `*`, `?` or `[`; `extended`: an
     unquoted `^`, `#` or inner `~`, a pattern where zsh's extended_glob is on; `subs` (loose reading): the tokens of
     each `$( ... )` inside it. An operator is a plain str, so a quoted `";"` or `">"` is never taken for one."""
+
     unknown, glob, extended, subs = False, False, False, ()
 
     def __new__(cls, text, unknown=False, glob=False, subs=(), extended=False):
@@ -117,21 +178,27 @@ class Word(str):
 
 # The whole of what the coordinator's guard and a read-only hat's guard read (`tokens`, `simple_command`). It is an
 # allow list: the guards do not try to understand the shell, so a spelling nobody thought of is refused, not passed.
-GRAMMAR = ("plain words; text in '...' or \"...\"; `$NAME` and `${NAME}`, but never in a program's name, a path that "
-           "is written or a git argument; commands joined by `|`, `&&`, `||`, `;` or a new line; the redirects `>`, "
-           "`>>`, `<`, `2>`, `2>>` to a path written out, and `2>&1`, `>&2`; `cd <path written out>` as a command of "
-           "its own; a backslash before a character or at the end of a line")
-REFUSED = ("a here-document or here-string, `$( )`, backquotes, `<( )`, `( )`, `{ }`, `(( ))`, `$(( ))`, `${NAME...}` "
-           "beyond the plain form, `&`, a comment, a brace expansion, `if`/`for`/`while`/`case`/`function`, `eval`, "
-           "`source`, a shell given `-c` or fed its input, and any character it does not know outside quotes")
+GRAMMAR = (
+    "plain words; text in '...' or \"...\"; `$NAME` and `${NAME}`, but never in a program's name, a path that "
+    "is written or a git argument; commands joined by `|`, `&&`, `||`, `;` or a new line; the redirects `>`, "
+    "`>>`, `<`, `2>`, `2>>` to a path written out, and `2>&1`, `>&2`; `cd <path written out>` as a command of "
+    "its own; a backslash before a character or at the end of a line"
+)
+REFUSED = (
+    "a here-document or here-string, `$( )`, backquotes, `<( )`, `( )`, `{ }`, `(( ))`, `$(( ))`, `${NAME...}` "
+    "beyond the plain form, `&`, a comment, a brace expansion, `if`/`for`/`while`/`case`/`function`, `eval`, "
+    "`source`, a shell given `-c` or fed its input, and any character it does not know outside quotes"
+)
 _EXPANSION = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\}|\?)")
 _BARE = frozenset("_-+.,/:@%=~^#{}[]*?!")  # besides ASCII letters and digits, what a word may hold outside quotes
 _DESCRIPTOR = re.compile(r"&[0-2](?=[\s;&|<>]|$)")
 _BRACES = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
-_HOW = {"<<": "a here-document or here-string (write the text in quotes, or put it in a file and name the file)",
-        "$(": "`$( )` (run that command first and write its output out)",
-        "`": "a backquoted command (run that command first and write its output out)",
-        "#": "a comment (leave it out)"}
+_HOW = {
+    "<<": "a here-document or here-string (write the text in quotes, or put it in a file and name the file)",
+    "$(": "`$( )` (run that command first and write its output out)",
+    "`": "a backquoted command (run that command first and write its output out)",
+    "#": "a comment (leave it out)",
+}
 
 
 def tokens(cmd):
@@ -161,8 +228,12 @@ def tokens(cmd):
             refuse(f"`{text}`: zsh reads a word that begins with `=` as a program's path (quote it)")
         if bare.startswith("~") and bare != "~" and not bare.startswith("~/"):
             refuse(f"`{text}`: only `~` and `~/...` are read (write the path out)")
-        word = Word(text, unknown or bool(re.search(r"[=:]~", bare)), glob=bool(re.search(r"[*?]|\[.|.\[", bare)),
-                    extended="^" in bare or "#" in bare or "~" in bare[1:])
+        word = Word(
+            text,
+            unknown or bool(re.search(r"[=:]~", bare)),
+            glob=bool(re.search(r"[*?]|\[.|.\[", bare)),
+            extended="^" in bare or "#" in bare or "~" in bare[1:],
+        )
         if awaiting and (word.unknown or word.glob or word.extended):
             refuse(f"the redirect `{awaiting} {text}`: its file must be written out, with no `$NAME` and no pattern")
         out.append(word)
@@ -176,16 +247,19 @@ def tokens(cmd):
     def dollar(quoted):
         nonlocal i, unknown
         if m := _EXPANSION.match(cmd, i):
-            if cmd[m.end():m.end() + 1] == "[" and not m.group().endswith("}"):
+            if cmd[m.end() : m.end() + 1] == "[" and not m.group().endswith("}"):
                 refuse(f"`{m.group()}[`: zsh reads a subscript there (write `${{NAME}}` or quote the `[`)")
             add(m.group(), True)
             i, unknown = m.end(), True
-        elif cmd[i + 1:i + 2] in ("", " ", "\t", "\n") or (quoted and cmd[i + 1] == '"'):
+        elif cmd[i + 1 : i + 2] in ("", " ", "\t", "\n") or (quoted and cmd[i + 1] == '"'):
             add("$", True)  # a `$` with nothing after it is itself
             i += 1
         else:
-            refuse(_HOW["$("] if cmd.startswith("$(", i) and not cmd.startswith("$((", i) else
-                   f"`{cmd[i:i + 2]}...`: of the shell's expansions only `$NAME` and `${{NAME}}` are read (write a literal `$` as `\\$` or in single quotes)")
+            refuse(
+                _HOW["$("]
+                if cmd.startswith("$(", i) and not cmd.startswith("$((", i)
+                else f"`{cmd[i : i + 2]}...`: of the shell's expansions only `$NAME` and `${{NAME}}` are read (write a literal `$` as `\\$` or in single quotes)"
+            )
 
     def redirect():
         nonlocal i, chars, awaiting
@@ -195,8 +269,8 @@ def tokens(cmd):
                 refuse(f"a `{cmd[i]}` glued to a word (put a space before a redirect; of the file descriptors only 0, 1 and 2 are read)")
             chars = None
         if cmd[i] == "<":
-            if cmd[i + 1:i + 2] in ("<", "(", "&", ">"):
-                refuse(_HOW["<<"] if cmd[i + 1] == "<" else f"`{cmd[i:i + 2]}` (of the input redirects only `< file` is read)")
+            if cmd[i + 1 : i + 2] in ("<", "(", "&", ">"):
+                refuse(_HOW["<<"] if cmd[i + 1] == "<" else f"`{cmd[i : i + 2]}` (of the input redirects only `< file` is read)")
             op, i = "<", i + 1
         else:
             op = ">>" if cmd.startswith(">>", i) else ">"
@@ -204,7 +278,7 @@ def tokens(cmd):
             if op == ">" and (m := _DESCRIPTOR.match(cmd, i)):  # `2>&1`, `>&2`: no file
                 i = m.end()
                 return
-            if cmd[i:i + 1] in ("&", "|", "!", "(", "<", ">"):
+            if cmd[i : i + 1] in ("&", "|", "!", "(", "<", ">"):
                 refuse(f"`{op}{cmd[i]}` (of the output redirects only `>`, `>>`, `2>`, `2>>` to a file and `2>&1`, `>&2` are read)")
         end_word()
         if awaiting:
@@ -224,15 +298,15 @@ def tokens(cmd):
             end = cmd.find("'", i + 1)
             if end < 0:
                 refuse("an unclosed single quote")
-            add(cmd[i + 1:end], True)
+            add(cmd[i + 1 : end], True)
             i = end + 1
         elif c == '"':
             add("", True)
             i += 1
-            while cmd[i:i + 1] != '"':
+            while cmd[i : i + 1] != '"':
                 if i >= n:
                     refuse("an unclosed double quote")
-                if cmd[i] == "\\" and cmd[i + 1:i + 2] in ("$", "`", '"', "\\", "\n"):
+                if cmd[i] == "\\" and cmd[i + 1 : i + 2] in ("$", "`", '"', "\\", "\n"):
                     add(cmd[i + 1].replace("\n", ""), True)
                     i += 2
                 elif cmd[i] == "$":
@@ -256,10 +330,9 @@ def tokens(cmd):
             redirect()
         elif c in ";&|":
             end_command()
-            op = cmd[i:i + 2] if cmd[i:i + 2] in ("&&", "||") else c
-            if op == "&" or (op in (";", "|") and cmd[i + 1:i + 2] in (";", "&", "|")):
-                refuse(f"`{cmd[i:i + 2].strip()}` (commands are joined only by `|`, `&&`, `||`, `;` or a new line; a command "
-                       f"is not sent to the background)")
+            op = cmd[i : i + 2] if cmd[i : i + 2] in ("&&", "||") else c
+            if op == "&" or (op in (";", "|") and cmd[i + 1 : i + 2] in (";", "&", "|")):
+                refuse(f"`{cmd[i : i + 2].strip()}` (commands are joined only by `|`, `&&`, `||`, `;` or a new line; a command is not sent to the background)")
             out.append(op)
             i += len(op)
         elif c in "`()" or (c == "#" and chars is None):
@@ -308,7 +381,7 @@ def _braces(chars):
             depth -= 1
             if depth == 0 and commas:
                 cuts = [start, *commas, k]
-                return [w for a, b in zip(cuts, cuts[1:]) for w in _braces(chars[:start] + chars[a + 1:b] + chars[k + 1:])]
+                return [w for a, b in zip(cuts, cuts[1:]) for w in _braces(chars[:start] + chars[a + 1 : b] + chars[k + 1 :])]
     return [chars]
 
 
@@ -335,14 +408,20 @@ def _lex(s, i, closing):
             made = _braces(chars)
             for w in made if len(made) <= 256 else [chars]:
                 text, bare = "".join(c for c, _ in w), "".join("\0" if q else c for c, q in w)
-                out.append(Word(text, unknown or bool(re.search(r"\{[^{},]*\.\.[^{},]*\}|^~[^/]", bare)) or len(made) > 256,
-                                len(bare) > 1 and any(c in bare for c in "*?["), subs))
+                out.append(
+                    Word(
+                        text,
+                        unknown or bool(re.search(r"\{[^{},]*\.\.[^{},]*\}|^~[^/]", bare)) or len(made) > 256,
+                        len(bare) > 1 and any(c in bare for c in "*?["),
+                        subs,
+                    )
+                )
         chars, unknown, subs = None, False, []
 
     def dollar(quoted):
         nonlocal i, unknown
-        nxt = s[i + 1:i + 2]
-        if nxt == "(" and s[i + 2:i + 3] != "(":
+        nxt = s[i + 1 : i + 2]
+        if nxt == "(" and s[i + 2 : i + 3] != "(":
             toks, i = _lex(s, i + 2, True)
             subs.append(toks)
             add("$(...)", True)
@@ -373,7 +452,7 @@ def _lex(s, i, closing):
                 if i >= n:
                     break
                 end = s.find("\n", i)
-                line, i = s[i:n if end < 0 else end], n if end < 0 else end + 1
+                line, i = s[i : n if end < 0 else end], n if end < 0 else end + 1
                 if (line.lstrip("\t") if tabs else line) == delimiter or line.strip() == delimiter:
                     break
         pending.clear()
@@ -381,22 +460,22 @@ def _lex(s, i, closing):
     while i < n:
         c = s[i]
         if c == "\\":
-            if s[i + 1:i + 2] != "\n":  # a backslash-newline joins the lines
-                add(s[i + 1:i + 2] or "\\", True)
+            if s[i + 1 : i + 2] != "\n":  # a backslash-newline joins the lines
+                add(s[i + 1 : i + 2] or "\\", True)
             i += 2
         elif c == "'":
             end = s.find("'", i + 1)
             if end < 0:
                 raise Unparsed("an unclosed single quote")
-            add(s[i + 1:end], True)
+            add(s[i + 1 : end], True)
             i = end + 1
         elif c == '"':
             add("", True)
             i += 1
-            while s[i:i + 1] != '"':
+            while s[i : i + 1] != '"':
                 if i >= n:
                     raise Unparsed("an unclosed double quote")
-                if s[i] == "\\" and s[i + 1:i + 2] in ("$", "`", '"', "\\", "\n"):
+                if s[i] == "\\" and s[i + 1 : i + 2] in ("$", "`", '"', "\\", "\n"):
                     add(s[i + 1].replace("\n", ""), True)
                     i += 2
                 elif s[i] == "$":
@@ -503,33 +582,100 @@ def command_words(words, strict=False, files=None):
             words = words[1:]
             while words and (words[0].startswith("-") or (name == "env" and ASSIGNMENT.fullmatch(words[0]))):
                 takes_next = words[0] in WRAPPERS[name]
-                known = takes_next and words[0] not in WRAPPER_MOVES.get(name, ()) or words[0] == "--" or ASSIGNMENT.fullmatch(words[0]) \
+                known = (
+                    takes_next
+                    and words[0] not in WRAPPER_MOVES.get(name, ())
+                    or words[0] == "--"
+                    or ASSIGNMENT.fullmatch(words[0])
                     or re.fullmatch(WRAPPER_FLAGS.get(name, r"(?!)"), words[0])
+                )
                 if strict and not known:
-                    raise Unparsed(f"`{name} {words[0]}`: an option of `{name}` the guard does not know could take the next "
-                                   f"word or change directory, so it cannot tell which program runs (write the command without it)")
-                words = words[1 + takes_next:]
+                    raise Unparsed(
+                        f"`{name} {words[0]}`: an option of `{name}` the guard does not know could take the next "
+                        f"word or change directory, so it cannot tell which program runs (write the command without it)"
+                    )
+                words = words[1 + takes_next :]
             if files is not None and name in WRAPPER_FILES:
                 files += words[:1]
-            words = words[WRAPPER_ARGUMENTS.get(name, 0):]
+            words = words[WRAPPER_ARGUMENTS.get(name, 0) :]
         else:
             break
     return words
 
 
 # What the grammar refuses as a command's first word (after its wrappers too): the shell's own syntax ...
-KEYWORDS = {"if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "select", "function",
-            "{", "}", "!", "[[", "]]", "coproc", "repeat", "foreach", "end", "always"}
+KEYWORDS = {
+    "if",
+    "then",
+    "else",
+    "elif",
+    "fi",
+    "for",
+    "while",
+    "until",
+    "do",
+    "done",
+    "case",
+    "esac",
+    "select",
+    "function",
+    "{",
+    "}",
+    "!",
+    "[[",
+    "]]",
+    "coproc",
+    "repeat",
+    "foreach",
+    "end",
+    "always",
+}
 # ... and the builtins and programs whose effect a guard cannot read from their words
 REFUSED_COMMANDS = {
-    "runs text or a file as commands the guard does not read": ("eval", "source", ".", "trap", "emulate", "sched", "zpty", "script",
-                                                                 "apply", "compgen", "complete", "compctl", "bind", "zle", "r"),
-    "changes which program a name runs": ("alias", "unalias", "hash", "unhash", "rehash", "enable", "disable", "functions",
-                                          "unfunction", "autoload", "zcompile", "zmodload"),
+    "runs text or a file as commands the guard does not read": (
+        "eval",
+        "source",
+        ".",
+        "trap",
+        "emulate",
+        "sched",
+        "zpty",
+        "script",
+        "apply",
+        "compgen",
+        "complete",
+        "compctl",
+        "bind",
+        "zle",
+        "r",
+    ),
+    "changes which program a name runs": (
+        "alias",
+        "unalias",
+        "hash",
+        "unhash",
+        "rehash",
+        "enable",
+        "disable",
+        "functions",
+        "unfunction",
+        "autoload",
+        "zcompile",
+        "zmodload",
+    ),
     "changes how the shell reads or runs a line": ("set", "setopt", "unsetopt", "shopt", "zstyle"),
     "changes directory in a way the guard does not follow (it follows only `cd <path>`)": ("pushd", "popd", "chdir", "chroot"),
-    "sets a variable or writes a file in a way the guard does not read": ("print", "let", "vared", "zparseopts", "zformat",
-                                                                           "zregexparse", "getopts", "history", "fc"),
+    "sets a variable or writes a file in a way the guard does not read": (
+        "print",
+        "let",
+        "vared",
+        "zparseopts",
+        "zformat",
+        "zregexparse",
+        "getopts",
+        "history",
+        "fc",
+    ),
 }
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish"}
 # How a program's name begins. Anything else before a command is the shell's own (zsh's `-` modifier, a job `%1`), so
@@ -565,48 +711,59 @@ def simple_command(raw, piped=False):
         else:
             words.append(w)
     own = command_words(words, strict=True, files=written)
-    before = words[:len(words) - len(own)]
+    before = words[: len(words) - len(own)]
     if own and "xargs" in {Path(w).name for w in before}:
         own = own + [Word("<what xargs reads>", unknown=True)]  # it appends or inserts words the guard cannot see
     leading = len(list(takewhile(ASSIGNMENT.fullmatch, words)))
-    for w in dict.fromkeys(words[leading:leading + 1] + own[:1]):
+    for w in dict.fromkeys(words[leading : leading + 1] + own[:1]):
         if w in KEYWORDS:
-            raise Unparsed(f"`{w}` as a command: the shell's own syntax (loops, conditions, groups, functions) is not read. "
-                           f"Write one plain command after the other")
+            raise Unparsed(
+                f"`{w}` as a command: the shell's own syntax (loops, conditions, groups, functions) is not read. Write one plain command after the other"
+            )
         if why := next((why for why, names in REFUSED_COMMANDS.items() if Path(w).name in names or w == "."), None):
             raise Unparsed(f"`{w}` {why}")
     if expanded := next((w for w in before[leading:] + own[:1] if unresolved(w) or getattr(w, "glob", False)), None):
         raise Unparsed(f"the shell expands `{expanded}`, so the guard cannot tell which program runs (write it out)")
-    if strange := next((w for w in words[leading:leading + 1] + own[:1] if not PROGRAM_NAME.match(w)), None):
-        raise Unparsed(f"`{strange}` where a program's name stands: a name begins with a letter, a digit, `_`, `/`, `.` or "
-                       f"`~/`. Anything else there is the shell's own (zsh reads `-` before a command as a modifier), so "
-                       f"the guard cannot tell which program runs")
+    if strange := next((w for w in words[leading : leading + 1] + own[:1] if not PROGRAM_NAME.match(w)), None):
+        raise Unparsed(
+            f"`{strange}` where a program's name stands: a name begins with a letter, a digit, `_`, `/`, `.` or "
+            f"`~/`. Anything else there is the shell's own (zsh reads `-` before a command as a modifier), so "
+            f"the guard cannot tell which program runs"
+        )
     if not own:
         return own, before, written
     name, expanded = Path(own[0]).name, next((w for w in own[1:] if unresolved(w) or getattr(w, "glob", False)), None)
-    if name in SHELLS and (len(own) < 2 or own[1].startswith(("-", "+")) or own[1] == expanded
-                           or os.path.realpath(os.path.expanduser(own[1])).startswith("/dev/")):
-        raise Unparsed(f"`{name}` is read only as `{name} <script file> ...`: given `-c`, `-s`, an option or no script, "
-                       f"it runs text the guard does not read (write the commands themselves)")
-    if name == "cd" and (before or piped or redirected or len(own) != 2 or not CD_PATH.match(own[1]) or expanded
-                         or getattr(own[1], "extended", False)):
-        raise Unparsed("this `cd`: it is followed only as `cd <path written out>`, a command of its own (no option, no "
-                       "`cd -`, no bare `cd`, not in a pipe, not behind `builtin` or `command`), the path beginning "
-                       "with a letter, a digit, `_`, `/`, `.` or `~/`")
+    if name in SHELLS and (
+        len(own) < 2 or own[1].startswith(("-", "+")) or own[1] == expanded or os.path.realpath(os.path.expanduser(own[1])).startswith("/dev/")
+    ):
+        raise Unparsed(
+            f"`{name}` is read only as `{name} <script file> ...`: given `-c`, `-s`, an option or no script, "
+            f"it runs text the guard does not read (write the commands themselves)"
+        )
+    if name == "cd" and (before or piped or redirected or len(own) != 2 or not CD_PATH.match(own[1]) or expanded or getattr(own[1], "extended", False)):
+        raise Unparsed(
+            "this `cd`: it is followed only as `cd <path written out>`, a command of its own (no option, no "
+            "`cd -`, no bare `cd`, not in a pipe, not behind `builtin` or `command`), the path beginning "
+            "with a letter, a digit, `_`, `/`, `.` or `~/`"
+        )
     if name in FUNCTION_DECLARERS and (option := next((w for w in own[1:] if re.fullmatch(r"[-+]\w*f\w*", w)), None)):
-        raise Unparsed(f"`{name} {option}`: with a function option `{name}` loads or changes the shell's functions (zsh's "
-                       f"`typeset -fu` is `autoload`), which changes which program a name runs")
+        raise Unparsed(
+            f"`{name} {option}`: with a function option `{name}` loads or changes the shell's functions (zsh's "
+            f"`typeset -fu` is `autoload`), which changes which program a name runs"
+        )
     if name in CALLBACK_READERS and (option := next((w for w in own[1:] if re.fullmatch(r"-\w*C\w*", w)), None)):
-        raise Unparsed(f"`{name} {option}`: with `-C` `{name}` runs a command for the lines it reads, which the guard "
-                       f"does not read")
+        raise Unparsed(f"`{name} {option}`: with `-C` `{name}` runs a command for the lines it reads, which the guard does not read")
     if name == "find" and any(w.startswith("-files0-from") for w in own):
         raise Unparsed("`find -files0-from` takes its start paths from a file the guard does not read (name the paths)")
     if name == "find" and (primary := next((w for w in own if w in ("-execdir", "-okdir")), None)):
-        raise Unparsed(f"`find {primary}` runs its command in the folder of each file it finds, which the guard does "
-                       f"not follow (use `-exec` with the full path `{{}}`)")
+        raise Unparsed(
+            f"`find {primary}` runs its command in the folder of each file it finds, which the guard does not follow (use `-exec` with the full path `{{}}`)"
+        )
     if name in WRITTEN_OUT and expanded:
-        raise Unparsed(f"`{name}` is read word by word, so each must be written out: the shell expands `{expanded}` "
-                       f"(a `$NAME`, a pattern). Quote a pattern meant for `{name}` itself")
+        raise Unparsed(
+            f"`{name}` is read word by word, so each must be written out: the shell expands `{expanded}` "
+            f"(a `$NAME`, a pattern). Quote a pattern meant for `{name}` itself"
+        )
     if name == "sed" and (problem := sed_problem(own)):
         raise Unparsed(f"this `sed`: {problem}")
     return own, before, written
@@ -615,8 +772,7 @@ def simple_command(raw, piped=False):
 def redirect_targets(words):
     """The files the redirections among `words` write: the word after `>`, `>>`, `>|`, `&>`, `&>>` or `>&`, unless
     that names a file descriptor (`>&2`, `2>&1`, `>&-`)."""
-    return [t for w, t in zip(words, words[1:])
-            if w in REDIRECTS and not isinstance(w, Word) and not (w == ">&" and re.fullmatch(r"\d+|-", t))]
+    return [t for w, t in zip(words, words[1:]) if w in REDIRECTS and not isinstance(w, Word) and not (w == ">&" and re.fullmatch(r"\d+|-", t))]
 
 
 def write_targets(words):
@@ -638,13 +794,11 @@ def write_targets(words):
         return args[1:]
     if name == "ln":
         return ln_targets(words)
-    if name == "cp" and not any(re.match(r"-\w*[tls]", w) or abbreviates(w, ("--target-directory", "--link", "--symbolic-link"))
-                                for w in words[1:]):
+    if name == "cp" and not any(re.match(r"-\w*[tls]", w) or abbreviates(w, ("--target-directory", "--link", "--symbolic-link")) for w in words[1:]):
         # the files before it are read; GNU's `-t <dir>` names the folder first, and `-l` or `-s` makes links, through
         # which a later write lands in the source: then every word counts. GNU takes a long option by its beginning
         return args[-1:]
-    if name in FILE_WRITERS or (name in ("sed", "perl") and any(re.fullmatch(r"-\w*i\w*", w) or w.startswith(("-i", "--in-place"))
-                                                                 for w in words[1:])):
+    if name in FILE_WRITERS or (name in ("sed", "perl") and any(re.fullmatch(r"-\w*i\w*", w) or w.startswith(("-i", "--in-place")) for w in words[1:])):
         return args
     if name == "dd":
         return [w[3:] for w in words[1:] if w.startswith("of=")]
@@ -656,15 +810,19 @@ def write_targets(words):
     return []
 
 
-SED_FLAGS = re.compile(r"--(quiet|silent|regexp-extended|null-data|separate|unbuffered|posix|debug|sandbox|follow-symlinks|"
-                       r"in-place(=.*)?)")
+SED_FLAGS = re.compile(
+    r"--(quiet|silent|regexp-extended|null-data|separate|unbuffered|posix|debug|sandbox|follow-symlinks|"
+    r"in-place(=.*)?)"
+)
 # The only sed scripts read in full: commands parted by `;` or a new line, each after up to two addresses (a line
 # number, `$`, `/regex/`) and `!`: `s<d>a<d>b<d>` with the flags g, p, i, I and a number, or one of the commands
 # that take nothing. No `[` in a regex: sed reads a delimiter inside brackets as text, and the guard would not.
 _SED_ADDRESS = r"(?:\d+|\$|/(?:\\.|[^/\\\[\n])*/)"
-_SED_PLAIN = re.compile(rf"(?:\s*(?:{_SED_ADDRESS}(?:\s*,\s*{_SED_ADDRESS})?)?\s*!?\s*"
-                        r"(?:s([/|,#:@%_])(?:\\.|(?!\1)[^\\\[\n])*\1(?:\\.|(?!\1)[^\\\n])*\1[gpiI0-9]*|[pdDgGhHnNPx=l]|q\d*)"
-                        r"\s*(?:;|\n|$))+")
+_SED_PLAIN = re.compile(
+    rf"(?:\s*(?:{_SED_ADDRESS}(?:\s*,\s*{_SED_ADDRESS})?)?\s*!?\s*"
+    r"(?:s([/|,#:@%_])(?:\\.|(?!\1)[^\\\[\n])*\1(?:\\.|(?!\1)[^\\\n])*\1[gpiI0-9]*|[pdDgGhHnNPx=l]|q\d*)"
+    r"\s*(?:;|\n|$))+"
+)
 
 
 def sed_problem(words):
@@ -682,7 +840,7 @@ def sed_problem(words):
             rest += words[i:]
             break
         if w == "--expression" or w.startswith("--expression="):
-            scripts.append(w.split("=", 1)[1] if "=" in w else "".join(words[i:i + 1]))
+            scripts.append(w.split("=", 1)[1] if "=" in w else "".join(words[i : i + 1]))
             i += "=" not in w
         elif w.startswith("--"):
             if not SED_FLAGS.fullmatch(w):
@@ -690,7 +848,7 @@ def sed_problem(words):
         elif w.startswith("-") and len(w) > 1:
             for k, c in enumerate(w[1:], 2):  # a group of short options; k: where the rest of the word begins
                 if c == "e":
-                    scripts.append(w[k:] or "".join(words[i:i + 1]))
+                    scripts.append(w[k:] or "".join(words[i : i + 1]))
                     i += not w[k:]
                 elif c in "iI":
                     bare_in_place = bare_in_place or not w[k:]
@@ -700,12 +858,14 @@ def sed_problem(words):
                     break  # the rest of the word was its value
         else:
             rest.append(w)
-    for script in scripts or rest[:2 if bare_in_place else 1]:
+    for script in scripts or rest[: 2 if bare_in_place else 1]:
         if re.search("[wWe]", script) and not _SED_PLAIN.fullmatch(script):
-            return (f"the script `{script}` holds a `w` or an `e`, which may be sed's command to write a file or run a "
-                    f"program, and is not one of the plain forms the guard reads in full (`s/a/b/g`, `/regex/p`, "
-                    f"`2,5d`, parted by `;`, no `[` in a regex). Write it in such a form, use `grep`, or send sed's "
-                    f"output to a file with `>`")
+            return (
+                f"the script `{script}` holds a `w` or an `e`, which may be sed's command to write a file or run a "
+                f"program, and is not one of the plain forms the guard reads in full (`s/a/b/g`, `/regex/p`, "
+                f"`2,5d`, parted by `;`, no `[` in a regex). Write it in such a form, use `grep`, or send sed's "
+                f"output to a file with `>`"
+            )
     return None
 
 
@@ -735,7 +895,7 @@ def ln_targets(words):
 def find_runs(words):
     """[(primary, words)] of the commands a `find` runs: after `-exec` or `-ok` (the grammar refuses `-execdir` and
     `-okdir`), up to `;` or `+`."""
-    return [(w, list(takewhile(lambda x: x not in (";", "+"), words[i + 1:]))) for i, w in enumerate(words) if w in FIND_RUNS]
+    return [(w, list(takewhile(lambda x: x not in (";", "+"), words[i + 1 :]))) for i, w in enumerate(words) if w in FIND_RUNS]
 
 
 def find_starts(words):
@@ -776,9 +936,13 @@ def unresolved(path):
 # library a name stands for (PATH, the loader's variables, a shell's startup file), move a path the guard resolves
 # itself (HOME for `~`, CDPATH, TMPDIR), or hold text the shell runs or reads a line by (PS4, PROMPT_COMMAND, IFS,
 # zsh's NULLCMD). git and every program started from the line would follow them.
-GUARDED_VARIABLES = (r"GIT_\w*|PAGER|MANPAGER|EDITOR|VISUAL|LESSOPEN|LESSCLOSE|SSH_ASKPASS|SUDO_ASKPASS|PATH|HOME|CDPATH|"
-                     r"XDG_CONFIG_HOME|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_\w*|BASH_ENV|ENV|ZDOTDIR|PS4|PROMPT_COMMAND|"
-                     r"TMPDIR|TMPPREFIX|IFS|NULLCMD|READNULLCMD|FPATH|MANPATH")
+GUARDED_VARIABLES = (
+    r"GIT_\w*|PAGER|MANPAGER|EDITOR|VISUAL|LESSOPEN|LESSCLOSE|SSH_ASKPASS|SUDO_ASKPASS|PATH|HOME|CDPATH|"
+    r"XDG_CONFIG_HOME|LD_PRELOAD|LD_LIBRARY_PATH|DYLD_\w*|BASH_ENV|ENV|ZDOTDIR|PS4|PROMPT_COMMAND|"
+    r"TMPDIR|TMPPREFIX|IFS|NULLCMD|READNULLCMD|FPATH|MANPATH"
+)
+
+
 # the name as a word of its own or as part of one (`GIT_DIR=x`), but not where it is only read (`$PATH`); and
 # attached to an option's letters (`printf -vGIT_DIR`)
 def _names(variables):
@@ -797,8 +961,34 @@ DECLARERS = {"export", "declare", "typeset", "readonly", "local", "integer", "fl
 WRITTEN_OUT = FILE_WRITERS | DECLARERS | {"sed", "perl", "dd", "find", "cd"}
 # Programs that cannot set a variable of the shell, whatever their words: a guarded name among them is only text
 # (`grep -rn GIT_DIR bin`, `git log --grep=PATH`). So is any program named by a path (`bin/hw`).
-SETS_NOTHING = FILE_WRITERS | {"echo", "cat", "grep", "egrep", "fgrep", "rg", "ls", "head", "tail", "wc", "sort", "uniq", "cut", "tr",
-                               "awk", "sed", "jq", "diff", "find", "git", "gh", "herdr", "python3", "printenv", "test", "["}
+SETS_NOTHING = FILE_WRITERS | {
+    "echo",
+    "cat",
+    "grep",
+    "egrep",
+    "fgrep",
+    "rg",
+    "ls",
+    "head",
+    "tail",
+    "wc",
+    "sort",
+    "uniq",
+    "cut",
+    "tr",
+    "awk",
+    "sed",
+    "jq",
+    "diff",
+    "find",
+    "git",
+    "gh",
+    "herdr",
+    "python3",
+    "printenv",
+    "test",
+    "[",
+}
 
 
 def guarded_variable(words, named=NAMES_GUARDED):
@@ -808,7 +998,7 @@ def guarded_variable(words, named=NAMES_GUARDED):
     `typeset -T`, any builtin nobody listed). Reading it (`$PATH`) is not setting it. None when it names none.
     `named`: the names that count (NAMES_GUARDED, or NAMES_GIT or NAMES_HOME for those alone)."""
     own = command_words(words)
-    before = words[:len(words) - len(own)]
+    before = words[: len(words) - len(own)]
     text_only = bool(own) and ("/" in own[0] or own[0] in SETS_NOTHING)
     for w in before if text_only else words:
         if m := named.search(w) or (named is NAMES_GUARDED and TIED_ARRAYS.fullmatch(w)):
@@ -927,6 +1117,7 @@ def git_command(words, cwd):
         if os.path.isabs(os.path.expanduser(path)):
             return path
         return None if target is None else str(Path(target) / path)
+
     while i < len(words):
         w = words[i]
         if w in ("-C", "--git-dir", "--work-tree") and i + 1 < len(words):
@@ -940,7 +1131,7 @@ def git_command(words, cwd):
         elif w.startswith("-"):
             i += 1
         else:
-            return w, words[i + 1:], target
+            return w, words[i + 1 :], target
     return None, [], target
 
 
@@ -956,8 +1147,7 @@ def git_command(words, cwd):
 #   * positional words only where the read takes them, and only as many.
 # No listed option names a program to run (`--upload-pack`, `--exec`, `--ext-diff`, `--textconv`, `--output`, `-O` ...).
 # Some harmless reads are refused (`git log -n 5`: write `-n5`; `git grep -e x`: write `git grep x`).
-GIT_GLOBAL_FLAGS = {"--no-pager", "-P", "--no-optional-locks", "--literal-pathspecs", "--no-replace-objects", "--version",
-                    "--help"}
+GIT_GLOBAL_FLAGS = {"--no-pager", "-P", "--no-optional-locks", "--literal-pathspecs", "--no-replace-objects", "--version", "--help"}
 ANY = None  # any number of positional words
 
 
@@ -978,14 +1168,18 @@ class ReadForm:
                 positional.append(a)
             elif a == "--":
                 ended = True
-            elif not (a in self.flags or a.split("=", 1)[0] in self.values and "=" in a
-                      or self.attached and self.attached.fullmatch(a)):
-                return (f"`{a}` is not an option the guard takes here. It takes an option only in a form that cannot "
-                        f"swallow the next word: its value attached (`-n5`, `-U5`, `--grep=x`, `--format=%h`), short "
-                        f"options one by one (`-s -n`), the listing word right after the subcommand (`branch --list -v x`)")
+            elif not (a in self.flags or a.split("=", 1)[0] in self.values and "=" in a or self.attached and self.attached.fullmatch(a)):
+                return (
+                    f"`{a}` is not an option the guard takes here. It takes an option only in a form that cannot "
+                    f"swallow the next word: its value attached (`-n5`, `-U5`, `--grep=x`, `--format=%h`), short "
+                    f"options one by one (`-s -n`), the listing word right after the subcommand (`branch --list -v x`)"
+                )
         if self.positionals is not ANY and len(positional) > self.positionals:
-            return (f"`{positional[self.positionals]}` is one name too many for the reading form" if self.positionals else
-                    f"the reading form takes no name, so `{positional[0]}` makes it a write")
+            return (
+                f"`{positional[self.positionals]}` is one name too many for the reading form"
+                if self.positionals
+                else f"the reading form takes no name, so `{positional[0]}` makes it a write"
+            )
         if bad := next((p for p in positional if not self.names.fullmatch(p)), None):
             return f"`{bad}` is not a name the reading form takes (a ref's reflog: `reflog show <ref>`; a config key: `section.name`)"
         return None
@@ -994,8 +1188,7 @@ class ReadForm:
         return self.problem(args) is None
 
     def __or__(self, other):
-        return ReadForm(self.flags | other.flags, self.values | other.values,
-                        [p.pattern for p in (self.attached, other.attached) if p], ANY)
+        return ReadForm(self.flags | other.flags, self.values | other.values, [p.pattern for p in (self.attached, other.attached) if p], ANY)
 
 
 def _both(*names):
@@ -1004,148 +1197,609 @@ def _both(*names):
 
 
 DIFF = ReadForm(
-    {"-p", "-u", "--patch", "-s", "--no-patch", "--raw", "--patch-with-raw", "--patch-with-stat", "--stat", "--shortstat",
-     "--numstat", "--compact-summary", "--summary", "--name-only", "--name-status", "--dirstat", "--cumulative", "-z",
-     "--full-index", "--binary", "--abbrev", "--no-abbrev", "-B", "-M", "-C", "-D", "--irreversible-delete", "--find-copies-harder",
-     "--find-renames", "--find-copies", "--no-renames", "--check", "-R", "--text", "-a", "--minimal", "--patience",
-     "--histogram", "-w", "--ignore-all-space", "-b", "--ignore-space-change", "--ignore-space-at-eol",
-     "--ignore-cr-at-eol", "--ignore-blank-lines", "--function-context", "-W", "--exit-code", "--quiet", "--no-prefix",
-     "--default-prefix", "--no-ext-diff", "--no-textconv", "--ita-invisible-in-index", "--ita-visible-in-index",
-     "--pickaxe-all", "--pickaxe-regex", "--word-diff", "--color-words", "--color-moved", "--no-color-moved",
-     "--color-moved-ws", "--no-color-moved-ws", "--indent-heuristic", "--no-indent-heuristic", "--relative",
-     "--no-relative", "--cached", "--staged", "--merge-base", "--no-index", "--submodule", "--ignore-submodules",
-     "--cc", "-m", "-c", "--combined-all-paths", "--remerge-diff", "--diff-merges", "--no-diff-merges", "-t", "-r",
-     "--root", "--stdin"} | _both("color", "rename-empty"),
-    {"--stat", "--stat-width", "--stat-name-width", "--stat-graph-width", "--stat-count", "--dirstat", "--abbrev",
-     "--unified", "--inter-hunk-context", "--diff-algorithm", "--diff-filter", "--color", "--word-diff",
-     "--word-diff-regex", "--color-words", "--color-moved", "--color-moved-ws", "--relative", "--src-prefix",
-     "--dst-prefix", "--line-prefix", "--find-renames", "--find-copies", "--break-rewrites", "--submodule",
-     "--ignore-submodules", "--diff-merges", "--anchored", "--ws-error-highlight", "--output-indicator-new",
-     "--output-indicator-old", "--output-indicator-context", "--max-depth"},
-    [r"-U\d+", r"-[MCB]\d+%?", r"-l\d+", r"-S.+", r"-G.+"], ANY)
+    {
+        "-p",
+        "-u",
+        "--patch",
+        "-s",
+        "--no-patch",
+        "--raw",
+        "--patch-with-raw",
+        "--patch-with-stat",
+        "--stat",
+        "--shortstat",
+        "--numstat",
+        "--compact-summary",
+        "--summary",
+        "--name-only",
+        "--name-status",
+        "--dirstat",
+        "--cumulative",
+        "-z",
+        "--full-index",
+        "--binary",
+        "--abbrev",
+        "--no-abbrev",
+        "-B",
+        "-M",
+        "-C",
+        "-D",
+        "--irreversible-delete",
+        "--find-copies-harder",
+        "--find-renames",
+        "--find-copies",
+        "--no-renames",
+        "--check",
+        "-R",
+        "--text",
+        "-a",
+        "--minimal",
+        "--patience",
+        "--histogram",
+        "-w",
+        "--ignore-all-space",
+        "-b",
+        "--ignore-space-change",
+        "--ignore-space-at-eol",
+        "--ignore-cr-at-eol",
+        "--ignore-blank-lines",
+        "--function-context",
+        "-W",
+        "--exit-code",
+        "--quiet",
+        "--no-prefix",
+        "--default-prefix",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ita-invisible-in-index",
+        "--ita-visible-in-index",
+        "--pickaxe-all",
+        "--pickaxe-regex",
+        "--word-diff",
+        "--color-words",
+        "--color-moved",
+        "--no-color-moved",
+        "--color-moved-ws",
+        "--no-color-moved-ws",
+        "--indent-heuristic",
+        "--no-indent-heuristic",
+        "--relative",
+        "--no-relative",
+        "--cached",
+        "--staged",
+        "--merge-base",
+        "--no-index",
+        "--submodule",
+        "--ignore-submodules",
+        "--cc",
+        "-m",
+        "-c",
+        "--combined-all-paths",
+        "--remerge-diff",
+        "--diff-merges",
+        "--no-diff-merges",
+        "-t",
+        "-r",
+        "--root",
+        "--stdin",
+    }
+    | _both("color", "rename-empty"),
+    {
+        "--stat",
+        "--stat-width",
+        "--stat-name-width",
+        "--stat-graph-width",
+        "--stat-count",
+        "--dirstat",
+        "--abbrev",
+        "--unified",
+        "--inter-hunk-context",
+        "--diff-algorithm",
+        "--diff-filter",
+        "--color",
+        "--word-diff",
+        "--word-diff-regex",
+        "--color-words",
+        "--color-moved",
+        "--color-moved-ws",
+        "--relative",
+        "--src-prefix",
+        "--dst-prefix",
+        "--line-prefix",
+        "--find-renames",
+        "--find-copies",
+        "--break-rewrites",
+        "--submodule",
+        "--ignore-submodules",
+        "--diff-merges",
+        "--anchored",
+        "--ws-error-highlight",
+        "--output-indicator-new",
+        "--output-indicator-old",
+        "--output-indicator-context",
+        "--max-depth",
+    },
+    [r"-U\d+", r"-[MCB]\d+%?", r"-l\d+", r"-S.+", r"-G.+"],
+    ANY,
+)
 LOG = DIFF | ReadForm(
-    {"--oneline", "--graph", "--all", "--branches", "--tags", "--remotes", "--decorate", "--no-decorate",
-     "--clear-decorations", "--source", "--no-source", "--first-parent", "--merges", "--no-merges", "--reverse",
-     "--topo-order", "--date-order", "--author-date-order", "--abbrev-commit", "--no-abbrev-commit", "--full-history",
-     "--simplify-merges", "--simplify-by-decoration", "--dense", "--sparse", "--ancestry-path", "--left-right",
-     "--left-only", "--right-only", "--cherry-pick", "--cherry-mark", "--cherry", "--boundary", "--follow",
-     "--no-walk", "--do-walk", "--relative-date", "--parents", "--children", "--full-diff", "--log-size", "-q",
-     "--use-mailmap", "--no-use-mailmap", "--mailmap", "--no-mailmap", "--not", "--all-match", "--invert-grep",
-     "-i", "--regexp-ignore-case", "-E", "--extended-regexp", "-F", "--fixed-strings", "-P", "--perl-regexp",
-     "--basic-regexp", "--count", "--objects", "--objects-edge", "--no-object-names", "--reflog", "--walk-reflogs",
-     "-g", "--single-worktree", "--show-pulls", "--remove-empty", "--no-min-parents", "--no-max-parents",
-     "--show-linear-break", "--notes", "--no-notes", "--standard-notes", "--no-standard-notes", "--expand-tabs",
-     "--no-expand-tabs", "--bisect", "--in-commit-order", "--timestamp", "--header"},
-    {"--max-count", "--skip", "--since", "--after", "--until", "--before", "--since-as-filter", "--author",
-     "--committer", "--grep", "--grep-reflog", "--format", "--pretty", "--date", "--decorate", "--decorate-refs",
-     "--decorate-refs-exclude", "--branches", "--tags", "--remotes", "--glob", "--exclude", "--min-parents",
-     "--max-parents", "--encoding", "--notes", "--expand-tabs", "--show-linear-break", "--abbrev", "--ancestry-path"},
-    [r"-\d+", r"-n\d+"], ANY)
+    {
+        "--oneline",
+        "--graph",
+        "--all",
+        "--branches",
+        "--tags",
+        "--remotes",
+        "--decorate",
+        "--no-decorate",
+        "--clear-decorations",
+        "--source",
+        "--no-source",
+        "--first-parent",
+        "--merges",
+        "--no-merges",
+        "--reverse",
+        "--topo-order",
+        "--date-order",
+        "--author-date-order",
+        "--abbrev-commit",
+        "--no-abbrev-commit",
+        "--full-history",
+        "--simplify-merges",
+        "--simplify-by-decoration",
+        "--dense",
+        "--sparse",
+        "--ancestry-path",
+        "--left-right",
+        "--left-only",
+        "--right-only",
+        "--cherry-pick",
+        "--cherry-mark",
+        "--cherry",
+        "--boundary",
+        "--follow",
+        "--no-walk",
+        "--do-walk",
+        "--relative-date",
+        "--parents",
+        "--children",
+        "--full-diff",
+        "--log-size",
+        "-q",
+        "--use-mailmap",
+        "--no-use-mailmap",
+        "--mailmap",
+        "--no-mailmap",
+        "--not",
+        "--all-match",
+        "--invert-grep",
+        "-i",
+        "--regexp-ignore-case",
+        "-E",
+        "--extended-regexp",
+        "-F",
+        "--fixed-strings",
+        "-P",
+        "--perl-regexp",
+        "--basic-regexp",
+        "--count",
+        "--objects",
+        "--objects-edge",
+        "--no-object-names",
+        "--reflog",
+        "--walk-reflogs",
+        "-g",
+        "--single-worktree",
+        "--show-pulls",
+        "--remove-empty",
+        "--no-min-parents",
+        "--no-max-parents",
+        "--show-linear-break",
+        "--notes",
+        "--no-notes",
+        "--standard-notes",
+        "--no-standard-notes",
+        "--expand-tabs",
+        "--no-expand-tabs",
+        "--bisect",
+        "--in-commit-order",
+        "--timestamp",
+        "--header",
+    },
+    {
+        "--max-count",
+        "--skip",
+        "--since",
+        "--after",
+        "--until",
+        "--before",
+        "--since-as-filter",
+        "--author",
+        "--committer",
+        "--grep",
+        "--grep-reflog",
+        "--format",
+        "--pretty",
+        "--date",
+        "--decorate",
+        "--decorate-refs",
+        "--decorate-refs-exclude",
+        "--branches",
+        "--tags",
+        "--remotes",
+        "--glob",
+        "--exclude",
+        "--min-parents",
+        "--max-parents",
+        "--encoding",
+        "--notes",
+        "--expand-tabs",
+        "--show-linear-break",
+        "--abbrev",
+        "--ancestry-path",
+    },
+    [r"-\d+", r"-n\d+"],
+    ANY,
+)
 
 
 def _read(flags=(), values=(), attached=(), positionals=ANY, names=r".+"):
     return ReadForm(flags, values, attached, positionals, names)
 
 
-STATUS = _read({"-s", "--short", "-b", "--branch", "--show-stash", "--porcelain", "--long", "-z", "--null", "-v",
-                "--verbose", "-u", "--untracked-files", "--ignored", "--no-renames", "--renames", "-M",
-                "--find-renames"} | _both("ahead-behind", "column"),
-               {"--porcelain", "--untracked-files", "--ignored", "--ignore-submodules", "--column", "--find-renames"},
-               [r"-u(all|normal|no)", r"-M\d+%?"])
-BRANCH_LIST = {"-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "-i", "--ignore-case", "--show-current",
-               "--merged", "--no-merged", "--contains", "--no-contains", "--omit-empty", "--no-omit-empty"} | \
-              _both("color", "column", "abbrev")
-TAG_LIST = {"-i", "--ignore-case", "--merged", "--no-merged", "--contains", "--no-contains", "--omit-empty",
-            "--no-omit-empty", "-n"} | _both("color", "column")
-LIST_VALUES = {"--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format", "--color",
-               "--column", "--abbrev"}
-CONFIG_SCOPE = {"--global", "--system", "--local", "--worktree", "--includes", "--no-includes", "--show-origin",
-                "--show-scope", "-z", "--null", "--name-only", "--bool", "--int", "--bool-or-int", "--path",
-                "--expiry-date"}
+STATUS = _read(
+    {
+        "-s",
+        "--short",
+        "-b",
+        "--branch",
+        "--show-stash",
+        "--porcelain",
+        "--long",
+        "-z",
+        "--null",
+        "-v",
+        "--verbose",
+        "-u",
+        "--untracked-files",
+        "--ignored",
+        "--no-renames",
+        "--renames",
+        "-M",
+        "--find-renames",
+    }
+    | _both("ahead-behind", "column"),
+    {"--porcelain", "--untracked-files", "--ignored", "--ignore-submodules", "--column", "--find-renames"},
+    [r"-u(all|normal|no)", r"-M\d+%?"],
+)
+BRANCH_LIST = {
+    "-a",
+    "--all",
+    "-r",
+    "--remotes",
+    "-v",
+    "-vv",
+    "--verbose",
+    "-i",
+    "--ignore-case",
+    "--show-current",
+    "--merged",
+    "--no-merged",
+    "--contains",
+    "--no-contains",
+    "--omit-empty",
+    "--no-omit-empty",
+} | _both("color", "column", "abbrev")
+TAG_LIST = {"-i", "--ignore-case", "--merged", "--no-merged", "--contains", "--no-contains", "--omit-empty", "--no-omit-empty", "-n"} | _both("color", "column")
+LIST_VALUES = {"--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format", "--color", "--column", "--abbrev"}
+CONFIG_SCOPE = {
+    "--global",
+    "--system",
+    "--local",
+    "--worktree",
+    "--includes",
+    "--no-includes",
+    "--show-origin",
+    "--show-scope",
+    "-z",
+    "--null",
+    "--name-only",
+    "--bool",
+    "--int",
+    "--bool-or-int",
+    "--path",
+    "--expiry-date",
+}
 CONFIG_VALUES = {"--file", "--blob", "--type", "--default", "--value", "--url"}
 CONFIG_KEY = r"[^.\s=]+\..+"  # a config key always has a section: `user.name`; `edit` or `set` never matches
 
 # subcommand -> {listing word, or None for the bare form: the read form of the words after it}
 GIT_READS = {
     "status": {None: STATUS},
-    "log": {None: LOG}, "show": {None: LOG}, "whatchanged": {None: LOG}, "rev-list": {None: LOG},
-    "shortlog": {None: LOG | _read({"-n", "--numbered", "-s", "--summary", "-e", "--email", "-c", "--committer"},
-                                   {"--group", "--format"})},
-    "diff": {None: DIFF}, "diff-tree": {None: DIFF}, "diff-index": {None: DIFF}, "diff-files": {None: DIFF},
-    "rev-parse": {None: _read({"--abbrev-ref", "--short", "--verify", "--quiet", "-q", "--show-toplevel", "--git-dir",
-                               "--absolute-git-dir", "--git-common-dir", "--is-inside-work-tree", "--is-inside-git-dir",
-                               "--is-bare-repository", "--is-shallow-repository", "--show-prefix", "--show-cdup",
-                               "--show-superproject-working-tree", "--symbolic", "--symbolic-full-name", "--all",
-                               "--branches", "--tags", "--remotes", "--sq", "--not", "--revs-only", "--no-revs",
-                               "--flags", "--no-flags", "--default", "--show-object-format", "--show-ref-format"},
-                              {"--short", "--abbrev-ref", "--branches", "--tags", "--remotes", "--glob", "--exclude",
-                               "--since", "--after", "--until", "--before", "--show-object-format", "--disambiguate"})},
-    "ls-files": {None: _read({"-c", "--cached", "-d", "--deleted", "-m", "--modified", "-o", "--others", "-i",
-                              "--ignored", "-s", "--stage", "-u", "--unmerged", "-k", "--killed", "-z", "-t", "-v", "-f",
-                              "--directory", "--no-empty-directory", "--eol", "--full-name", "--exclude-standard",
-                              "--error-unmatch", "--debug", "--recurse-submodules", "--deduplicate", "--sparse",
-                              "--resolve-undo", "--abbrev"},
-                             {"--exclude", "--exclude-per-directory", "--abbrev", "--format"})},
-    "ls-tree": {None: _read({"-d", "-r", "-t", "-l", "--long", "-z", "--name-only", "--name-status", "--object-only",
-                             "--full-name", "--full-tree", "--abbrev"}, {"--abbrev", "--format"})},
-    "cat-file": {None: _read({"-t", "-s", "-e", "-p", "--batch-all-objects", "--unordered", "--follow-symlinks", "-Z",
-                              "--allow-unknown-type", "--use-mailmap", "--no-use-mailmap", "--mailmap", "--no-mailmap"})},
-    "blame": {None: _read({"-b", "--root", "--show-stats", "-l", "-t", "-s", "-e", "--show-email", "-n", "--show-name",
-                           "--show-number", "-f", "-p", "--porcelain", "--line-porcelain", "-c", "--incremental",
-                           "--progress", "--no-progress", "-w", "--minimal", "--abbrev", "-M", "-C", "--color-lines",
-                           "--color-by-age"}, {"--abbrev", "--date"}, [r"-L.+", r"-M\d+", r"-C\d+"])},
-    "grep": {None: _read({"-i", "--ignore-case", "-w", "--word-regexp", "-v", "--invert-match", "-n", "--line-number",
-                          "--column", "-l", "--files-with-matches", "--name-only", "-L", "--files-without-match", "-c",
-                          "--count", "-h", "-H", "--full-name", "-E", "--extended-regexp", "-F", "--fixed-strings",
-                          "-G", "--basic-regexp", "-P", "--perl-regexp", "-z", "--null", "-o", "--only-matching", "-q",
-                          "--quiet", "--cached", "--untracked", "--no-index", "--exclude-standard",
-                          "--no-exclude-standard", "--recurse-submodules", "-a", "--text", "-I", "--break", "--heading",
-                          "-p", "--show-function", "-W", "--function-context", "--all-match", "--and", "--or", "--not",
-                          "(", ")", "-r", "--recursive", "--no-recursive", "--color", "--no-color"},
-                         {"--max-depth", "--color", "--threads", "--max-count"}, [r"-\d+", r"-[ABCm]\d+"])},
-    "for-each-ref": {None: _read({"--shell", "--perl", "--python", "--tcl", "--omit-empty", "--ignore-case",
-                                  "--include-root-refs"},
-                                 {"--count", "--sort", "--format", "--points-at", "--merged", "--no-merged",
-                                  "--contains", "--no-contains", "--exclude", "--start-after"})},
+    "log": {None: LOG},
+    "show": {None: LOG},
+    "whatchanged": {None: LOG},
+    "rev-list": {None: LOG},
+    "shortlog": {None: LOG | _read({"-n", "--numbered", "-s", "--summary", "-e", "--email", "-c", "--committer"}, {"--group", "--format"})},
+    "diff": {None: DIFF},
+    "diff-tree": {None: DIFF},
+    "diff-index": {None: DIFF},
+    "diff-files": {None: DIFF},
+    "rev-parse": {
+        None: _read(
+            {
+                "--abbrev-ref",
+                "--short",
+                "--verify",
+                "--quiet",
+                "-q",
+                "--show-toplevel",
+                "--git-dir",
+                "--absolute-git-dir",
+                "--git-common-dir",
+                "--is-inside-work-tree",
+                "--is-inside-git-dir",
+                "--is-bare-repository",
+                "--is-shallow-repository",
+                "--show-prefix",
+                "--show-cdup",
+                "--show-superproject-working-tree",
+                "--symbolic",
+                "--symbolic-full-name",
+                "--all",
+                "--branches",
+                "--tags",
+                "--remotes",
+                "--sq",
+                "--not",
+                "--revs-only",
+                "--no-revs",
+                "--flags",
+                "--no-flags",
+                "--default",
+                "--show-object-format",
+                "--show-ref-format",
+            },
+            {
+                "--short",
+                "--abbrev-ref",
+                "--branches",
+                "--tags",
+                "--remotes",
+                "--glob",
+                "--exclude",
+                "--since",
+                "--after",
+                "--until",
+                "--before",
+                "--show-object-format",
+                "--disambiguate",
+            },
+        )
+    },
+    "ls-files": {
+        None: _read(
+            {
+                "-c",
+                "--cached",
+                "-d",
+                "--deleted",
+                "-m",
+                "--modified",
+                "-o",
+                "--others",
+                "-i",
+                "--ignored",
+                "-s",
+                "--stage",
+                "-u",
+                "--unmerged",
+                "-k",
+                "--killed",
+                "-z",
+                "-t",
+                "-v",
+                "-f",
+                "--directory",
+                "--no-empty-directory",
+                "--eol",
+                "--full-name",
+                "--exclude-standard",
+                "--error-unmatch",
+                "--debug",
+                "--recurse-submodules",
+                "--deduplicate",
+                "--sparse",
+                "--resolve-undo",
+                "--abbrev",
+            },
+            {"--exclude", "--exclude-per-directory", "--abbrev", "--format"},
+        )
+    },
+    "ls-tree": {
+        None: _read(
+            {"-d", "-r", "-t", "-l", "--long", "-z", "--name-only", "--name-status", "--object-only", "--full-name", "--full-tree", "--abbrev"},
+            {"--abbrev", "--format"},
+        )
+    },
+    "cat-file": {
+        None: _read(
+            {
+                "-t",
+                "-s",
+                "-e",
+                "-p",
+                "--batch-all-objects",
+                "--unordered",
+                "--follow-symlinks",
+                "-Z",
+                "--allow-unknown-type",
+                "--use-mailmap",
+                "--no-use-mailmap",
+                "--mailmap",
+                "--no-mailmap",
+            }
+        )
+    },
+    "blame": {
+        None: _read(
+            {
+                "-b",
+                "--root",
+                "--show-stats",
+                "-l",
+                "-t",
+                "-s",
+                "-e",
+                "--show-email",
+                "-n",
+                "--show-name",
+                "--show-number",
+                "-f",
+                "-p",
+                "--porcelain",
+                "--line-porcelain",
+                "-c",
+                "--incremental",
+                "--progress",
+                "--no-progress",
+                "-w",
+                "--minimal",
+                "--abbrev",
+                "-M",
+                "-C",
+                "--color-lines",
+                "--color-by-age",
+            },
+            {"--abbrev", "--date"},
+            [r"-L.+", r"-M\d+", r"-C\d+"],
+        )
+    },
+    "grep": {
+        None: _read(
+            {
+                "-i",
+                "--ignore-case",
+                "-w",
+                "--word-regexp",
+                "-v",
+                "--invert-match",
+                "-n",
+                "--line-number",
+                "--column",
+                "-l",
+                "--files-with-matches",
+                "--name-only",
+                "-L",
+                "--files-without-match",
+                "-c",
+                "--count",
+                "-h",
+                "-H",
+                "--full-name",
+                "-E",
+                "--extended-regexp",
+                "-F",
+                "--fixed-strings",
+                "-G",
+                "--basic-regexp",
+                "-P",
+                "--perl-regexp",
+                "-z",
+                "--null",
+                "-o",
+                "--only-matching",
+                "-q",
+                "--quiet",
+                "--cached",
+                "--untracked",
+                "--no-index",
+                "--exclude-standard",
+                "--no-exclude-standard",
+                "--recurse-submodules",
+                "-a",
+                "--text",
+                "-I",
+                "--break",
+                "--heading",
+                "-p",
+                "--show-function",
+                "-W",
+                "--function-context",
+                "--all-match",
+                "--and",
+                "--or",
+                "--not",
+                "(",
+                ")",
+                "-r",
+                "--recursive",
+                "--no-recursive",
+                "--color",
+                "--no-color",
+            },
+            {"--max-depth", "--color", "--threads", "--max-count"},
+            [r"-\d+", r"-[ABCm]\d+"],
+        )
+    },
+    "for-each-ref": {
+        None: _read(
+            {"--shell", "--perl", "--python", "--tcl", "--omit-empty", "--ignore-case", "--include-root-refs"},
+            {"--count", "--sort", "--format", "--points-at", "--merged", "--no-merged", "--contains", "--no-contains", "--exclude", "--start-after"},
+        )
+    },
     "merge-base": {None: _read({"-a", "--all", "--octopus", "--independent", "--is-ancestor", "--fork-point"})},
-    "ls-remote": {None: _read({"-q", "--quiet", "-t", "--tags", "-b", "--branches", "-h", "--heads", "--refs",
-                               "--get-url", "--exit-code", "--symref"}, {"--sort"})},
-    "describe": {None: _read({"--all", "--tags", "--contains", "--long", "--always", "--first-parent", "--exact-match",
-                              "--debug"},
-                             {"--abbrev", "--candidates", "--match", "--exclude"})},
-    "show-ref": {None: _read({"--head", "--verify", "--exists", "--branches", "--heads", "--tags", "-d", "--dereference",
-                              "-s", "--hash", "-q", "--quiet", "--abbrev"}, {"--hash", "--abbrev"})},
-    "name-rev": {None: _read({"--tags", "--all", "--name-only", "--undefined", "--no-undefined", "--always"},
-                             {"--refs", "--exclude"})},
+    "ls-remote": {
+        None: _read({"-q", "--quiet", "-t", "--tags", "-b", "--branches", "-h", "--heads", "--refs", "--get-url", "--exit-code", "--symref"}, {"--sort"})
+    },
+    "describe": {
+        None: _read(
+            {"--all", "--tags", "--contains", "--long", "--always", "--first-parent", "--exact-match", "--debug"},
+            {"--abbrev", "--candidates", "--match", "--exclude"},
+        )
+    },
+    "show-ref": {
+        None: _read(
+            {"--head", "--verify", "--exists", "--branches", "--heads", "--tags", "-d", "--dereference", "-s", "--hash", "-q", "--quiet", "--abbrev"},
+            {"--hash", "--abbrev"},
+        )
+    },
+    "name-rev": {None: _read({"--tags", "--all", "--name-only", "--undefined", "--no-undefined", "--always"}, {"--refs", "--exclude"})},
     "check-ignore": {None: _read({"-q", "--quiet", "-v", "--verbose", "-n", "--non-matching", "--no-index", "-z"})},
     "count-objects": {None: _read({"-v", "--verbose", "-H", "--human-readable"}, positionals=0)},
     "version": {None: _read({"--build-options"}, positionals=0)},
-    "help": {None: _read({"-a", "--all", "-g", "--guides", "--config", "--user-interfaces", "--developer-interfaces",
-                          "--no-external-commands", "--no-aliases", "--verbose"})},
-    "branch": {None: _read(BRANCH_LIST, LIST_VALUES, positionals=0),
-               "--list": _read(BRANCH_LIST, LIST_VALUES), "-l": _read(BRANCH_LIST, LIST_VALUES)},
-    "tag": {None: _read(TAG_LIST, LIST_VALUES, [r"-n\d+"], positionals=0),
-            "--list": _read(TAG_LIST, LIST_VALUES, [r"-n\d+"]), "-l": _read(TAG_LIST, LIST_VALUES, [r"-n\d+"])},
+    "help": {
+        None: _read(
+            {"-a", "--all", "-g", "--guides", "--config", "--user-interfaces", "--developer-interfaces", "--no-external-commands", "--no-aliases", "--verbose"}
+        )
+    },
+    "branch": {None: _read(BRANCH_LIST, LIST_VALUES, positionals=0), "--list": _read(BRANCH_LIST, LIST_VALUES), "-l": _read(BRANCH_LIST, LIST_VALUES)},
+    "tag": {
+        None: _read(TAG_LIST, LIST_VALUES, [r"-n\d+"], positionals=0),
+        "--list": _read(TAG_LIST, LIST_VALUES, [r"-n\d+"]),
+        "-l": _read(TAG_LIST, LIST_VALUES, [r"-n\d+"]),
+    },
     "worktree": {"list": _read({"-v", "--verbose", "--porcelain", "-z"}, {"--expire"}, positionals=0)},
-    "stash": {"list": ReadForm(LOG.flags, LOG.values, [LOG.attached.pattern], 0),
-              "show": ReadForm(DIFF.flags | {"--include-untracked", "--only-untracked", "--no-include-untracked"},
-                               DIFF.values, [DIFF.attached.pattern], 1)},
-    "remote": {None: _read({"-v", "--verbose"}, positionals=0), "show": _read({"-n"}),
-               "get-url": _read({"--push", "--all"}, positionals=1)},
-    "config": {"get": _read(CONFIG_SCOPE | {"--all", "--regexp", "--fixed-value"}, CONFIG_VALUES, positionals=1),
-               "list": _read(CONFIG_SCOPE, CONFIG_VALUES, positionals=0),
-               "--get": _read(CONFIG_SCOPE | {"--fixed-value"}, CONFIG_VALUES, positionals=2),
-               "--get-all": _read(CONFIG_SCOPE | {"--fixed-value"}, CONFIG_VALUES, positionals=2),
-               "--get-regexp": _read(CONFIG_SCOPE | {"--fixed-value"}, CONFIG_VALUES, positionals=2),
-               "--get-urlmatch": _read(CONFIG_SCOPE, CONFIG_VALUES, positionals=2),
-               "-l": _read(CONFIG_SCOPE, CONFIG_VALUES, positionals=0),
-               "--list": _read(CONFIG_SCOPE, CONFIG_VALUES, positionals=0),
-               None: _read(positionals=1, names=CONFIG_KEY)},  # `git config user.name`
+    "stash": {
+        "list": ReadForm(LOG.flags, LOG.values, [LOG.attached.pattern], 0),
+        "show": ReadForm(DIFF.flags | {"--include-untracked", "--only-untracked", "--no-include-untracked"}, DIFF.values, [DIFF.attached.pattern], 1),
+    },
+    "remote": {None: _read({"-v", "--verbose"}, positionals=0), "show": _read({"-n"}), "get-url": _read({"--push", "--all"}, positionals=1)},
+    "config": {
+        "get": _read(CONFIG_SCOPE | {"--all", "--regexp", "--fixed-value"}, CONFIG_VALUES, positionals=1),
+        "list": _read(CONFIG_SCOPE, CONFIG_VALUES, positionals=0),
+        "--get": _read(CONFIG_SCOPE | {"--fixed-value"}, CONFIG_VALUES, positionals=2),
+        "--get-all": _read(CONFIG_SCOPE | {"--fixed-value"}, CONFIG_VALUES, positionals=2),
+        "--get-regexp": _read(CONFIG_SCOPE | {"--fixed-value"}, CONFIG_VALUES, positionals=2),
+        "--get-urlmatch": _read(CONFIG_SCOPE, CONFIG_VALUES, positionals=2),
+        "-l": _read(CONFIG_SCOPE, CONFIG_VALUES, positionals=0),
+        "--list": _read(CONFIG_SCOPE, CONFIG_VALUES, positionals=0),
+        None: _read(positionals=1, names=CONFIG_KEY),
+    },  # `git config user.name`
     # a bare `git reflog <word>` reads <word> as a ref unless git knows it as a subcommand, which a later git may add:
     # so only a word that cannot be a subcommand (`HEAD`, `main@{1}`, `refs/heads/x`, `origin/main`); `git reflog show
     # <ref>` reads any ref
-    "reflog": {None: _read(positionals=1, names=r"[A-Z_]*HEAD|.*[/@].*"),
-               "show": LOG, "list": _read(positionals=0), "exists": _read(positionals=1)},
+    "reflog": {None: _read(positionals=1, names=r"[A-Z_]*HEAD|.*[/@].*"), "show": LOG, "list": _read(positionals=0), "exists": _read(positionals=1)},
     "notes": {None: _read(positionals=0), "list": _read(positionals=1), "show": _read(positionals=1)},
 }
 
@@ -1153,8 +1807,19 @@ GIT_READS = {
 # In a repo the coordinator may change, what still makes git run a program named on the command line: a subcommand
 # that takes one (GIT_RUNS: the word after it that makes it so, or None for any use), an option that names one, and
 # a config key other than GIT_CONFIG_SET (an alias, an editor, a pager, a filter, a hook path ... is a program).
-GIT_RUNS = {"filter-branch": None, "difftool": None, "mergetool": None, "send-email": None, "instaweb": None, "daemon": None,
-            "web--browse": None, "bisect": "run", "submodule": "foreach", "rebase": "-x", "clone": "-u"}
+GIT_RUNS = {
+    "filter-branch": None,
+    "difftool": None,
+    "mergetool": None,
+    "send-email": None,
+    "instaweb": None,
+    "daemon": None,
+    "web--browse": None,
+    "bisect": "run",
+    "submodule": "foreach",
+    "rebase": "-x",
+    "clone": "-u",
+}
 GIT_RUN_OPTIONS = ("--exec", "--upload-pack", "--receive-pack", "--extcmd", "--open-files-in-pager")  # and `-O<pager>`
 GIT_CONFIG_SET = {"user.name", "user.email"}
 
@@ -1179,8 +1844,10 @@ def git_runs_a_program(sub, args):
     if sub == "config" and git_read_problem(["git", sub, *args]):
         keys = [a for a in args if not a.startswith("-") and a not in ("set", "unset", "edit", "rename-section", "remove-section")]
         if "edit" in args or "--edit" in args or "-e" in args or not keys or keys[0] not in GIT_CONFIG_SET:
-            return ("`git config` here would set a key that can name a program for git to run (an alias, an editor, a "
-                    "pager, a filter); the guard lets it set only `user.name` and `user.email`")
+            return (
+                "`git config` here would set a key that can name a program for git to run (an alias, an editor, a "
+                "pager, a filter); the guard lets it set only `user.name` and `user.email`"
+            )
     return None
 
 
@@ -1195,8 +1862,10 @@ def git_global_problem(words):
         elif words[i] in GIT_GLOBAL_FLAGS:
             i += 1
         else:
-            return (f"`{words[i]}` may not stand before the subcommand (only `-C <dir>`, `--no-pager`, `-P`, "
-                    f"`--no-optional-locks`, `--literal-pathspecs`, `--no-replace-objects`)"), i
+            return (
+                f"`{words[i]}` may not stand before the subcommand (only `-C <dir>`, `--no-pager`, `-P`, "
+                f"`--no-optional-locks`, `--literal-pathspecs`, `--no-replace-objects`)"
+            ), i
     return None, i
 
 
@@ -1209,7 +1878,7 @@ def git_read_problem(words):
         return problem
     if i >= len(words):
         return None  # `git --version` and the like
-    sub, args, forms = words[i], words[i + 1:], GIT_READS.get(words[i], {})
+    sub, args, forms = words[i], words[i + 1 :], GIT_READS.get(words[i], {})
     if args and args[0] in forms:
         return forms[args[0]].problem(args[1:])
     if None in forms:
@@ -1233,8 +1902,11 @@ def git_loose_words(sub, args):
     if sub not in MESSAGE_COMMANDS:
         return list(args)
     message = re.compile(r"-[A-Za-z]*m|--message")
-    return [a for before, a in zip([""] + list(args), args)
-            if not (message.fullmatch(before) or a.startswith("--message=") or (message.fullmatch(a) and not unresolved(a)))]
+    return [
+        a
+        for before, a in zip([""] + list(args), args)
+        if not (message.fullmatch(before) or a.startswith("--message=") or (message.fullmatch(a) and not unresolved(a)))
+    ]
 
 
 def git_named_paths(args):
@@ -1285,7 +1957,7 @@ def git_places(words, cwd):
     """Every directory the global options of a `git ...` command name: where `-C` leads (git_command), and each
     `--git-dir` and `--work-tree`, which may name two different repos."""
     sub, args, target = git_command(words, cwd)
-    head = words[1:len(words) - len(args) - (sub is not None)]
+    head = words[1 : len(words) - len(args) - (sub is not None)]
     named = [t for w, t in zip(head, head[1:]) if w in ("--git-dir", "--work-tree")]
     named += [w.split("=", 1)[1] for w in head if w.startswith(("--git-dir=", "--work-tree="))]
     return [target] + [n if os.path.isabs(os.path.expanduser(n)) or cwd is None else str(Path(cwd) / n) for n in named]
@@ -1301,5 +1973,5 @@ def evaluated_text(words):
     run: the value of an assignment (used later as arithmetic) or an argument of a builtin that evaluates its
     arguments (EVALUATORS). None when there is none."""
     own = command_words(words)
-    risky = words[:len(words) - len(own)] + (own[1:] if own and Path(own[0]).name in EVALUATORS else [])
+    risky = words[: len(words) - len(own)] + (own[1:] if own and Path(own[0]).name in EVALUATORS else [])
     return next((w for w in risky if isinstance(w, Word) and not w.subs and re.search(r"\$\(|`", w)), None)

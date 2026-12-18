@@ -6,7 +6,13 @@ import { nextStep, type SetupReport, type Step } from "../main/setup.ts";
 type Runtime = "claude" | "opencode";
 type Report = SetupReport & { code: number; held?: string };
 
-const STEPS: [Step, string][] = [["folder", "Folder"], ["tools", "Tools and sign-ins"], ["runtime", "Runtime"], ["model", "Model"], ["name", "Name"]];
+const STEPS: [Step, string][] = [
+  ["folder", "Folder"],
+  ["tools", "Tools and sign-ins"],
+  ["runtime", "Runtime"],
+  ["model", "Model"],
+  ["name", "Name"],
+];
 const call = <T>(name: string, ...args: unknown[]) => api.setup(name, ...args) as Promise<T>;
 
 export class SetupView {
@@ -40,7 +46,7 @@ export class SetupView {
   /** Takes in a hw-setup run's report and what follows from it. */
   private async took(report: Report): Promise<void> {
     this.report = report;
-    this.runtime = this.chosen ?? await call<Runtime | "ask">("runtime", report);
+    this.runtime = this.chosen ?? (await call<Runtime | "ask">("runtime", report));
     const runtime = this.concrete();
     this.modelNeeded = runtime ? await call<boolean>("modelNeeded", runtime) : false;
     this.profile = await call<boolean>("profile");
@@ -89,15 +95,20 @@ export class SetupView {
   /** The folder's profile is in use: setup changes nothing in it. The main view's chat offers the take-over. */
   private heldStep(held: string): void {
     this.screen("tools", "This profile is in use", `${held} Setup changes nothing while it runs. Open Herdwright read-only; its chat offers to take over.`);
-    this.actions(this.button("Open read-only", "primary", async () => {
-      await call("finish");
-    }));
+    this.actions(
+      this.button("Open read-only", "primary", async () => {
+        await call("finish");
+      }),
+    );
   }
 
   private runtimeStep(): void {
     this.screen("runtime", "Which runtime?", "Herdwright and its workers run on one of them. Setup installs it if it is missing.");
     const choices = element("div", "choices");
-    const options: [Runtime, string][] = [["claude", "Claude Code"], ["opencode", "OpenCode"]];
+    const options: [Runtime, string][] = [
+      ["claude", "Claude Code"],
+      ["opencode", "OpenCode"],
+    ];
     for (const [value, label] of options) {
       const row = element("label");
       const input = element("input");
@@ -106,22 +117,31 @@ export class SetupView {
       choices.append(row);
     }
     this.root.append(choices);
-    this.actions(this.button("Continue", "primary", async () => {
-      this.chosen = (choices.querySelector("input:checked") as HTMLInputElement).value as Runtime;
-      this.runtime = this.chosen;
-      this.report = null; // checked again with the runtime named
-      await this.advance();
-    }));
+    this.actions(
+      this.button("Continue", "primary", async () => {
+        this.chosen = (choices.querySelector("input:checked") as HTMLInputElement).value as Runtime;
+        this.runtime = this.chosen;
+        this.report = null; // checked again with the runtime named
+        await this.advance();
+      }),
+    );
   }
 
   private toolsStep(report: Report): void {
     const missing = report.missing.length + report.failed.length > 0;
-    this.screen("tools", missing ? "Some tools are missing" : "One more thing", missing
-      ? "Install them now, in one go. Each line below is what setup runs; nothing is installed until you agree."
-      : "A sign-in is left. Finish it, then check again.");
+    this.screen(
+      "tools",
+      missing ? "Some tools are missing" : "One more thing",
+      missing
+        ? "Install them now, in one go. Each line below is what setup runs; nothing is installed until you agree."
+        : "A sign-in is left. Finish it, then check again.",
+    );
     const output = element("pre", "output");
-    output.textContent = [...report.ok.map((l) => `ok       ${l}`), ...report.missing.map((m) => `MISSING  ${m.what}${m.install.length ? `\n         install: ${m.install.join(" or ")}` : ""}`),
-      ...report.failed.map((l) => `FAILED   ${l}`)].join("\n");
+    output.textContent = [
+      ...report.ok.map((l) => `ok       ${l}`),
+      ...report.missing.map((m) => `MISSING  ${m.what}${m.install.length ? `\n         install: ${m.install.join(" or ")}` : ""}`),
+      ...report.failed.map((l) => `FAILED   ${l}`),
+    ].join("\n");
     this.root.append(output);
     this.output = output;
     for (const command of report.leftForYou) {
@@ -134,11 +154,14 @@ export class SetupView {
       await this.advance();
     });
     if (!missing) return this.actions(check);
-    this.actions(this.button("Install what is missing", "primary", async () => {
-      output.textContent += "\n\n";
-      await this.took(await call<Report>("install", this.concrete()));
-      await this.advance();
-    }), check);
+    this.actions(
+      this.button("Install what is missing", "primary", async () => {
+        output.textContent += "\n\n";
+        await this.took(await call<Report>("install", this.concrete()));
+        await this.advance();
+      }),
+      check,
+    );
   }
 
   private async modelStep(): Promise<void> {
@@ -152,12 +175,14 @@ export class SetupView {
     variant.setAttribute("aria-label", "Variant");
     const problem = this.problem();
     this.root.append(list, variant, problem);
-    this.actions(this.button("Use this model", "primary", async () => {
-      const stored = await call<{ code: number; output: string }>("storeModel", list.value, variant.value.trim() || null);
-      if (stored.code !== 0) return void (problem.textContent = stored.output.trim());
-      this.modelNeeded = false;
-      await this.advance();
-    }));
+    this.actions(
+      this.button("Use this model", "primary", async () => {
+        const stored = await call<{ code: number; output: string }>("storeModel", list.value, variant.value.trim() || null);
+        if (stored.code !== 0) return void (problem.textContent = stored.output.trim());
+        this.modelNeeded = false;
+        await this.advance();
+      }),
+    );
   }
 
   private nameStep(): void {
@@ -168,12 +193,14 @@ export class SetupView {
     assistant.setAttribute("aria-label", "The assistant's name");
     const problem = this.problem();
     this.root.append(user, assistant, problem);
-    this.actions(this.button("Make my profile", "primary", async () => {
-      const result = await call<{ problem: string } | null>("makeProfile", user.value, assistant.value);
-      if (result) return void (problem.textContent = result.problem);
-      this.profile = true;
-      await this.advance();
-    }));
+    this.actions(
+      this.button("Make my profile", "primary", async () => {
+        const result = await call<{ problem: string } | null>("makeProfile", user.value, assistant.value);
+        if (result) return void (problem.textContent = result.problem);
+        this.profile = true;
+        await this.advance();
+      }),
+    );
   }
 
   /** Clears the screen and draws the step list, the heading and its one sentence. */

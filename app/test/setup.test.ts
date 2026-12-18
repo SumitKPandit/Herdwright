@@ -2,8 +2,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  REPOSITORY, checkTools, cloneFolder, findFolder, installTools, makeProfile, modelChoices, nextStep, pickFolder, readReport,
-  runtimeChoice, storeModel, type RunResult, type SetupDeps,
+  REPOSITORY,
+  checkTools,
+  cloneFolder,
+  findFolder,
+  installTools,
+  makeProfile,
+  modelChoices,
+  nextStep,
+  pickFolder,
+  readReport,
+  runtimeChoice,
+  storeModel,
+  type RunResult,
+  type SetupDeps,
 } from "../src/main/setup.ts";
 
 const HOME = "/Users/someone";
@@ -50,7 +62,12 @@ function deps(outputs: Record<string, RunResult>, files: Record<string, string> 
     home: HOME,
     exists: (path) => path in files,
     readText: (path) => files[path] ?? null,
-    remembered: { get: () => kept, set: (folder) => { kept = folder; } },
+    remembered: {
+      get: () => kept,
+      set: (folder) => {
+        kept = folder;
+      },
+    },
     run: async (command, args, options) => {
       calls.push({ command, args, cwd: options.cwd });
       const answer = outputs[[command, ...args].join(" ")] ?? { code: 127, output: `${command}: not faked\n` };
@@ -98,8 +115,10 @@ test("setup output streams and a failure is shown while the others still run", a
 test("a clean run goes straight to the name screen", async () => {
   const run = deps({ [`${FOLDER}/bin/hw-setup --runtime claude`]: { code: 0, output: CLEAN } });
   const report = await checkTools(FOLDER, "claude", run.d, () => {});
-  assert.deepEqual({ code: report.code, missing: report.missing, failed: report.failed, left: report.leftForYou },
-    { code: 0, missing: [], failed: [], left: [] });
+  assert.deepEqual(
+    { code: report.code, missing: report.missing, failed: report.failed, left: report.leftForYou },
+    { code: 0, missing: [], failed: [], left: [] },
+  );
   assert.equal(nextStep({ folder: FOLDER, report, runtime: "claude", modelNeeded: false, profile: false }), "name");
   assert.equal(nextStep({ folder: FOLDER, report, runtime: "claude", modelNeeded: false, profile: true }), "done");
 });
@@ -110,7 +129,8 @@ test("declining runs hw-setup without --yes and shows its lines", async () => {
   assert.deepEqual(run.calls[0].args, []);
   assert.deepEqual(report.missing, [
     { what: "herdr", install: ["curl -fsSL https://releases.herdr.dev/app/install.sh | sh"] },
-    { what: "gh", install: ["brew install gh"] }]);
+    { what: "gh", install: ["brew install gh"] },
+  ]);
   assert.equal(nextStep({ folder: FOLDER, report, runtime: "claude", modelNeeded: false, profile: false }), "tools");
 });
 
@@ -126,10 +146,13 @@ test("the runtime is asked only when both or neither are installed", () => {
 
 test("the model is asked once and stored through configure", async () => {
   const state = `${HOME}/.local/state/opencode/model.json`;
-  const run = deps({
-    "opencode models": { code: 0, output: "acme/base\nacme/large\ngithub-copilot/claude-haiku-4.5\n" },
-    [`${FOLDER}/bin/hw configure --model acme/large --variant high`]: { code: 0, output: "model acme/large\n" },
-  }, { [state]: JSON.stringify({ recent: [{ providerID: "acme", modelID: "large" }] }) });
+  const run = deps(
+    {
+      "opencode models": { code: 0, output: "acme/base\nacme/large\ngithub-copilot/claude-haiku-4.5\n" },
+      [`${FOLDER}/bin/hw configure --model acme/large --variant high`]: { code: 0, output: "model acme/large\n" },
+    },
+    { [state]: JSON.stringify({ recent: [{ providerID: "acme", modelID: "large" }] }) },
+  );
   assert.deepEqual(await modelChoices(FOLDER, run.d), ["acme/large", "acme/base", "github-copilot/claude-haiku-4.5"]);
   assert.equal((await storeModel(FOLDER, "acme/large", "high", run.d)).code, 0);
   assert.deepEqual(run.calls.at(-1), { command: `${FOLDER}/bin/hw`, args: ["configure", "--model", "acme/large", "--variant", "high"], cwd: FOLDER });
@@ -154,22 +177,39 @@ test("naming makes the profile and stores the name", async () => {
     [`${FOLDER}/bin/hw name --set Zed`]: { code: 0, output: "Zed\n" },
   });
   assert.equal(await makeProfile(FOLDER, " sam ", " Zed ", named.d), null);
-  assert.deepEqual(named.calls.map((c) => [c.args, c.cwd]), [[["first-run", "sam"], FOLDER], [["name", "--set", "Zed"], FOLDER]]);
+  assert.deepEqual(
+    named.calls.map((c) => [c.args, c.cwd]),
+    [
+      [["first-run", "sam"], FOLDER],
+      [["name", "--set", "Zed"], FOLDER],
+    ],
+  );
 
   const kept = deps({ [`${FOLDER}/bin/hw first-run sam`]: { code: 0, output: "" } });
   assert.equal(await makeProfile(FOLDER, "sam", "  ", kept.d), null);
-  assert.deepEqual(kept.calls.map((c) => c.args), [["first-run", "sam"]]);
+  assert.deepEqual(
+    kept.calls.map((c) => c.args),
+    [["first-run", "sam"]],
+  );
 
-  const refused = deps({ [`${FOLDER}/bin/hw first-run Sam K`]: { code: 1, output: "hw: usage: hw first-run <name>: a short name of lowercase letters, digits and hyphens, e.g. sam\n" } });
-  assert.deepEqual(await makeProfile(FOLDER, "Sam K", "Zed", refused.d),
-    { problem: "hw: usage: hw first-run <name>: a short name of lowercase letters, digits and hyphens, e.g. sam" });
+  const refused = deps({
+    [`${FOLDER}/bin/hw first-run Sam K`]: {
+      code: 1,
+      output: "hw: usage: hw first-run <name>: a short name of lowercase letters, digits and hyphens, e.g. sam\n",
+    },
+  });
+  assert.deepEqual(await makeProfile(FOLDER, "Sam K", "Zed", refused.d), {
+    problem: "hw: usage: hw first-run <name>: a short name of lowercase letters, digits and hyphens, e.g. sam",
+  });
   assert.equal(refused.calls.length, 1);
 });
 
 // Addendum 1, F3: setup never runs hw-setup or first-run in a folder whose profile a live session holds.
 const PROFILE_MD = `${FOLDER}/profile/profile.md`;
-const lockStatus = (holder: Record<string, unknown> | null, alive: boolean | null, mine = false) =>
-  ({ code: 0, output: `${JSON.stringify({ holder, holder_alive: alive, you_hold_it: mine, you: {} }, null, 2)}\n` });
+const lockStatus = (holder: Record<string, unknown> | null, alive: boolean | null, mine = false) => ({
+  code: 0,
+  output: `${JSON.stringify({ holder, holder_alive: alive, you_hold_it: mine, you: {} }, null, 2)}\n`,
+});
 const LIVE = { pane: "w1:p1", pid: 12758, acquired_at: "2026-12-15 21:00" };
 
 test("a profile a live session holds stops setup before hw-setup and first-run", async () => {
@@ -179,7 +219,10 @@ test("a profile a live session holds stops setup before hw-setup and first-run",
   const installed = await installTools(FOLDER, "claude", run.d, () => {});
   assert.equal(installed.held, checked.held);
   assert.deepEqual(await makeProfile(FOLDER, "sam", "", run.d), { problem: checked.held });
-  assert.deepEqual(run.calls.map((c) => c.args.join(" ")), ["lock status", "lock status", "lock status"]);
+  assert.deepEqual(
+    run.calls.map((c) => c.args.join(" ")),
+    ["lock status", "lock status", "lock status"],
+  );
 });
 
 test("a stale or own lock, or no profile yet, lets setup run", async () => {
@@ -192,12 +235,18 @@ test("a stale or own lock, or no profile yet, lets setup run", async () => {
     const run = deps({ [`${FOLDER}/bin/hw lock status`]: status, [`${FOLDER}/bin/hw-setup --runtime claude`]: { code: 0, output: CLEAN } }, { ...files });
     const report = await checkTools(FOLDER, "claude", run.d, () => {});
     assert.equal(report.held, undefined, status.output);
-    assert.ok(run.calls.some((c) => c.command === `${FOLDER}/bin/hw-setup`), status.output);
+    assert.ok(
+      run.calls.some((c) => c.command === `${FOLDER}/bin/hw-setup`),
+      status.output,
+    );
   }
 });
 
 test("a lock nobody can read stops setup, with bin/hw's words", async () => {
-  const run = deps({ [`${FOLDER}/bin/hw lock status`]: { code: 1, output: "hw: the lock guard has been held for over 10 s by pid 9\n" } }, { [PROFILE_MD]: "" });
+  const run = deps(
+    { [`${FOLDER}/bin/hw lock status`]: { code: 1, output: "hw: the lock guard has been held for over 10 s by pid 9\n" } },
+    { [PROFILE_MD]: "" },
+  );
   const report = await checkTools(FOLDER, "claude", run.d, () => {});
   assert.equal(report.held, "Could not tell whether another session holds this profile: hw: the lock guard has been held for over 10 s by pid 9");
   const corrupt = deps({ [`${FOLDER}/bin/hw lock status`]: lockStatus({ corrupt: true }, false) }, { [PROFILE_MD]: "" });

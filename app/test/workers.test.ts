@@ -12,9 +12,15 @@ test("the list follows workers.json", () => {
   const model = new WorkersModel();
   assert.deepEqual(model.rows, []);
   model.update([s1, s2]);
-  assert.deepEqual(model.rows.map((w) => w.session), ["S1", "S2"]);
+  assert.deepEqual(
+    model.rows.map((w) => w.session),
+    ["S1", "S2"],
+  );
   model.update([s2, s3]);
-  assert.deepEqual(model.rows.map((w) => w.session), ["S2", "S3"]);
+  assert.deepEqual(
+    model.rows.map((w) => w.session),
+    ["S2", "S3"],
+  );
   model.update([{ ...s2, state: "running" }]);
   assert.deepEqual(model.rows, [{ ...s2, state: "running" }]);
 });

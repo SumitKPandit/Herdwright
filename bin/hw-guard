@@ -29,6 +29,7 @@ Usage
 
 `git push --no-verify` skips hooks; the worker rules still forbid it.
 """
+
 import argparse
 import fnmatch
 import json
@@ -98,6 +99,7 @@ def stale_lock(age_s, git_running):
 
 # ------------------------------------------------------------------ hooks
 
+
 def worktree_git(wt, *a):
     return hwlib.git(wt, *a)
 
@@ -159,9 +161,19 @@ def cmd_install(a):
         f = d / name
         f.write_text(HOOK_TEMPLATE.format(guard=guard, name=name, chain=Path(prev) / name))
         f.chmod(f.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    (d / "config.json").write_text(json.dumps(
-        {"protected": patterns, "ticket": a.ticket, "commit_format": not a.no_commit_format,
-         "commit_pattern": rules.get("commit_format"), "commit_example": rules.get("commit_example"), "chain": prev, "gate": a.gate}))
+    (d / "config.json").write_text(
+        json.dumps(
+            {
+                "protected": patterns,
+                "ticket": a.ticket,
+                "commit_format": not a.no_commit_format,
+                "commit_pattern": rules.get("commit_format"),
+                "commit_example": rules.get("commit_example"),
+                "chain": prev,
+                "gate": a.gate,
+            }
+        )
+    )
     worktree_git(wt, "config", "extensions.worktreeConfig", "true")  # shared repo config: set for every guarded worktree
     r = worktree_git(wt, "config", "--worktree", "core.hooksPath", str(d))
     if not r.ok:
@@ -200,8 +212,7 @@ def cmd_hook(a):
     elif a.name == "commit-msg":
         lines = Path(a.args[0]).read_text().splitlines() if a.args and Path(a.args[0]).exists() else []
         ticket = cfg.get("ticket") or cfg.get("jira")  # "jira": the key a guard installed before the rename wrote
-        msg = commit_message_problem((lines or [""])[0].strip(), ticket, cfg.get("commit_format", True),
-                                     cfg.get("commit_pattern"), cfg.get("commit_example"))
+        msg = commit_message_problem((lines or [""])[0].strip(), ticket, cfg.get("commit_format", True), cfg.get("commit_pattern"), cfg.get("commit_example"))
         if msg:
             print(f"hw-guard: {msg}", file=sys.stderr)
             return 1
@@ -220,6 +231,7 @@ def cmd_hook(a):
 
 
 # ------------------------------------------------------------------ audit
+
 
 def git_running():
     return subprocess.run(["pgrep", "-x", "git"], capture_output=True).returncode == 0
@@ -272,7 +284,9 @@ def cmd_audit(a):
         findings += audit_worktree(dict(s), running, now)
     if a.primary:
         findings += audit_primary_clones(set())
-    hwlib.emit({"findings": findings}, a.json, lambda d: hwlib.cap_lines(d["findings"], 40, 260) or ["clean: hooks installed, branches as expected, no stale locks"])
+    hwlib.emit(
+        {"findings": findings}, a.json, lambda d: hwlib.cap_lines(d["findings"], 40, 260) or ["clean: hooks installed, branches as expected, no stale locks"]
+    )
     return 1 if findings else 0
 
 

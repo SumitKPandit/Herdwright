@@ -2,8 +2,7 @@
 
 
 MEMORY_INDEX_LINES = 30  # topics the start index names, newest first: it is always loaded, inside CONTEXT_BUDGET_WORDS
-MEMORY_INDEX_HEADING = ("# Past conversations, newest first (kept by hooks; read one: `bin/hw memory show <topic>`; "
-                        "older ones: `bin/hw memory search <words>`)")
+MEMORY_INDEX_HEADING = "# Past conversations, newest first (kept by hooks; read one: `bin/hw memory show <topic>`; older ones: `bin/hw memory search <words>`)"
 
 
 def short_memory_dir():
@@ -74,9 +73,14 @@ def previous_memories():
 def fold_in_background(path):
     """Fold one earlier session's short-term file without holding up the start (`memory fold`)."""
     log = (PROFILE_DIR / ".cache" / "memory-fold.log").open("a")
-    subprocess.Popen([sys.executable, str(HW_HOME / "bin" / "hw"), "memory", "fold", str(path)], stdout=log,
-                     stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
-                     env=os.environ | {"HW_PROFILE_DIR": str(PROFILE_DIR)})
+    subprocess.Popen(
+        [sys.executable, str(HW_HOME / "bin" / "hw"), "memory", "fold", str(path)],
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+        env=os.environ | {"HW_PROFILE_DIR": str(PROFILE_DIR)},
+    )
 
 
 FOLD_PROMPT = """You fold the conversation below, between an engineering lead (User) and their assistant Herdwright
@@ -103,16 +107,22 @@ def fold_model(conversation):
     """The model's answer for one fold (FOLD_PROMPT)."""
     learn = (HW_HOME / ".claude" / "skills" / "learn" / "SKILL.md").read_text()
     index = long_memory_dir() / "index.md"
-    return ask_model(FOLD_PROMPT.format(learn=learn, index=index.read_text() if index.exists() else "(none)",
-                                        conversation=conversation))
+    return ask_model(FOLD_PROMPT.format(learn=learn, index=index.read_text() if index.exists() else "(none)", conversation=conversation))
 
 
 def ask_model(prompt):
     """`claude -p` on `prompt`, run as a worker (HW_SESSION) in an empty folder so no coordinator start or memory
     hook runs in it; its answer."""
     with tempfile.TemporaryDirectory() as folder:
-        run = subprocess.run(["claude", "-p", "--output-format", "text"], input=prompt, capture_output=True, text=True,
-                             cwd=folder, env=os.environ | {"HW_SESSION": "memory-fold"}, timeout=600)
+        run = subprocess.run(
+            ["claude", "-p", "--output-format", "text"],
+            input=prompt,
+            capture_output=True,
+            text=True,
+            cwd=folder,
+            env=os.environ | {"HW_SESSION": "memory-fold"},
+            timeout=600,
+        )
     if run.returncode:
         raise ValueError(f"claude -p exited {run.returncode}: {run.stderr.strip()[:300]}")
     return run.stdout
@@ -168,8 +178,7 @@ def write_index():
     left out); both are found with `memory search`."""
     index = long_memory_dir() / "index.md"
     unused = forgotten_topics()
-    topics = sorted((p for p in long_memory_dir().glob("*.md") if p != index and p.stem not in unused),
-                    key=lambda p: -p.stat().st_mtime_ns)
+    topics = sorted((p for p in long_memory_dir().glob("*.md") if p != index and p.stem not in unused), key=lambda p: -p.stat().st_mtime_ns)
     words, budget = context_words()
     room = budget - sum(n for name, n in words.items() if name != index.name) - len(MEMORY_INDEX_HEADING.split())
     lines = []
@@ -189,9 +198,11 @@ MEMORY_TOPIC_WORDS = 1500  # size cap of one topic file; past it its oldest entr
 
 
 def condense_model(entries):
-    return ask_model("Condense these dated notes of one conversation topic between an engineering lead and their "
-                     "assistant into one short summary. Keep decisions, the user's own words where they matter, names "
-                     "and dates. Answer with the summary only.\n\n" + entries)
+    return ask_model(
+        "Condense these dated notes of one conversation topic between an engineering lead and their "
+        "assistant into one short summary. Keep decisions, the user's own words where they matter, names "
+        "and dates. Answer with the summary only.\n\n" + entries
+    )
 
 
 def consolidate(path):
@@ -207,7 +218,7 @@ def consolidate(path):
             break
         kept.insert(0, entry)
         words += len(entry.split())
-    old = entries[:len(entries) - len(kept)]
+    old = entries[: len(entries) - len(kept)]
     if old:
         condense(path, title, old, kept)
 
@@ -259,8 +270,9 @@ def memory_search(words):
     (PROFILE_DIR / ".cache").mkdir(parents=True, exist_ok=True)
     conn = memory_index()
     try:
-        hits = conn.execute("SELECT slug, title, snippet(topics, 2, '', '', '…', 12) FROM topics "
-                            "WHERE topics MATCH ? ORDER BY bm25(topics, 0, 5, 1) LIMIT 10", (query,)).fetchall()
+        hits = conn.execute(
+            "SELECT slug, title, snippet(topics, 2, '', '', '…', 12) FROM topics WHERE topics MATCH ? ORDER BY bm25(topics, 0, 5, 1) LIMIT 10", (query,)
+        ).fetchall()
     finally:
         conn.close()
     for slug, title, snip in hits:
@@ -287,7 +299,7 @@ def write_lessons(lessons):
     if fits:
         with (PROFILE_DIR / "lessons.md").open("a") as f:
             f.write("".join(f"{l}\n" for l in fits))
-    if rest := queue[len(fits):]:
+    if rest := queue[len(fits) :]:
         waiting.write_text("".join(f"{l}\n" for l in rest))
     else:
         waiting.unlink(missing_ok=True)

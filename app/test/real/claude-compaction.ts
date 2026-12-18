@@ -7,14 +7,18 @@ import { ClaudeCodeDriver } from "../../src/main/coordinator/claude-code.ts";
 
 const [home, compactAt] = process.argv.slice(2);
 let ends = 0;
-const coordinator = new Coordinator(new ClaudeCodeDriver({ home }), (event) => {
-  console.log(JSON.stringify(event));
-  if (event.type === "permission") void coordinator.answerPermission(event.request.id, true);
-  if (event.type === "model" && ends === 3) void finish(); // told after the compaction's idle
-  if (event.type !== "state" || event.state !== "idle") return;
-  ends++;
-  if (ends === 1) void coordinator.send("Read the whole file big.txt with your Read tool, then reply with the single word READ.");
-}, Number(compactAt));
+const coordinator = new Coordinator(
+  new ClaudeCodeDriver({ home }),
+  (event) => {
+    console.log(JSON.stringify(event));
+    if (event.type === "permission") void coordinator.answerPermission(event.request.id, true);
+    if (event.type === "model" && ends === 3) void finish(); // told after the compaction's idle
+    if (event.type !== "state" || event.state !== "idle") return;
+    ends++;
+    if (ends === 1) void coordinator.send("Read the whole file big.txt with your Read tool, then reply with the single word READ.");
+  },
+  Number(compactAt),
+);
 const timer = setTimeout(() => void finish(), 240_000);
 
 async function finish() {

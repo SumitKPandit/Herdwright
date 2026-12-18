@@ -1,5 +1,6 @@
 """`bin/hw tidy`: proposals to drop duplicate lines, lines code enforces and stale "as of" facts from the profile's
 lessons and knowledge files, applied only when named (T352). Every file here is made-up text."""
+
 import contextlib
 import io
 import os
@@ -66,7 +67,7 @@ class TidyTests(unittest.TestCase):
         """[(kind, file, [file:line dropped, ...])] in the order printed."""
         heads = list(ITEM.finditer(out))
         ends = [h.start() for h in heads[1:]] + [len(out)]
-        return [(h[2], h[3], DROPS.findall(out[h.start():end])) for h, end in zip(heads, ends)]
+        return [(h[2], h[3], DROPS.findall(out[h.start() : end])) for h, end in zip(heads, ends)]
 
     def snapshot(self):
         return {p: p.read_bytes() for p in self.profile.rglob("*") if p.is_file() and ".cache" not in p.parts}
@@ -109,11 +110,9 @@ class TidyTests(unittest.TestCase):
         self.assertEqual(self.items(out), [])
 
     def test_a_line_citing_herdwright_code_that_exists_is_proposed_as_enforced(self):
-        self.write("lessons.md", "# Lessons\n- Refuse a merge without review: `bin/hw-x` checks it.\n"
-                                 "- Every worker plan names its tests (test_some_rule).\n")
+        self.write("lessons.md", "# Lessons\n- Refuse a merge without review: `bin/hw-x` checks it.\n- Every worker plan names its tests (test_some_rule).\n")
         out, _ = self.tidy()
-        self.assertEqual(self.items(out), [("enforced", "lessons.md", ["lessons.md:2"]),
-                                           ("enforced", "lessons.md", ["lessons.md:3"])])
+        self.assertEqual(self.items(out), [("enforced", "lessons.md", ["lessons.md:2"]), ("enforced", "lessons.md", ["lessons.md:3"])])
         self.assertIn("bin/hw-x", out.split("2. enforced")[0])
         self.assertIn("test_some_rule", out.split("2. enforced")[1])
 
@@ -124,8 +123,7 @@ class TidyTests(unittest.TestCase):
         self.assertEqual(self.items(out), [])
 
     def test_an_as_of_fact_older_than_30_days_is_stale(self):
-        self.write("knowledge/a.md", "- Reviewers are Ann and Bo (as of 2026-11-10).\n"
-                                     "- The deploy branch is release (as of 2026-11-11).\n")
+        self.write("knowledge/a.md", "- Reviewers are Ann and Bo (as of 2026-11-10).\n- The deploy branch is release (as of 2026-11-11).\n")
         out, _ = self.tidy()
         self.assertEqual(self.items(out), [("stale", "knowledge/a.md", ["knowledge/a.md:1"])])
         self.assertIn("2026-11-10", out)
@@ -134,8 +132,7 @@ class TidyTests(unittest.TestCase):
     def test_a_stale_dated_heading_proposes_its_whole_section(self):
         self.write("knowledge/people.md", "# People\n\n## Reviewers (as of 2026-10-26)\n- Ann\n- Bo\n\n## Owners\n- Cy\n")
         out, _ = self.tidy()
-        self.assertEqual(self.items(out), [("stale", "knowledge/people.md",
-                                            ["knowledge/people.md:3", "knowledge/people.md:4", "knowledge/people.md:5"])])
+        self.assertEqual(self.items(out), [("stale", "knowledge/people.md", ["knowledge/people.md:3", "knowledge/people.md:4", "knowledge/people.md:5"])])
 
     def test_dates_without_as_of_are_not_stale(self):
         self.write("knowledge/a.md", "- Keep plans short (user, 2026-10-01).\n- The repo moved to main on 2026-10-01.\n")
@@ -272,15 +269,18 @@ class TidyTests(unittest.TestCase):
         self.write("profile.md", f"# Profile\n- {LONG}\n")
         self.write("knowledge/people.md", f"## Reviewers (as of 2026-10-01)\n- {LONG}\n- Ann, Bo\n")
         out, _ = self.tidy()
-        self.assertEqual(self.items(out), [
-            ("duplicate", "knowledge/people.md", ["knowledge/people.md:2"]),
-            ("stale", "knowledge/people.md", ["knowledge/people.md:1", "knowledge/people.md:2", "knowledge/people.md:3"])])
+        self.assertEqual(
+            self.items(out),
+            [
+                ("duplicate", "knowledge/people.md", ["knowledge/people.md:2"]),
+                ("stale", "knowledge/people.md", ["knowledge/people.md:1", "knowledge/people.md:2", "knowledge/people.md:3"]),
+            ],
+        )
 
     def test_apply_refuses_a_duplicate_with_an_item_that_drops_its_original(self):
         self.write("lessons.md", f"# Lessons\n- {LONG}: `bin/hw-x` checks it.\n- {LONG}: `bin/hw-x` checks it now.\n")
         out, _ = self.tidy()
-        self.assertEqual(self.items(out), [("duplicate", "lessons.md", ["lessons.md:3"]),
-                                           ("enforced", "lessons.md", ["lessons.md:2"])])
+        self.assertEqual(self.items(out), [("duplicate", "lessons.md", ["lessons.md:3"]), ("enforced", "lessons.md", ["lessons.md:2"])])
         before = self.snapshot()
         out, code = self.tidy("apply", "1", "2")
         self.assertEqual(code, 1)

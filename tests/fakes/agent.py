@@ -29,6 +29,7 @@ Acts, one key each:
   {"exit": true}                      the CLI quits: the pane stays, the agent is gone
 Results of git and run acts are kept in the agent's `results` for the test to read.
 """
+
 import json
 import os
 import re
@@ -115,9 +116,14 @@ def facts_from(prompt):
 
     def first(test):
         return next((p for p in paths if test(p)), None)
-    return {"status_file": first(lambda p: p.endswith(".log")), "rules": first(lambda p: p.endswith("-rules.md")),
-            "brief": first(lambda p: "/briefs/" in p and p.endswith(".md") and not p.endswith("-plan.md")),
-            "plan": first(lambda p: p.endswith("-plan.md")), "home": home.group(1) if home else None}
+
+    return {
+        "status_file": first(lambda p: p.endswith(".log")),
+        "rules": first(lambda p: p.endswith("-rules.md")),
+        "brief": first(lambda p: "/briefs/" in p and p.endswith(".md") and not p.endswith("-plan.md")),
+        "plan": first(lambda p: p.endswith("-plan.md")),
+        "home": home.group(1) if home else None,
+    }
 
 
 def keys(pane_id, pressed):
@@ -128,8 +134,8 @@ def keys(pane_id, pressed):
         unsent = None
         if agent["dialog"] and enter:
             closed = agent["dialog"].splitlines()  # an answered dialog leaves the screen, as it does in the real CLI
-            if agent["screen"][-len(closed):] == closed:
-                del agent["screen"][-len(closed):]
+            if agent["screen"][-len(closed) :] == closed:
+                del agent["screen"][-len(closed) :]
             agent["dialog"] = None
             store.set_status(agent, "working" if agent["turn"] else "idle")
             resume = bool(agent["turn"])
@@ -196,8 +202,10 @@ def plan_file(facts):
     return Path(m.group(1))
 
 
-TEST_SECTIONS = ("## Existing behaviour to protect\nNone: the repository has no tests for this code\n\n"
-                 "## New tests\nNone: the repository has no tests for this code\n\n## Steps\n")
+TEST_SECTIONS = (
+    "## Existing behaviour to protect\nNone: the repository has no tests for this code\n\n"
+    "## New tests\nNone: the repository has no tests for this code\n\n## Steps\n"
+)
 
 
 def perform(act, pane_id, cwd, facts):
@@ -237,6 +245,5 @@ def perform(act, pane_id, cwd, facts):
         with store.locked() as state:
             if pane_id in state["panes"]:
                 state["panes"][pane_id]["foreground"] = []
-        return {"print": (r.stdout + r.stderr).splitlines(),
-                "result": {"cmd": cmd, "rc": r.returncode, "out": r.stdout + r.stderr}}
+        return {"print": (r.stdout + r.stderr).splitlines(), "result": {"cmd": cmd, "rc": r.returncode, "out": r.stdout + r.stderr}}
     return {}

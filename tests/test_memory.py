@@ -1,5 +1,6 @@
 """T460: the coordinator's short-term memory (this session's conversation, captured by hooks) and long-term memory
 (profile/memory/, folded from the previous session's short-term file at the next start)."""
+
 import json
 import os
 import time
@@ -13,8 +14,9 @@ import hwuse  # noqa: E402  (bin/lib is on sys.path once test_hw_coordinator is 
 
 def transcript(path, *replies):
     """A Claude Code transcript whose assistant entries are `replies`."""
-    path.write_text("".join(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [
-        {"type": "text", "text": text}]}}) + "\n" for text in replies))
+    path.write_text(
+        "".join(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}) + "\n" for text in replies)
+    )
     return path
 
 
@@ -31,10 +33,13 @@ class MemoryCase(CoordinatorCase):
         self.long = self.profile / "memory"
 
     def hook(self, mode, said, session="c1"):
-        with patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": session}), \
-                patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "has_tracked_work", return_value=False), \
-                patch.object(self.z, "hook_input", return_value=said), \
-                patch.object(self.z, "pane_session", return_value=None):
+        with (
+            patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": session}),
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "has_tracked_work", return_value=False),
+            patch.object(self.z, "hook_input", return_value=said),
+            patch.object(self.z, "pane_session", return_value=None),
+        ):
             self.z.cmd_hook([mode])
 
     def fold(self, path, answer):
@@ -186,10 +191,11 @@ class CaptureTests(MemoryCase):
 
 
 class FoldTests(MemoryCase):
-    ANSWER = {"topics": [{"slug": "pen-test-email", "title": "Pen-test email",
-                          "text": "The testers asked for staging access; the user said: only after the 20th."}],
-              "lessons": ["Never send a pen-test reply without the user's OK."],
-              "knowledge": [{"file": "repos/shop.md", "text": "Shop's staging runs on port 4000."}]}
+    ANSWER = {
+        "topics": [{"slug": "pen-test-email", "title": "Pen-test email", "text": "The testers asked for staging access; the user said: only after the 20th."}],
+        "lessons": ["Never send a pen-test reply without the user's OK."],
+        "knowledge": [{"file": "repos/shop.md", "text": "Shop's staging runs on port 4000."}],
+    }
 
     def previous(self):
         self.short.mkdir(parents=True, exist_ok=True)
@@ -295,8 +301,11 @@ class BudgetTests(MemoryCase):
         kept = (self.long / "index.md").read_text().count("\n- ")
         self.assertTrue(0 < kept < 5, kept)
         self.assertIn("topic-4", (self.long / "index.md").read_text())  # the newest stay
-        self.assertIn(f"memory: {5 - kept} older topics are not in the start index (it holds the newest, at most 30, that fit the context budget): "
-                      "`bin/hw memory search <words>`", self.output.getvalue())
+        self.assertIn(
+            f"memory: {5 - kept} older topics are not in the start index (it holds the newest, at most 30, that fit the context budget): "
+            "`bin/hw memory search <words>`",
+            self.output.getvalue(),
+        )
         self.settings({"runtime": "claude", "context_budget_words": 10})  # no room at all: search only
         self.start(env=self.CLAUDE, hook=[])
         self.assertFalse((self.long / "index.md").exists())
@@ -381,13 +390,14 @@ class ShowTests(MemoryCase):
 class ConsolidationTests(MemoryCase):
     def test_a_topic_past_its_size_cap_keeps_its_newest_entries_and_a_summary_of_the_rest(self):
         self.short.mkdir(parents=True)
-        with patch.object(self.z, "MEMORY_TOPIC_WORDS", 60), \
-                patch.object(self.z, "condense_model", return_value="The testers wanted staging; the user said wait.") as condense:
+        with (
+            patch.object(self.z, "MEMORY_TOPIC_WORDS", 60),
+            patch.object(self.z, "condense_model", return_value="The testers wanted staging; the user said wait.") as condense,
+        ):
             for n in range(6):
                 path = self.short / f"s{n}.md"
                 path.write_text("## User\nx\n")
-                self.fold(path, {"topics": [{"slug": "pen-test-email", "title": "Pen-test email",
-                                             "text": f"entry {n} " + "word " * 15}]})
+                self.fold(path, {"topics": [{"slug": "pen-test-email", "title": "Pen-test email", "text": f"entry {n} " + "word " * 15}]})
         text = (self.long / "pen-test-email.md").read_text()
         self.assertTrue(condense.called)
         self.assertIn("The testers wanted staging; the user said wait.", text)

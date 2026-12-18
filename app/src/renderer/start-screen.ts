@@ -34,9 +34,11 @@ export class StartScreen {
   take(event: CoordinatorEvent): void {
     if (this.ready || this.failed) return;
     if (event.type === "state" && event.state === "idle") this.ready = true;
-    else if (event.type === "permission") this.ready = true; // the user answers it in the conversation (Q1267)
+    else if (event.type === "permission")
+      this.ready = true; // the user answers it in the conversation (Q1267)
     else if (event.type === "state" && event.state === "ended") this.failed = true;
-    else if (event.type === "notice") this.problem = event.text; // the coordinator says why just before it ends
+    else if (event.type === "notice")
+      this.problem = event.text; // the coordinator says why just before it ends
     else if (event.type === "start-up-check") this.doing = CHECK;
     else if (event.type === "step" && event.step.kind === "tool") this.doing = READS.has(event.step.tool) ? NOTES : CHECK;
     else if (event.type === "reply") this.doing = ALMOST;

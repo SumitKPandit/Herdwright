@@ -18,5 +18,5 @@ function loginShellPath(env: Env, ask: (shell: string) => string): string {
 }
 
 function askLoginShell(shell: string): string {
-  return execFileSync(shell, ["-ilc", "printf %s \"$PATH\""], { encoding: "utf8", timeout: 10_000 });
+  return execFileSync(shell, ["-ilc", 'printf %s "$PATH"'], { encoding: "utf8", timeout: 10_000 });
 }

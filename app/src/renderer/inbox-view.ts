@@ -39,7 +39,10 @@ export class InboxView {
     }
     this.model = new InboxModel(store, this.board);
     this.chat = new ChatView(assistant, {
-      reply: (text, wake) => { this.model.reply(text, wake); this.draw(); },
+      reply: (text, wake) => {
+        this.model.reply(text, wake);
+        this.draw();
+      },
     });
     this.boardView = new BoardView(this.board, { changed: () => this.draw() });
     for (const id of ["assistant", "strip-assistant"]) byId(id).textContent = assistant;
@@ -113,7 +116,8 @@ export class InboxView {
     byId("main").classList.toggle("list-hidden", hidden);
     byId("strip").hidden = !hidden; // with the list hidden, the content header holds the logo and the name
     byId("show-list").hidden = !hidden;
-    for (const id of ["needs-count", "strip-count"]) { // beside the name, wherever the name is (T434 D2)
+    for (const id of ["needs-count", "strip-count"]) {
+      // beside the name, wherever the name is (T434 D2)
       const count = byId<HTMLButtonElement>(id);
       count.hidden = sections.count === null || (id === "strip-count") !== hidden;
       count.textContent = sections.count ?? "";
@@ -139,7 +143,7 @@ export class InboxView {
   private note(id: string, problem: string | null, text: string | null): void {
     const note = byId(id);
     note.className = problem ? "state-note error" : "state-note";
-    note.textContent = problem ? `The board is not answering: ${problem}. Retrying.` : text ?? "";
+    note.textContent = problem ? `The board is not answering: ${problem}. Retrying.` : (text ?? "");
     note.hidden = !problem && text === null;
   }
 

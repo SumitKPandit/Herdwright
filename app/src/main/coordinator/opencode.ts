@@ -44,7 +44,10 @@ export class OpenCodeDriver implements Driver {
       let out = "";
       child.stdout!.on("data", (chunk: Buffer) => {
         out += chunk.toString();
-        const line = out.split("\n").slice(0, -1).find((l) => l.startsWith("{")); // whole lines only
+        const line = out
+          .split("\n")
+          .slice(0, -1)
+          .find((l) => l.startsWith("{")); // whole lines only
         if (!line) return;
         try {
           resolve(JSON.parse(line));
@@ -100,7 +103,8 @@ export class OpenCodeDriver implements Driver {
   private async api(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
     const { url, password } = this.opened!;
     const response = await fetch(url + path, {
-      method, signal,
+      method,
+      signal,
       headers: { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -112,7 +116,10 @@ export class OpenCodeDriver implements Driver {
   private async readModel(): Promise<void> {
     const get = <T>(path: string) => this.api("GET", path).then(async (r) => ((await r.json()) as { data: T }).data);
     this.models ??= get<ModelInfo[]>("/api/model").catch(() => []);
-    const ref = await get<{ model?: ModelRef }>(`/api/session/${this.opened!.session}`).then((s) => s.model, () => undefined);
+    const ref = await get<{ model?: ModelRef }>(`/api/session/${this.opened!.session}`).then(
+      (s) => s.model,
+      () => undefined,
+    );
     const info = (await this.models).find((m) => m.id === ref?.id && m.providerID === ref?.providerID);
     this.shown = { model: info?.name ?? ref?.id, effort: ref?.variant };
     this.window = info?.limit?.context;

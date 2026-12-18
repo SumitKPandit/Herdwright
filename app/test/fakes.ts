@@ -47,21 +47,37 @@ export class FakeDriver implements Driver {
     this.sent.push(text);
     this.log.push(`send ${text}`);
   }
-  async choices() { return this.choiceList; }
+  async choices() {
+    return this.choiceList;
+  }
   async switchTo(model: string, effort?: string) {
     const error = this.switchError;
     this.switchError = null;
     if (error) throw new Error(error);
     this.log.push(`switch ${model} ${effort ?? "-"}`);
   }
-  async answerPermission(id: string, allow: boolean) { this.answers.push([id, allow]); }
-  async compact() { this.sent.push("(compact)"); }
-  async stop() { this.stopped = true; }
+  async answerPermission(id: string, allow: boolean) {
+    this.answers.push([id, allow]);
+  }
+  async compact() {
+    this.sent.push("(compact)");
+  }
+  async stop() {
+    this.stopped = true;
+  }
 
-  emit(event: DriverEvent) { this.listener!(event); }
-  startTurn() { this.emit({ type: "turn-start" }); }
-  reply(text: string) { this.emit({ type: "reply", text }); }
-  endTurn() { this.emit({ type: "turn-end" }); }
+  emit(event: DriverEvent) {
+    this.listener!(event);
+  }
+  startTurn() {
+    this.emit({ type: "turn-start" });
+  }
+  reply(text: string) {
+    this.emit({ type: "reply", text });
+  }
+  endTurn() {
+    this.emit({ type: "turn-end" });
+  }
 }
 
 // --- the Agent SDK
@@ -74,8 +90,11 @@ export const sdk = {
   thinking: () => ({ type: "assistant", message: { content: [{ type: "thinking", thinking: "…" }] }, parent_tool_use_id: null }),
   result: () => ({ type: "result", subtype: "success" }),
   status: (status: "requesting" | "compacting" | null) => ({ type: "system", subtype: "status", status }),
-  tool: (name: string, input: Record<string, unknown>, parent: string | null = null) =>
-    ({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_1", name, input }] }, parent_tool_use_id: parent }),
+  tool: (name: string, input: Record<string, unknown>, parent: string | null = null) => ({
+    type: "assistant",
+    message: { content: [{ type: "tool_use", id: "toolu_1", name, input }] },
+    parent_tool_use_id: parent,
+  }),
 };
 
 type StopHook = (input: Record<string, unknown>) => Promise<unknown>;
@@ -89,12 +108,13 @@ export function fakeQuery() {
   let failure: Error | null = null;
   const fake = {
     calls: 0,
-    options: null as null | Record<string, unknown> & { canUseTool?: CanUseTool; hooks?: { Stop?: { hooks: StopHook[] }[] } },
+    options: null as null | (Record<string, unknown> & { canUseTool?: CanUseTool; hooks?: { Stop?: { hooks: StopHook[] }[] } }),
     inputs: [] as string[],
     /** What getContextUsage() and supportedModels() answer; an Error makes the request fail. */
     usage: { percentage: 38 } as { percentage: number; totalTokens?: number } | Error,
     models: [{ value: "claude-fable-5-2", displayName: "Fable 5.2", description: "" }] as
-      { value: string; resolvedModel?: string; displayName: string; description?: string; supportsEffort?: boolean; supportedEffortLevels?: string[] }[] | Error,
+      | { value: string; resolvedModel?: string; displayName: string; description?: string; supportsEffort?: boolean; supportedEffortLevels?: string[] }[]
+      | Error,
     /** T455: the live switches asked for, as ["setModel", value] and ["applyFlagSettings", settings]. */
     switches: [] as unknown[][],
     setModelError: null as Error | null,
@@ -105,9 +125,18 @@ export function fakeQuery() {
       return Promise.all(hooks.map((hook) => hook({ hook_event_name: "Stop", ...input })));
     },
     inputEnded: false,
-    push(...messages: unknown[]) { out.push(...messages); wake?.(); },
-    end() { ended = true; wake?.(); },
-    fail(message: string) { failure = new Error(message); wake?.(); },
+    push(...messages: unknown[]) {
+      out.push(...messages);
+      wake?.();
+    },
+    end() {
+      ended = true;
+      wake?.();
+    },
+    fail(message: string) {
+      failure = new Error(message);
+      wake?.();
+    },
     query: (({ prompt, options }: { prompt: AsyncIterable<{ message: { content: string } }>; options: Record<string, unknown> }) => {
       fake.calls++;
       fake.options = options;
@@ -117,19 +146,33 @@ export function fakeQuery() {
         fake.end();
       })();
       const answer = <T>(value: T | Error) => (value instanceof Error ? Promise.reject(value) : Promise.resolve(value));
-      return Object.assign((async function* () {
-        while (true) {
-          while (out.length) yield out.shift();
-          if (failure) throw failure;
-          if (ended) return;
-          await new Promise<void>((resolve) => { wake = resolve; });
-        }
-      })(), {
-        getContextUsage: (opts: unknown) => { fake.usageAsked.push(opts); return answer(fake.usage); },
-        supportedModels: () => answer(fake.models),
-        setModel: (model: string) => { fake.switches.push(["setModel", model]); return answer(fake.setModelError ?? undefined); },
-        applyFlagSettings: (settings: unknown) => { fake.switches.push(["applyFlagSettings", settings]); return Promise.resolve(); },
-      });
+      return Object.assign(
+        (async function* () {
+          while (true) {
+            while (out.length) yield out.shift();
+            if (failure) throw failure;
+            if (ended) return;
+            await new Promise<void>((resolve) => {
+              wake = resolve;
+            });
+          }
+        })(),
+        {
+          getContextUsage: (opts: unknown) => {
+            fake.usageAsked.push(opts);
+            return answer(fake.usage);
+          },
+          supportedModels: () => answer(fake.models),
+          setModel: (model: string) => {
+            fake.switches.push(["setModel", model]);
+            return answer(fake.setModelError ?? undefined);
+          },
+          applyFlagSettings: (settings: unknown) => {
+            fake.switches.push(["applyFlagSettings", settings]);
+            return Promise.resolve();
+          },
+        },
+      );
     }) as never,
   };
   return fake;
@@ -167,7 +210,9 @@ export class FakeOpenCodeServer {
     await new Promise((resolve) => this.server.close(resolve));
   }
 
-  get subscribed() { return this.streams.length > 0; }
+  get subscribed() {
+    return this.streams.length > 0;
+  }
 
   /** Sends one event to every subscriber, as `data: <json>` lines. */
   event(type: string, data: Record<string, unknown>) {
@@ -176,13 +221,27 @@ export class FakeOpenCodeServer {
   }
 
   // events of this session
-  started(session = this.session) { this.event("session.execution.started", { sessionID: session }); }
-  text(text: string, session = this.session) { this.event("session.text.ended", { sessionID: session, assistantMessageID: "msg_1", ordinal: 0, text }); }
-  succeeded(session = this.session) { this.event("session.execution.succeeded", { sessionID: session }); }
-  stepEnded(tokens: { input: number; cache: { read: number; write: number } }, session = this.session) {
-    this.event("session.step.ended", { sessionID: session, assistantMessageID: "msg_1", finish: "stop", cost: 0, tokens: { output: 10, reasoning: 0, ...tokens } });
+  started(session = this.session) {
+    this.event("session.execution.started", { sessionID: session });
   }
-  compacting(session = this.session) { this.event("session.compaction.started", { sessionID: session, reason: "manual" }); }
+  text(text: string, session = this.session) {
+    this.event("session.text.ended", { sessionID: session, assistantMessageID: "msg_1", ordinal: 0, text });
+  }
+  succeeded(session = this.session) {
+    this.event("session.execution.succeeded", { sessionID: session });
+  }
+  stepEnded(tokens: { input: number; cache: { read: number; write: number } }, session = this.session) {
+    this.event("session.step.ended", {
+      sessionID: session,
+      assistantMessageID: "msg_1",
+      finish: "stop",
+      cost: 0,
+      tokens: { output: 10, reasoning: 0, ...tokens },
+    });
+  }
+  compacting(session = this.session) {
+    this.event("session.compaction.started", { sessionID: session, reason: "manual" });
+  }
   asked(id: string, action: string, resources: string[], session = this.session) {
     this.event("permission.asked", { id, sessionID: session, action, resources });
   }
@@ -231,8 +290,15 @@ export function fakeServe(behaviour: { line?: Record<string, string>; refuse?: s
   const spawn = (command: string, args: string[], options: { cwd?: string }) => {
     calls.push({ command, args, cwd: options.cwd });
     const child = Object.assign(new EventEmitter(), {
-      stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(), stdinEnded: false,
-      exitCode: null as number | null, pid: 4242, kill() { return true; },
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      stdin: new PassThrough(),
+      stdinEnded: false,
+      exitCode: null as number | null,
+      pid: 4242,
+      kill() {
+        return true;
+      },
     });
     child.stdin.on("finish", () => {
       child.stdinEnded = true;

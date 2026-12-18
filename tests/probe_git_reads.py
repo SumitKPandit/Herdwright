@@ -13,6 +13,7 @@ printed:
   refused-harmless   reads the guard refuses although git did not write (the price of a strict allow list)
 The helpers here (probe_repo, repo_state) also serve the suite's fixed real-git cases in test_hw_pretool.py.
 """
+
 import concurrent.futures
 import os
 import re
@@ -32,8 +33,7 @@ def probe_repo(tmp):
     """A repo at `tmp/repo` with an origin, branches, tags, a stash, a note, a reflog and an untracked file, and
     `tmp/mark`: a program that leaves `tmp/ran` behind when anything runs it."""
     tmp = Path(tmp)
-    git = lambda *a, cwd=tmp: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd,
-                                              capture_output=True, text=True, check=True)
+    git = lambda *a, cwd=tmp: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd, capture_output=True, text=True, check=True)
     git("init", "-q", "-b", "main", "origin")
     git("commit", "-q", "--allow-empty", "-m", "root", cwd=tmp / "origin")
     git("clone", "-q", "origin", "repo")
@@ -63,8 +63,11 @@ def probe_repo(tmp):
 def repo_state(repo):
     """Everything a read must leave as it was: refs, reflogs, HEAD, config, stash, notes, worktrees (the .git files but
     its objects), the index's entries and the work tree's files."""
-    files = {str(p.relative_to(repo)): p.read_bytes() for p in sorted(Path(repo).rglob("*"))
-             if p.is_file() and "objects" not in p.relative_to(repo).parts and p.name != "index"}
+    files = {
+        str(p.relative_to(repo)): p.read_bytes()
+        for p in sorted(Path(repo).rglob("*"))
+        if p.is_file() and "objects" not in p.relative_to(repo).parts and p.name != "index"
+    }
     staged = subprocess.run(["git", "-C", str(repo), "ls-files", "-s"], capture_output=True, text=True).stdout
     return files, staged
 
@@ -76,8 +79,7 @@ def run_git(repo, words, timeout=30):
     env = {**os.environ, "GIT_EDITOR": mark, "EDITOR": mark, "VISUAL": mark, "GIT_PAGER": mark}
     words = [mark if w == PROGRAM else w.replace(PROGRAM, mark) for w in words]
     try:
-        subprocess.run(["git", "-C", str(repo), *words], capture_output=True, stdin=subprocess.DEVNULL, env=env,
-                       timeout=timeout)
+        subprocess.run(["git", "-C", str(repo), *words], capture_output=True, stdin=subprocess.DEVNULL, env=env, timeout=timeout)
     except subprocess.TimeoutExpired:
         pass
 
