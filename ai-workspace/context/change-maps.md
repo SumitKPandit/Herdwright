@@ -322,13 +322,18 @@ Checked by: `tests/test_hw_assign.py: SpawnTests` (recipe tests), `tests/test_hw
 Rule: the coordinator's conversation is kept without being asked, folded at the next start into topics (rules to
 `lessons.md`, facts to `knowledge/`, never core), deleted only after every write; the start index stays inside the
 context budget, and so do lessons (one that does not fit waits in `lessons-waiting.md`, retried each fold); a
-compacted session is pointed back to its short-term file.
+compacted session is pointed back to its short-term file. Forgetting by use (T481): code counts, with no model call, when
+a topic is shown (`memory show`), listed by `memory search`, or written by a fold; a topic unused for
+`MEMORY_FORGET_AFTER_FOLDS` folds leaves the start index and is condensed once (in the fold), and stays in its file and
+in `memory search`. The record is `profile/.cache/memory-use.db` (not committed); a lost record forgets nothing.
 Lives in: `bin/lib/hw/memory.py: remember_prompt, remember_reply` (from `bin/lib/hw/watch.py: cmd_hook` turn-start and arm); `previous_memories,
-fold_in_background, memory_fold, fold_answer, write_lessons, write_topics, consolidate, write_index` (from `bin/lib/hw/configure.py: cmd_start`);
+fold_in_background, memory_fold, fold_answer, write_lessons, write_topics, consolidate, write_index, forgotten_topics,
+condense_forgotten_topics, use_record` (from `bin/lib/hw/configure.py: cmd_start`, which words the forgotten-topics note);
+`bin/lib/hwuse.py: UseRecord` (counts folds and use; names nothing of memory, so per-member memory can reuse it);
 `memory_index, memory_search, cmd_memory`; `bin/lib/hw/watch.py: start_reading` names `profile/memory/index.md`, so `.claude/settings.json`
 has a third start-file hook. OpenCode has no capture yet.
 Find all: `grep -rn "memory" bin/hw bin/lib/hw .claude/settings.json`
-Checked by: `tests/test_memory.py`
+Checked by: `tests/test_memory.py`, `tests/test_hw_use.py`
 
 ## Who answered a question (T477)
 Rule: an answer is the user's unless Herdwright gave it itself (`--herdwright`); a worker is told whose it is, and a
