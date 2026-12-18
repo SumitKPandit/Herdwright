@@ -106,12 +106,13 @@ class SavedProfileTests(unittest.TestCase):
 READS = [["start"], ["status", "--brief"], ["status", "--full"], ["task", "list"], ["task", "show", "1"], ["task", "show", "2"],
          ["q", "list"], ["q", "show", "1"], ["q", "show", "2"], ["next"], ["session", "list"], ["queue", "list"], ["doctor"],
          ["paths"], ["configure"], ["name"], ["runtime"], ["lock", "status"], ["memory", "search", "digest"], ["tidy"],
-         ["ready", "1"], ["compaction-level"]]
+         ["ready", "1"], ["compaction-level"], ["team", "list"], ["team", "check"]]
 # Commands of `bin/hw` (COMMANDS) that are not in READS, and where they are checked instead or why they are left out.
 # What each shows of the saved profile (the open question only: `q list` lists open ones; the answered one is `q show 1`).
 SHOWS = {"task list": ["Add the digest", "Tidy the settings"], "q list": ["Should it mention parked tasks?"],
          "q show 1": ["Which day does the digest cover?", "The day before."], "name": ["Maple"],
          "runtime": ["claude"],  # the saved profile stores none: the install's default
+         "team list": ["no team"],
          "configure": ["claude-test", "high", "3 open Claude Code sessions", "plan approval on:"], "task show 1": ["Add the digest", "build-t1", "review-t1"]}
 ELSEWHERE = {c: "written to a saved profile below (WriteOnSavedProfileTests)" for c in ("task", "q", "log", "name", "configure", "setup-done", "ack")}
 ELSEWHERE |= {c: "needs a live herdr pane or agent session: tests/test_e2e_*.py and test_hw_assign.py run it in the fake world"
@@ -216,6 +217,20 @@ class NothingLostTests(SavedProfileCase):
         self.assertEqual(self.files(), self.saved_files)
 
 
+class TeamAddedTests(SavedProfileCase):
+    """T483: the team engine adds one empty column and nothing else to an old profile with team mode off."""
+
+    def test_an_old_profile_gains_only_the_empty_teammate_column_and_no_team_files_or_settings(self):
+        self.run_all(READS)
+        self.assertEqual(set(self.columns()["sessions"]) - set(self.saved_columns["sessions"]), {"teammate"}, self.TAG)
+        conn = sqlite3.connect(self.database)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM sessions WHERE teammate IS NOT NULL").fetchone()[0], 0)
+        conn.close()
+        self.assertFalse((self.w.profile / "team").exists())
+        self.assertNotIn("team_mode", self.settings())
+        self.assertIn("no team", self.w.hw("team", "list").stdout)
+
+
 class WriteOnSavedProfileTests(SavedProfileCase):
     def test_the_write_commands_add_rows_beside_the_saved_ones(self):
         self.w.hw("start")  # takes the lock
@@ -235,10 +250,10 @@ class WriteOnSavedProfileTests(SavedProfileCase):
 
 
 for _tag in TAGS:  # one class per saved profile: each runs in a process of its own
-    for _case in (OpenedBy, NothingLostTests, WriteOnSavedProfileTests):
+    for _case in (OpenedBy, NothingLostTests, WriteOnSavedProfileTests, TeamAddedTests):
         _name = f"{_case.__name__}_{_tag.replace('.', '_')}"
         globals()[_name] = type(_name, (_case,), {"TAG": _tag, "__module__": __name__, "__qualname__": _name})
-for _case in (OpenedBy, NothingLostTests, WriteOnSavedProfileTests):
+for _case in (OpenedBy, NothingLostTests, WriteOnSavedProfileTests, TeamAddedTests):
     del globals()[_case.__name__]
 del _case, _name, _tag  # a leftover name would be collected as a test class itself
 
