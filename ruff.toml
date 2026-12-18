@@ -1,0 +1,19 @@
+# The Python formatter and linter that CI runs (.github/workflows/checks.yml) and that you can run here:
+#   ruff format . && ruff check .
+target-version = "py312"  # the lowest the code runs on: bin/hw-plan uses 3.12 f-string syntax. A later target rewrites `except (A, B):` to a form only 3.14 reads, and tests run the scripts with the system python
+line-length = 160  # the width that changes the fewest lines of the existing code
+# Python scripts without a .py name; bin/hw-setup is a shell script. The desktop app has no Python.
+extend-include = ["bin/hw", "bin/hw-*", "tests/fakes/bin/*"]
+extend-exclude = ["bin/hw-setup", "app"]
+
+[format]
+quote-style = "preserve"
+
+[lint]
+select = ["F", "E9"]  # pyflakes (real mistakes) and syntax errors; style is the formatter's business
+
+[lint.per-file-ignores]
+# bin/lib/hw/*.py are parts that bin/hw runs in its own namespace (PARTS in bin/hw): they use its imports and each
+# other's names: pyflakes cannot see across the files.
+"bin/hw" = ["F401", "F821"]
+"bin/lib/hw/*.py" = ["F821"]
