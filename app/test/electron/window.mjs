@@ -230,6 +230,10 @@ const SCENARIOS = {
   settingsTeam: { settings: SETTINGS, events: [idle], input: openSettings, probe: "probe.settingsTeam()" },
   settingsNobody: { settings: { ...SETTINGS, team: { teammates: [], problems: [] }, state: { ...SETTINGS.state, team_mode: false } }, events: [idle], input: openSettings, probe: "probe.settingsTeam()" },
   settingsCannotRead: { settings: { problem: "no profile: run `bin/hw first-run`" }, events: [idle], input: openSettings, probe: "probe.settingsCannotRead()" },
+  settingsReadAfterSave: { settings: SETTINGS, events: [idle], input: openGroup("go-aheads"), probe: "probe.settingsReadAfterSave()" },
+  settingsLabels: { settings: SETTINGS, choices: CHOICES, events: [idle], input: openGroup("models"), probe: "probe.settingsLabels()" },
+  settingsAnnounced: { settings: SETTINGS, refuse: WORDS, events: [idle], input: [...openGroup("go-aheads"), ["press", "[data-field='auto_merge']"]], probe: "probe.settingsAnnounced()" },
+  settingsLimit: { settings: { ...SETTINGS, state: { ...SETTINGS.state, max_sessions: null } }, events: [idle], input: [...openGroup("sessions"), ["press", "[data-field='max-sessions']"], ["type", "12"]], probe: "probe.settingsLimit()" },
   settings720: { settings: SETTINGS, choices: CHOICES, width: 720, events: [idle], input: openGroup("models"), probe: "probe.settingsLayout()" },
   settings1360: { settings: SETTINGS, choices: CHOICES, events: [idle], input: openGroup("models"), probe: "probe.settingsLayout()" },
   settingsLight: { settings: SETTINGS, choices: CHOICES, events: [idle], input: openGroup("models"), probe: "probe.settingsContrast()" },
@@ -276,7 +280,15 @@ const STUB = `(() => {
     modelChoices: async () => S.choices || [], pickModel: async (choice, effort) => { window.picked.push([choice.value, effort ?? null]); },
     startAgain: async () => { window.again++; (S.early || []).forEach(window.emit); return { view: "main", assistant: S.assistant || "Zed", problem: null, stopped: false, ready: false, ...S.again }; },
     // T487: the page reads and changes the settings through these; a change is applied to a copy the next read shows
-    readSettings: async () => { window.reads++; return window.SETTINGS_NOW ?? (window.SETTINGS_NOW = structuredClone(S.settings)); },
+    readSettings: async () => {
+      window.reads++;
+      const now = window.SETTINGS_NOW ?? (window.SETTINGS_NOW = structuredClone(S.settings));
+      if (!window.HOLD_READ) return now;
+      window.HOLD_READ = false; // one read is held: it answers what was stored when it started, once released
+      const asItWas = structuredClone(now);
+      await new Promise((release) => (window.RELEASE_READ = release));
+      return asItWas;
+    },
     changeSetting: async (change) => {
       window.changes.push(change);
       if (S.refuse) return { problem: S.refuse };
@@ -667,6 +679,35 @@ const PROBE = `window.probe = (() => {
       $(".pane:not([hidden]) [data-save]").click();
       await sleep(300);
       return { status: $(".pane:not([hidden]) [data-status]").textContent.trim(), checked: $("[data-field='auto_merge']").checked, changes: window.changes.length };
+    },
+    settingsReadAfterSave: async () => {
+      window.HOLD_READ = true;
+      window.dispatchEvent(new Event("focus")); // the focus read starts and stays open
+      await sleep(100);
+      $("[data-field='auto_merge']").click();
+      $(".pane:not([hidden]) [data-save]").click();
+      await sleep(300);
+      window.RELEASE_READ();
+      await sleep(300);
+      return { checked: $("[data-field='auto_merge']").checked, changes: window.changes, reads: window.reads };
+    },
+    settingsLabels: () => {
+      const name = (el) => el.getAttribute("aria-labelledby").split(" ").map((id) => document.getElementById(id)?.textContent.trim()).join(" ");
+      return ["model:qa", "effort:qa", "model:build", "effort:build"].map((id) => name($("[data-field='" + id + "']")));
+    },
+    settingsAnnounced: async () => {
+      const live = $("#settings-live");
+      $(".pane:not([hidden]) [data-save]").click();
+      await sleep(300);
+      return { exists: Boolean(live), same: live === $("#settings-live"), attached: document.contains(live), role: live?.getAttribute("role"), text: live?.textContent.trim() ?? null,
+        rebuilt: $$("#settings-detail [aria-live]").length };
+    },
+    settingsLimit: async () => {
+      const field = $("[data-field='max-sessions']");
+      const typed = { value: field.value, focused: document.activeElement === field };
+      $(".pane:not([hidden]) [data-save]").click();
+      await sleep(300);
+      return { typed, changes: window.changes };
     },
     settingsGroups: async () => {
       const list = () => $$("#settings-groups button").map((b) => [b.dataset.group, b.querySelector(".meta")?.textContent.trim() ?? "", b.getAttribute("aria-current") === "true"]);
