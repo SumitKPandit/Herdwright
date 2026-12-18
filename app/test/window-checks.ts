@@ -717,6 +717,33 @@ test("a read that fails says so and offers Try again", () => {
   assert.equal(c.reads, 2, "Try again reads once more");
 });
 
+// T487 fix round 2 (review S1919, QA S1920)
+test("a read asked while one runs is not lost: the page ends on the saved value", () => {
+  const r = seen.settingsReadAfterSave;
+  assert.deepEqual(r.changes, [{ setting: "go-ahead", name: "auto_merge", on: false }]);
+  assert.equal(r.checked, false, "the held read's old value does not replace what the command stored");
+  assert.equal(r.reads, 3, "the page read when opened, on focus, and once more after the Save");
+});
+
+test("the two selects of a Models row have different names, each saying row and column", () => {
+  assert.deepEqual(seen.settingsLabels, ["QA Model", "QA Effort", "Build Model", "Build Effort"]);
+});
+
+test("a Save's answer is announced by one status region that stays in the page", () => {
+  const a = seen.settingsAnnounced;
+  assert.deepEqual(
+    { exists: a.exists, same: a.same, attached: a.attached, role: a.role, rebuilt: a.rebuilt },
+    { exists: true, same: true, attached: true, role: "status", rebuilt: 0 },
+  );
+  assert.ok(a.text.includes("Claude Code keeps the effort 'max' for one session only"), JSON.stringify(a));
+});
+
+test("a multi-digit session limit is typed whole and Save sends it", () => {
+  const l = seen.settingsLimit;
+  assert.deepEqual(l.typed, { value: "12", focused: true });
+  assert.deepEqual(l.changes, [{ setting: "max-sessions", value: 12 }]);
+});
+
 for (const theme of ["settingsLight", "settingsDark"]) {
   test(`the Settings page's contrast holds in ${theme.endsWith("Light") ? "light" : "dark"}`, () => {
     const ratios = seen[theme] as Record<string, number>;

@@ -5,6 +5,8 @@ import { SettingsModel, type FieldShown, type GroupShown, type RowShown } from "
 import { WORDS } from "./settings-words.ts";
 import type { ModelChoice } from "../shared/types.ts";
 
+const COLUMNS = ["session", "model", "effort"]; // the ids of the Models table's header cells, in WORDS.models.columns order
+
 export class SettingsView {
   private readonly model = new SettingsModel();
   private group = "team";
@@ -12,6 +14,7 @@ export class SettingsView {
   private loaded = false; // the commands answered: until then, and after a failed read, no value is shown as current
   private problem: string | null = null;
   private reading = false;
+  private again: boolean | null = null; // a read asked while one runs (and whether it wants the models): run once more when that one ends
   private lastModels: ModelChoice[] = []; // the models of the last open: a re-read after a change keeps them
 
   constructor() {
@@ -27,9 +30,24 @@ export class SettingsView {
   }
 
   private async read(withModels: boolean): Promise<void> {
-    if (this.reading) return;
+    if (this.reading) {
+      this.again = withModels || this.again === true;
+      return;
+    }
     this.reading = true;
     this.draw();
+    for (let wanted: boolean | null = withModels; wanted !== null; wanted = this.takeAgain()) await this.load(wanted);
+    this.reading = false;
+    this.draw();
+  }
+
+  private takeAgain(): boolean | null {
+    const again = this.again;
+    this.again = null;
+    return again;
+  }
+
+  private async load(withModels: boolean): Promise<void> {
     const answer = await api.readSettings();
     if ("problem" in answer) {
       this.loaded = false;
@@ -41,8 +59,6 @@ export class SettingsView {
       this.loaded = true;
       this.problem = null;
     }
-    this.reading = false;
-    this.draw();
   }
 
   private draw(): void {
@@ -155,7 +171,9 @@ export class SettingsView {
     table.setAttribute("aria-label", "Model and effort for every session and for each step");
     const head = element("div", "mt-head");
     head.setAttribute("role", "row");
-    WORDS.models.columns.forEach((name) => head.append(Object.assign(element("span", undefined, name), { role: "columnheader" })));
+    WORDS.models.columns.forEach((name, i) =>
+      head.append(Object.assign(element("span", undefined, name), { role: "columnheader", id: `header-${COLUMNS[i]}` })),
+    );
     table.append(head);
     for (const row of group.rows) {
       const line = element("div", row.id === "all" ? "mt-row every" : "mt-row");
@@ -213,7 +231,7 @@ export class SettingsView {
     }
     const select = element("select");
     select.dataset.field = field.id;
-    select.setAttribute("aria-labelledby", labelId);
+    select.setAttribute("aria-labelledby", `${labelId} header-${field.id.split(":")[0]}`); // row, then column: "QA Model"
     select.disabled = field.off;
     for (const option of field.options) {
       const choice = element("option", undefined, this.optionLabel(field, option.label, option.value, option.listed));
@@ -242,7 +260,6 @@ export class SettingsView {
     const bar = element("div", "savebar");
     const status = element("p", "status", group.status);
     status.dataset.status = group.id;
-    status.setAttribute("aria-live", "polite");
     status.classList.toggle(
       "refused",
       group.rows.some((r) => r.fields.some((f) => f.problem)),
@@ -269,6 +286,8 @@ export class SettingsView {
   private async save(group: string): Promise<void> {
     await this.model.save(group, (change) => api.changeSetting(change));
     this.draw();
+    // `draw` rebuilds the visible status line, so a screen reader hears this one region, which is never rebuilt
+    byId("settings-live").textContent = this.model.groups().find((g) => g.id === group)?.status ?? "";
     await this.read(false); // the commands' own answer: what they hold now, not what the page thinks
   }
 }

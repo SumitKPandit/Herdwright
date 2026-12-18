@@ -40,7 +40,7 @@ type Parsed<T> = { value: T } | { problem: string };
 
 async function printed<T>(folder: string, args: string[], deps: SetupDeps): Promise<Parsed<T>> {
   const result = await deps.run(`${folder}/bin/hw`, args, { cwd: folder });
-  if (result.code !== 0) return { problem: words(result.output) };
+  if (result.code !== 0) return { problem: words(result.output) || `bin/hw ${args.join(" ")} could not be run` }; // empty when bin/hw could not even start
   try {
     return { value: JSON.parse(result.output.slice(result.output.indexOf("{"))) as T };
   } catch {
