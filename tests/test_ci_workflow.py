@@ -62,7 +62,9 @@ class ChecksWorkflow(unittest.TestCase):
 
     def test_checkout_has_history_and_tags(self):
         # the saved-old-profile upgrade tests (T478) build old profiles from the v0.1.0 and v0.2.0 tags
-        self.assertRegex(self.jobs["tests"], r"actions/checkout@[^\n]*\n\s+with:\n\s+fetch-depth: 0\n")
+        # lint needs the base commit for `git diff --check`, secrets scans the pull request's commits
+        for name in ("lint", "secrets", "tests"):
+            self.assertRegex(self.jobs[name], r"actions/checkout@[^\n]*\n\s+with:\n\s+fetch-depth: 0\n", f"job {name} has no full checkout")
 
     def test_no_secrets_read_only_bounded_and_no_injection(self):
         self.assertNotIn("secrets.", self.text)
