@@ -176,14 +176,15 @@ def commands_problem(toks, cwd, roots, protected, top=True):
 
 
 def gh_subcommand(words):
-    """The words of a `gh` command from its subcommand on, with a leading `-R <repo>`, `-R<repo>`, `--repo <repo>` or
-    `--repo=<repo>` skipped."""
-    rest = [str(w) for w in words[1:]]
-    if rest[:1] in (["-R"], ["--repo"]):
-        rest = rest[2:]
-    elif rest[:1] and (rest[0].startswith("--repo=") or rest[0].startswith("-R")):
-        rest = rest[1:]
-    return rest[:2]
+    """The first two words of a `gh` command's subcommand, with every `-R <repo>`, `-R<repo>`, `--repo <repo>` and
+    `--repo=<repo>` dropped wherever it stands (gh accepts the flag before and between the subcommand's words)."""
+    rest, kept = iter(str(w) for w in words[1:]), []
+    for word in rest:
+        if word in ("-R", "--repo"):
+            next(rest, None)
+        elif not (word.startswith("--repo=") or word.startswith("-R")):
+            kept.append(word)
+    return kept[:2]
 
 
 def git_problem(words, before, here, roots, protected, moved=()):
