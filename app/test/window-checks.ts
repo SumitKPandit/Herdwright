@@ -449,6 +449,15 @@ test("the window reports a board read's arrivals, once per read (1.10)", () => {
   assert.deepEqual(seen.arrivalBoard, { first: [], after: [1] });
 });
 
+// T476: a new worker question is held 2 minutes, so one Zed answers himself never chimes or shows (D1-D3)
+test("a question answered within the hold is never reported or counted (T476 1.1, 1.5)", () => {
+  assert.deepEqual(seen.heldAnswered, { during: { reports: [], count: null }, after: { reports: [], count: null } });
+});
+
+test("a question still open after the hold is reported once and counted then (T476 1.2, 1.5)", () => {
+  assert.deepEqual(seen.heldKept, { during: { reports: [], count: null }, after: { reports: [1], count: "1 needs you" } });
+});
+
 test("a permission request is reported (1.11)", () => {
   assert.deepEqual(seen.arrivalPermission, [1]);
 });

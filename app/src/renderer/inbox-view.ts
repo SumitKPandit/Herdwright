@@ -76,8 +76,8 @@ export class InboxView {
     this.problems.board = answer.ok ? null : answer.problem;
     if (!answer.ok) return this.draw();
     const board = JSON.parse(answer.body) as { updated?: string; needs_input: NeedsItem[]; needs_count: number; columns?: BoardColumn[] };
-    this.needs = board.needs_input;
     const arrivals = this.model.boardRead(board.needs_count, board.needs_input);
+    this.needs = this.model.shown; // held questions stay out of a task's detail (T476 D2)
     if (arrivals) api.needsYou(arrivals);
     api.waiting(this.model.waiting);
     this.board.update(board.columns ?? [], board.updated);
