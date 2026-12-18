@@ -680,7 +680,7 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
         self.say("a second watcher", f"exit {second.returncode}: {second.stdout.strip()}")
         self.assertEqual((second.returncode, self.watcher_pid()), (4, pid))
         self.assertIn(f"WATCH_ALREADY_RUNNING pid {pid}", second.stdout)
-        running = subprocess.run(["/usr/bin/pgrep", "-f", f"watch --daemon"], capture_output=True, text=True).stdout.split()
+        running = subprocess.run(["/usr/bin/pgrep", "-f", "watch --daemon"], capture_output=True, text=True).stdout.split()
         mine = [p for p in running if str(self.profile) in subprocess.run(["/bin/ps", "eww", "-p", p], capture_output=True, text=True).stdout]
         self.say("watchers of this profile", mine)
         self.assertEqual(mine, [str(pid)])
