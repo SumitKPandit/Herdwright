@@ -50,14 +50,22 @@ a { text-decoration-color: var(--color-accent); text-decoration-thickness: 2px; 
 
 /* layout A (T474): one column, the text then its screenshot */
 .hero__inner { display: grid; gap: var(--space-2xl); padding-block: var(--space-2xl); }
-.hero__text { display: grid; gap: var(--space-lg); justify-items: start; }
+.hero__text { display: grid; gap: var(--space-lg); justify-items: center; text-align: center; }
 .lead { font-size: var(--text-lead); color: var(--color-ink-2); max-width: 46ch; }
 .herd { display: block; width: 100%; }
 .herd--lane { height: 88px; }
-.shot img { display: block; width: 100%; height: auto; border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); }
+/* T479: a still is never shown above its own pixels. --shot-max is its width in css px, less as the screen is denser */
+:root { --shot-max: 1360px; }
+@media (min-resolution: 1.5dppx) { :root { --shot-max: 906px; } }
+@media (min-resolution: 2dppx) { :root { --shot-max: 680px; } }
+.shot img { display: block; width: 100%; max-width: var(--shot-max); margin-inline: auto; height: auto; border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); }
 .needs { font-size: var(--text-sm); color: var(--color-muted); max-width: 52ch; }
 
 .part { padding-block: var(--space-3xl); }
+/* "See who needs you": the rows beside a smaller still */
+.side { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--gap-columns) var(--space-2xl); align-items: center; }
+.side .rows { grid-template-columns: minmax(0, 1fr); }
+.shot--side img { max-width: calc(var(--shot-max) * 0.6); }
 .part--band { background: var(--color-paper-3); }
 .part--start { background: var(--color-accent-soft); }
 .part > .container > .lead { margin: calc(-1 * var(--space-md)) 0 var(--space-xl); }
@@ -103,6 +111,6 @@ a { text-decoration-color: var(--color-accent); text-decoration-thickness: 2px; 
   .roles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 40rem) {
-  .rows, .roles, .faq { grid-template-columns: minmax(0, 1fr); }
+  .rows, .roles, .faq, .side { grid-template-columns: minmax(0, 1fr); }
   .rows li { grid-template-columns: auto minmax(0, 1fr); align-items: center; font-size: var(--text-md); }
 }
