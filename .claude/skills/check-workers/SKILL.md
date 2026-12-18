@@ -14,8 +14,7 @@ repeat), and flags a usage limit and wakes me once. Each event it prints is
 1. **Read `playbook.md` and `failure-modes.md` first**, once per session: they are not loaded at start, and their
    lessons and guards are about handling workers.
    **Read the event text once and trust it.** Don't re-read the worker's screen for what the event
-   already contains. Un-acked events from an earlier crashed turn are shown again (`bin/hw start`
-   lists them all).
+   already contains. `bin/hw start` lists every un-acked event.
 2. **Act on each kind:**
    - `HW:QUESTION` / `HW:BLOCKED` (Q-ids already recorded) → ask the user: numbered, with the Q-ids,
      the worker's trade-offs and recommendation, verbatim.
@@ -66,8 +65,9 @@ repeat), and flags a usage limit and wakes me once. Each event it prints is
      automation requirement, not an active guarantee.
    - `GONE` → find out (pane closed? crash?), tell the user, propose resuming with a new session on the
      same branch.
-3. **Ack what you handled:** `bin/hw ack E<id> …` (or `--all`). An un-acked event is shown again once a whole turn of
-   yours has ended with it in front of you.
+3. **Acks:** on Claude Code the Stop hook retires the events a turn had in front of it when the turn ends: nothing to
+   run. On OpenCode, ack what you handled: `bin/hw ack E<id> …` (or `--all`); an un-acked event is shown again once a
+   whole turn of yours has ended with it in front of you.
 4. Commit the profile if anything changed.
 5. The watcher is kept running as `docs/reference.md` "On Claude Code" and "On OpenCode" say for this install's runtime.
    One watcher at a time; a second exits with `WATCH_ALREADY_RUNNING`.

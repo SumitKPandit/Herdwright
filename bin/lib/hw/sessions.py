@@ -27,6 +27,8 @@ def hat_intro(conn, hat, tid, plan=None, analyst_paths=None, worktree=None):
                  f"{analyst_paths['evidence']}. You change nothing else. ")
     if hat == "build" and plan and (steps := hwlib.read_steps(plan)):
         text += plan_handover(plan, steps)
+    if hat == "build" and plan:
+        text += hwlib.plan_records_line(conn, tid, plan)
     last = hat == "build" and conn.execute(
         "SELECT id FROM sessions WHERE task_id=? AND hat='build' AND status='closed' ORDER BY id DESC", (tid,)).fetchone()
     if last and hwlib.handed_over(conn, last["id"]):
@@ -247,15 +249,16 @@ def cmd_prompt(args):
 
 
 DECISIONS_HEADING = "## Decisions already made by the user"  # templates/brief.md
+HERDWRIGHT_DECISIONS_HEADING = "## Decisions Herdwright made"  # its own answers, apart from the user's (T477 D3)
 
 
-def note_decision(brief, line):
-    """Add `line` to the brief's decisions section (at its end; the section is added when the brief has none), so the
-    answer survives a restart of the session."""
+def note_decision(brief, line, heading=DECISIONS_HEADING):
+    """Add `line` to the brief's decisions section `heading` (at its end; the section is added when the brief has none),
+    so the answer survives a restart of the session."""
     lines = brief.read_text().splitlines()
-    if DECISIONS_HEADING not in lines:
-        lines += ["", DECISIONS_HEADING]
-    start = lines.index(DECISIONS_HEADING) + 1
+    if heading not in lines:
+        lines += ["", heading]
+    start = lines.index(heading) + 1
     end = next((i for i in range(start, len(lines)) if lines[i].startswith("## ")), len(lines))
     while end > start and not lines[end - 1].strip():
         end -= 1
@@ -263,19 +266,23 @@ def note_decision(brief, line):
 
 
 def cmd_relay(args):
-    """relay <Q> <answer> [<Q> <answer> …] [--redirect] — the user's answers to workers' questions, in one command and
-    in this order: every worker concerned is checked first (one without a live agent refuses the whole command:
-    nothing is sent and nothing recorded); then each worker that is not `working` is prompted with its answers
+    """relay <Q> <answer> [<Q> <answer> …] [--redirect] [--herdwright] — the user's answers (with --herdwright Herdwright's
+    own: recorded, noted under HERDWRIGHT_DECISIONS_HEADING and sent as Herdwright's) to workers' questions, in one command and
+    in this order: every worker concerned is checked first (an external one, or a task at its token cap, refuses the
+    whole command: nothing is sent and nothing recorded); then each worker that is not `working` is prompted with its answers
     verbatim (one prompt per worker) and, once its prompt went through, its answers are recorded (as `q answer`) and
     noted in its brief. A `working` worker is not interrupted: its answers are recorded and noted, it reads them
     between steps with `hw-employee answers`, and the watcher prompts it with what it has not read once it is idle
     (--redirect prompts it at once instead). A prompt that fails stops the command there: the workers before it are
     done, that one and those after it are neither prompted nor recorded, so running the command again for them repeats
     nothing: an answer its worker already has in the same words is named and not sent again. A question no session
-    asked is only recorded."""
-    redirect, args = "--redirect" in args, [a for a in args if a != "--redirect"]
+    asked is only recorded. A worker whose agent is gone has its answers recorded and noted, is closed keeping its
+    worktree, and a fresh session of its hat is spawned in its place (T477 D4: replace_gone), which reads them with
+    `hw-employee answers --task`."""
+    redirect, by = "--redirect" in args, hwlib.HERDWRIGHT_ANSWER if "--herdwright" in args else None
+    args = [a for a in args if a not in ("--redirect", "--herdwright")]
     if not args or len(args) % 2:
-        die('relay <Q> "<answer>" [<Q> "<answer>" …] [--redirect]: one quoted answer after each question id')
+        die('relay <Q> "<answer>" [<Q> "<answer>" …] [--redirect] [--herdwright]: one quoted answer after each question id')
     conn = db()
     require_lock()
     answers = [(question(conn, ref), ans.strip()) for ref, ans in zip(args[::2], args[1::2])]
@@ -294,27 +301,29 @@ def cmd_relay(args):
     sessions = {sid: resolve_session(conn, sid) for sid in by_session if sid is not None}
     states = {sid: prompt_problem(s, redirect=True) for sid, s in sessions.items()}  # `working` is no problem here: see below
     holds = {hold for q, _ in answers if q["task_id"] and (hold := token_cap_hold(conn, q["task_id"]))}
-    if problems := [problem for _, problem in states.values() if problem] + sorted(holds):
+    if problems := [problem for state, problem in states.values() if problem and state != "gone"] + sorted(holds):
         die("; ".join(problems) + ". Nothing was sent and nothing recorded.")
     recorded, left = [], []
     for sid, pairs in by_session.items():  # a session's record follows its own prompt: a later failure cannot undo or repeat it
         s = sessions.get(sid)
         ids = ", ".join(f"Q{q['id']}" for q, _ in pairs)
+        gone = bool(s) and states[sid][0] == "gone"
         busy = bool(s) and states[sid][0] == "working" and not redirect
-        held = bool(s) and not busy and not redirect and s["status"] == "waiting_user" and not slot_free(conn)
-        if s and not busy and not held:
+        held = bool(s) and not busy and not gone and not redirect and s["status"] == "waiting_user" and not slot_free(conn)
+        if s and not busy and not held and not gone:
             try:
-                send_prompt(conn, s, "\n".join(hwlib.answer_line(q, ans) for q, ans in pairs) + "\nContinue.", redirect, f"relay: {ids}")
+                send_prompt(conn, s, "\n".join(hwlib.answer_line(q, ans, by) for q, ans in pairs) + "\nContinue.", redirect, f"relay: {ids}")
             except SystemExit:
                 print(f"hw: recorded before this failure: {', '.join(recorded) or 'nothing'}. Not sent and not recorded: "
                       + ", ".join(f"Q{q['id']}" for q, _ in answers if f"Q{q['id']}" not in recorded) + ".", file=sys.stderr)
                 raise
         for q, ans in pairs:
-            answer_question(conn, q, ans, delivered=not busy and not held, resume=not held)
+            answer_question(conn, q, ans, delivered=not busy and not held and not gone, resume=not held and not gone, by=by)
             recorded.append(f"Q{q['id']}")
             if s and s["brief"] and Path(s["brief"]).is_file():
                 said = " ".join(ans.split())  # one list item, whatever line breaks the answer has
-                note_decision(Path(s["brief"]), f"- User ({now()}), Q{q['id']} \"{q['question'].splitlines()[0][:160]}\": \"{said}\"")
+                who, heading = ("Herdwright", HERDWRIGHT_DECISIONS_HEADING) if by else ("User", DECISIONS_HEADING)
+                note_decision(Path(s["brief"]), f"- {who} ({now()}), Q{q['id']} \"{q['question'].splitlines()[0][:160]}\": \"{said}\"", heading)
         if busy:
             left.append(f"S{sid} is working, so it was not prompted with {ids}: it reads them with `hw-employee answers`, "
                         "or the watcher prompts it once it is idle")
@@ -322,10 +331,30 @@ def cmd_relay(args):
             left.append(f"S{sid}: every slot is taken, so the answers to {ids} are held; the watcher gives them when a slot frees")
         conn.commit()
         write_status(conn)
+        if gone:
+            left.append(replace_gone(conn, s))
     for q, ans in answers:  # the cap question is the task's, not one session's: every session it stopped goes on
         if q["question"].startswith(CAP_QUESTION) and not q["session_id"]:
             left += resume_after_cap(conn, q, ans)
     print("\n".join(["recorded " + ", ".join(recorded), *left]))
+
+
+def replace_gone(conn, s):
+    """Close session `s`, whose agent is gone, keeping its worktree, and spawn a fresh session of its hat in its place
+    (hwconductor.fresh_session_args). Returns what happened, with the exact spawn line when it did not start."""
+    hat, tag = s["hat"] or "build", f"S{s['id']} had no live agent"
+    args = hwconductor.fresh_session_args(s, hat)
+    conn.commit()  # its children write the same DB
+    rc, out = hw_cli(["close", f"S{s['id']}", "keep-worktree"])
+    if rc:
+        return f"{tag} and could not be closed ({(out.strip().splitlines() or [rc])[-1]}): no fresh session started"
+    rc, out = hw_cli(["spawn", *args])
+    if rc == 0:
+        new = next((json.loads(line)["session"] for line in out.splitlines() if line.startswith("{")), "a fresh session")
+        return (f"{tag}: closed it, keeping its worktree, and started {new} ({hat}) on T{s['task_id']}, which reads the "
+                "answer with `hw-employee answers --task`")
+    why = "it waits for a slot (queued)" if rc == 75 else (out.strip().splitlines() or [f"spawn exited {rc}"])[-1]
+    return f"{tag}: closed it, keeping its worktree; its fresh {hat} session did not start: {why} (bin/hw spawn {shlex.join(args)})"
 
 
 def resume_after_cap(conn, q, ans):

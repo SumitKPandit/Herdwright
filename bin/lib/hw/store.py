@@ -141,7 +141,8 @@ CREATE TABLE IF NOT EXISTS questions (
   answer TEXT,
   status TEXT NOT NULL DEFAULT 'open',
   asked_at TEXT NOT NULL,
-  answered_at TEXT
+  answered_at TEXT,
+  answered_by TEXT  -- NULL: the user's answer; 'herdwright': Herdwright's own (hwlib.HERDWRIGHT_ANSWER)
 );
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY,

@@ -528,10 +528,11 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
 
 - **The watcher is armed by hooks, not by the model.** A hook at the end of each of the coordinator's turns runs the
   watcher inside the hook while sessions are tracked, which costs no model turn, and wakes the coordinator only for
-  an event that needs it. A second hook refuses the end of a turn that would leave tracked sessions without a watcher;
-  the coordinator then starts one in the background (`bin/hw watch --once`), which is the "arm the watcher" command
-  you may see it run after it starts a worker.
-  <!-- test: test_hw.py::HwTests.test_arm_hook_wakes_only_on_events_and_only_when_it_may; test_hw.py::HwTests.test_stop_guard_blocks_a_blind_turn_end_once -->
+  an event that needs it; the same hook retires the events the turn that ended had in front of it, so the coordinator
+  acknowledges none by hand. The coordinator may not start a watcher itself: only when a second hook refuses the end
+  of a turn that would leave tracked sessions without one does it start one, once, in the background
+  (`bin/hw watch --once`).
+  <!-- test: test_hw.py::HwTests.test_arm_hook_wakes_only_on_events_and_only_when_it_may; test_hw.py::HwTests.test_stop_guard_blocks_a_blind_turn_end_once; test_hw.py::HwTests.test_an_event_is_retired_when_the_turn_it_was_shown_to_ends; test_hw_pretool.py::PretoolTests.test_the_coordinator_does_not_arm_the_watcher_the_stop_hook_arms; test_hw_pretool.py::PretoolTests.test_the_coordinator_arms_the_watcher_when_the_stop_guard_asks -->
 - **A database the hooks cannot read stops the turn once.** The second hook then refuses the end of the turn with the
   database's plain line (once per stop, so it never loops), so the coordinator tells you; the end-of-turn hook reports
   it without waking the coordinator.
@@ -604,7 +605,8 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
 - OpenCode has no hook that runs when a turn ends, so the watcher is one long-lived process, started by `start` and,
   if it died, started again by `start` and by `spawn`. For each event that needs the coordinator it prompts the
   coordinator's session through its server and keeps the id of the admitted message as a receipt; when that call fails
-  it types the prompt into the coordinator's herdr pane. An event left un-acked is sent again, three times at most. The
+  it types the prompt into the coordinator's herdr pane. The coordinator retires each event it handled with
+  `bin/hw ack E<id>`; an event left un-acked is sent again, three times at most. The
   watcher ends when the coordinator loses the profile lock or its server stops.
   <!-- test: test_e2e_wake.py::Wake.test_an_idle_coordinator_is_woken_through_its_server_and_the_receipt_is_kept; test_e2e_wake.py::Wake.test_when_the_server_refuses_the_wake_is_typed_into_the_pane; test_e2e_wake.py::Wake.test_an_event_left_unacked_wakes_again_three_times_at_most; test_e2e_wake.py::Wake.test_one_watcher_per_profile; test_e2e_wake.py::Wake.test_the_watcher_stops_when_its_coordinator_loses_the_lock; test_e2e_wake.py::Wake.test_the_watcher_ends_with_the_coordinators_server; test_e2e_wake.py::Hold.test_a_watcher_that_died_is_started_again_by_start_and_spawn -->
 - Not covered: a watcher that is killed while the coordinator is idle stays down until the next `start` or `spawn`; a

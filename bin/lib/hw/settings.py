@@ -121,20 +121,38 @@ def slot_free(conn, runtime=None):
     return cap is None or running_count(conn, runtime) < cap
 
 
-def branch_start(repo_path, base, start=None):
-    """Where a new task branch starts: `start` (from=) when given, else `origin/<base>` in a repo with an `origin` remote
-    and the local `<base>` branch in a repo without one (a local-only repo needs no remote). With an origin, its `<base>`
-    is fetched first either way, so a start such as `origin/<base>~1` is fresh too; with from= a failed fetch is no error
-    (a local base the origin lacks: from= names where to start)."""
+def branch_start(repo_path, base, start=None, branch="the branch"):
+    """Where a new task branch starts: `start` (from=) when given, else in a repo with an `origin` remote the newer of
+    `origin/<base>` and the local `<base>` (the local one when origin's is its ancestor: nothing is lost, T477 D5; when
+    they have diverged origin's, and one line says so), and the local `<base>` branch in a repo without one (a
+    local-only repo needs no remote). With an origin, its `<base>` is fetched first either way, so a start such as
+    `origin/<base>~1` is fresh too; with from= a failed fetch is no error (a local base the origin lacks: from= names
+    where to start)."""
     if run(["git", "-C", str(repo_path), "remote", "get-url", "origin"], check=False).returncode == 0:
         run(["git", "-C", str(repo_path), "fetch", "origin", base], check=start is None)
-        return start or f"origin/{base}"
+        if start:
+            return start
+        remote = f"origin/{base}"
+        if not has_ref(repo_path, f"refs/heads/{base}") or is_ancestor(repo_path, base, remote):
+            return remote
+        if is_ancestor(repo_path, remote, base):
+            return base
+        print(f"local {base} and {remote} have diverged: {branch} starts from {remote}")
+        return remote
     if start:
         return start
-    if run(["git", "-C", str(repo_path), "rev-parse", "--verify", "--quiet", f"refs/heads/{base}"], check=False).returncode:
+    if not has_ref(repo_path, f"refs/heads/{base}"):
         die(f"{repo_path} has no `origin` remote and no local branch '{base}' to start from: give an existing branch as "
             f"base=, or name the start with from=<ref>; no worker started")
     return base
+
+
+def has_ref(repo_path, ref):
+    return run(["git", "-C", str(repo_path), "rev-parse", "--verify", "--quiet", ref], check=False).returncode == 0
+
+
+def is_ancestor(repo_path, older, newer):
+    return run(["git", "-C", str(repo_path), "merge-base", "--is-ancestor", older, newer], check=False).returncode == 0
 
 
 def require_capacity(conn, tid, runtime, hat, args=None):

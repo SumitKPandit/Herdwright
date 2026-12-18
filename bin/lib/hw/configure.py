@@ -269,7 +269,7 @@ def cmd_start(args, from_hook=False):
                    f"watcher: was NOT RUNNING; started now, pid {started}" if started else
                    f"watcher: NOT RUNNING and it did not start: read {PROFILE_DIR / '.cache' / 'watch.log'}")
     else:
-        out.append(f"watcher: {'alive, pid ' + str(watcher) if watcher else 'NOT RUNNING' + (' — arm it: run `bin/hw watch --once` with Bash run_in_background' if running and runtime == 'claude' else '')}")
+        out.append(f"watcher: {'alive, pid ' + str(watcher) if watcher else 'NOT RUNNING' + ('; the Stop hook arms it at the end of this turn' if running and runtime == 'claude' else '')}")
     if holds_lock():  # the active Herdwright starts the board, as it does the watcher
         out.append(board_line())
     out.append(context_line())
@@ -287,7 +287,9 @@ def cmd_start(args, from_hook=False):
         out += script_findings("git guard (hw-guard)", "hw-guard", "audit")
     pending = [f"  [E{e['id']}] {e['ts']} {e['text'].splitlines()[0][:160]}" for e in queue_pending()]
     if pending:
-        out += ["Un-acked wake events (handle, then `bin/hw ack E<id>…`):", *capped(pending)]
+        retire = ("handle them; the Stop hook retires each once a turn that read it ends" if runtime == "claude"
+                  else "handle, then `bin/hw ack E<id>…`")
+        out += [f"Un-acked wake events ({retire}):", *capped(pending)]
     conn.close()
     print("\n".join(out))
 
@@ -309,7 +311,7 @@ def cmd_help(args):
                                      QA proved it, what review found, the lines most worth their eyes; first its
                                      token total and expected tokens
   log <T|-> <text...> [kind=note]
-  q add <T|-> <question...> [session=S] | q answer <Q> <answer...> | q list (first lines) | q show <Q> (whole)
+  q add <T|-> <question...> [session=S] | q answer <Q> [--herdwright] <answer...> | q list (first lines) | q show <Q> (whole)
   next                               the oldest item that needs the user, as the app's blocks (`relay` skill)
   brief <T> repo= base= branch= [hat=analyst] [force]
                                      scaffold the brief from the task, projects.json, repo notes and plan
@@ -342,10 +344,11 @@ def cmd_help(args):
   prompt <S|agent> [--redirect] <text | --file F>
                                      the way to prompt a worker: refused while it is `working` unless --redirect,
                                      and while it or its task has an open question (record the answer with `relay`)
-  relay <Q> "<answer>" [<Q> "<answer>" …] [--redirect]
+  relay <Q> "<answer>" [<Q> "<answer>" …] [--redirect] [--herdwright]
                                      the user's answers in one step: prompt each worker verbatim, record the answers,
                                      note them in the session's brief. A working worker is not prompted: it reads
-                                     its answers (`hw-employee answers`), or the watcher prompts it once it is idle
+                                     its answers (`hw-employee answers`), or the watcher prompts it once it is idle.
+                                     --herdwright: Herdwright's own answer, noted and sent as Herdwright's
   relay-post <S|agent> <words-file> --action "<exact action>" [--redirect] [--print]
                                      relay the user's OK to post: their words verbatim + the exact action
   gate check <sha|branch> [dir]      exit 1 unless the commit's code (profile/ ignored) has a clean review and qa by non-authors (read-only)
@@ -361,8 +364,8 @@ def cmd_help(args):
   hook session-start [manual] [n]    Claude hook of a session's start: runs `start` itself; with n it prints the
                                      n-th start-of-session file, with manual n the manual's n-th part. Nothing in a
                                      worker session
-  ack <E-id>... | ack --all          retire handled watcher events; un-acked ones are shown again after a further turn
-                                     (up to 3 times) and always by `start`
+  ack <E-id>... | ack --all          retire handled watcher events (Claude Code: the Stop hook retires those a turn
+                                     read); un-acked ones are shown again (up to 3 times) and always by `start`
   closed-work-check                  the once-a-day look at closed sessions' worktrees (`start` and the watcher start
                                      it in the background): unlanded work found there becomes one wake event
   watch [interval-seconds] [--once | --daemon]
