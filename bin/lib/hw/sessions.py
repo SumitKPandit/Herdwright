@@ -417,7 +417,8 @@ def cmd_gate(args):
     every task named in the commits <ref>..<sha> reviewed and qa'd. Read-only: usable by git hooks.
     gate suite [repo-dir] [--command <command>] — run the full suite (default: `cd tests && python3 -B run_parallel.py`)
     in the clean checkout repo-dir (default .), and on a pass record it for the code at its head: the stamp a merge or
-    a core PR needs. A checkout with uncommitted changes is refused without running anything."""
+    a core PR needs. A checkout with uncommitted changes is refused without running anything. --command is for tests:
+    any command that exits 0 records a stamp (the stamp's JSON names the command that ran)."""
     if args[:1] == ["suite"]:
         return gate_suite(args[1:])
     base, args = option_value(args, "--base")

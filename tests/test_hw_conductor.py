@@ -623,17 +623,12 @@ class AutomaticMergeTests(ConductorCase):
         said = [r[0] for r in self.conn.execute("SELECT text FROM events WHERE task_id=20 AND kind='conductor'")]
         self.assertIn(f"merged {self.branch} into main without the user", said)
 
-    def test_no_automatic_merge_until_the_suite_has_passed_on_the_code_and_the_wait_is_told_once(self):
+    def test_no_automatic_merge_until_the_suite_has_passed_on_the_code_and_nobody_is_woken(self):
         self.verdict("review", suite=False)
         self.verdict("qa", suite=False)
         cli = self.cli()
-        wake = self.tick(cli)
-        self.assertEqual(len(wake), 1)
-        self.assertIn(f"T20 is clean but not merged: the full suite has not passed on {self.branch}", wake[0])
-        self.assertIn("bin/hw gate suite", wake[0])
+        self.assertEqual(self.tick(cli), [])  # the board already shows the clean, unmerged state
         self.assertEqual((self.merges(cli), self.sync.calls), ([], []))
-        self.verdict("qa", suite=False)  # another pass that closes a verdict: the same wait is not told again
-        self.assertEqual(self.tick(cli), [])
         stamp_suite(hwlib.core_tree(self.worktree))  # qa ran `bin/hw gate suite` on it, then finished
         self.verdict("qa")
         cli = self.cli()
