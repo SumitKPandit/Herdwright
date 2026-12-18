@@ -325,7 +325,7 @@ class PretoolTests(unittest.TestCase):
     def test_the_coordinator_may_not_open_a_pr_in_the_herdwright_checkout(self):
         for cmd in ("gh pr create --draft --title x", "/opt/bin/gh pr create", "git push fork main && gh pr create --fill",
                     "gh -R SumitKPandit/Herdwright pr create --title x", "gh --repo SumitKPandit/Herdwright pr create",
-                    "gh --repo=SumitKPandit/Herdwright pr create"):
+                    "gh --repo=SumitKPandit/Herdwright pr create", "gh -RSumitKPandit/Herdwright pr create"):
             self.assertIn("bin/hw-pr create", bash(cmd), cmd)  # the refusal names the way that checks the gate
             self.assertIn("bin/hw-pr create", bash(cmd, cwd="/hw-home/docs"), cmd)
         self.assertIsNone(bash("echo gh pr create"))
