@@ -22,6 +22,10 @@ REFERENCE = f"{REPOSITORY}/blob/main/docs/reference.md"
 OLD_HEADINGS = ("One git worktree per agent", "A guard on every session")  # mechanisms, not benefits (T466 finding 4)
 CLONE = f"git clone {REPOSITORY}.git"
 DOWNLOAD = f"{REPOSITORY}/releases/latest"  # T467 round 2: the app first
+TERMINAL = f"{REPOSITORY}#start"  # README.md Start keeps the terminal install (T474)
+WORDS_BEFORE_ROUND_3 = 628  # visible words on the page before T474: a guard against regrowth, not a target (Q1425)
+PARAGRAPH_WORDS = 30
+ICONS = SITE / "icons"  # Iconoir SVGs, copied once with their licence (T474, Q1422)
 FIRST_OPEN = "right-click"  # an unsigned app opens with right-click > Open the first time (docs/reference.md)
 ROLES = ("planner", "builder", "tester", "reviewer")  # in task order; no names (Q1415)
 DOMAIN = "hw.sumitkpandit.com"
@@ -37,7 +41,7 @@ CSS_URL = re.compile(r"""url\(\s*['"]?([^'")]+)""")
 CSS_IMPORT = re.compile(r"""@import\s+['"]([^'"]+)""")
 FONT_FACE = re.compile(r"@font-face\s*{([^}]*)}")
 
-FEATURES = {  # the features on the page (plan D1 after D11); the rest are in docs/reference.md
+FEATURES = {  # the features on the page (plan D1 after D11, cut in T474); the rest are in docs/reference.md
     "promise": "test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges",
     "one-coordinator": "test_e2e_loop.py::Record.test_a_task_is_recorded",
     "brief-and-worktree": "test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief",
@@ -49,18 +53,14 @@ FEATURES = {  # the features on the page (plan D1 after D11); the rest are in do
     "merge-gate": "test_hooks.py::ReferenceTransaction.test_unreviewed_work_is_not_merged",
     "coordinator-hands-off": "test_hw_pretool.py::PretoolTests.test_only_git_reads_run_in_a_project_repo",
     "no-outward-posting": "test_hw_deny.py::DecideTests.test_outward_commands_are_denied_by_prefix_whatever_the_program_path_or_env",
-    "public-push-check": "test_hw_public_push.py::Check.test_a_term_in_an_added_line_is_refused_with_commit_file_line_and_term",
     "live-board": "test_hw_board.py::BoardStartTests.test_start_starts_the_board_and_prints_its_link",
     "board-local": "test_hw_board.py::BoardServerTests.test_the_board_listens_on_this_machine_only",
     "tokens": "test_hw_tokens.py::TokenTests.test_status_reads_each_transcript_at_most_once",
     "two-runtimes": "test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run",
     "model-per-step": "test_hw_configure.py::OnClaudeCode.test_each_step_runs_on_its_own_model_and_effort_and_what_it_lacks_is_what_holds_for_every_session",
-    "session-limit-queue": "test_hw.py::HwTests.test_max_running_counts_only_herdwrights_own_sessions_and_queues_the_rest",
     "setup-check": "test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool",
     "licence": "test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text",
-    "token-cap": "test_hw_tokens.py::TokenTests.test_reaching_the_cap_stops_the_workers_and_asks_once",
     "desktop-app": "test_app.py::AppSuite.test_the_apps_own_tests_pass",
-    "go-aheads": "test_hw_configure.py::OnClaudeCode.test_each_standing_go_ahead_switches_off_and_on_alone",
 }
 
 
@@ -121,6 +121,26 @@ class Page(HTMLParser):
             block["markers"] += markers
         if not self.open_blocks and self.last_closed is not None and not self.last_closed["markers"]:
             self.last_closed["markers"] += markers  # a comment right after a block backs it
+
+
+class VisibleWords(HTMLParser):
+    """The words a reader sees: the body's text, without scripts, styles and comments."""
+
+    def __init__(self, html):
+        super().__init__(convert_charrefs=True)
+        self.words, self.in_body, self.hidden = [], False, 0
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        self.in_body = self.in_body or tag == "body"
+        self.hidden += tag in {"script", "style"}
+
+    def handle_endtag(self, tag):
+        self.hidden -= tag in {"script", "style"}
+
+    def handle_data(self, data):
+        if self.in_body and not self.hidden:
+            self.words += data.split()
 
 
 def test_refs(block):
@@ -221,9 +241,9 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(order["h1"], min(features), "the page opens on the promise")
         self.assertLess(max(features), start, "the feature sections come before Start")
         self.assertLess(start, order["footer"], "Start comes before the footer")
-        steps = [n for n, (tag, _, _, ancestors) in enumerate(self.page.elements)
-                 if tag == "li" and ("section", "start") in ancestors]
-        self.assertEqual(len(steps), 3, "the three steps of README.md Start")
+        start_links = [attrs.get("href") for tag, attrs, _, ancestors in self.page.elements
+                       if tag == "a" and ("section", "start") in ancestors]
+        self.assertEqual(start_links, [DOWNLOAD, TERMINAL], "Start: the download again, then the terminal link")
         footer = [attrs.get("href") for n, (tag, attrs, _, _) in enumerate(self.page.elements)
                   if tag == "a" and n > order["footer"]]
         self.assertIn(REFERENCE, footer)
@@ -261,8 +281,7 @@ class LandingPageTests(unittest.TestCase):
         top = self.html[self.html.find('id="top"'):]
         top = top[:top.find("</section>")]
         flat = " ".join(top.split())
-        self.assertIn(CLONE, flat, "the clone line follows it")
-        self.assertLess(flat.find("Download for Mac"), flat.find(CLONE))
+        self.assertNotIn(CLONE, flat, "the app is the one way in (T474)")
         self.assertIn(FIRST_OPEN, flat.lower(), "the first-open step is next to it")
 
     def test_the_hero_shows_the_desktop_app(self):
@@ -281,13 +300,10 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(problems(self.html), [], "each block names its test")
 
     def test_the_requirements_are_next_to_the_call_to_action(self):
-        hero = [b for b in self.page.blocks if b["line"] and "macOS" in b["text"] and "herdr" in b["text"]]
-        self.assertTrue(hero, "one line names macOS and herdr")
-        text = hero[0]["text"]
-        self.assertTrue("Claude Code" in text and "OpenCode" in text)
-        self.assertTrue(test_refs(hero[0]), "it names its test")
-        self.assertLess(self.html.find("macOS"), self.html.find('id="hand-off"') if 'id="hand-off"' in self.html
-                        else self.html.find("</section>"), "in the hero")
+        line = [b for b in self.page.blocks if "Apple silicon" in b["text"]]
+        self.assertEqual(len(line), 1, "one line names the prerequisite")
+        self.assertIn("setup installs the rest", line[0]["text"].lower(), "the tools come with setup, not before it")
+        self.assertLess(self.html.find("Apple silicon"), self.html.find("</section>"), "in the hero")
 
     def test_the_faq_answers_the_objections_before_start(self):
         faq = self.position(lambda tag, attrs: attrs.get("id") == "faq")
@@ -295,14 +311,63 @@ class LandingPageTests(unittest.TestCase):
         self.assertLess(faq, start)
         questions = [" ".join(q.split()) for q in re.findall(r"<h3[^>]*>(.*?)</h3>",
                      self.html[self.html.find('id="faq"'):self.html.find('id="start"')], re.S)]
-        for asked in ("Does it touch my main branch?", "What does it cost?", "Which OS?"):
-            self.assertIn(asked, questions)
+        self.assertEqual(questions, ["Does it touch my main branch?", "What does it cost?", "What leaves my Mac?"],
+                         "OS and first open are in the hero (T474)")
         self.assertNotIn("Can my team use it?", questions)
         self.assertIn("Free and open source", self.html)
 
     def test_the_call_to_action_links_to_the_repository(self):
-        self.assertRegex(self.html, rf'<a [^>]*href="{re.escape(REPOSITORY)}"[^>]*>')  # the second call to action
-        self.assertIn(CLONE, " ".join(self.html.split()))
+        start = self.html[self.html.find('id="start"'):]
+        self.assertIn(f'href="{TERMINAL}"', start[:start.find("</section>")], "the terminal install, in README.md")
+        self.assertNotIn(CLONE, " ".join(self.html.split()))
+
+    def test_the_page_has_one_primary_call_to_action(self):
+        primary = [attrs for tag, attrs, _, _ in self.page.elements if "btn--primary" in attrs.get("class", "").split()]
+        self.assertTrue(primary)
+        self.assertEqual({a.get("href") for a in primary}, {DOWNLOAD}, "every primary button is the download")
+        self.assertEqual(len(re.findall(r'class="btn btn--primary"[^>]*>\s*Download for Mac\s*</a>', self.html)),
+                         len(primary))
+        self.assertNotIn(REPOSITORY, [attrs.get("href") for tag, attrs in self.hero() if tag == "a"],
+                         "no View on GitHub button in the hero (Q1423)")
+
+    def test_the_page_keeps_terminal_steps_to_one_link(self):
+        flat = " ".join(self.html.split())
+        for step in ("git clone", "bin/hw-setup", '<ol class="steps">'):
+            self.assertFalse(step in flat, f"{step} is on the page")
+        links = re.findall(rf'<a [^>]*href="{re.escape(TERMINAL)}"[^>]*>(.*?)</a>', self.html, re.S)
+        self.assertEqual([" ".join(t.split()) for t in links], ["Prefer the terminal?"])
+
+    def test_the_page_says_less_than_today(self):
+        self.assertLess(len(VisibleWords(self.html).words), WORDS_BEFORE_ROUND_3)
+        long = [" ".join(b["text"].split())[:60] for b in self.page.blocks
+                if b["tag"] == "p" and len(b["text"].split()) > PARAGRAPH_WORDS]
+        self.assertEqual(long, [], f"no paragraph over {PARAGRAPH_WORDS} words")
+
+    def test_the_one_prerequisite_is_next_to_the_download(self):
+        top = [b for b in self.page.blocks if b["line"] < self.position_line('id="top"', "</section>")
+               and "Apple silicon" in b["text"]]
+        self.assertTrue(top, "a hero line names Apple silicon")
+        self.assertIn("test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool",
+                      test_refs(top[0]), "setup installs the rest, and a test says so")
+
+    def position_line(self, start, end):
+        """The line number of `end`'s first occurrence after `start`."""
+        at = self.html.find(end, self.html.find(start))
+        return self.html.count("\n", 0, at) + 1
+
+    def test_the_icons_are_self_hosted_iconoir(self):
+        icons = [attrs.get("class", "").split() for _, attrs, _, _ in self.page.elements
+                 if "icon" in attrs.get("class", "").split()]
+        self.assertTrue(icons, "the page shows icons")
+        css = (SITE / "site.css").read_text()
+        for classes in icons:
+            names = [c[len("icon--"):] for c in classes if c.startswith("icon--")]
+            with self.subTest(classes):
+                self.assertEqual(len(names), 1, "one icon--<name> each")
+                self.assertTrue((ICONS / f"{names[0]}.svg").is_file())
+                self.assertIn(f'url("icons/{names[0]}.svg")', css)
+        self.assertIn("Iconoir", (ICONS / "LICENSE").read_text() if (ICONS / "LICENSE").is_file() else "")
+        self.assertNotRegex(css, r"url\(['\"]?(https?:)?//", "no icon from the network")
 
     def test_every_claim_is_backed_by_a_test_that_exists(self):
         self.assertEqual(problems(self.html), [])
