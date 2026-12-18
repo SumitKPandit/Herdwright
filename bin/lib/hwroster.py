@@ -110,14 +110,23 @@ def roles_text(roles):
     return ", ".join(dict.fromkeys(w.strip() for w in roles.split(",") if w.strip()))
 
 
+def check_one_line(values):
+    """A RosterError for a value with a line break (of any kind the reader splits on): it would write a header line of its own."""
+    for value in values:
+        if value and "".join(str(value).splitlines()) != str(value):
+            raise RosterError("a value is written on one line")
+
+
 def header_text(fields):
     """A new teammate file: the header in the reader's key order, a key with no value left out, and no voice card."""
+    check_one_line(fields.values())
     return "---\n" + "".join(f"{key}: {fields[key]}\n" for key in HEADER_KEYS if fields.get(key)) + "---\n"
 
 
 def rewrite_header(text, changes):
     """`text` with the header lines of `changes` ({key: value, or None to remove the key}) replaced, removed or added
     before the closing `---`: every other byte stays, so an edit touches only what it names."""
+    check_one_line(changes.values())
     lines = text.splitlines(keepends=True)
     end = next(i for i, line in enumerate(lines[1:], 1) if line.strip() == "---")
     for key, value in changes.items():
