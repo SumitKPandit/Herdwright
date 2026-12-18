@@ -122,16 +122,20 @@ APPROVED_BY_RULE = "approved by rule: no product, design or business decision op
 
 def plan_checked(conn, tid, repo, open_owner=None):
     """Record the check; with plan approval on and its rule on, also approve the plan when nothing is open: no
-    `open=<owner>` from the coordinator and no open question of the task."""
+    `open=<owner>` from the coordinator, no open question of the task and no follow-ups its plan session left (T475)."""
     s, plan, _ = plan_to_judge(conn, tid, repo, "check")
     questions = [f"Q{r[0]}" for r in conn.execute("SELECT id FROM questions WHERE task_id=? AND status='open' ORDER BY id", (tid,))]
-    by_rule = hwlib.plan_approval() and hwlib.auto_plan_approval_on() and not open_owner and not questions
+    # keep_notes logs a DONE's Follow-ups as `S<id>: <text>`
+    left = conn.execute("SELECT 1 FROM events WHERE task_id=? AND kind='follow-ups' AND text LIKE ?", (tid, f"S{s['id']}: %")).fetchone()
+    by_rule = hwlib.plan_approval() and hwlib.auto_plan_approval_on() and not open_owner and not questions and not left
     plan_recorded(conn, tid, plan, "plan-check", f"checked against {Path(s['brief']).name}: every requirement has a test, "
                   "the behaviour to protect is listed" + (f"; open={open_owner}" if open_owner else ""), quiet=by_rule)
     if by_rule:
         plan_recorded(conn, tid, plan, "plan-approve", APPROVED_BY_RULE)
     elif questions and hwlib.plan_approval() and hwlib.auto_plan_approval_on():
         print(f"{', '.join(questions)} {'is' if len(questions) == 1 else 'are'} open on T{tid}: the user approves this plan")
+    elif left and hwlib.plan_approval() and hwlib.auto_plan_approval_on():
+        print(f"S{s['id']} left follow-ups on T{tid}: the user approves this plan")
 
 
 def plan_approved(conn, tid, repo, words):
@@ -148,7 +152,7 @@ def cmd_plan(args):
     two test sections and the brief to read them against; `check <T> ok` records that Herdwright compared them and
     found every requirement of the brief with a test and the behaviour to protect listed; with plan approval on it
     also approves the plan by rule (`configure --auto-plan-approval`) unless `open=<Product|Design|Business>` names
-    a decision the plan leaves open or the task has an open question. `approve` records the
+    a decision the plan leaves open, the task has an open question or its plan session left follow-ups. `approve` records the
     user's approval in their words; a build waits for it only when they switched plan approval on (`configure
     --plan-approval on`). A task with a brief per repository has a plan per repository: `repo=` says which one."""
     if len(args) < 2 or args[0] not in ("check", "approve"):
