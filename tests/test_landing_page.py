@@ -203,6 +203,10 @@ def contrast(first, second):
     return (max(first, second) + 0.05) / (min(first, second) + 0.05)
 
 
+def png_width(path):
+    return struct.unpack(">I", path.read_bytes()[16:20])[0]  # the IHDR chunk's width
+
+
 def variable(css, name):
     return re.search(rf"{re.escape(name)}:\s*([^;]+);", css).group(1).strip()
 
@@ -289,6 +293,35 @@ class LandingPageTests(unittest.TestCase):
         self.assertTrue(shots and all(a["src"].startswith("app-") for a in shots), "the current app, not the old board")
         self.assertTrue(any(tag == "source" and attrs.get("srcset", "").startswith("app-") for tag, attrs in self.hero()),
                         "with its dark variant")
+
+    def rule(self, selector):
+        return re.search(rf"^{re.escape(selector)} {{([^}}]*)}}", (SITE / "site.css").read_text(), re.M)[1]
+
+    def test_the_hero_copy_is_centred(self):
+        text = self.rule(".hero__text")  # T479: the user, 2026-12-18, "The copy in the hero is not centered"
+        self.assertRegex(text, r"justify-items:\s*center")
+        self.assertRegex(text, r"text-align:\s*center")
+
+    def test_no_screenshot_is_shown_larger_than_its_own_pixels(self):
+        # T479: "use the image at it's resolution or lower size, never enlarge": at density D a cap of C css px is C * D
+        # device pixels, so every cap times its density stays within the file's width
+        css = (SITE / "site.css").read_text()
+        caps = [(1, int(re.search(r":root {[^}]*--shot-max:\s*(\d+)px", css)[1]))]
+        caps += [(float(d), int(c)) for d, c in re.findall(
+            r"@media \(min-resolution: ([\d.]+)dppx\) {\s*:root {\s*--shot-max:\s*(\d+)px", css)]
+        for shot in [a for tag, a, _, _ in self.page.elements if tag == "img" and a.get("src") != LOGO]:
+            natural = int(shot["width"])
+            self.assertEqual(png_width(SITE / shot["src"]), natural, "the width attribute is the file's width")
+            for density, cap in caps:
+                with self.subTest(shot["src"], density=density):
+                    self.assertLessEqual(cap * density, natural)
+        self.assertRegex(self.rule(".shot img"), r"max-width:\s*var\(--shot-max\)")
+
+    def test_the_second_screenshot_is_smaller_than_the_hero_one(self):
+        side = re.search(r"max-width:\s*calc\(var\(--shot-max\) \* ([\d.]+)\)", self.rule(".shot--side img"))
+        self.assertTrue(side and float(side[1]) <= 0.7, "clearly smaller than the hero's, which is the whole cap")
+        section = self.html[self.html.find('id="see-it-all"'):]
+        self.assertIn('class="shot shot--side"', section[:section.find("</section>")])
 
     def test_the_team_section_shows_the_four_roles_in_order(self):
         self.assertTrue('id="team"' in self.html, "a section id=team")

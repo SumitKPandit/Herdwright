@@ -67,15 +67,17 @@
   <section class="part part--band" id="see-it-all">
     <div class="container stack">
       <h2>See who needs you</h2>
+      <div class="side">
       <ul class="rows">
           <li data-feature="question-once"><span class="icon icon--chat-bubble-question" aria-hidden="true"></span>A question reaches you once; your answer goes back in your words<!-- test: test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged; test_e2e_loop.py::Relay.test_an_answer_is_relayed_verbatim_and_recorded_and_a_working_worker_is_not_interrupted --></li>
           <li data-feature="live-board"><span class="icon icon--view-columns-3" aria-hidden="true"></span>A live board of every task, on your machine<!-- test: test_hw_board.py::BoardStartTests.test_start_starts_the_board_and_prints_its_link; test_hw_board.py::BoardServerTests.test_the_board_follows_each_write --></li>
           <li data-feature="tokens"><span class="icon icon--coins" aria-hidden="true"></span>Every task’s tokens, counted at no model call<!-- test: test_hw_tokens.py::TokenTests.test_status_reads_each_transcript_at_most_once --></li>
       </ul>
-      <picture class="shot">
+      <picture class="shot shot--side">
         <source srcset="app-chat-dark.png" media="(prefers-color-scheme: dark)">
         <img src="app-chat-light.png" width="1360" height="860" loading="lazy" alt="A worker's question in the app's conversation, with the recommended answer marked and a field for your own">
       </picture>
+      </div>
     </div>
   </section>
 
