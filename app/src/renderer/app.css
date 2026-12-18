@@ -384,3 +384,39 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
   .group-nav ul { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
   .mt-head, .mt-row { grid-template-columns: minmax(4.5rem, 6rem) minmax(0, 1fr) minmax(0, 9rem); }
 }
+
+/* T488 the Team page: the coordinator and the teammates in a short list, the chosen one's profile beside it (mock-up B) */
+.team-view { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-height: 0; }
+.team-view .state-note { padding: var(--space-md) var(--space-lg); }
+.team-page { overflow-y: auto; min-height: 0; padding: var(--space-lg); }
+.banner { padding: var(--space-sm) var(--space-md); margin-bottom: var(--space-md); max-width: 54rem; border: var(--rule-hair) solid var(--color-accent-rule); background: var(--color-accent-soft); border-radius: var(--radius-control); color: var(--color-ink); font-size: var(--text-sm); }
+.roster { display: grid; grid-template-columns: minmax(11rem, 14rem) minmax(0, 1fr); gap: var(--space-lg); align-items: start; max-width: 54rem; }
+.picks { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.pick { width: 100%; display: flex; align-items: center; gap: var(--space-sm); text-align: left; border: 0; border-radius: var(--radius-control); padding: var(--space-xs); font-weight: 400; }
+.pick-text { display: grid; min-width: 0; }
+.pick .title { color: var(--color-ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick .meta { font-size: var(--text-xs); color: var(--color-muted); }
+.pick[aria-current="true"], .pick[aria-current="true"]:hover { background: var(--color-ink); }
+.pick[aria-current="true"] .title { color: var(--color-paper-2); font-weight: 600; }
+.pick[aria-current="true"] .meta { color: var(--color-rule); }
+.profile { display: grid; gap: var(--space-lg); padding: var(--space-lg); background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); color: var(--color-ink-2); }
+.profile header { display: flex; align-items: center; gap: var(--space-sm); }
+.profile h3 { font-size: var(--text-lg); margin: 0; overflow-wrap: anywhere; }
+.profile .colour-word { font-size: var(--text-xs); color: var(--color-muted); }
+.cap { text-transform: capitalize; }
+/* a person is a colour: the disc takes the colour word the browser reads; with none it is neutral, and the letter is black or white by the colour's lightness */
+.face { display: inline-grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 50%; font-family: var(--font-display); font-weight: 700; font-size: var(--text-lg);
+  background: var(--swatch, var(--color-paper-3)); color: var(--color-ink); border: var(--rule-hair) solid var(--color-rule); }
+.face[style*="--swatch"] { color: var(--color-paper-2); color: oklch(from var(--swatch) clamp(0, (0.68 - l) * 1000, 1) 0 0); }
+.face.small { width: 28px; height: 28px; font-size: var(--text-sm); }
+.face.big { width: 56px; height: 56px; font-size: var(--text-xl); }
+.facts { display: flex; flex-wrap: wrap; gap: var(--space-lg); margin: 0; }
+.facts dt, .profile .k { font-size: var(--text-xs); color: var(--color-muted); }
+.facts dd { margin: 0; color: var(--color-ink); font-weight: 600; font-size: var(--text-sm); overflow-wrap: anywhere; }
+.profile .line { display: grid; gap: var(--space-2xs); }
+.profile .chips { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: center; }
+.profile .chip { min-height: 0; max-width: none; animation: none; font-size: var(--text-xs); color: var(--color-ink-2); background: var(--color-paper-3); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-pill); padding: 0 var(--space-sm); }
+.profile .none { font-size: var(--text-xs); color: var(--color-muted); }
+#team-nobody, #team-refused-box { max-width: 54rem; margin-top: var(--space-md); }
+#team-refused { margin: 0; padding-left: var(--space-md); font-size: var(--text-sm); color: var(--color-error); }
+@media (max-width: 60rem) { .roster { grid-template-columns: minmax(0, 1fr); } .picks { grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); } }

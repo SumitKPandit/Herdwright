@@ -69,10 +69,20 @@ const SETTINGS = {
     max_sessions: 12, plan_approval: true, team_mode: true, go_aheads: { auto_merge: true, auto_plan_approval: true, core_sync_after_merge: true },
     notes: { coordinator: "The coordinator's choice holds from its next start.", team_mode: "team mode on" } },
   team: { teammates: [
-    { slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build", "qa"], status: "active", model: null, effort: null },
-    { slug: "ben", name: "Ben", colour: "orange", seniority: "mid", roles: ["review"], status: "active", model: "claude-opus-5-5", effort: "high" },
-    { slug: "iris", name: "Iris", colour: "notacolour", seniority: "mid", roles: ["plan"], status: "paused", model: null, effort: null }], problems: [] },
+    { slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build", "qa"], status: "active", model: null, effort: null, skills: [] },
+    { slug: "ben", name: "Ben", colour: "orange", seniority: "mid", roles: ["review"], status: "active", model: "claude-opus-5-5", effort: "high", skills: [] },
+    { slug: "iris", name: "Iris", colour: "notacolour", seniority: "mid", roles: ["plan"], status: "paused", model: null, effort: null, skills: [] }], problems: [] },
 };
+// T488: the Team page reads the same answer; the coordinator's own choice is in `steps.coordinator`, its name is the assistant's
+const TEAM = {
+  state: { ...SETTINGS.state, steps: { ...SETTINGS.state.steps, coordinator: { model: "sonnet", effort: "high" } } },
+  team: { teammates: [
+    { ...SETTINGS.team.teammates[0], skills: ["plan-change", "implement-change"] },
+    SETTINGS.team.teammates[1],
+    SETTINGS.team.teammates[2]], problems: [] }, // Iris: the colour word "notacolour", which the browser cannot read
+};
+const none = { teammates: [], problems: [] };
+const openTeam = [["press", "#team-rows .row"]];
 const WORDS = "Claude Code keeps the effort 'max' for one session only, never as a setting";
 const openSettings = [["press", "#settings-open"]];
 const openGroup = (group) => [...openSettings, ["press", `#settings-groups [data-group='${group}']`]];
@@ -219,6 +229,24 @@ const SCENARIOS = {
     { path: "/Users/me/a.png", name: "a.png", kind: "image", thumbnail: "data:image/png;base64,AA" },
     { path: "/Users/me/b.txt", name: "b.txt", kind: "file" }, { path: "/Users/me/shots", name: "shots", kind: "folder" }] }], probe: "probe.sentChips()" },
   // T487: the Settings entry and page (plan, Story 4)
+  teamOpen: { assistant: "Aria", settings: TEAM, events: [idle], input: openTeam, probe: "probe.team()" },
+  teamToConversation: { assistant: "Aria", settings: TEAM, events: opener, input: [...openTeam, ["press", "#conversation-rows .row"]], probe: "probe.teamLeft()" },
+  teamToBoard: { assistant: "Aria", settings: TEAM, columns: COLUMNS, events: [idle], input: [...openTeam, ["press", "#board-rows .row"]], probe: "probe.teamLeft()" },
+  teamToSettings: { assistant: "Aria", settings: TEAM, events: [idle], input: [...openTeam, ["press", "#settings-open"]], probe: "probe.teamLeft()" },
+  teamPick: { assistant: "Aria", settings: TEAM, events: [idle], input: [...openTeam, ["press", "#team-roster li:nth-child(2) .pick"]], probe: "probe.team()" },
+  teamBen: { assistant: "Aria", settings: TEAM, events: [idle], input: [...openTeam, ["press", "#team-roster li:nth-child(3) .pick"]], probe: "probe.team()" },
+  teamEmptyColour: { assistant: "Aria", settings: { ...TEAM, team: { ...TEAM.team, teammates: [{ ...TEAM.team.teammates[2], colour: "" }] } }, events: [idle], input: [...openTeam, ["press", "#team-roster li:nth-child(2) .pick"]], probe: "probe.team()" },
+  teamUnreadable: { assistant: "Aria", settings: TEAM, events: [idle], input: [...openTeam, ["press", "#team-roster li:nth-child(4) .pick"]], probe: "probe.team()" },
+  teamOff: { assistant: "Aria", settings: { ...TEAM, state: { ...TEAM.state, team_mode: false } }, events: [idle], input: openTeam, probe: "probe.team()" },
+  teamNobody: { assistant: "Aria", settings: { team: none, state: { ...TEAM.state, team_mode: false } }, events: [idle], input: openTeam, probe: "probe.team()" },
+  teamRefused: { assistant: "Aria", settings: { ...TEAM, team: { ...TEAM.team, problems: [{ file: "noname.md", problem: "the header has no `name:`" }] } }, events: [idle], input: openTeam, probe: "probe.team()" },
+  teamCannotRead: { assistant: "Aria", settings: { problem: "no profile: run `bin/hw first-run`" }, events: [idle], input: openTeam, probe: "probe.teamCannotRead()" },
+  teamReading: { assistant: "Aria", settings: TEAM, events: [idle], probe: "probe.teamReading()" },
+  teamFocus: { assistant: "Aria", settings: TEAM, events: [idle], input: openTeam, probe: "probe.teamFocus()" },
+  teamLight: { assistant: "Aria", settings: TEAM, events: [idle], input: openTeam, probe: "probe.teamContrast()" },
+  teamDark: { theme: "dark", assistant: "Aria", settings: TEAM, events: [idle], input: openTeam, probe: "probe.teamContrast()" },
+  team720: { assistant: "Aria", settings: TEAM, width: 720, events: [idle], input: openTeam, probe: "probe.teamLayout()" },
+  team1360: { assistant: "Aria", settings: TEAM, events: [idle], input: openTeam, probe: "probe.teamLayout()" },
   settingsOpen: { settings: SETTINGS, events: [idle], input: openSettings, probe: "probe.settings()" },
   settingsToConversation: { settings: SETTINGS, events: opener, input: [...openSettings, ["press", "#conversation-rows .row"]], probe: "probe.settingsLeft()" },
   settingsToBoard: { settings: SETTINGS, columns: COLUMNS, events: [idle], input: [...openSettings, ["press", "#board-rows .row"]], probe: "probe.settingsLeft()" },
@@ -638,9 +666,9 @@ const PROBE = `window.probe = (() => {
     spacing: () => {
       // as the eye reads it: from the text of one row to the text of the next (a row's padding is space too)
       const box = (s) => $(s).getBoundingClientRect();
-      // T427: the Board row joins the conversation's group, so the group is what sits evenly between Needs you and Workers
+      // T427: the Board row joins the conversation's group, so the group is what sits evenly between Needs you and Workers (T488: the Team row is last in it)
       return { above: Math.round(box("#conversation-rows .title").top - box(".who-bar").bottom),
-        below: Math.round(box("#workers-title").top - box("#board-rows .meta").bottom) };
+        below: Math.round(box("#workers-title").top - box("#team-rows .meta").bottom) };
     },
     contrast: () => {
       const primary = $$("button.primary").find(shown);
@@ -661,6 +689,60 @@ const PROBE = `window.probe = (() => {
         modelLine: $("#model-line") ? text($("#model-line")) : 0, modelContext: $("#model-line .marked") ? text($("#model-line .marked")) : 0,
       };
     },
+    // T488: the Team page
+    team: () => {
+      const profile = $("#team-profile");
+      return {
+        title: $("#content-title").textContent, meta: $("#content-meta").textContent, page: shown($("#team-view")), chat: shown($("#conversation")), board: shown($("#board-view")), settings: shown($("#settings-view")),
+        selected: $$(".row[aria-current='true'], #settings-open[aria-current='true']").map((el) => el.id || el.closest("ul").id), reads: window.reads,
+        roster: $$("#team-roster .pick").map((b) => ({ name: b.querySelector(".title").textContent.trim(), meta: b.querySelector(".meta").textContent.trim(), current: b.getAttribute("aria-current") === "true",
+          swatch: b.querySelector(".face").style.getPropertyValue("--swatch"), initial: b.querySelector(".face").textContent.trim() })),
+        profile: profile && { name: profile.querySelector("h3").textContent.trim(), line: profile.querySelector(".colour-word").textContent.trim(), swatch: profile.querySelector(".face").style.getPropertyValue("--swatch"),
+          facts: $$("#team-profile .facts > div").map((d) => [d.querySelector("dt").textContent.trim(), d.querySelector("dd").textContent.trim()]),
+          skills: $$("#team-profile .chip").map((c) => c.textContent.trim()), noSkills: profile.querySelector(".none")?.textContent.trim() ?? null, skillsLine: Boolean(profile.querySelector(".line")) },
+        banner: shown($("#team-banner")) ? $("#team-banner").textContent.trim() : null, nobody: shown($("#team-nobody")) ? $("#team-nobody").textContent.trim() : null,
+        refused: $$("#team-refused li").map((li) => li.textContent.trim()), controls: $$("#team-view input, #team-view select, #team-view textarea").length,
+      };
+    },
+    teamLeft: async () => ({ page: shown($("#team-view")), selected: $$(".row[aria-current='true']").map((el) => el.closest("ul").id), entrySelected: $("#settings-open")?.getAttribute("aria-current") === "true",
+      chat: shown($("#conversation")), board: shown($("#board-view")), settings: shown($("#settings-view")) }),
+    teamCannotRead: async () => {
+      const state = () => ({ problem: shown($("#team-problem-box")) ? $("#team-problem").textContent.trim() : null, retry: shown($("#team-retry")), roster: $$("#team-roster .pick").length, profile: Boolean($("#team-profile")) });
+      const first = state();
+      $("#team-retry").click();
+      await sleep(300);
+      return { ...first, reads: window.reads };
+    },
+    teamReading: async () => {
+      $("#conversation-rows .row").click();
+      window.HOLD_READ = true; // the next read stays open
+      $("#team-rows .row").click();
+      await sleep(150);
+      const reading = { note: shown($("#team-note")) ? $("#team-note").textContent.trim() : null, roster: $$("#team-roster .pick").length, nobody: shown($("#team-nobody")) };
+      window.RELEASE_READ();
+      await sleep(300);
+      return { reading, after: { note: shown($("#team-note")), roster: $$("#team-roster .pick").length } };
+    },
+    teamFocus: async () => {
+      window.SETTINGS_NOW.team.teammates[0].skills = ["review-change"]; // a teammate file edited by hand
+      const before = $$("#team-roster .pick")[1].querySelector(".title").textContent.trim();
+      $$("#team-roster .pick")[1].click();
+      window.dispatchEvent(new Event("focus"));
+      await sleep(300);
+      return { before, skills: $$("#team-profile .chip").map((c) => c.textContent.trim()), name: $("#team-profile h3").textContent.trim(), reads: window.reads };
+    },
+    teamContrast: async () => {
+      const ratios = {}, measure = (sels) => sels.forEach((sel) => { ratios[sel] = $(sel) ? text($(sel)) : null; });
+      $("#team-roster li:nth-child(2) .pick").click(); // Maya: skills as chips
+      await sleep(100);
+      measure(["#team-profile h3", "#team-profile .colour-word", "#team-profile .facts dd", "#team-profile .facts dt", "#team-profile .k", "#team-profile .chip",
+        "#team-roster .pick:not([aria-current]) .title", "#team-roster .pick:not([aria-current]) .meta", "#team-roster .pick[aria-current='true'] .title", "#team-roster .pick[aria-current='true'] .meta"]);
+      $("#team-roster li:nth-child(3) .pick").click(); // Ben: no skills, in words
+      await sleep(100);
+      measure(["#team-profile .none"]);
+      return ratios;
+    },
+    teamLayout: () => { const view = $("#team-view"); return { sideways: view.scrollWidth > view.clientWidth || document.body.scrollWidth > window.innerWidth, shown: shown(view), roster: shown($("#team-roster")), profile: shown($("#team-profile")) }; },
     // T487: the Settings page
     settings: () => ({ title: $("#content-title").textContent, page: shown($("#settings-view")), chat: shown($("#conversation")), board: shown($("#board-view")),
       selected: $$(".row[aria-current='true'], #settings-open[aria-current='true']").map((el) => el.id || el.className), entry: $("#settings-open")?.closest(".list-foot") !== null,
