@@ -1,6 +1,7 @@
 """The team engine (T483): a teammate is one file in the profile's `team/` folder, and the picking rule gives each step
 to a free teammate whose roles include it. Pure functions: callers pass in the facts (the files, the sessions, the pins),
 so nothing here reads the database or starts anything. docs/reference.md describes the file and the rule."""
+
 import re
 from collections import namedtuple
 from dataclasses import dataclass
@@ -52,7 +53,7 @@ def split_file(text):
         if not colon or key.strip() not in HEADER_KEYS:
             raise ValueError(f"header line '{line.strip()}' is not `key: value` with a key of {', '.join(HEADER_KEYS)}")
         header[key.strip()] = value.strip()
-    return header, "\n".join(lines[end + 1:]).strip()
+    return header, "\n".join(lines[end + 1 :]).strip()
 
 
 def read_file(path):
@@ -76,8 +77,18 @@ def read_file(path):
     skills = tuple(w.strip() for w in header.get("skills", "").split(",") if w.strip())
     if bad := [s for s in skills if not SKILL_NAME.fullmatch(s)]:
         raise ValueError(f"skill {bad[0]} is not a skill name")
-    return Teammate(slug=path.stem, name=header["name"], roles=roles, colour=header.get("colour", ""), seniority=seniority,
-                    model=header.get("model", ""), effort=header.get("effort", ""), skills=skills, status=status, voice_card=voice_card)
+    return Teammate(
+        slug=path.stem,
+        name=header["name"],
+        roles=roles,
+        colour=header.get("colour", ""),
+        seniority=seniority,
+        model=header.get("model", ""),
+        effort=header.get("effort", ""),
+        skills=skills,
+        status=status,
+        voice_card=voice_card,
+    )
 
 
 def load_team(profile):

@@ -1,5 +1,6 @@
 """The team engine (T483): a teammate is one file, team mode is a setting, and code gives each step to a free teammate who
 fits (`bin/lib/hwteam.py`, `bin/hw team`). The picking rule is tested pure, then through `bin/hw team` and `spawn`."""
+
 import json
 import unittest
 from unittest.mock import patch
@@ -14,8 +15,7 @@ HATS = {"plan", "build", "qa", "review", "analyst"}
 
 def mate(slug, roles="all", status="active", **header):
     """A teammate as `read_team` returns one, without a file."""
-    return hwteam.Teammate(slug=slug, name=slug.capitalize(), roles=frozenset(HATS if roles == "all" else roles.split()),
-                           status=status, **header)
+    return hwteam.Teammate(slug=slug, name=slug.capitalize(), roles=frozenset(HATS if roles == "all" else roles.split()), status=status, **header)
 
 
 def work(teammate, tid, hat, status="running", at="2026-12-01 10:00"):
@@ -37,16 +37,19 @@ class TeamCase(AssignCase):
         """Write `team/<slug>.md` (and the folder beside it for her memory) the way the user would."""
         header = {"name": slug.capitalize(), "colour": "teal", "seniority": "mid", "roles": roles, "skills": "", "status": "active"} | header
         (self.profile / "team" / slug).mkdir(parents=True, exist_ok=True)
-        (self.profile / "team" / f"{slug}.md").write_text(
-            "---\n" + "".join(f"{k}: {v}\n" for k, v in header.items()) + "---\n" + voice + "\n")
+        (self.profile / "team" / f"{slug}.md").write_text("---\n" + "".join(f"{k}: {v}\n" for k, v in header.items()) + "---\n" + voice + "\n")
 
     def open_session(self, slug, tid=21, hat="build", status="running"):
         """A session of `slug` on another task, as the sessions table holds one."""
-        self.conn.execute("INSERT INTO tasks(id,title,status,created_at,updated_at) SELECT ?,?, 'active','x','x' "
-                          "WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE id=?)", (tid, f"T{tid}", tid))
-        self.conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,teammate,created_at,updated_at) "
-                          "VALUES (?,'api','main','other','/w',?,?,?,?,'2026-12-01 10:00','2026-12-01 10:00')",
-                          (tid, f"{slug}-{hat}-t{tid}", status, hat, slug))
+        self.conn.execute(
+            "INSERT INTO tasks(id,title,status,created_at,updated_at) SELECT ?,?, 'active','x','x' WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE id=?)",
+            (tid, f"T{tid}", tid),
+        )
+        self.conn.execute(
+            "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,teammate,created_at,updated_at) "
+            "VALUES (?,'api','main','other','/w',?,?,?,?,'2026-12-01 10:00','2026-12-01 10:00')",
+            (tid, f"{slug}-{hat}-t{tid}", status, hat, slug),
+        )
         self.conn.commit()
         return self.conn.execute("SELECT MAX(id) FROM sessions").fetchone()[0]
 
@@ -68,11 +71,18 @@ class TeamCase(AssignCase):
 
 class TeammateFileTests(TeamCase):
     def test_a_file_is_read_into_a_teammate(self):
-        self.teammate("maya", model="claude-sonnet-5-5", effort="high", skills="plan-change, implement-change",
-                      voice="You are warm and precise.\nYou never pad a sentence.")
+        self.teammate(
+            "maya",
+            model="claude-sonnet-5-5",
+            effort="high",
+            skills="plan-change, implement-change",
+            voice="You are warm and precise.\nYou never pad a sentence.",
+        )
         [maya] = hwteam.read_team(self.profile)
-        self.assertEqual((maya.slug, maya.name, maya.colour, maya.seniority, maya.model, maya.effort, maya.status),
-                         ("maya", "Maya", "teal", "mid", "claude-sonnet-5-5", "high", "active"))
+        self.assertEqual(
+            (maya.slug, maya.name, maya.colour, maya.seniority, maya.model, maya.effort, maya.status),
+            ("maya", "Maya", "teal", "mid", "claude-sonnet-5-5", "high", "active"),
+        )
         self.assertEqual(maya.roles, HATS)
         self.assertEqual(maya.skills, ("plan-change", "implement-change"))
         self.assertEqual(maya.voice_card, "You are warm and precise.\nYou never pad a sentence.")
@@ -87,8 +97,15 @@ class TeammateFileTests(TeamCase):
         (self.profile / "team" / "Bad_Slug.md").write_text("---\nname: Bad\nroles: all\n---\nHi\n")
         (self.profile / "team" / "open.md").write_text("---\nname: Open\nroles: all\nYou never close.\n")
         problems = dict(hwteam.check_team(self.profile, "claude"))
-        for name, words in (("badrole.md", "juggler"), ("badlevel.md", "guru"), ("badeffort.md", "extreme"),
-                            ("maya2.md", "Maya"), ("noname.md", "name"), ("Bad_Slug.md", "handle"), ("open.md", "---")):
+        for name, words in (
+            ("badrole.md", "juggler"),
+            ("badlevel.md", "guru"),
+            ("badeffort.md", "extreme"),
+            ("maya2.md", "Maya"),
+            ("noname.md", "name"),
+            ("Bad_Slug.md", "handle"),
+            ("open.md", "---"),
+        ):
             self.assertIn(words, problems.get(name, ""), name)
         self.assertNotIn("maya.md", problems)
         said = self.team_command("check", code=1)
@@ -136,8 +153,12 @@ class PickingRuleTests(unittest.TestCase):
 
     def test_nobody_picks_their_own_build_for_review_or_qa(self):
         team = [mate("maya"), mate("ben"), mate("cara")]
-        built = [work("maya", 9, "build", "closed", "2026-11-01 10:00"), work("maya", 9, "build", "closed", "2026-11-02 10:00"),  # a handed-over build too
-                 work("ben", 30, "build", "closed", "2026-12-01 10:00"), work("cara", 31, "build", "closed", "2026-12-01 11:00")]
+        built = [
+            work("maya", 9, "build", "closed", "2026-11-01 10:00"),
+            work("maya", 9, "build", "closed", "2026-11-02 10:00"),  # a handed-over build too
+            work("ben", 30, "build", "closed", "2026-12-01 10:00"),
+            work("cara", 31, "build", "closed", "2026-12-01 11:00"),
+        ]
         for hat in ("review", "qa"):
             answer = self.pick(team, built, hat)
             self.assertEqual(answer.outcome, "pick")
@@ -165,8 +186,11 @@ class PickingRuleTests(unittest.TestCase):
         self.assertEqual(self.pick(team, free, "plan").teammate, "maya")  # cara is free and leaving; ben is free and paused
 
     def test_among_equals_the_longest_idle_goes_first(self):
-        team, history, order = [mate("maya"), mate("ben"), mate("cara")], [
-            work("ben", 30, "build", "closed", "2026-12-01 10:00"), work("maya", 31, "build", "closed", "2026-12-02 10:00")], []
+        team, history, order = (
+            [mate("maya"), mate("ben"), mate("cara")],
+            [work("ben", 30, "build", "closed", "2026-12-01 10:00"), work("maya", 31, "build", "closed", "2026-12-02 10:00")],
+            [],
+        )
         for tid in (40, 41, 42):
             answer = self.pick(team, history, "build", tid)
             order.append(answer.teammate)
@@ -188,8 +212,7 @@ class PinTests(TeamCase):
         self.teammate("ben", roles="review", status="paused")
         self.teammate("cara", roles="qa")
         self.open_session("maya", 9, "build", "closed")  # maya built T9
-        for hat, slug, words in (("review", "maya", "built"), ("review", "cara", "role"), ("review", "ben", "paused"),
-                                 ("review", "zoe", "no teammate")):
+        for hat, slug, words in (("review", "maya", "built"), ("review", "cara", "role"), ("review", "ben", "paused"), ("review", "zoe", "no teammate")):
             said = self.team_command("pin", "T9", hat, slug, code=1)
             self.assertIn(words, said, f"{hat} {slug}")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind='pin'").fetchone()[0], 0)  # a refused pin writes nothing
@@ -205,8 +228,7 @@ class PinTests(TeamCase):
         self.team_command("pin", "T20", "review", "ben")
         self.assertIn("ben", self.team_command("pick", "T20", "review"))
         self.team_command("unpin", "T20", "review")
-        self.assertEqual([r["text"] for r in self.conn.execute("SELECT text FROM events WHERE kind='pin' ORDER BY id")],
-                         ["review: ben", "review: -"])
+        self.assertEqual([r["text"] for r in self.conn.execute("SELECT text FROM events WHERE kind='pin' ORDER BY id")], ["review: ben", "review: -"])
 
     def test_a_pinned_teammate_who_is_busy_is_waited_for(self):
         team = [mate("ben", "review"), mate("cara")]
@@ -262,9 +284,11 @@ class TeamCommandTests(TeamCase):
         for sid, month in zip(ids, (this_month, this_month, last_month)):
             self.conn.execute("UPDATE sessions SET created_at=? WHERE id=?", (f"{month}-05 09:00", sid))
         self.conn.commit()
-        figures = {ids[0]: {"input": 1000, "output": 200, "cache_read": 0, "cache_write": 0},
-                   ids[1]: {"input": 3000, "output": 300, "cache_read": 0, "cache_write": 0},
-                   ids[2]: {"input": 900000, "output": 9, "cache_read": 0, "cache_write": 0}}
+        figures = {
+            ids[0]: {"input": 1000, "output": 200, "cache_read": 0, "cache_write": 0},
+            ids[1]: {"input": 3000, "output": 300, "cache_read": 0, "cache_write": 0},
+            ids[2]: {"input": 900000, "output": 9, "cache_read": 0, "cache_write": 0},
+        }
         with patch.object(self.z, "session_tokens", side_effect=lambda s: figures[s["id"]]):
             line = next(l for l in self.team_command("list").splitlines() if "Maya" in l)
         self.assertIn(self.z.fmt_usage({"input": 4000, "output": 500, "cache_read": 0, "cache_write": 0}), line)  # the two of this month

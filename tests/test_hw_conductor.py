@@ -601,8 +601,9 @@ class TeamSessionTests(ConductorCase):
     def test_without_a_teammate_the_spawn_arguments_are_unchanged(self):
         sid = self.spawn("build")
         s = self.session(sid)
-        self.assertEqual(hwconductor.fresh_session_args(s, "build"),
-                         ["20", "repo=api", "base=main", f"branch={self.branch}", f"brief={self.brief}", "hat=build"])
+        self.assertEqual(
+            hwconductor.fresh_session_args(s, "build"), ["20", "repo=api", "base=main", f"branch={self.branch}", f"brief={self.brief}", "hat=build"]
+        )
 
     def test_a_replacement_build_is_the_same_teammates_and_a_retry_picks_again(self):
         self.team("maya", "ben")
@@ -617,8 +618,9 @@ class TeamSessionTests(ConductorCase):
         self.team("maya")
         for tid in (20, 21):
             self.conn.execute("INSERT OR IGNORE INTO tasks(id,title,ticket,status,created_at,updated_at) VALUES (?,'t','ABC','active','x','x')", (tid,))
-            self.conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (?, 'x', 'queued', ?)",
-                              (tid, hwconductor.queue_text("build", self.args("build", tid))))
+            self.conn.execute(
+                "INSERT INTO events(task_id, ts, kind, text) VALUES (?, 'x', 'queued', ?)", (tid, hwconductor.queue_text("build", self.args("build", tid)))
+            )
         self.conn.commit()
         cli = self.cli(spawn=[(75, f"hw: queued: T20 {hwconductor.TEAM_WAIT}"), CLEAN])
         wake = hwconductor.start_waiting(self.conn, cli, ["S1"])

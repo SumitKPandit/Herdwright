@@ -51,6 +51,7 @@ class MemoryCase(CoordinatorCase):
 class ForgettingTests(MemoryCase):
     """T481: a topic unused for MEMORY_FORGET_AFTER_FOLDS folds leaves the start index and is condensed once; it stays
     in its file and in `memory search`. The tests use a small number of folds."""
+
     AFTER = 3
 
     def setUp(self):
@@ -107,8 +108,7 @@ class ForgettingTests(MemoryCase):
 
     def test_counting_never_asks_the_model(self):
         self.topic("a", text="staging")
-        with patch.object(self.z, "ask_model", side_effect=AssertionError), \
-                patch.object(self.z, "fold_model", side_effect=AssertionError):
+        with patch.object(self.z, "ask_model", side_effect=AssertionError), patch.object(self.z, "fold_model", side_effect=AssertionError):
             self.command("show", "a")
             self.assertIn("a:", self.command("search", "staging"))
 
@@ -153,8 +153,10 @@ class ForgettingTests(MemoryCase):
         self.topic("old")
         self.fold_on(times=self.AFTER + 1)
         self.start(env=self.CLAUDE, hook=[])
-        self.assertIn(f"memory: 1 topic(s) unused for {self.AFTER} folds are not in the start index "
-                      "(still found with `bin/hw memory search <words>`)", self.output.getvalue())
+        self.assertIn(
+            f"memory: 1 topic(s) unused for {self.AFTER} folds are not in the start index (still found with `bin/hw memory search <words>`)",
+            self.output.getvalue(),
+        )
 
     def test_counts_survive_a_fold(self):
         self.fold_on("read")

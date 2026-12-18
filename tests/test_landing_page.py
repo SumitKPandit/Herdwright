@@ -313,8 +313,7 @@ class LandingPageTests(unittest.TestCase):
         # T479: "use the image at it's resolution or lower size, never enlarge": at density D a cap of C css px is C * D
         # device pixels. A cap holds from just above one threshold up to the next, so it is checked at that top density
         css = (SITE / "site.css").read_text()
-        steps = [(float(d), int(c)) for d, c in re.findall(
-            r"@media \(resolution > ([\d.]+)dppx\) {\s*:root {\s*--shot-max:\s*(\d+)px", css)]
+        steps = [(float(d), int(c)) for d, c in re.findall(r"@media \(resolution > ([\d.]+)dppx\) {\s*:root {\s*--shot-max:\s*(\d+)px", css)]
         self.assertEqual(steps, sorted(steps), "thresholds ascend, so a later rule wins")
         base = int(re.search(r":root {[^}]*--shot-max:\s*(\d+)px", css)[1])
         highest = float(re.search(r"highest density covered: ([\d.]+)", css)[1])
@@ -333,8 +332,8 @@ class LandingPageTests(unittest.TestCase):
     def test_the_second_screenshot_is_smaller_than_the_hero_one(self):
         side = re.search(r"max-width:\s*calc\(var\(--shot-max\) \* ([\d.]+)\)", self.rule(".shot--side img"))
         self.assertTrue(side and float(side[1]) <= 0.7, "clearly smaller than the hero's, which is the whole cap")
-        section = self.html[self.html.find('id="see-it-all"'):]
-        self.assertIn('class="shot shot--side"', section[:section.find("</section>")])
+        section = self.html[self.html.find('id="see-it-all"') :]
+        self.assertIn('class="shot shot--side"', section[: section.find("</section>")])
 
     def test_the_team_section_shows_the_four_roles_in_order(self):
         self.assertTrue('id="team"' in self.html, "a section id=team")
