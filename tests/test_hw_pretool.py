@@ -322,6 +322,17 @@ class PretoolTests(unittest.TestCase):
                     "grep -rn foo /code/proj", "gh pr view 1", "bin/hw status"):
             self.assertIsNone(bash(cmd), cmd)
 
+    def test_the_coordinator_may_not_open_a_pr_in_the_herdwright_checkout(self):
+        for cmd in ("gh pr create --draft --title x", "/opt/bin/gh pr create", "git push fork main && gh pr create --fill"):
+            self.assertIn("bin/hw-pr create", bash(cmd), cmd)  # the refusal names the way that checks the gate
+            self.assertIn("bin/hw-pr create", bash(cmd, cwd="/hw-home/docs"), cmd)
+        self.assertIsNone(bash("echo gh pr create"))
+
+    def test_the_coordinator_gh_reads_and_other_repos_stay_allowed(self):
+        for cmd in ("gh pr view 1", "gh pr checks 1", "gh pr list --state open", "gh api repos/x/y/pulls/1"):
+            self.assertIsNone(bash(cmd), cmd)
+        self.assertIsNone(bash("gh pr create --draft --title x", cwd="/tmp/scratch/demo-repo"))  # not a Herdwright checkout
+
     def test_the_coordinators_other_hw_commands_are_allowed(self):
         for cmd in ("bin/hw status", "bin/hw start", "bin/hw ack E1", "bin/hw relay Q1 'Blue'", "/hw-home/bin/hw q list",
                     "bin/hw spawn T1 repo=x branch=b brief=/hw-home/profile/briefs/T1.md"):

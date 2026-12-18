@@ -11,6 +11,7 @@ import _load  # noqa: F401  (puts bin/lib on sys.path)
 
 import hwconductor
 import hwlib
+from _stamp import stamp_suite
 from test_hw_assign import AssignCase
 
 CLEAN = (0, "ok")
@@ -594,8 +595,10 @@ class AutomaticMergeTests(ConductorCase):
         path = self.profile / "config" / "settings.json"
         path.write_text(json.dumps(json.loads(path.read_text()) | values if path.exists() else values))
 
-    def verdict(self, hat, verdict="clean", base="main"):
+    def verdict(self, hat, verdict="clean", base="main", suite=True):
         tree = hwlib.core_tree(self.worktree)
+        if suite:
+            stamp_suite(tree)  # a merge into Herdwright's checkout needs the suite stamp too
         cur = self.conn.execute(
             "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,verdict,verdict_tree,core_start,created_at,updated_at) "
             "VALUES (20,'api',?,?,?,?,'finished',?,?,?,?,'x','x')",
@@ -619,6 +622,23 @@ class AutomaticMergeTests(ConductorCase):
         self.assertEqual(self.merges(cli), [["merge", self.branch]])
         said = [r[0] for r in self.conn.execute("SELECT text FROM events WHERE task_id=20 AND kind='conductor'")]
         self.assertIn(f"merged {self.branch} into main without the user", said)
+
+    def test_no_automatic_merge_until_the_suite_has_passed_on_the_code_and_the_wait_is_told_once(self):
+        self.verdict("review", suite=False)
+        self.verdict("qa", suite=False)
+        cli = self.cli()
+        wake = self.tick(cli)
+        self.assertEqual(len(wake), 1)
+        self.assertIn(f"T20 is clean but not merged: the full suite has not passed on {self.branch}", wake[0])
+        self.assertIn("bin/hw gate suite", wake[0])
+        self.assertEqual((self.merges(cli), self.sync.calls), ([], []))
+        self.verdict("qa", suite=False)  # another pass that closes a verdict: the same wait is not told again
+        self.assertEqual(self.tick(cli), [])
+        stamp_suite(hwlib.core_tree(self.worktree))  # qa ran `bin/hw gate suite` on it, then finished
+        self.verdict("qa")
+        cli = self.cli()
+        self.assertEqual(self.tick(cli), [])
+        self.assertEqual(self.merges(cli), [["merge", self.branch]])
 
     def test_no_merge_while_review_or_qa_is_not_clean(self):
         self.verdict("review", "blockers")

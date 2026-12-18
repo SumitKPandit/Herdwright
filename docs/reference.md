@@ -714,6 +714,13 @@ when `SMOKE_OPENCODE_MODEL` names a model; each is skipped, with its reason, oth
   profile branch. The merge gate reads verdicts from `profile/db/hw.db` in the checkout, so commit the profile before
   a stash: `git stash` rolls the database back.
   <!-- test: test_hw_gates.py::CoreSyncCheckTests.test_check_lists_unsynced_core_commits_and_exits_1; test_hw_gates.py::MergeHookTests.test_merging_main_into_the_profile_branch_is_not_gated; test_hw_gates.py::CoreSyncMergeResolutionTests.test_apply_takes_the_resolution_of_a_merge_commit_for_a_conflicting_pick; test_hw_gates.py::CoreSyncMergeResolutionTests.test_apply_refuses_when_main_would_differ_outside_what_merge_commits_changed; test_hw_gates.py::CoreSyncLeftOutTests.test_a_mixed_commit_is_picked_without_its_change_folder; test_hooks.py::ReferenceTransaction.test_a_branch_that_does_not_move_is_not_gated -->
+- A PR that improves Herdwright is opened with `bin/hw-pr create --head <ref> --base <ref> -- <gh pr create arguments>`,
+  which runs GitHub's own PR creation (`gh`) only when the full suite passed on the head's code (`bin/hw gate suite <checkout>` runs it in a
+  clean checkout and records that, once per code) and every task named in the commits `<base>..<head>` has a clean review
+  and QA by non-authors; otherwise it opens nothing and lists every problem. A merge into the checkout needs the same suite
+  record. The coordinator may not create a PR with `gh` directly in the checkout, and a build session's PR creation there waits for
+  the suite record too; `HW_GATE_OVERRIDE` is the user's, logged, and `hw-pr` ignores it.
+  <!-- test: test_hw_pr.py::CreateTests.test_a_clean_gate_opens_the_pr_once_with_the_given_arguments; test_hw_pr.py::CreateTests.test_a_gate_that_is_not_clean_opens_nothing_and_prints_every_problem; test_hw_pr.py::CreateTests.test_a_workers_override_variable_does_not_open_it; test_hw_gates.py::SuiteStampTests.test_a_passing_run_records_a_stamp_for_the_core_tree_of_the_head; test_hw_gates.py::SuiteStampTests.test_a_dirty_tree_is_refused_without_running_the_suite; test_hw_gates.py::PullRequestGateTests.test_every_problem_is_listed_at_once; test_hw_gates.py::HwCheckoutMergeTests.test_a_merge_without_the_suite_stamp_is_refused_and_told_what_to_run; test_hw_gates.py::MergeHookEndToEndTests.test_a_merge_with_clean_verdicts_waits_for_the_suite_stamp; test_hw_pretool.py::PretoolTests.test_the_coordinator_may_not_open_a_pr_in_the_herdwright_checkout; test_hw_deny.py::DecideTests.test_a_pr_in_a_herdwright_checkout_asks_the_gate_for_the_suite -->
 
 ## Public remotes
 
@@ -820,6 +827,11 @@ migrated or refused, never silently used. `profile/employees/`, the `employees`,
 - **Verdicts** given before the upgrade match no code (they attach to the tree outside `profile/`), so redo review
   and QA for work still open.
   <!-- test: test_hw_gates.py::MergeGateTests.test_refused_when_the_verdict_was_for_other_code; test_hw_gates.py::HwCheckoutMergeTests.test_a_profile_only_commit_after_clean_verdicts_keeps_the_merge_passing -->
+- **Saved profiles.** Every change is tested against profiles and databases saved from `v0.1.0` and `v0.2.0` (made by the
+  release's own code with `python3 tests/old_profiles/make.py <tag>`, holding no real data): the read commands of
+  `bin/hw` and the board's data open each one, no row, setting or note is lost, the write commands still work on it, and
+  a deliberately broken change (a renamed column, a settings key dropped) fails these tests.
+  <!-- test: test_hw_old_profiles.py::OpenedBy.test_every_read_command_opens_the_saved_profile; test_hw_old_profiles.py::OpenedBy.test_the_board_and_the_workers_the_app_reads_open_the_saved_profile; test_hw_old_profiles.py::NothingLostTests.test_opening_the_profile_loses_no_row_setting_or_file; test_hw_old_profiles.py::WriteOnSavedProfileTests.test_the_write_commands_add_rows_beside_the_saved_ones; test_hw_old_profiles.py::BreakingChangeIsCaughtTests.test_a_renamed_column_fails_the_commands_that_read_it; test_hw_old_profiles.py::SavedProfileTests.test_no_saved_file_holds_a_machine_path_an_email_or_a_deny_listed_term; test_hw_old_profiles.py::GeneratorTests.test_it_builds_the_tag_runs_its_commands_and_saves_the_profile_and_the_dump -->
 
 ## New machine
 
