@@ -63,7 +63,8 @@ The app's tests run through `tests/test_app.py` and need `npm --prefix app ci` o
 runtimes in a scratch folder, never this profile. `app/test/electron/window.mjs` draws the built
 window with a stubbed bridge (a scenario's name must not be a renderer module's: its files are written beside them) for `app/test/window-checks.ts` (line length, contrast, what the list says, and a reply's question answered by real input: a scenario's `input` steps go through `webContents.sendInputEvent`; with `SHOTS=<folder>` it also saves each scenario's screenshot, rendered offscreen because a hidden window does not repaint what changed after its first frame), imported by
 `built-renderer.test.ts` after its build: two test files building `dist` at once clobber it.
-For the same reason a watcher a test stops (`World.stop`, `stop_watcher`) is ended with its whole process group.
+For the same reason a watcher a test stops (`World.stop`, `stop_watcher`) is ended with its whole process group, and `World.end_servers` ends each worker pane's fake OpenCode server (a session of its own) and waits
+until it is gone before the world's folder is removed (`World.processes` lists what of a world still runs).
 
 ## Pull-request checks (T480)
 `.github/workflows/checks.yml` runs on every pull request to `main` as five jobs whose names the maintainer makes required in the
