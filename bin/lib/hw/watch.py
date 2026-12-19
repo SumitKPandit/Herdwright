@@ -133,7 +133,15 @@ def cmd_watch(args):
                     alerts.get(s["id"], {}).pop("look_error", None)
             for s in open_prs:
                 events.extend(pr_events(conn, s, alerts))
-            events += hwconductor.tick(conn, alerts, hw_cli, idle=idle, free=lambda: slot_free(conn), may_prompt=lambda tid: not token_cap_hold(conn, tid))
+            events += hwconductor.tick(
+                conn,
+                alerts,
+                hw_cli,
+                idle=idle,
+                at_work=finished_at_work(conn),
+                free=lambda: slot_free(conn),
+                may_prompt=lambda tid: not token_cap_hold(conn, tid),
+            )
             first = False
             conn.commit()
             conn.close()
@@ -247,6 +255,25 @@ def seconds_asleep_since(seen, mark):
 
 
 GONE_LOOKS = 20  # looks in a row (~60 s at WATCH_SECONDS) a session's agent is missing before the watcher closes it
+
+
+def finished_at_work(conn):
+    """The ids of finished sessions (DONE read, `finish` run) whose turn has not ended: the status file's `done:` line comes
+    before the HW block, which holds the Follow-ups and Learnings, so one closed now loses them. The block of one whose turn
+    has ended is read here, as only the looks at running sessions read a screen block. An agent that is gone has none."""
+    finished = hwconductor.finished_sessions(conn)[0]
+    live = live_agents() if finished else {}
+    at_work = set()
+    for s in finished:
+        a = live.get(s["pane_id"])
+        if not a:
+            continue
+        if a["agent_status"] in ("idle", "done"):
+            if block := parse_block(read_screen(s["agent"], "recent-unwrapped", 150)):
+                keep_notes(conn, s, block)
+        else:
+            at_work.add(s["id"])
+    return at_work
 
 
 def gone_events(conn, s, live, alerts):

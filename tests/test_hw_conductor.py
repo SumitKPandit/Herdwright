@@ -83,6 +83,17 @@ class FinishedSessionTests(ConductorCase):
         self.assertEqual(self.tick(cli), [])
         self.assertEqual(cli.calls, [["close", f"S{sid}", "keep-worktree"], ["spawn", *self.args("review")], ["spawn", *self.args("qa")]])
 
+    def test_a_finished_session_whose_turn_has_not_ended_is_closed_only_after_it(self):
+        """Its `done:` line is read before the `HW:DONE` block (Follow-ups, Learnings) is on the screen: closing it first loses the block (T394)."""
+        sid = self.spawn("build")
+        self.finish(sid)
+        self.ran_finish(sid)
+        cli = self.cli()
+        self.assertEqual(hwconductor.tick(self.conn, self.alerts, cli, clock=lambda: self.clock[0], at_work={sid}), [])
+        self.assertEqual(cli.calls, [])
+        self.assertEqual(self.tick(cli), [])
+        self.assertEqual(cli.words(), ["close", "spawn", "spawn"])
+
     def test_a_finished_session_that_has_not_run_finish_waits_then_wakes_once_and_is_never_closed(self):
         sid = self.spawn("build")
         self.finish(sid)

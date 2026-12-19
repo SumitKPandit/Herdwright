@@ -321,10 +321,13 @@ def merge_clean(conn, cli, sync, home, tid, mine):
     return []
 
 
-def tick(conn, alerts, cli, clock=time.time, idle=frozenset(), free=lambda: False, may_prompt=lambda tid: True, sync=None, home=hwlib.HW_HOME):
+def tick(
+    conn, alerts, cli, clock=time.time, idle=frozenset(), at_work=frozenset(), free=lambda: False, may_prompt=lambda tid: True, sync=None, home=hwlib.HW_HOME
+):
     """One conductor pass for the watcher. Replaces each handed-over build whose turn ended (idle: the ids of sessions
     idle or done at this look) with a fresh one (replace_handed_over). Closes finished sessions that ran `finish`
-    (keeping their worktree: review and QA read it) and flags one that has not after FINISH_WAIT. A close that frees a slot while a spawn waits for one
+    (keeping their worktree: review and QA read it), but not one whose turn has not ended (`at_work`: its `done:` line was
+    read before its HW block was on the screen, and closing it first loses the block) and flags one that has not after FINISH_WAIT. A close that frees a slot while a spawn waits for one
     starts the waiting spawns (start_waiting) and says what it did in one line; so does a slot freed otherwise (`free`:
     a worker started waiting on the user), unless a held answer the watcher can give now (may_prompt: the task is not
     stopped at its token cap) waits for it. Then each closed build's review and QA are started (start_review_and_qa),
@@ -340,6 +343,8 @@ def tick(conn, alerts, cli, clock=time.time, idle=frozenset(), free=lambda: Fals
     done, waiting = finished_sessions(conn)
     for s in done:
         waiting_since.pop(str(s["id"]), None)
+        if s["id"] in at_work:
+            continue
         rc, out = _run(conn, cli, ["close", f"S{s['id']}", "keep-worktree"])
         starts_checks = s["hat"] == "build" and str(s["id"]) not in told
         if rc != 0:
