@@ -264,7 +264,7 @@ UNREAD = [  # what the old lexer misread, and code the guard was never shown
     (ZSH, "repeat 1 touch {repo}/x.txt"),
     (ZSH, "echo x >! {repo}/x.txt"),
     (ZSH, "ls {repo}/*(e:'touch {repo}/x.txt':)"),
-    "env -C {repo} touch x.txt",
+    "cd {repo} && touch x.txt",
 ]
 ONCE_ALLOWED_WRITES = [  # command lines the guard once allowed, each writing the project repo
     "(( x = 1 << true ))\ntouch {repo}/x.txt\ntrue",
