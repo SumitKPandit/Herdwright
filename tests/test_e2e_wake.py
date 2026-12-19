@@ -263,6 +263,9 @@ class WhoIsWoken(DaemonCase):
         s = self.w.session(build["session"])
         self.assertEqual((s["status"], s["summary"]), ("closed", "Added the greeting"))
         self.assertEqual(self.w.events("done"), ["Added the greeting"])
+        # a `done:` line first closes the session; its block on the screen is read by a later look (reports.keep_notes), and
+        # two looks do not promise that one came after the block, so wait for the notes themselves (T394)
+        self.w.wait_for("the block's follow-ups and learnings to be recorded", lambda: self.w.events("follow-ups") and self.w.events("learnings"))
         self.assertEqual(self.w.events("follow-ups"), ["S1: greet by name"])
         self.assertEqual(self.w.events("learnings"), ["S1: run make before the tests"])
 

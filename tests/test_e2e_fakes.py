@@ -197,6 +197,17 @@ class OpenCode(FakeCase):
         self.result("workspace", "close", ws["workspace"]["workspace_id"])
         self.w.wait_for("the server to end", lambda: subprocess.run(["/bin/ps", "-p", str(pid)], capture_output=True).returncode)
 
+    def test_the_end_of_a_test_leaves_no_server_of_its_world_running(self):
+        """A worker's server is a job of its pane, in a session of its own: it ended itself up to 0.2 s after its world
+        was removed, so a request it was still handling (and the agent turn that request started) wrote the fake
+        herdr's state back into the removed folder: `Directory not empty` at cleanup on a busy machine (T394).
+        `doCleanups` is what the end of a test does."""
+        self.serve()
+        self.session()
+        self.assertEqual(len(self.w.processes()), 1)  # the server
+        self.doCleanups()
+        self.assertEqual(self.w.processes(), [])
+
     def test_a_shell_call_passes_a_v2_plugin_and_no_other_file(self):
         guard = self.w.root / "guard.sh"
         guard.write_text("#!/bin/sh\necho \"denied by $WHO: $(cat)\" >&2\nexit 2\n")
@@ -320,17 +331,11 @@ class Watcher(LoopCase):
         """`watch_ticks` stopped its watcher mid-tick on a busy machine and the watcher's `herdr pane get` ran on,
         orphaned, writing the fake herdr's state into the world while the test removed it: `Directory not empty` at
         cleanup (T409). Here every herdr call takes a second, so the stop lands in one."""
-        mine = f"FAKE_HERDR_DIR={self.w.herdr} "
-
-        def herdr_calls():
-            ps = subprocess.run(["ps", "-E", "-ww", "-axo", "command"], capture_output=True, text=True).stdout
-            return [line[:200] for line in ps.splitlines() if "fakes/bin/herdr" in line and mine in line]
-
         (self.w.herdr / "herdr-slow").write_text("1")
         watcher = self.w.watcher()
-        self.w.wait_for("a herdr call of the watcher", herdr_calls)
+        self.w.wait_for("a herdr call of the watcher", lambda: self.w.processes("fakes/bin/herdr"))
         self.w.stop(watcher)
-        self.assertEqual(herdr_calls(), [])
+        self.assertEqual(self.w.processes("fakes/bin/herdr"), [])
 
 
 if __name__ == "__main__":

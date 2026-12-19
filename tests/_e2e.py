@@ -131,6 +131,7 @@ class World:
         self.case, self.runtime = case, runtime
         tmp = tempfile.TemporaryDirectory()
         case.addCleanup(tmp.cleanup)
+        case.addCleanup(self.end_servers)  # runs just before the folder is removed, after every other cleanup
         self.root = Path(tmp.name).resolve()
         self.profile = self.root / "profile"
         self.herdr = self.root / "herdr"
@@ -211,6 +212,24 @@ class World:
                 break
             self.case.assertLess(time.time(), deadline, "the watcher's processes did not stop")
             time.sleep(0.02)
+
+    def end_servers(self):
+        """End the fake OpenCode server of each worker's pane, and what it started, and wait until all of it is gone.
+        `herdr pane run` leaves it in a session of its own, and it ended itself only up to 0.2 s after its world was
+        removed: a request it was still handling (and the agent turn that started) wrote the fake herdr's state back
+        into the folder the test was removing, `Directory not empty` at cleanup on a busy machine (T394). A
+        coordinator's server is a job of the test itself and has cleanups of its own."""
+        jobs = {job.pid for job in self.servers.values()}
+        groups = set()
+        for pane in store.read(self.herdr)["panes"].values():
+            pid = pane.get("server", {}).get("pid")
+            with contextlib.suppress(ProcessLookupError):  # already gone
+                if pid and pid not in jobs:
+                    groups.add(os.getpgid(pid))
+        for group in groups:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(group, signal.SIGTERM)
+        self.wait_for("the servers of the world to end", lambda: not any(map(self.group_alive, groups)), timeout=10)
 
     def coordinator(self, name):
         """A coordinator session in its own pane of the fake herdr, mid-turn (it is the one running the commands).
@@ -357,6 +376,12 @@ class World:
         out, _ = watcher.communicate(timeout=10)
         self.wait_for("the watcher's processes to end", lambda: not self.group_alive(watcher.pid), timeout=10)
         return out
+
+    def processes(self, program=""):
+        """The processes still running that this world started (they carry its folder in their environment) and whose
+        command line holds `program`, as `pid command`: none may be left when the test ends."""
+        ps = subprocess.run(["ps", "-E", "-ww", "-axo", "pid,stat,command"], capture_output=True, text=True).stdout
+        return [line[:200] for line in ps.splitlines() if program in line and f"FAKE_HERDR_DIR={self.herdr} " in line and " Z" not in line[:12]]
 
     @staticmethod
     def group_alive(group):
