@@ -1,5 +1,5 @@
 # Commits that only reformat; `git blame` skips them: git config blame.ignoreRevsFile .git-blame-ignore-revs (GitHub reads this file itself)
 # T480: format the whole repo with ruff and prettier
-6e7aa85a87a931996cbf9a97c94376c34715da13
+b155ed127e7226e13839037e115aaa0dcefd6ae5
 # T480: format the files main gained since the first reformat
-398919cae92b7f77b25d2bc658e8a4b0ae5d1ec7
+df473eca2935e0ebbbf646cb71547f78abe98c16
