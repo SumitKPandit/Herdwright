@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import re
@@ -107,7 +108,8 @@ class RealRunnerServerTests(unittest.TestCase):
         self.addCleanup(starter.wait)
         self.assertEqual(starter.stdout.readline().strip(), "started", log.read_text() if log.exists() else "")
         os.killpg(starter.pid, signal.SIGHUP)
-        os.killpg(starter.pid, signal.SIGKILL)
+        with contextlib.suppress(PermissionError):  # the hangup may have ended the group already: macOS answers EPERM for one of exiting processes only (T394)
+            os.killpg(starter.pid, signal.SIGKILL)
         starter.stdout.close()
         time.sleep(1)
         status = subprocess.run([*herdr, "status", "--json"], capture_output=True, text=True, timeout=10)
