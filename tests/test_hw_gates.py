@@ -1,5 +1,6 @@
 """Lessons turned into code: the merge gate (verdicts attach to the code, not the commit), prompt guard, relay-post,
 core-sync check. Each gate is tested for the refusal and the allowed case."""
+
 import json
 import os
 import shutil
@@ -12,6 +13,7 @@ from unittest.mock import patch
 import _load
 import hwgates
 import hwlib
+from _stamp import stamp_suite
 from test_hw_assign import AssignCase
 
 HOME = Path(__file__).resolve().parents[1]
@@ -43,6 +45,7 @@ class PureGateTests(unittest.TestCase):
         text = hwgates.relay_prompt('say "go"\nthen stop', "post it")
         self.assertIn('    say "go"\n    then stop\n', text)
 
+
 class GateCase(AssignCase):
     """A branch with a commit, and session rows seeded for build/review/qa."""
 
@@ -54,18 +57,27 @@ class GateCase(AssignCase):
         self.sha = hwlib.git(self.worktree, "rev-parse", "HEAD").stdout.strip()
         self.tree = hwlib.core_tree(self.worktree)
 
-    def row(self, hat, verdict=None, tree=None, core_start="same", status="finished"):
+    def row(self, hat, verdict=None, tree=None, core_start="same", status="finished", task=20):
         """A session row. A reviewer that left the code alone began with the tree it gave its verdict about (`core_start="same"`)."""
         core_start = tree if core_start == "same" else core_start
         cur = self.conn.execute(
             "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,verdict,verdict_tree,core_start,created_at,updated_at) "
-            "VALUES (20,'api','main',?,?,?,?,?,?,?,?,'2026-10-27 10:00','2026-10-27 10:00')",
-            (self.branch, str(self.worktree), f"{hat}-t20", status, hat, verdict, tree, core_start))
+            "VALUES (?,'api','main',?,?,?,?,?,?,?,?,'2026-10-27 10:00','2026-10-27 10:00')",
+            (task, self.branch, str(self.worktree), f"{hat}-t{task}", status, hat, verdict, tree, core_start),
+        )
         self.conn.commit()
         return cur.lastrowid
 
-    def problems(self, tree=None):
-        return hwgates.merge_problems(self.conn, tree or self.tree)
+    def problems(self, tree=None, **kw):
+        return hwgates.merge_problems(self.conn, tree or self.tree, **kw)
+
+    def stamp_suite(self, tree=None):
+        return stamp_suite(tree or self.tree)
+
+    def hw_gate(self, *args, **env):
+        """`bin/hw gate <args>` as a program on this world's profile."""
+        env = {**{k: v for k, v in os.environ.items() if not k.startswith("HW_")}, "HW_PROFILE_DIR": str(self.profile), **env}
+        return subprocess.run([str(HOME / "bin/hw"), "gate", *args], capture_output=True, text=True, env=env)
 
 
 class MergeGateTests(GateCase):
@@ -117,6 +129,28 @@ class MergeGateTests(GateCase):
         self.row("review", "clean", self.tree, core_start="1" * 40)  # it began with other code than it judged
         self.row("qa", "clean", self.tree)
         self.assertIn("review of", self.problems()[0])
+
+    def test_the_suite_is_asked_only_when_asked_for(self):
+        self.row("build")
+        self.row("review", "clean", self.tree)
+        self.row("qa", "clean", self.tree)
+        self.assertEqual(self.problems(), [])  # a push never needs it
+        problems = self.problems(suite=True)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("the full suite has not passed on this code", problems[0])
+        self.assertIn("bin/hw gate suite", problems[0])
+        self.stamp_suite()
+        self.assertEqual(self.problems(suite=True), [])
+
+    def test_a_suite_stamp_of_older_code_does_not_count(self):
+        self.row("review", "clean", self.tree)
+        self.row("qa", "clean", self.tree)
+        self.stamp_suite("0" * 40)
+        self.assertEqual(len(self.problems(suite=True)), 1)
+
+    def test_the_suite_is_asked_besides_review_and_qa_not_instead(self):
+        self.stamp_suite()
+        self.assertEqual(len(self.problems(suite=True)), 2)  # no review, no qa
 
     def test_gate_check_command_exit_codes(self):
         self.row("build")
@@ -253,8 +287,9 @@ class CoreTreeTests(unittest.TestCase):
         (other / "profile" / "page.py").write_text("two\n")
         subprocess.run(["git", "-C", str(other), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "b"], check=True)
         self.assertNotEqual(hwlib.core_tree(other), first)  # no profile.template here: nothing is ignored
-        self.assertEqual(hwlib.core_tree(other), subprocess.run(["git", "-C", str(other), "rev-parse", "HEAD^{tree}"], capture_output=True,
-                                                                  text=True).stdout.strip())
+        self.assertEqual(
+            hwlib.core_tree(other), subprocess.run(["git", "-C", str(other), "rev-parse", "HEAD^{tree}"], capture_output=True, text=True).stdout.strip()
+        )
 
     def test_outside_git_there_is_none(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -283,6 +318,7 @@ class HwCheckoutMergeTests(GateCase):
         self.row("build")
         self.row("review", "clean", self.tree)
         self.row("qa", "clean", self.tree)
+        self.stamp = self.stamp_suite()
         self.git("checkout", "-q", "main")
 
     def git(self, *a):
@@ -318,6 +354,37 @@ class HwCheckoutMergeTests(GateCase):
         self.assertEqual(self.merge(), 0, self.output.getvalue())
         self.assertTrue((self.repo / "profile" / "briefs" / "T1-findings.md").exists())
 
+    def test_a_merge_without_the_suite_stamp_is_refused_and_told_what_to_run(self):
+        self.stamp.unlink()
+        self.assertEqual(self.merge(), 1)
+        self.assertIn("the full suite has not passed on this code", self.output.getvalue())
+        self.assertIn("bin/hw gate suite", self.output.getvalue())
+        self.assertFalse((self.repo / "bin" / "new.py").exists())
+
+    def test_a_stamp_for_older_code_does_not_let_a_merge_through(self):
+        self.stamp.unlink()
+        self.stamp_suite("0" * 40)
+        self.assertEqual(self.merge(), 1)
+        self.assertIn("the full suite has not passed on this code", self.output.getvalue())
+
+    def test_the_users_override_merges_without_the_stamp_and_logs_why(self):
+        self.stamp.unlink()
+        with self.assertRaises(SystemExit) as e:
+            self.z.cmd_merge([self.branch, str(self.repo), "--override", "suite ran elsewhere"])
+        self.assertEqual(e.exception.code, 0)
+        self.assertIn("gate overridden: suite ran elsewhere", self.conn.execute("SELECT text FROM events WHERE kind='merge'").fetchone()[0])
+
+    def test_gate_check_asks_the_suite_only_with_the_flag(self):
+        self.stamp.unlink()
+        for flags, code in (((), 0), (("--suite",), 1)):
+            with self.assertRaises(SystemExit) as e:
+                self.z.cmd_gate(["check", self.branch, str(self.repo), *flags])
+            self.assertEqual(e.exception.code, code, flags)
+        self.stamp_suite()
+        with self.assertRaises(SystemExit) as e:
+            self.z.cmd_gate(["check", self.branch, str(self.repo), "--suite"])
+        self.assertEqual(e.exception.code, 0)
+
     def test_a_core_change_after_the_verdicts_fails_the_merge(self):
         self.on_branch("bin/more.py", "changed after review\n", "core change after the verdicts")
         self.assertEqual(self.merge(), 1)
@@ -335,9 +402,12 @@ class PushGateTests(GateCase):
         env = {**os.environ, "HW_PROFILE_DIR": str(self.profile)}
         bare = self.root / "remote.git"
         self.assertTrue(hwlib.git(self.root, "init", "-q", "--bare", str(bare)).ok)
-        install = subprocess.run([str(HOME / "bin/hw-guard"), "install", str(self.worktree),
-                                  "--base", "main", "--gate", "--ticket", "ABC-20"],
-                                 capture_output=True, text=True, env=env)
+        install = subprocess.run(
+            [str(HOME / "bin/hw-guard"), "install", str(self.worktree), "--base", "main", "--gate", "--ticket", "ABC-20"],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
         self.assertEqual(install.returncode, 0, install.stderr)
         config = Path(hwlib.git(self.worktree, "rev-parse", "--absolute-git-dir").stdout.strip()) / "hw-hooks/config.json"
         scenarios = ("clean", "no-verdict", "stale", "blockers", "author-hat", "changed-code")
@@ -355,25 +425,160 @@ class PushGateTests(GateCase):
                     self.conn.commit()
                 else:
                     tree = "0" * 40 if scenario == "stale" else self.tree
-                    self.row("review", "blockers" if scenario == "blockers" else "clean", tree,
-                             core_start="1" * 40 if scenario == "changed-code" else "same")
+                    self.row("review", "blockers" if scenario == "blockers" else "clean", tree, core_start="1" * 40 if scenario == "changed-code" else "same")
                     self.row("qa", "clean", tree)
                 allowed = scenario == "clean"
                 self.assertEqual(self.problems() == [], allowed)
-                gate = subprocess.run([str(HOME / "bin/hw"), "gate", "check", self.sha, str(self.worktree)],
-                                      capture_output=True, text=True, env=env)
+                gate = subprocess.run([str(HOME / "bin/hw"), "gate", "check", self.sha, str(self.worktree)], capture_output=True, text=True, env=env)
                 self.assertEqual(gate.returncode, 0 if allowed else 1, gate.stderr)
                 before = config.read_bytes()
                 self.assertTrue(json.loads(before)["gate"])
                 ref = f"refs/heads/{scenario}"
-                push = subprocess.run(["git", "-C", str(self.worktree), "push", str(bare), f"HEAD:{ref}"],
-                                      capture_output=True, text=True, env=env)
+                push = subprocess.run(["git", "-C", str(self.worktree), "push", str(bare), f"HEAD:{ref}"], capture_output=True, text=True, env=env)
                 self.assertEqual(push.returncode, 0 if allowed else 1, push.stderr)
-                readback = subprocess.run(["git", f"--git-dir={bare}", "show-ref", "--hash", "--verify", ref],
-                                          capture_output=True, text=True, env=env)
+                readback = subprocess.run(["git", f"--git-dir={bare}", "show-ref", "--hash", "--verify", ref], capture_output=True, text=True, env=env)
                 self.assertEqual(readback.returncode, 0 if allowed else 128, readback.stderr)
                 self.assertEqual(readback.stdout.strip(), self.sha if allowed else "")
                 self.assertEqual(config.read_bytes(), before)
+
+    def test_the_push_gate_never_asks_for_the_suite(self):
+        """A worker pushes its branch for review before any full-suite run: a clean review and qa is all the push needs."""
+        self.row("build")
+        self.row("review", "clean", self.tree)
+        self.row("qa", "clean", self.tree)
+        env = {**os.environ, "HW_PROFILE_DIR": str(self.profile)}
+        gate = subprocess.run([str(HOME / "bin/hw"), "gate", "check", self.sha, str(self.worktree)], capture_output=True, text=True, env=env)
+        self.assertEqual((gate.returncode, gate.stderr), (0, ""))
+        with patch.dict(os.environ, {"HW_PROFILE_DIR": str(self.profile)}):
+            self.assertIsNone(hwgates.gate_reason(self.worktree, self.sha))
+
+
+class SuiteStampTests(GateCase):
+    """`bin/hw gate suite [dir] --command <cmd>`: the stamp that says the full suite passed on this code."""
+
+    def test_a_passing_run_records_a_stamp_for_the_core_tree_of_the_head(self):
+        r = self.hw_gate("suite", str(self.worktree), "--command", "true")
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        self.assertTrue(hwgates.suite_stamp(self.tree).is_file())
+        self.assertIsNone(hwgates.suite_problem(self.tree))
+
+    def test_a_failing_run_records_nothing_and_exits_1(self):
+        r = self.hw_gate("suite", str(self.worktree), "--command", "false")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertFalse(hwgates.suite_stamp(self.tree).exists())
+
+    def test_a_dirty_tree_is_refused_without_running_the_suite(self):
+        (self.worktree / "x.txt").write_text("changed after the commit\n")
+        ran = self.root / "ran"
+        r = self.hw_gate("suite", str(self.worktree), "--command", f"touch {ran}")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("uncommitted changes", r.stderr)
+        self.assertFalse(ran.exists())
+        self.assertFalse(hwgates.suite_stamp(self.tree).exists())
+
+    def test_the_command_runs_in_the_checkout_it_names(self):
+        ran = self.root / "ran-in"
+        self.hw_gate("suite", str(self.worktree), "--command", f"pwd > {ran}")
+        self.assertEqual(Path(ran.read_text().strip()).resolve(), self.worktree.resolve())
+
+    def test_a_clone_of_the_branch_gives_the_stamp_the_worktree_needs(self):
+        """A QA session runs the suite in its scratch clone; the merge gate reads the worktree's head."""
+        clone = self.root / "clone"
+        subprocess.run(["git", "clone", "-q", "--branch", self.branch, str(self.worktree), str(clone)], check=True, capture_output=True)
+        r = self.hw_gate("suite", str(clone), "--command", "true")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(hwlib.core_tree(clone), self.tree)
+        self.assertIsNone(hwgates.suite_problem(self.tree))
+
+    def test_the_qa_hat_tells_its_session_to_run_it(self):
+        self.assertIn("bin/hw gate suite", (HOME / "templates" / "hats" / "qa" / "hat.md").read_text())
+
+
+class PullRequestGateTests(GateCase):
+    """`hwgates.pr_problems`: what a core PR needs: the suite on the head's code, and a clean review and qa for each task
+    in the commits it carries (a PR from `main` has a tree no verdict names, so the commits are what is checked)."""
+
+    def commits(self, *subjects):
+        return [(f"{n:040x}", subject) for n, subject in enumerate(subjects, 1)]
+
+    def clean_task(self, task):
+        self.row("build", task=task)
+        self.row("review", "clean", "t", task=task)
+        self.row("qa", "clean", "t", task=task)
+
+    def test_a_head_with_no_suite_stamp_is_refused_and_told_what_to_run(self):
+        self.clean_task(7)
+        problems = hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a"))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("the full suite has not passed on this code", problems[0])
+        self.assertIn("bin/hw gate suite", problems[0])
+
+    def test_a_stamp_for_older_code_is_refused(self):
+        self.clean_task(7)
+        self.stamp_suite("0" * 40)
+        self.assertEqual(len(hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a"))), 1)
+
+    def test_a_stamped_head_whose_tasks_are_clean_passes(self):
+        self.clean_task(7)
+        self.clean_task(9)
+        self.stamp_suite()
+        self.assertEqual(hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a", "T7 | more", "T9 | b")), [])
+
+    def test_a_commit_of_a_task_without_clean_review_and_qa_is_refused_by_name(self):
+        self.stamp_suite()
+        self.clean_task(7)
+        self.row("build", task=8)
+        self.row("review", "clean", "t", task=8)  # no qa
+        problems = hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a", "T8 | b"))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("T8", problems[0])
+        self.assertIn("no qa verdict", problems[0])
+        self.assertEqual(hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a")), [])
+
+    def test_a_later_blockers_verdict_or_an_authors_own_verdict_does_not_pass(self):
+        self.stamp_suite()
+        self.clean_task(8)
+        self.row("review", "blockers", "t", task=8)
+        problems = hwgates.pr_problems(self.conn, self.tree, self.commits("T8 | b"))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("review of T8 is not clean", problems[0])
+        self.row("review", "clean", "t", task=8)  # a later clean round clears it
+        self.assertEqual(hwgates.pr_problems(self.conn, self.tree, self.commits("T8 | b")), [])
+        self.row("review", "clean", "t", core_start="u", task=8)  # a review that changed the code is its author
+        self.assertIn("review of T8 is not clean", hwgates.pr_problems(self.conn, self.tree, self.commits("T8 | b"))[0])
+
+    def test_a_commit_naming_no_task_is_not_a_problem(self):
+        self.stamp_suite()
+        self.clean_task(7)
+        self.assertEqual(hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a", "Fix a typo", "no-ticket | b")), [])
+
+    def test_a_task_without_qa_is_still_refused_beside_commits_naming_no_task(self):
+        self.stamp_suite()
+        self.clean_task(7)
+        self.row("build", task=8)
+        self.row("review", "clean", "t", task=8)  # no qa
+        problems = hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a", "Fix a typo", "T8 | b"))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("T8: no qa verdict", problems[0])
+
+    def test_every_problem_is_listed_at_once(self):
+        problems = hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a", "Fix a typo"))
+        self.assertEqual(len(problems), 3)  # the suite, T7's review and its qa; the typo's commit is none
+
+    def test_the_users_override_passes_and_is_logged_and_a_workers_does_not(self):
+        (self.worktree / "y.txt").write_text("y\n")
+        for cmd in (["add", "."], ["commit", "-qm", "Fix a typo"]):
+            hwlib.git(self.worktree, *cmd)
+        args = ("check", "HEAD", str(self.worktree), "--pr", "--base", "main")
+        refused = self.hw_gate(*args)
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn("the full suite has not passed on this code", refused.stderr)
+        overridden = self.hw_gate(*args, HW_GATE_OVERRIDE="the user said so")
+        self.assertEqual(overridden.returncode, 0, overridden.stderr)
+        self.assertIn("the user said so", " ".join(r[0] for r in self.conn.execute("SELECT text FROM events WHERE kind='merge'")))
+        with patch.dict(os.environ, {"HW_PROFILE_DIR": str(self.profile), "HW_GATE_OVERRIDE": "a worker's own"}):
+            reason = hwgates.pr_gate_reason(self.worktree, "HEAD", "main")
+        self.assertIn("the full suite has not passed on this code", reason)
 
 
 class MergeHookTests(unittest.TestCase):
@@ -384,7 +589,9 @@ class MergeHookTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.repo = Path(tmp.name).resolve()
         (self.repo / "bin").mkdir()
-        (self.repo / "bin" / "hw").write_text('#!/bin/sh\n[ "$1 $2" = "gate check" ] && exit "${GATE:-1}"\nexit 0\n')
+        (self.repo / "bin" / "hw").write_text(
+            '#!/bin/sh\n[ "$1 $2" = "gate check" ] && { echo "$*" >> "${GATE_ARGS:-/dev/null}"; exit "${GATE:-1}"; }\nexit 0\n'
+        )
         (self.repo / "bin" / "hw").chmod(0o755)
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "t@t")
@@ -398,8 +605,7 @@ class MergeHookTests(unittest.TestCase):
         self.commit("c.txt", "profile work")  # diverged, so merges make a merge commit
 
     def git(self, *a, env=None):
-        return subprocess.run(["git", "-C", str(self.repo), *a], capture_output=True, text=True,
-                              env={**os.environ, **(env or {})})
+        return subprocess.run(["git", "-C", str(self.repo), *a], capture_output=True, text=True, env={**os.environ, **(env or {})})
 
     def commit(self, name, msg):
         (self.repo / name).write_text(msg)
@@ -413,6 +619,13 @@ class MergeHookTests(unittest.TestCase):
         self.assertIn("git reset --hard HEAD", r.stderr)
         self.git("reset", "-q", "--hard", "HEAD")
         self.assertFalse((self.repo / "b.txt").exists())
+
+    def test_the_hook_asks_the_gate_for_the_suite_too(self):
+        asked = self.repo.parent / f"{self.repo.name}-asked"
+        self.git("merge", "--no-ff", "-m", "m", "feature/x", env={"GATE": "0", "GATE_ARGS": str(asked)})
+        self.addCleanup(asked.unlink)
+        head = self.git("rev-parse", "feature/x").stdout.strip()
+        self.assertEqual(asked.read_text().split(), ["gate", "check", head, "--suite"])
 
     def test_merge_is_allowed_when_the_gate_passes(self):
         r = self.git("merge", "--no-ff", "-m", "m", "feature/x", env={"GATE": "0"})
@@ -512,10 +725,21 @@ class MergeHookEndToEndTests(GateCase):
         self.git("reset", "-q", "--hard", "HEAD~1")
 
         self.row("qa", "clean", self.tree)
+        self.stamp_suite()
         r = self.merge()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue((self.repo / "b.txt").exists())
 
+    def test_a_merge_with_clean_verdicts_waits_for_the_suite_stamp(self):
+        self.row("build")
+        self.row("review", "clean", self.tree)
+        self.row("qa", "clean", self.tree)
+        r = self.merge()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("the full suite has not passed on this code", r.stderr)
+        self.git("reset", "-q", "--hard", "HEAD")
+        self.stamp_suite()
+        self.assertEqual(self.merge().returncode, 0)
 
 
 class PromptTests(GateCase):
@@ -556,6 +780,26 @@ class PromptTests(GateCase):
         with self.state("idle"):
             self.z.cmd_prompt([f"S{self.sid}", "hello"])
         self.assertEqual(self.mock_prompt_worker.call_args.args, ("build-t20", "hello"))
+
+    def test_a_prompt_puts_a_finished_or_waiting_session_back_to_running(self):
+        """A session sent back after its DONE is working again (T457): its next DONE is read before it is closed. One
+        waiting on the user with no open question works again too (T456: it holds a slot again)."""
+        for before, after in (("finished", "running"), ("running", "running"), ("waiting_user", "running")):
+            with self.subTest(before):
+                self.conn.execute("UPDATE sessions SET status=? WHERE id=?", (before, self.sid))
+                self.conn.commit()
+                with self.state("idle"):
+                    self.z.cmd_prompt([f"S{self.sid}", "Run finish, then report again"])
+                self.assertEqual(self.conn.execute("SELECT status FROM sessions WHERE id=?", (self.sid,)).fetchone()[0], after)
+
+    def test_a_sent_back_review_that_runs_finish_is_not_closed_before_its_next_done(self):
+        self.conn.execute("UPDATE sessions SET status='finished', hat='review' WHERE id=?", (self.sid,))
+        self.conn.commit()
+        with self.state("idle"):
+            self.z.cmd_prompt([f"S{self.sid}", "Run finish --verdict, then report again"])
+        self.conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (20,'x','finish',?)", (f"S{self.sid} review",))
+        self.conn.commit()
+        self.assertEqual(self.z.hwconductor.finished_sessions(self.conn), ([], []))
 
     def dies(self, call, *texts):
         self.output.seek(0)
@@ -645,7 +889,6 @@ class CoreSyncCheckTests(unittest.TestCase):
             self.assertEqual(data["count"], 1)
             self.assertGreater(data["oldest"], 0)
 
-
     def test_apply_skips_a_commit_whose_change_is_on_main_already_and_says_so(self):
         """A core commit main already holds by another patch (so `git cherry` cannot tell) made an empty
         cherry-pick, and --apply stopped there; it is skipped now and the commits around it are picked."""
@@ -707,11 +950,39 @@ class CoreSyncCheckTests(unittest.TestCase):
             (profile / "config" / "public-deny-list.txt").write_text("acme\n")
             pushed_before = git("ls-remote", "public", "main").stdout
             env = {**os.environ, "HW_PROFILE_DIR": str(profile)}
-            r = subprocess.run(["python3", str(repo / "bin" / "hw-core-sync"), "--apply", "--push", "--remote", "public"],
-                               capture_output=True, text=True, cwd=repo, env=env)
+            r = subprocess.run(
+                ["python3", str(repo / "bin" / "hw-core-sync"), "--apply", "--push", "--remote", "public"], capture_output=True, text=True, cwd=repo, env=env
+            )
             self.assertNotEqual(r.returncode, 0, r.stdout)
             self.assertIn("core.txt:1: matches 'acme'", r.stderr)
             self.assertEqual(git("ls-remote", "public", "main").stdout, pushed_before)
+
+    def test_apply_without_push_writes_no_remote(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True)
+            repo.mkdir()
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "t@t")
+            git("config", "user.name", "t")
+            (repo / "bin").mkdir()
+            (repo / "bin" / "hw-core-sync").write_text((HOME / "bin" / "hw-core-sync").read_text())
+            (repo / "a").write_text("1\n")
+            git("add", ".")
+            git("commit", "-qm", "init")
+            git("init", "-q", "--bare", str(root / "origin.git"))
+            git("remote", "add", "origin", str(root / "origin.git"))
+            git("push", "-q", "origin", "main")
+            git("checkout", "-qb", "profile/me")
+            (repo / "core.txt").write_text("c\n")
+            git("add", "core.txt")
+            git("commit", "-qm", "core change")
+            before = git("ls-remote", "origin").stdout
+            r = subprocess.run(["python3", str(repo / "bin" / "hw-core-sync"), "--apply"], capture_output=True, text=True, cwd=repo)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(git("log", "-1", "--format=%s", "main").stdout.strip(), "core change")
+            self.assertEqual(git("ls-remote", "origin").stdout, before)
 
     def test_check_exits_2_off_a_profile_branch_so_callers_can_tell_it_from_waiting_commits(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -759,8 +1030,7 @@ class CoreSyncMergeResolutionTests(unittest.TestCase):
             (self.repo / path).write_text(text)
         self.git("add", "-A")
         dated = {"GIT_COMMITTER_DATE": date, "GIT_AUTHOR_DATE": date} if date else {}
-        subprocess.run(["git", "-C", str(self.repo), "commit", "-qm", message], check=True, capture_output=True,
-                       env={**os.environ, **dated})
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-qm", message], check=True, capture_output=True, env={**os.environ, **dated})
         return self.git("rev-parse", "HEAD").stdout.strip()
 
     def sync(self):
@@ -807,8 +1077,10 @@ class CoreSyncMergeResolutionTests(unittest.TestCase):
         main_before = self.git("rev-parse", "main").stdout.strip()
         r = self.sync()
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("main's files outside profile/ would differ from profile/me's in c, which no merge commit since "
-                      "the last sync changed: refused; main is unchanged", r.stderr)
+        self.assertIn(
+            "main's files outside profile/ would differ from profile/me's in c, which no merge commit since the last sync changed: refused; main is unchanged",
+            r.stderr,
+        )
         self.assertEqual(self.git("rev-parse", "main").stdout.strip(), main_before)
 
     def test_a_conflict_no_merge_commit_resolved_is_still_aborted(self):
@@ -825,8 +1097,7 @@ class CoreSyncMergeResolutionTests(unittest.TestCase):
 
     def test_a_conflict_no_merge_commit_resolved_is_aborted_when_main_is_merged(self):
         skipped = self.commit("Core S, never for main", {"a": "S\n2\n3\n"})
-        r = subprocess.run(["python3", str(self.script), "--apply", "--skip", skipped[:9]], capture_output=True,
-                           text=True, cwd=self.repo)
+        r = subprocess.run(["python3", str(self.script), "--apply", "--skip", skipped[:9]], capture_output=True, text=True, cwd=self.repo)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)  # S stays off main; main is merged back
         self.commit("Core E", {"a": "E\n2\n3\n"})  # conflicts on main, which lacks S; no merge commit resolved it
         main_before = self.git("rev-parse", "main").stdout.strip()
@@ -838,8 +1109,7 @@ class CoreSyncMergeResolutionTests(unittest.TestCase):
     def test_a_commit_skipped_on_purpose_is_not_held_against_the_sync(self):
         skipped = self.commit("Core S, never for main", {"c": "secret\n2\n3\n4\n5\n"})
         self.commit("Core E", {"x": "e\n"})
-        r = subprocess.run(["python3", str(self.script), "--apply", "--skip", skipped[:9]], capture_output=True,
-                           text=True, cwd=self.repo)
+        r = subprocess.run(["python3", str(self.script), "--apply", "--skip", skipped[:9]], capture_output=True, text=True, cwd=self.repo)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.git("show", "main:c").stdout, "1\n2\n3\n4\n5\n")
         self.assertEqual(self.git("show", "main:x").stdout, "e\n")
@@ -857,8 +1127,7 @@ class CoreSyncMergeResolutionTests(unittest.TestCase):
         r = self.sync()
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("cherry-pick onto main failed and was aborted; main is unchanged", r.stderr)
-        self.assertIn("main has commits profile/me has not merged, so its version is not the reviewed result: merge "
-                      "main into profile/me, then rerun", r.stderr)
+        self.assertIn("main has commits profile/me has not merged, so its version is not the reviewed result: merge main into profile/me, then rerun", r.stderr)
         self.assertEqual(self.git("rev-parse", "main").stdout.strip(), main_before)
 
     def test_a_merge_commits_change_is_not_carried_over_mains_unmerged_change(self):
@@ -886,11 +1155,9 @@ class CoreSyncMergeResolutionTests(unittest.TestCase):
     def test_a_conflict_left_to_a_skipped_commit_names_it(self):
         self.task_merged_with_a_resolution({"a": "AB\n2\n3\n"})
         skipped = self.commit("Core S, never for main", {"a": "AB\n2\nS\n"})
-        r = subprocess.run(["python3", str(self.script), "--apply", "--skip", skipped[:9]], capture_output=True,
-                           text=True, cwd=self.repo)
+        r = subprocess.run(["python3", str(self.script), "--apply", "--skip", skipped[:9]], capture_output=True, text=True, cwd=self.repo)
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn(f"a is also changed by {skipped[:9]}, skipped with --skip: taking the branch's version would "
-                      "bring it along", r.stderr)
+        self.assertIn(f"a is also changed by {skipped[:9]}, skipped with --skip: taking the branch's version would bring it along", r.stderr)
 
     def test_commits_merged_in_from_a_task_branch_are_synced_once(self):
         """The task's commit is older than the profile commit made after it, so the last commit listed is the profile
@@ -945,16 +1212,23 @@ class CoreSyncMergeResolutionTests(unittest.TestCase):
     def test_a_result_that_would_carry_the_profile_is_refused(self):
         sync = _load.load("hw-core-sync")
         self.assertIsNone(sync.outcome_problem("profile/me", ["a", "x"], []))
-        self.assertEqual(sync.outcome_problem("profile/me", ["a", "profile/p.md"], []),
-                         "the sync would carry profile/p.md under profile/ onto main: refused; main is unchanged")
+        self.assertEqual(
+            sync.outcome_problem("profile/me", ["a", "profile/p.md"], []),
+            "the sync would carry profile/p.md under profile/ onto main: refused; main is unchanged",
+        )
 
 
 class CoreSyncLeftOutTests(unittest.TestCase):
     """Change folders (ai-workspace/changes/) never go to main, but unlike profile/ they do not stop the sync: a commit
     is picked without them."""
-    setUp, git, commit, sync, core_diff = (CoreSyncMergeResolutionTests.setUp, CoreSyncMergeResolutionTests.git,
-                                           CoreSyncMergeResolutionTests.commit, CoreSyncMergeResolutionTests.sync,
-                                           CoreSyncMergeResolutionTests.core_diff)
+
+    setUp, git, commit, sync, core_diff = (
+        CoreSyncMergeResolutionTests.setUp,
+        CoreSyncMergeResolutionTests.git,
+        CoreSyncMergeResolutionTests.commit,
+        CoreSyncMergeResolutionTests.sync,
+        CoreSyncMergeResolutionTests.core_diff,
+    )
 
     def test_a_mixed_commit_is_picked_without_its_change_folder(self):
         sha = self.commit("Add context and plan", {"ai-workspace/context/c.md": "c\n", "ai-workspace/changes/x/plan.md": "p\n"})
@@ -962,8 +1236,7 @@ class CoreSyncLeftOutTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.git("show", "main:ai-workspace/context/c.md").stdout, "c\n")
         self.assertEqual(self.git("ls-tree", "-r", "--name-only", "main", "ai-workspace/changes").stdout, "")
-        self.assertEqual(self.git("log", "-1", "--format=%B", "main").stdout.strip(),
-                         f"Add context and plan\n\n(cherry picked from commit {sha})")
+        self.assertEqual(self.git("log", "-1", "--format=%B", "main").stdout.strip(), f"Add context and plan\n\n(cherry picked from commit {sha})")
         self.assertEqual(self.git("show", "profile/me:ai-workspace/changes/x/plan.md").stdout, "p\n")  # merged back, kept
 
     def test_a_change_folder_only_commit_is_left_out(self):
@@ -986,9 +1259,10 @@ class CoreSyncLeftOutTests(unittest.TestCase):
 
     def test_a_result_that_would_carry_a_change_folder_is_refused(self):
         sync = _load.load("hw-core-sync")
-        self.assertEqual(sync.outcome_problem("profile/me", ["a", "ai-workspace/changes/x/plan.md"], []),
-                         "the sync would carry ai-workspace/changes/x/plan.md onto main, which it leaves out: refused; "
-                         "main is unchanged")
+        self.assertEqual(
+            sync.outcome_problem("profile/me", ["a", "ai-workspace/changes/x/plan.md"], []),
+            "the sync would carry ai-workspace/changes/x/plan.md onto main, which it leaves out: refused; main is unchanged",
+        )
 
 
 class SessionRefTests(unittest.TestCase):

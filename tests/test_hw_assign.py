@@ -1,5 +1,6 @@
 """`bin/hw spawn hat=`: the one-writer rule, the plan gate, the files a hat session starts with and the model policy.
 herdr and the host load check are stubbed; git and the guard installation are real, in a throwaway repo and profile."""
+
 import contextlib
 import gc
 import io
@@ -23,6 +24,8 @@ import hwlib
 
 HOME = Path(__file__).resolve().parents[1]
 BRIEF = "# Brief\n\n## Plan\n- one\n\n## Definition of done\n- done\n"
+# the built-in Claude Code tools no worker starts with (bin/lib/hw/spawn.py: CLAUDE_TOOLS_OFF), spelled out: the test is the record (T446 plan, D4)
+CORE_TOOLS_OFF = ["AskUserQuestion", "Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents", "ShareOnboardingGuide", "Skill"]
 
 
 class AssignCase(unittest.TestCase):
@@ -41,12 +44,16 @@ class AssignCase(unittest.TestCase):
         (self.repo / "guard.py").write_text("def require_role(user): ...\n")
         hwlib.git(self.repo, "add", ".")
         hwlib.git(self.repo, "commit", "-qm", "init")
-        (self.profile / "config" / "projects.json").write_text(json.dumps(
-            {"worktree_root": str(self.wt_root), "repos": {"api": {"path": str(self.repo), "dev_base": "main"}}}))
+        (self.profile / "config" / "projects.json").write_text(
+            json.dumps({"worktree_root": str(self.wt_root), "repos": {"api": {"path": str(self.repo), "dev_base": "main"}}})
+        )
         (self.profile / "config" / "claude.json").write_text(json.dumps({"model": "claude-opus-5-5", "effort": "high"}))
         (self.profile / "config" / "opencode.json").write_text(json.dumps({"model": "acme/base", "variant": "xhigh"}))
-        for name, value in (("PROFILE_DIR", self.profile), ("DB_PATH", self.profile / "db" / "hw.db"),
-                            ("PROJECTS_PATH", self.profile / "config" / "projects.json")):
+        for name, value in (
+            ("PROFILE_DIR", self.profile),
+            ("DB_PATH", self.profile / "db" / "hw.db"),
+            ("PROJECTS_PATH", self.profile / "config" / "projects.json"),
+        ):
             patcher = patch.object(hwlib, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -58,12 +65,21 @@ class AssignCase(unittest.TestCase):
         self.enterContext(contextlib.redirect_stdout(self.output))
         self.enterContext(contextlib.redirect_stderr(self.output))
         # warnings from garbage other tests leaked go to the real stderr, never into the output a test compares
-        self.enterContext(patch.object(warnings, "showwarning", lambda message, category, filename, lineno, file=None, line=None:
-                                       sys.__stderr__.write(warnings.formatwarning(message, category, filename, lineno, line))))
+        self.enterContext(
+            patch.object(
+                warnings,
+                "showwarning",
+                lambda message, category, filename, lineno, file=None, line=None: sys.__stderr__.write(
+                    warnings.formatwarning(message, category, filename, lineno, line)
+                ),
+            )
+        )
         self.conn = self.z.db()
         self.addCleanup(self.conn.close)
         ts = "2026-10-27 09:00"
-        self.conn.execute("INSERT INTO tasks(id,title,ticket,worktype,status,created_at,updated_at) VALUES (20,'Role guard','ABC-20','story','active',?,?)", (ts, ts))
+        self.conn.execute(
+            "INSERT INTO tasks(id,title,ticket,worktype,status,created_at,updated_at) VALUES (20,'Role guard','ABC-20','story','active',?,?)", (ts, ts)
+        )
         self.conn.commit()
         self.brief = self.root / "brief.md"
         self.brief.write_text(BRIEF)
@@ -79,13 +95,16 @@ class AssignCase(unittest.TestCase):
 
         def fake_herdr_json(args):
             self.herdr_calls.append(["herdr", *args])
-            return {"result": {"workspace": {"workspace_id": "w1"}, "root_pane": {"pane_id": "p1"},
-                               "agent": {"agent_status": "idle"}}}
+            return {"result": {"workspace": {"workspace_id": "w1"}, "root_pane": {"pane_id": "p1"}, "agent": {"agent_status": "idle"}}}
 
-        for target, kwargs in (("run", {"side_effect": fake_run}), ("herdr_json", {"side_effect": fake_herdr_json}),
-                               ("require_lock", {}), ("require_capacity", {}),
-                               ("board_line", {"return_value": "board: (not started in tests)"}),  # test_hw_board starts it
-                               ("prompt_worker", {"return_value": (True, "")})):
+        for target, kwargs in (
+            ("run", {"side_effect": fake_run}),
+            ("herdr_json", {"side_effect": fake_herdr_json}),
+            ("require_lock", {}),
+            ("require_capacity", {}),
+            ("board_line", {"return_value": "board: (not started in tests)"}),  # test_hw_board starts it
+            ("prompt_worker", {"return_value": (True, "")}),
+        ):
             patcher = patch.object(self.z.hwrunner if target == "run" else self.z, target, **kwargs)
             setattr(self, f"mock_{target}", patcher.start())
             self.addCleanup(patcher.stop)
@@ -98,8 +117,7 @@ class AssignCase(unittest.TestCase):
         self.worktree = wt
 
     def spawn(self, hat="build", **extra):
-        args = ["20", "repo=api", "base=main", f"branch={self.branch}", f"brief={self.brief}",
-                f"hat={hat}", *[f"{k}={v}" for k, v in extra.items()]]
+        args = ["20", "repo=api", "base=main", f"branch={self.branch}", f"brief={self.brief}", f"hat={hat}", *[f"{k}={v}" for k, v in extra.items()]]
         return self.z.cmd_spawn(args)
 
     def refused(self, hat, text, **extra):
@@ -137,6 +155,13 @@ class SpawnTests(AssignCase):
         self.assertIn("unknown repo 'web'. Known: api", self.output.getvalue())
         self.assertEqual(self.herdr_calls, [])
 
+    def test_spawn_names_every_problem_of_a_brief_at_once(self):
+        self.brief.write_text("# Brief\n\n## Goal\n<FILL: the goal>\n\n## Plan\n- one\n")
+        self.refused("build", "unfilled placeholder(s), e.g. <FILL: the goal>")
+        self.assertIn("lacks ## Definition of done", self.output.getvalue())
+        self.assertEqual(self.output.getvalue().count("hw: "), 1)  # one refusal
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
+
     def test_build_records_the_session_and_writes_its_files(self):
         sid = self.spawn("build")
         s = self.session(sid)
@@ -147,8 +172,9 @@ class SpawnTests(AssignCase):
         self.assertNotIn("memory", rules.lower())
         workspace = next(c for c in self.herdr_calls if c[:3] == ["herdr", "workspace", "create"])
         env = [workspace[i + 1] for i, a in enumerate(workspace) if a == "--env"]
-        self.assertEqual(env, ["HW_HAT=build", f"HW_SESSION=S{sid}", f"HW_WORKTREE={self.worktree}", f"HW_PROFILE_DIR={self.profile}",
-                               "PYTHONDONTWRITEBYTECODE=1"])  # a worker's test runs leave no `__pycache__/`
+        self.assertEqual(
+            env, ["HW_HAT=build", f"HW_SESSION=S{sid}", f"HW_WORKTREE={self.worktree}", f"HW_PROFILE_DIR={self.profile}", "PYTHONDONTWRITEBYTECODE=1"]
+        )  # a worker's test runs leave no `__pycache__/`
         start = next(c for c in self.herdr_calls if c[:3] == ["herdr", "agent", "start"])
         self.assertIn(str(out / "build-t20-rules.md"), start)
         self.assertEqual(start[start.index("--settings") + 1], str(out / "build-t20-settings.json"))
@@ -158,8 +184,44 @@ class SpawnTests(AssignCase):
         self.assertIn("You wear the build hat.", prompt)
         self.assertIn(f"are in {HOME / 'bin'}: call them by that path when they are not on your PATH", prompt)  # no bin/ on a worker's PATH
         self.assertIn("hw-employee finish", prompt)
-        self.assertIn(str(out / "build-t20-rules.md"), prompt)
+        self.assertNotIn(str(out / "build-t20-rules.md"), prompt)  # passed at launch (above): naming it loads the rules twice
 
+    def test_the_first_prompt_of_a_claude_worker_does_not_name_the_rules_file(self):
+        self.spawn("build")
+        prompt = self.mock_prompt_worker.call_args.args[1]
+        self.assertIn(
+            f"Your worker rules are already in your instructions (they begin '# You are a Herdwright worker'). Read your brief at {self.brief}", prompt
+        )
+        self.assertNotIn("rules.md", prompt)
+
+    def test_a_worker_is_told_the_repos_own_skills_by_name(self):
+        for folder, name in ((".claude/skills", "build-design-component"), (".agents/skills", "hallmark")):
+            (self.worktree / folder / name).mkdir(parents=True)
+            (self.worktree / folder / name / "SKILL.md").write_text(f"---\nname: {name}\n---\nTHE TEXT OF {name}\n")
+        self.spawn("build")
+        prompt = self.mock_prompt_worker.call_args.args[1]
+        self.assertIn(
+            "This repository's own skills, by name: build-design-component (.claude/skills), hallmark (.agents/skills): "
+            "read a skill's SKILL.md in its folder when it applies. ",
+            prompt,
+        )
+        self.assertNotIn("THE TEXT OF", prompt)
+
+    def test_a_repo_without_skills_adds_nothing_to_the_first_prompt(self):
+        self.spawn("build")
+        self.assertNotIn("repository's own skills", self.mock_prompt_worker.call_args.args[1])
+
+    def test_the_claude_first_prompt_names_the_brief_the_knowledge_file_the_status_file_and_the_hats_skills(self):
+        sid = self.spawn("build")
+        prompt = self.mock_prompt_worker.call_args.args[1]
+        for part in (
+            f"your brief at {self.brief}",
+            f"{self.profile}/knowledge/repos/api.md if it exists",
+            f"Your status file is {self.z.STATUS_DIR}/S{sid}.log",
+            "You wear the build hat.",
+            *self.z.emp.hat_skills("build", self.worktree),
+        ):
+            self.assertIn(part, prompt)
 
     def test_a_claude_worker_is_started_in_auto_permission_mode(self):
         """A Claude worker is started in auto permission mode. Nobody watches a worker's pane to approve its
@@ -172,8 +234,9 @@ class SpawnTests(AssignCase):
         """The guard of a review, QA or plan session cannot read which folder the session was given, so
         spawn says it (HW_SCRATCH, beside HW_SESSION). A worktree project has none (the test above)."""
         projects = self.profile / "config" / "projects.json"
-        projects.write_text(json.dumps({"worktree_root": str(self.wt_root),
-                                        "repos": {"api": {"path": str(self.repo), "dev_base": "main", "worktrees": False}}}))
+        projects.write_text(
+            json.dumps({"worktree_root": str(self.wt_root), "repos": {"api": {"path": str(self.repo), "dev_base": "main", "worktrees": False}}})
+        )
         sid = self.spawn("qa")
         scratch = self.repo / "T20-qa-t20"
         self.assertTrue(scratch.is_dir())
@@ -246,8 +309,7 @@ class SpawnTests(AssignCase):
         self.finish(build)
         review, qa = self.spawn("review"), self.spawn("qa")
         plans = {hat: Path(self.session(sid)["plan"]) for hat, sid in (("review", review), ("qa", qa))}
-        self.assertEqual(plans, {"review": self.profile / "briefs" / f"T20-review-S{review}-plan.md",
-                                 "qa": self.profile / "briefs" / f"T20-qa-S{qa}-plan.md"})
+        self.assertEqual(plans, {"review": self.profile / "briefs" / f"T20-review-S{review}-plan.md", "qa": self.profile / "briefs" / f"T20-qa-S{qa}-plan.md"})
         for hat, sid in (("review", review), ("qa", qa)):
             prompt = next(c.args[1] for c in self.mock_prompt_worker.call_args_list if f"session S{sid} " in c.args[1])
             self.assertIn(f"Your plan file is {plans[hat]}, your own", prompt)
@@ -273,8 +335,11 @@ class SpawnTests(AssignCase):
         self.refused("review", "build-t20) is writing")
 
     def test_a_session_from_before_hats_on_the_worktree_counts_as_a_writer(self):
-        self.conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) "
-                          "VALUES (20,'api','main',?,?,'t20-api','running','x','x')", (self.branch, str(self.worktree)))
+        self.conn.execute(
+            "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) "
+            "VALUES (20,'api','main',?,?,'t20-api','running','x','x')",
+            (self.branch, str(self.worktree)),
+        )
         self.conn.commit()
         self.refused("review", "one writer per worktree")
 
@@ -294,8 +359,14 @@ class SpawnTests(AssignCase):
     # A worktree setup recipe: `"setup"` on the repo in projects.json, run by spawn in a worktree it creates (T379)
     def recipe(self, setup, fresh=True, **entry):
         """Give repo api the recipe `setup`; `fresh`: remove the fixture's worktree so spawn creates it."""
-        (self.profile / "config" / "projects.json").write_text(json.dumps({"worktree_root": str(self.wt_root), "repos": {
-            "api": {"path": str(self.repo), "dev_base": "main", **({"setup": setup} if setup is not None else {}), **entry}}}))
+        (self.profile / "config" / "projects.json").write_text(
+            json.dumps(
+                {
+                    "worktree_root": str(self.wt_root),
+                    "repos": {"api": {"path": str(self.repo), "dev_base": "main", **({"setup": setup} if setup is not None else {}), **entry}},
+                }
+            )
+        )
         if fresh:
             hwlib.git(self.repo, "worktree", "remove", "--force", str(self.worktree))
 
@@ -378,12 +449,14 @@ class SpawnTests(AssignCase):
         self.assertFalse((self.worktree / "setup-ran").exists())
 
 
-PLAN = ("## Existing behaviour to protect\nNone: the repository has no tests for this code\n\n## New tests\n"
-        "| Requirement | Test | Fails today because |\n|---|---|---|\n| the guard refuses a guest | test_a_guest_is_refused | no check |\n\n## Steps\n"
-        "- [{0}] 1. Pin the admin path. Done when: the test passes. Tests: test_an_admin_passes. (~10 min){1}\n"
-        "- [ ] 2. Refuse a guest. Done when: the test passes. Tests: test_a_guest_is_refused. (~20 min)\n"
-        "- [ ] 3. Raise a draft PR against main [after-review]. Done when: it is open. (~5 min)\n"
-        "- [ ] 4. Run hw-employee finish and report (HW:DONE)\n")
+PLAN = (
+    "## Existing behaviour to protect\nNone: the repository has no tests for this code\n\n## New tests\n"
+    "| Requirement | Test | Fails today because |\n|---|---|---|\n| the guard refuses a guest | test_a_guest_is_refused | no check |\n\n## Steps\n"
+    "- [{0}] 1. Pin the admin path. Done when: the test passes. Tests: test_an_admin_passes. (~10 min){1}\n"
+    "- [ ] 2. Refuse a guest. Done when: the test passes. Tests: test_a_guest_is_refused. (~20 min)\n"
+    "- [ ] 3. Raise a draft PR against main [after-review]. Done when: it is open. (~5 min)\n"
+    "- [ ] 4. Run hw-employee finish and report (HW:DONE)\n"
+)
 
 
 class FourStepTests(AssignCase):
@@ -412,8 +485,12 @@ class FourStepTests(AssignCase):
         """A second repository on the task, with its own brief and plan file: (what `spawn` takes for it, its plan file)."""
         web, plan_file = self.root / "web", self.profile / "briefs" / "T20-web-plan.md"
         web.mkdir()
-        for cmd in (["init", "-q", "-b", "main"], ["config", "user.email", "t@t"], ["config", "user.name", "t"],
-                    ["commit", "-q", "--allow-empty", "-m", "init"]):
+        for cmd in (
+            ["init", "-q", "-b", "main"],
+            ["config", "user.email", "t@t"],
+            ["config", "user.name", "t"],
+            ["commit", "-q", "--allow-empty", "-m", "init"],
+        ):
             hwlib.git(web, *cmd)
         projects = json.loads(hwlib.PROJECTS_PATH.read_text())
         projects["repos"]["web"] = {"path": str(web), "dev_base": "main"}
@@ -448,10 +525,14 @@ class FourStepTests(AssignCase):
 
     def test_a_plan_session_may_write_its_plan_and_nothing_in_the_worktree(self):
         import hwdeny
+
         manifest = self.z.emp.load_manifest("plan")
+
         def edit(path):
-            return hwdeny.decide({"tool_name": "Write", "tool_input": {"file_path": str(path)}, "cwd": str(self.worktree)},
-                                 manifest, self.worktree, self.profile)
+            return hwdeny.decide(
+                {"tool_name": "Write", "tool_input": {"file_path": str(path)}, "cwd": str(self.worktree)}, manifest, self.worktree, self.profile
+            )
+
         self.assertIsNone(edit(self.plan_file))
         self.assertTrue(edit(self.worktree / "guard.py"))
         self.assertTrue(edit(self.profile / "briefs" / "T20-api.md"))  # not the brief either
@@ -466,8 +547,9 @@ class FourStepTests(AssignCase):
         self.refused("build", "has not been checked against the brief")  # reading it is not the check
         self.assertIn("recorded; a build may start on T20", self.hw(self.z.cmd_plan, "check", "T20", "ok"))
         self.assertEqual(self.session(self.spawn("build"))["hat"], "build")
-        self.assertIn(f"The plan is written: {self.plan_file}. Follow it and tick it; do not write another. Start at step 1: Pin the admin path. ",
-                      self.first_prompt())
+        self.assertIn(
+            f"The plan is written: {self.plan_file}. Follow it and tick it; do not write another. Start at step 1: Pin the admin path. ", self.first_prompt()
+        )
 
     def test_a_plan_a_build_cannot_follow_is_not_checked_off(self):
         self.planned()
@@ -477,8 +559,9 @@ class FourStepTests(AssignCase):
 
     def test_a_plan_check_holds_what_hw_plan_check_holds(self):
         self.planned()
-        self.plan_file.write_text(PLAN.format(" ", "").replace(" Done when: the test passes. Tests: test_a_guest_is_refused. (~20 min)",
-                                                               " Tests: test_a_guest_is_refused."))
+        self.plan_file.write_text(
+            PLAN.format(" ", "").replace(" Done when: the test passes. Tests: test_a_guest_is_refused. (~20 min)", " Tests: test_a_guest_is_refused.")
+        )
         said = self.hw(self.z.cmd_plan, "check", "T20", "ok", code=1)
         self.assertIn("step 2: no 'Done when'", said)
         self.assertIn("step 2: no time estimate", said)
@@ -501,13 +584,84 @@ class FourStepTests(AssignCase):
         web, web_plan = self.second_repo()
         self.planned()
         self.planned(plan_file=web_plan, **web)
-        (self.profile / "config" / "settings.json").write_text(json.dumps({"plan_approval": True}))
+        self.approval_by_hand()
         for repo in ("api", "web"):
             self.hw(self.z.cmd_plan, "check", "T20", f"repo={repo}", "ok")
         self.assertIn("say which with repo=api or repo=web", self.hw(self.z.cmd_plan, "approve", "T20", "go", code=1))
         self.assertIn("recorded; a build may start on T20", self.hw(self.z.cmd_plan, "approve", "T20", "repo=web", "go"))
         self.refused("build", "plan approval is on and the user has not approved this plan")
         self.assertEqual(self.session(self.spawn("build", **web))["hat"], "build")
+
+    def approval_by_hand(self, rule=False):
+        """Plan approval on; the rule that approves a plan with nothing open at its check off unless `rule`."""
+        settings = {"plan_approval": True} | ({} if rule else {"auto_plan_approval": False})
+        (self.profile / "config" / "settings.json").write_text(json.dumps(settings))
+
+    def approvals(self):
+        return [r[0] for r in self.conn.execute("SELECT text FROM events WHERE task_id=20 AND kind='plan-approve'")]
+
+    def test_a_checked_plan_with_nothing_open_is_approved_by_rule(self):
+        self.planned()
+        self.approval_by_hand(rule=True)
+        said = self.hw(self.z.cmd_plan, "check", "T20", "ok")
+        self.assertIn("recorded; a build may start on T20", said)
+        self.assertEqual(len(self.approvals()), 1)
+        self.assertIn("approved by rule: no product, design or business decision open", self.approvals()[0])
+        self.assertEqual(self.session(self.spawn("build"))["hat"], "build")
+
+    def test_a_plan_with_an_open_decision_still_waits_for_the_user(self):
+        self.planned()
+        self.approval_by_hand(rule=True)
+        self.hw(self.z.cmd_plan, "check", "T20", "ok", "open=Product")
+        self.assertEqual(self.approvals(), [])
+        (check,) = [r[0] for r in self.conn.execute("SELECT text FROM events WHERE task_id=20 AND kind='plan-check'")]
+        self.assertIn("open=Product", check)
+        self.refused("build", "plan approval is on and the user has not approved this plan")
+
+    def test_an_open_question_of_the_task_keeps_the_plan_for_the_user(self):
+        self.planned()
+        self.approval_by_hand(rule=True)
+        self.conn.execute("INSERT INTO questions(task_id, question, status, asked_at) VALUES (20, 'Which copy?', 'open', 'x')")
+        self.conn.commit()
+        qid = self.conn.execute("SELECT MAX(id) FROM questions").fetchone()[0]
+        said = self.hw(self.z.cmd_plan, "check", "T20", "ok")
+        self.assertEqual(self.approvals(), [])
+        self.assertIn(f"Q{qid} is open on T20: the user approves this plan", said)
+
+    def test_a_plan_whose_session_left_follow_ups_waits_for_the_user(self):
+        sid = self.planned()
+        self.approval_by_hand(rule=True)
+        self.z.log_event(self.conn, 20, "follow-ups", f"S{sid}: Design decisions D1-D3 open")
+        self.conn.commit()
+        said = self.hw(self.z.cmd_plan, "check", "T20", "ok")
+        self.assertEqual(self.approvals(), [])
+        self.assertIn(f"S{sid} left follow-ups on T20: the user approves this plan", said)
+        self.refused("build", "plan approval is on and the user has not approved this plan")
+        task = self.conn.execute("SELECT * FROM tasks WHERE id=20").fetchone()
+        self.assertIn("plan awaiting approval", [n["kind"] for n in self.z.needs_input(self.conn, [task])])
+
+    def test_follow_ups_of_an_earlier_plan_session_do_not_hold_the_plan(self):
+        first = self.planned()
+        self.z.log_event(self.conn, 20, "follow-ups", f"S{first}: Design decisions D1-D3 open")
+        self.conn.commit()
+        self.planned()
+        self.approval_by_hand(rule=True)
+        self.hw(self.z.cmd_plan, "check", "T20", "ok")
+        self.assertEqual(len(self.approvals()), 1)
+
+    def test_open_takes_product_design_or_business(self):
+        self.planned()
+        self.approval_by_hand(rule=True)
+        said = self.hw(self.z.cmd_plan, "check", "T20", "ok", "open=Engineering", code=1)
+        self.assertIn("open= takes Product, Design or Business, not 'Engineering'", said)
+        self.assertIsNone(self.conn.execute("SELECT 1 FROM events WHERE task_id=20 AND kind LIKE 'plan-%'").fetchone())
+
+    def test_with_plan_approval_by_rule_off_every_plan_waits_for_the_user(self):
+        self.planned()
+        self.approval_by_hand()
+        self.hw(self.z.cmd_plan, "check", "T20", "ok")
+        self.assertEqual(self.approvals(), [])
+        self.refused("build", "plan approval is on and the user has not approved this plan")
 
     def test_a_new_plan_needs_a_new_check(self):
         self.planned()
@@ -517,12 +671,40 @@ class FourStepTests(AssignCase):
 
     def test_plan_approval_is_off_by_default_and_when_on_a_build_waits_for_the_users_words(self):
         self.planned()
+        self.approval_by_hand()
         self.hw(self.z.cmd_plan, "check", "T20", "ok")
-        (self.profile / "config" / "settings.json").write_text(json.dumps({"plan_approval": True}))
         self.refused("build", "plan approval is on and the user has not approved this plan")
         self.assertIn("recorded; a build may start on T20", self.hw(self.z.cmd_plan, "approve", "T20", "looks right, go"))
         self.assertIn('"looks right, go"', self.conn.execute("SELECT text FROM events WHERE kind='plan-approve'").fetchone()[0])
         self.assertEqual(self.session(self.spawn("build"))["hat"], "build")
+
+    def plan_records(self):
+        """{kind: (ts, text)} of the plan's check and approval events."""
+        return {r[0]: (r[1], r[2]) for r in self.conn.execute("SELECT kind, ts, text FROM events WHERE task_id=20 AND kind IN ('plan-check', 'plan-approve')")}
+
+    def test_the_builds_first_prompt_cites_the_plans_check_and_approval(self):
+        self.planned()
+        self.approval_by_hand()
+        self.hw(self.z.cmd_plan, "check", "T20", "ok")
+        self.hw(self.z.cmd_plan, "approve", "T20", "Approve")
+        self.spawn("build")
+        (check_ts, check), (approve_ts, approve) = map(self.plan_records().get, ("plan-check", "plan-approve"))
+        self.assertIn(
+            f"Its plan is on record as checked ({check_ts}: \"{check}\") and approved ({approve_ts}: "
+            f"\"{approve}\"): an AI-DLC plan's `Status: approved on <date>` cites both. ",
+            self.first_prompt(),
+        )
+
+    def test_with_approval_off_the_builds_first_prompt_says_so(self):
+        self.planned()
+        self.hw(self.z.cmd_plan, "check", "T20", "ok")
+        self.spawn("build")
+        check_ts, check = self.plan_records()["plan-check"]
+        self.assertIn(
+            f"Its plan is on record as checked ({check_ts}: \"{check}\"); plan approval is off, so it needs "
+            f"no approval: an AI-DLC plan's `Status: approved on <date>` cites the check. ",
+            self.first_prompt(),
+        )
 
     def test_the_users_words_may_begin_like_a_repo_argument(self):
         self.planned()
@@ -553,8 +735,7 @@ class FourStepTests(AssignCase):
         self.finish(self.spawn("build"))  # the first build stopped after step 1
         self.spawn("build")
         prompt = self.first_prompt()
-        self.assertIn("1 of its 4 steps are ticked: do not redo a ticked step, its evidence is on its line. "
-                      "Continue from step 2: Refuse a guest. ", prompt)
+        self.assertIn("1 of its 4 steps are ticked: do not redo a ticked step, its evidence is on its line. Continue from step 2: Refuse a guest. ", prompt)
         self.assertNotIn("Pin the admin path", prompt)
 
     def test_a_fix_round_on_a_finished_plan_adds_its_steps_below(self):
@@ -635,22 +816,31 @@ class AnalystTests(AssignCase):
         self.brief.write_text(self.analyst_brief(self.report, self.evidence))
 
     def analyst_brief(self, report, evidence):
-        return (f"# Brief\n\n## Report\n- Report: `{report}`\n- Evidence folder: `{evidence}`\n\n"
-                f"## Plan\n- The plan file is `{self.plan_file}`.\n\n## Definition of done\n- a report\n")
+        return (
+            f"# Brief\n\n## Report\n- Report: `{report}`\n- Evidence folder: `{evidence}`\n\n"
+            f"## Plan\n- The plan file is `{self.plan_file}`.\n\n## Definition of done\n- a report\n"
+        )
 
     def test_an_analyst_needs_a_report_and_evidence_folder_inside_the_profile(self):
         self.brief.write_text(BRIEF)
         self.refused("analyst", "an analyst brief needs a '## Report' section")
         self.brief.write_text(self.analyst_brief(self.report, self.evidence).replace("- Evidence folder", "- Evidence"))
         self.refused("analyst", "an analyst brief needs a '## Report' section")
-        for report, evidence in ((self.root / "report.md", self.evidence), (self.report, self.root / "evidence"),
-                                 (self.briefs / "T20-*.md", self.evidence)):
+        for report, evidence in ((self.root / "report.md", self.evidence), (self.report, self.root / "evidence"), (self.briefs / "T20-*.md", self.evidence)):
             self.brief.write_text(self.analyst_brief(report, evidence))
             self.refused("analyst", "must be a plain path inside the profile")
         # an evidence folder opens everything below it to the analyst: only a task's own folder under .cache/evidence/
         for evidence in (self.briefs, self.profile / ".cache" / "evidence"):
             self.brief.write_text(self.analyst_brief(self.report, evidence))
             self.refused("analyst", "must be a folder under .cache/evidence/")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
+
+    def test_spawn_names_every_problem_of_an_analyst_brief_at_once(self):
+        brief = self.analyst_brief(self.report, self.briefs)  # evidence outside .cache/evidence/
+        self.brief.write_text(brief[: brief.index("## Plan")] + brief[brief.index("## Definition of done") :])
+        self.refused("analyst", "lacks ## Plan")
+        self.assertIn("must be a folder under .cache/evidence/", self.output.getvalue())
+        self.assertEqual(self.output.getvalue().count("hw: "), 1)  # one refusal
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
 
     def test_an_analyst_starts_without_a_plan_session_and_is_told_its_report_and_evidence(self):
@@ -664,8 +854,14 @@ class AnalystTests(AssignCase):
         self.assertIn("HW_REPORT=briefs/T20-api-report.md", env)
         self.assertIn("HW_EVIDENCE=.cache/evidence/T20", env)
         prompt = self.mock_prompt_worker.call_args.args[1]
-        for said in ("You wear the analyst hat.", f"Your plan file is {self.plan_file}", f"your report is {self.report}",
-                     f"your evidence goes in {self.evidence}", "`hw-employee finish`", "`analysis` skill"):
+        for said in (
+            "You wear the analyst hat.",
+            f"Your plan file is {self.plan_file}",
+            f"your report is {self.report}",
+            f"your evidence goes in {self.evidence}",
+            "`hw-employee finish`",
+            "`analysis` skill",
+        ):
             self.assertIn(said, prompt)
         self.assertTrue(self.evidence.is_dir())  # made for it: its guard lets it write inside, not create the folder's parents
 
@@ -708,7 +904,8 @@ class WatcherAndStartTests(AssignCase):
         self.finish(build)
         self.spawn("review")
         (self.profile / "briefs" / "T20-review-S2-plan.md").write_text(
-            "- [x] 1. Read the diff\n- [ ] 2. Run the suite\n- [ ] 3. Run hw-employee finish and report (HW:DONE)\n")
+            "- [x] 1. Read the diff\n- [ ] 2. Run the suite\n- [ ] 3. Run hw-employee finish and report (HW:DONE)\n"
+        )
         digest = "\n".join(self.z.render_brief(self.conn, live={}))
         self.assertIn("S2 T20 review-t20 running/GONE · review 1/3", digest)  # not the build plan's 2/2
         status = self.z.render_status(self.conn, live={})
@@ -718,13 +915,49 @@ class WatcherAndStartTests(AssignCase):
 
     def test_start_reports_the_crew_but_no_employee_board(self):
         labels = []
-        with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "cmd_lock"), \
-                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "watcher_alive", return_value=None), \
-                patch.object(self.z, "queue_pending", return_value=[]), \
-                patch.object(self.z, "script_findings", side_effect=lambda label, *a, **k: labels.append(label) or []):
+        with (
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "cmd_lock"),
+            patch.object(self.z, "live_agents", return_value={}),
+            patch.object(self.z, "watcher_alive", return_value=None),
+            patch.object(self.z, "queue_pending", return_value=[]),
+            patch.object(self.z, "script_findings", side_effect=lambda label, *a, **k: labels.append(label) or []),
+        ):
             self.z.cmd_start([])
-        self.assertEqual(labels, ["sessions out of step with the DB (hw-crew)", "core commits not on main yet (hw-core-sync)",
-                                  "git guard (hw-guard)"])
+        self.assertEqual(labels, ["sessions out of step with the DB (hw-crew)", "core commits not on main yet (hw-core-sync)", "git guard (hw-guard)"])
+
+    def test_start_leaves_arming_the_watcher_to_the_stop_hook(self):
+        self.spawn("build")  # a tracked session
+        (self.profile / "config" / "settings.json").write_text(json.dumps({"runtime": "claude"}))
+        event = {"id": 1, "ts": "2026-12-18 07:00", "text": "S1 asks"}
+        with (
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "cmd_lock"),
+            patch.object(self.z, "live_agents", return_value={}),
+            patch.object(self.z, "watcher_alive", return_value=None),
+            patch.object(self.z, "queue_pending", return_value=[event]),
+            patch.object(self.z, "script_findings", return_value=[]),
+        ):
+            self.z.cmd_start([])
+        out = self.output.getvalue()
+        self.assertIn("watcher: NOT RUNNING; the Stop hook arms it at the end of this turn\n", out)
+        self.assertIn("Un-acked wake events (handle them; the Stop hook retires each once a turn that read it ends):", out)
+        self.assertNotIn("watch --once", out)
+        self.assertNotIn("bin/hw ack", out)
+
+    def test_start_checks_live_sessions_only(self):
+        calls = []
+        with (
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "cmd_lock"),
+            patch.object(self.z, "live_agents", return_value={}),
+            patch.object(self.z, "watcher_alive", return_value=None),
+            patch.object(self.z, "queue_pending", return_value=[]),
+            patch.object(self.z, "start_closed_work_check", create=True),
+            patch.object(self.z, "script_findings", side_effect=lambda label, *a, **k: calls.append(a) or []),
+        ):
+            self.z.cmd_start([])
+        self.assertEqual(calls[0], ("hw-crew", "reconcile", "--only", "live"))
 
 
 class FakeOpenCodeServer:
@@ -755,8 +988,10 @@ class FakeOpenCodeServer:
             state = {"status": "error" if denied else "completed", "input": {"command": command}}
             if denied:
                 state["error"] = {"type": "unknown", "message": f"{command.rsplit('-', 1)[0]}: canary: `{command}` is denied, so the guard is live"}
-            return [{"type": "user", "text": "x"}, {"type": "assistant", "content": [
-                {"type": "reasoning", "text": "x"}, {"type": "tool", "name": "shell", "executed": False, "state": state}]}]
+            return [
+                {"type": "user", "text": "x"},
+                {"type": "assistant", "content": [{"type": "reasoning", "text": "x"}, {"type": "tool", "name": "shell", "executed": False, "state": state}]},
+            ]
         return {"version": "2.2.7"} if path == "/info" else None
 
     def prompts(self):
@@ -776,7 +1011,7 @@ class OpenCodeTests(AssignCase):
         return next(c for c in self.herdr_calls if c[:3] == ["herdr", "agent", "start"])
 
     def after_dashes(self, call):
-        return call[call.index("--") + 1:]
+        return call[call.index("--") + 1 :]
 
     def refused_start(self, text, **extra):
         """A spawn that created the session row but refused the worker: nothing started in its pane, no brief."""
@@ -807,19 +1042,21 @@ class OpenCodeTests(AssignCase):
         self.assertTrue(env["OPENCODE_PASSWORD"])
         serve = next(c for c in self.herdr_calls if c[:3] == ["herdr", "pane", "run"])
         # in the worker's own pane, in the background: its shell commands run in this server, and the pane is its identity
-        port = re.fullmatch(rf"opencode serve --print-logs --log-level warn --hostname 127\.0\.0\.1 --port (\d+) > {re.escape(str(self.kit_dir))}/server\.log 2>&1 &", serve[4]).group(1)
+        port = re.fullmatch(
+            rf"opencode serve --print-logs --log-level warn --hostname 127\.0\.0\.1 --port (\d+) > {re.escape(str(self.kit_dir))}/server\.log 2>&1 &", serve[4]
+        ).group(1)
         self.assertEqual(serve[3], "p1")
         self.assertNotIn(["herdr", "pane", "split"], [c[:3] for c in self.herdr_calls])
         url = f"http://127.0.0.1:{port}"
         created = next(body for method, path, body in self.server.calls if (method, path) == ("POST", "/session"))
-        self.assertEqual(created, {"location": {"directory": str(self.worktree)}, "title": "review-t20",
-                                   "model": {"providerID": "acme", "id": "base", "variant": "xhigh"}})
+        self.assertEqual(
+            created, {"location": {"directory": str(self.worktree)}, "title": "review-t20", "model": {"providerID": "acme", "id": "base", "variant": "xhigh"}}
+        )
         start = self.start_call()
         self.assertEqual((start[start.index("--kind") + 1], start[start.index("--timeout") + 1]), ("opencode", "180000"))
         self.assertEqual(self.after_dashes(start), ["--server", url, "--auto", "--session", "ses_test1"])  # no --model: the TUI has none
         s = self.session(sid)
-        self.assertEqual((s["status"], s["claude_session_id"], s["model"], s["effort"]),
-                         ("running", "ses_test1", "acme/base", "xhigh"))
+        self.assertEqual((s["status"], s["claude_session_id"], s["model"], s["effort"]), ("running", "ses_test1", "acme/base", "xhigh"))
         event = self.conn.execute("SELECT text FROM events WHERE kind='spawn'").fetchone()[0]
         self.assertIn("model acme/base variant xhigh (opencode.json)", event)
         self.assertIn("runtime opencode, session ses_test1", event)
@@ -836,8 +1073,9 @@ class OpenCodeTests(AssignCase):
         self.server.calls.clear()
         sid = self.spawn("qa", runtime="opencode", model="acme/sub/m-2")
         self.assertEqual(self.server.calls[1][2]["model"], {"providerID": "acme", "id": "sub/m-2", "variant": "high"})
-        self.assertIn("model acme/sub/m-2 variant high (given to spawn)",
-                      self.conn.execute("SELECT text FROM events WHERE kind='spawn' ORDER BY id DESC").fetchone()[0])
+        self.assertIn(
+            "model acme/sub/m-2 variant high (given to spawn)", self.conn.execute("SELECT text FROM events WHERE kind='spawn' ORDER BY id DESC").fetchone()[0]
+        )
         self.assertEqual(self.session(sid)["model"], "acme/sub/m-2")
 
     def test_a_variant_outside_claudes_effort_list_is_passed_on_and_claude_still_refuses_it(self):
@@ -849,9 +1087,13 @@ class OpenCodeTests(AssignCase):
 
     def test_without_a_model_an_opencode_worker_is_refused_because_its_server_would_pick_one(self):
         (self.profile / "config" / "opencode.json").unlink()
-        self.refused("review", "no model is set for OpenCode (config/opencode.json), and a session created without one runs whatever "
-                               "OpenCode's server picks, not the user's choice. Ask the user which model to use, then "
-                               "`bin/hw configure --model <provider/model>`", runtime="opencode")
+        self.refused(
+            "review",
+            "no model is set for OpenCode (config/opencode.json), and a session created without one runs whatever "
+            "OpenCode's server picks, not the user's choice. Ask the user which model to use, then "
+            "`bin/hw configure --model <provider/model>`",
+            runtime="opencode",
+        )
         self.assertEqual(self.server.calls, [])
         self.assertIsNone(self.conn.execute("SELECT 1 FROM sessions").fetchone())
 
@@ -902,8 +1144,9 @@ class OpenCodeTests(AssignCase):
 
     def test_a_tui_that_does_not_become_ready_fails_the_worker_after_the_canary(self):
         stubbed = self.mock_run.side_effect
-        self.mock_run.side_effect = lambda cmd, **k: (subprocess.CompletedProcess(cmd, 1, "", "agent_not_ready")
-                                                      if cmd[:3] == ["herdr", "agent", "start"] else stubbed(cmd, **k))
+        self.mock_run.side_effect = lambda cmd, **k: (
+            subprocess.CompletedProcess(cmd, 1, "", "agent_not_ready") if cmd[:3] == ["herdr", "agent", "start"] else stubbed(cmd, **k)
+        )
         self.refused("review", "agent start did not report ready", runtime="opencode")
         self.assertEqual(self.conn.execute("SELECT status FROM sessions").fetchone()[0], "failed")
         self.assertEqual(len(self.server.prompts()), 1)  # the canary only
@@ -936,8 +1179,9 @@ class OpenCodeTests(AssignCase):
 
     def test_the_opencode_plugin_of_a_project_without_worktrees_holds_the_scratch_folder(self):
         """On OpenCode the guard runs from the plugin, with the plugin's environment: HW_SCRATCH has to be in it."""
-        (self.profile / "config" / "projects.json").write_text(json.dumps({
-            "worktree_root": str(self.wt_root), "repos": {"api": {"path": str(self.repo), "dev_base": "main", "worktrees": False}}}))
+        (self.profile / "config" / "projects.json").write_text(
+            json.dumps({"worktree_root": str(self.wt_root), "repos": {"api": {"path": str(self.repo), "dev_base": "main", "worktrees": False}}})
+        )
         self.spawn("qa", runtime="opencode")
         plugin = (self.kit_dir.parent / "qa-t20-opencode" / "plugins" / "hw-deny" / "index.js").read_text()
         self.assertIn(f'"HW_SCRATCH": "{self.repo / "T20-qa-t20"}"', plugin)
@@ -949,23 +1193,65 @@ class OpenCodeTests(AssignCase):
                 os.environ.pop(k, None)
             with patch.object(self.z, "pane_session", return_value=None):
                 self.assertEqual((self.z.me()["agent_session"], self.z.me()["pid"]), ("oc-1", 4242))
-        self.conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) "
-                          "VALUES (20,'api','main','b','/w','a','running','x','x')")
+        self.conn.execute(
+            "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) VALUES (20,'api','main','b','/w','a','running','x','x')"
+        )
         self.conn.commit()
         armed = []  # a Claude Herdwright relies on its Stop hooks: start does not arm (an OpenCode one: test_hw_coordinator)
-        with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "cmd_lock"), \
-                patch.object(self.z, "live_agents", return_value={}), patch.object(self.z, "queue_pending", return_value=[]), \
-                patch.object(self.z, "script_findings", return_value=[]), \
-                patch.object(self.z, "watcher_alive", return_value=None), \
-                patch.object(self.z, "arm_watcher", side_effect=lambda: armed.append(1)):
+        with (
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "cmd_lock"),
+            patch.object(self.z, "live_agents", return_value={}),
+            patch.object(self.z, "queue_pending", return_value=[]),
+            patch.object(self.z, "script_findings", return_value=[]),
+            patch.object(self.z, "watcher_alive", return_value=None),
+            patch.object(self.z, "arm_watcher", side_effect=lambda: armed.append(1)),
+        ):
             self.z.cmd_start([])
         self.assertEqual(armed, [])
-        self.assertIn("watcher: NOT RUNNING — arm it: bin/hw watch --once (background)", self.output.getvalue())
+        self.assertIn("watcher: NOT RUNNING; the Stop hook arms it at the end of this turn", self.output.getvalue())
 
 
 class RenderedPolicyTests(AssignCase):
     def kit(self, hat):
         return self.z.hat_kit(hat, 7, "review-t20", self.worktree)
+
+    def start(self, hat):
+        """What a Claude session of `hat` is started with: its settings file's contents and its launch arguments."""
+        kit, _ = self.kit(hat)
+        return json.loads(kit["claude_settings"].read_text()), self.z.claude_launch(f"{hat}-t20", None, None, kit)
+
+    def test_a_tool_the_rules_forbid_is_not_offered(self):
+        for hat in self.z.emp.hat_names():
+            self.assertIn("AskUserQuestion", self.start(hat)[0]["permissions"]["deny"], hat)
+
+    def test_the_five_unused_built_in_tools_are_not_offered(self):
+        for hat in self.z.emp.hat_names():
+            for tool in ("Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents", "ShareOnboardingGuide"):
+                self.assertIn(tool, self.start(hat)[0]["permissions"]["deny"], f"{hat}: {tool}")
+
+    def test_the_skill_list_is_off_for_every_hat(self):
+        """`Skill` denied takes the skill list out of the start; a hat's skills still load (`hw-employee skill show`:
+        test_hw_worker_skills.py) and the first prompt names them (FirstPromptTests there)."""
+        for hat in self.z.emp.hat_names():
+            self.assertIn("Skill", self.start(hat)[0]["permissions"]["deny"], hat)
+
+    def test_a_connector_is_on_only_for_the_hats_the_profile_names(self):
+        (self.profile / "config" / "settings.json").write_text(
+            json.dumps({"worker": {"connectors": {"designs": ["build", "qa"], "pages": [], "Claude in Chrome": ["build"]}}})
+        )
+        settings, launch = self.start("build")
+        self.assertEqual(settings["deniedMcpServers"], [{"serverName": "pages"}])  # `designs` stays on for a build
+        self.assertNotIn("--no-chrome", launch)
+        settings, launch = self.start("review")
+        self.assertEqual(settings["deniedMcpServers"], [{"serverName": "designs"}, {"serverName": "pages"}])
+        self.assertIn("--no-chrome", launch)
+
+    def test_a_profile_that_names_no_connector_turns_none_off(self):
+        for hat in self.z.emp.hat_names():
+            settings, launch = self.start(hat)
+            self.assertNotIn("deniedMcpServers", settings, hat)
+            self.assertNotIn("--no-chrome", launch, hat)
 
     def test_claude_gets_a_settings_hook_with_the_deny_and_stop_guard(self):
         kit, env = self.kit("review")
@@ -976,13 +1262,13 @@ class RenderedPolicyTests(AssignCase):
         self.assertEqual(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"], str(HOME / "bin" / "hw-deny"))
         self.assertEqual(settings["hooks"]["Stop"][0]["hooks"][0]["command"], f"{HOME / 'bin' / 'hw-employee'} stop-guard")
         self.assertIn("HW_HAT=review", env)
-        self.assertEqual(settings["permissions"]["deny"], [])  # no profile setting: nothing is denied by name
+        self.assertEqual(settings["permissions"]["deny"], CORE_TOOLS_OFF)  # no profile setting: only what core turns off
 
     def test_claude_settings_deny_the_tools_the_profile_names(self):
         tools = ["mcp__tracker__createIssue", "mcp__wiki__updatePage"]
         (self.profile / "config" / "settings.json").write_text(json.dumps({"worker": {"deny_tools": tools}}))
         kit, _ = self.kit("build")
-        self.assertEqual(json.loads(kit["claude_settings"].read_text())["permissions"]["deny"], tools)
+        self.assertEqual(json.loads(kit["claude_settings"].read_text())["permissions"]["deny"], CORE_TOOLS_OFF + tools)
 
 
 if __name__ == "__main__":

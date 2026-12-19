@@ -4,7 +4,9 @@ A `World` is everything one test needs. The real `bin/hw` runs as a subprocess a
 would run it: in a (fake) herdr pane, with its own agent session. Nothing here reads or writes the real profile, the
 real herdr or the network: the environment of every command is built from scratch (see `World.env`).
 """
+
 import atexit
+import contextlib
 import fcntl
 import json
 import os
@@ -41,26 +43,43 @@ FILL = re.compile(r"<FILL\b[^>\n]*>")  # what `bin/hw brief` leaves for the coor
 
 def ask(*questions):
     """Acts of a worker asking: one status line per question, then the HW:QUESTION block in the same words."""
-    return [*({"status": f"needs-decision: {q}"} for q in questions),
-            {"block": "QUESTION", "text": "\n".join(f"{n}. {q}" for n, q in enumerate(questions, 1))}]
+    return [*({"status": f"needs-decision: {q}"} for q in questions), {"block": "QUESTION", "text": "\n".join(f"{n}. {q}" for n, q in enumerate(questions, 1))}]
 
 
 def done(summary, qa, pr="not raised", branch="task/demo"):
     """Acts of a worker reporting: the status line, then the HW:DONE block."""
     url = pr if pr.startswith("http") else "none"
-    return [{"status": f"done: {summary}; pr={url}; qa={qa}"},
-            {"block": "DONE", "text": f"Summary: {summary}\nBranch: {branch}  Commits: abc1234\nPR: {pr}\n"
-                                      f"QA: {qa}\nFollow-ups: none\nLearnings: none"}]
+    return [
+        {"status": f"done: {summary}; pr={url}; qa={qa}"},
+        {"block": "DONE", "text": f"Summary: {summary}\nBranch: {branch}  Commits: abc1234\nPR: {pr}\nQA: {qa}\nFollow-ups: none\nLearnings: none"},
+    ]
 
 
 def clean_env(home, **extra):
     """An environment built from scratch for a command under test: the fakes first on PATH, a throwaway HOME, git
     without the user's own config, and none of the caller's Herdwright, Claude, herdr or git variables."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(FOREIGN)}
-    return env | {"PATH": f"{FAKES / 'bin'}{os.pathsep}{env['PATH']}", "HOME": str(home), "PYTHONDONTWRITEBYTECODE": "1",
-                  "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-                  "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
-                  "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.invalid", "FAKE_PYCACHE_DIR": PYCACHE} | extra
+    return (
+        env
+        | {
+            "PATH": f"{FAKES / 'bin'}{os.pathsep}{env['PATH']}",
+            "HOME": str(home),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@example.invalid",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@example.invalid",
+            "FAKE_PYCACHE_DIR": PYCACHE,
+            # a detached `git maintenance run --auto` outlives its command and writes into the world while the
+            # test removes it (T394); origin.git sets it too, as a push's receiving side drops GIT_CONFIG_*
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "maintenance.autoDetach",
+            "GIT_CONFIG_VALUE_0": "false",
+        }
+        | extra
+    )
 
 
 def free_port():
@@ -92,12 +111,14 @@ def template():
 
         def git(*args, cwd):
             subprocess.run(["git", *args], cwd=cwd, env=clean_env(root), check=True, capture_output=True)
+
         (root / REPO).mkdir()
         git("init", "-q", "-b", BASE, cwd=root / REPO)
         (root / REPO / "README.md").write_text("demo\n")
         git("add", "-A", cwd=root / REPO)
         git("commit", "-q", "-m", "Start", cwd=root / REPO)
         git("init", "-q", "--bare", "origin.git", cwd=root)
+        git("config", "maintenance.autoDetach", "false", cwd=root / "origin.git")
         git("remote", "add", "origin", str(root / "origin.git"), cwd=root / REPO)
         git("push", "-q", "origin", BASE, cwd=root / REPO)
     return Path(_template.name).resolve()
@@ -110,6 +131,7 @@ class World:
         self.case, self.runtime = case, runtime
         tmp = tempfile.TemporaryDirectory()
         case.addCleanup(tmp.cleanup)
+        case.addCleanup(self.end_servers)  # runs just before the folder is removed, after every other cleanup
         self.root = Path(tmp.name).resolve()
         self.profile = self.root / "profile"
         self.herdr = self.root / "herdr"
@@ -124,8 +146,9 @@ class World:
         (self.profile / "profile.md").write_text("# Throwaway test profile\n")
         (self.profile / "config" / "settings.json").write_text(json.dumps({"runtime": runtime}))
         (self.profile / "config" / f"{runtime}.json").write_text(json.dumps(MODELS[runtime]))  # what bin/hw-setup asks for
-        (self.profile / "config" / "projects.json").write_text(json.dumps(
-            {"worktree_root": str(self.worktrees), "repos": {REPO: {"path": str(self.repo), "role": "demo repo"}}}))
+        (self.profile / "config" / "projects.json").write_text(
+            json.dumps({"worktree_root": str(self.worktrees), "repos": {REPO: {"path": str(self.repo), "role": "demo repo"}}})
+        )
         shutil.copytree(template() / REPO, self.repo)
         shutil.copytree(template() / "origin.git", self.root / "origin.git")
         self.git("remote", "set-url", "origin", str(self.root / "origin.git"))
@@ -138,10 +161,14 @@ class World:
         """The environment of a command run by `coordinator` (default: the first one). On OpenCode `start` and `spawn`
         start the long-lived watcher only in a world that is about it (`self.daemon`): the other tests look through a
         watcher of their own (`watch_once`, `watch_ticks`), and a profile has one watcher at a time."""
-        return clean_env(self.root / "home", HW_PROFILE_DIR=str(self.profile), FAKE_HERDR_DIR=str(self.herdr),
-                         FAKE_AGENT_SCRIPT=str(self.script_path), **({} if self.daemon else {"FAKE_NO_WATCHER": "1"}),
-                         **({"FAKE_WATCH_SECONDS": str(self.watch_seconds)} if self.watch_seconds else {})
-                         ) | (coordinator or getattr(self, "me", {}))
+        return clean_env(
+            self.root / "home",
+            HW_PROFILE_DIR=str(self.profile),
+            FAKE_HERDR_DIR=str(self.herdr),
+            FAKE_AGENT_SCRIPT=str(self.script_path),
+            **({} if self.daemon else {"FAKE_NO_WATCHER": "1"}),
+            **({"FAKE_WATCH_SECONDS": str(self.watch_seconds)} if self.watch_seconds else {}),
+        ) | (coordinator or getattr(self, "me", {}))
 
     def git(self, *args, cwd=None, check=True):
         r = subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env(), capture_output=True, text=True)
@@ -151,8 +178,7 @@ class World:
 
     def hw(self, *args, coordinator=None, check=True, timeout=90):
         """Run `bin/hw <args>` as a coordinator session. With check, a failure fails the test with the output."""
-        r = subprocess.run([*RUN_HW, *args], env=self.env(coordinator), capture_output=True, text=True,
-                           timeout=timeout, cwd=self.root)
+        r = subprocess.run([*RUN_HW, *args], env=self.env(coordinator), capture_output=True, text=True, timeout=timeout, cwd=self.root)
         if check:
             self.case.assertEqual(r.returncode, 0, f"bin/hw {' '.join(args)}\n{r.stdout}{r.stderr}")
         return r
@@ -187,6 +213,24 @@ class World:
             self.case.assertLess(time.time(), deadline, "the watcher's processes did not stop")
             time.sleep(0.02)
 
+    def end_servers(self):
+        """End the fake OpenCode server of each worker's pane, and what it started, and wait until all of it is gone.
+        `herdr pane run` leaves it in a session of its own, and it ended itself only up to 0.2 s after its world was
+        removed: a request it was still handling (and the agent turn that started) wrote the fake herdr's state back
+        into the folder the test was removing, `Directory not empty` at cleanup on a busy machine (T394). A
+        coordinator's server is a job of the test itself and has cleanups of its own."""
+        jobs = {job.pid for job in self.servers.values()}
+        groups = set()
+        for pane in store.read(self.herdr)["panes"].values():
+            pid = pane.get("server", {}).get("pid")
+            with contextlib.suppress(ProcessLookupError):  # already gone
+                if pid and pid not in jobs:
+                    groups.add(os.getpgid(pid))
+        for group in groups:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(group, signal.SIGTERM)
+        self.wait_for("the servers of the world to end", lambda: not any(map(self.group_alive, groups)), timeout=10)
+
     def coordinator(self, name):
         """A coordinator session in its own pane of the fake herdr, mid-turn (it is the one running the commands).
         Returns the environment that identifies it, as its runtime and herdr set it in a real pane. On OpenCode it is a
@@ -202,8 +246,11 @@ class World:
         else:
             server = {"url": f"http://127.0.0.1:{free_port()}", "password": f"pw-{name}"}
             session, record = f"ses_{name}", self.root / f"coordinator-{name}.json"
-            job = subprocess.Popen(["opencode", "serve", "--port", server["url"].rsplit(":", 1)[1]], stdin=subprocess.DEVNULL,
-                                   env=self.env({}) | {"FAKE_AGENT_PANE": pane, "OPENCODE_PASSWORD": server["password"]})
+            job = subprocess.Popen(
+                ["opencode", "serve", "--port", server["url"].rsplit(":", 1)[1]],
+                stdin=subprocess.DEVNULL,
+                env=self.env({}) | {"FAKE_AGENT_PANE": pane, "OPENCODE_PASSWORD": server["password"]},
+            )
             self.servers[name] = job
             self.case.addCleanup(job.wait, 10)
             self.case.addCleanup(job.terminate)
@@ -215,8 +262,11 @@ class World:
                 state["panes"][pane]["agent"]["argv"] = ["--server", server["url"], "--session", session]
                 state["panes"][pane]["opencode"] = {session: {"directory": str(HOME), "model": None, "messages": []}}
             store.agent_event(pane, "start", env=self.env({}), root=self.herdr)  # the TUI opens: herdr learns its session
-            record.write_text(json.dumps({"runtime": "opencode", "session": session, "server": server, "server_pid": job.pid,
-                                          "guard": "live", "started_at": "2026-01-01 00:00"}))
+            record.write_text(
+                json.dumps(
+                    {"runtime": "opencode", "session": session, "server": server, "server_pid": job.pid, "guard": "live", "started_at": "2026-01-01 00:00"}
+                )
+            )
             identity = {"OPENCODE_SESSION_ID": session, "OPENCODE_PID": str(os.getpid()), "HW_COORDINATOR": str(record)}
         self.coordinators[name] = {"HERDR_PANE_ID": pane} | identity
         return self.coordinators[name]
@@ -253,8 +303,17 @@ class World:
         """`bin/hw spawn` (`start`: its from=); returns the JSON line it prints (session, agent, pane, worktree) when it
         succeeds."""
         brief = brief or self.profile / "briefs" / f"T{tid}-{REPO}.md"
-        r = self.hw("spawn", f"T{tid}", f"repo={REPO}", f"base={BASE}", f"branch={branch}", f"brief={brief}",
-                     f"hat={hat}", *([f"from={start}"] if start else []), check=check)
+        r = self.hw(
+            "spawn",
+            f"T{tid}",
+            f"repo={REPO}",
+            f"base={BASE}",
+            f"branch={branch}",
+            f"brief={brief}",
+            f"hat={hat}",
+            *([f"from={start}"] if start else []),
+            check=check,
+        )
         if r.returncode:
             return r
         return json.loads(next(line for line in r.stdout.splitlines() if line.startswith("{")))
@@ -289,15 +348,48 @@ class World:
 
     def watch_ticks(self, ticks=3, coordinator=None):
         """Let a watcher look at every session `ticks` times, then stop it. Returns what it printed."""
-        p = subprocess.Popen([*RUN_HW, "watch", "0.05"], env=self.env(coordinator), cwd=self.root,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        p = self.watcher(coordinator)
         try:
             self.watch_state_changes(ticks, running=p)
         finally:
-            if p.poll() is None:
-                p.send_signal(signal.SIGTERM)
-            out, _ = p.communicate(timeout=10)
+            out = self.stop(p)
         return out
+
+    def watcher(self, coordinator=None):
+        """A watcher that looks every 0.05 s, until `stop`. It leads a process group of its own (see `stop`)."""
+        return subprocess.Popen(
+            [*RUN_HW, "watch", "0.05"],
+            env=self.env(coordinator),
+            cwd=self.root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+        )
+
+    def stop(self, watcher):
+        """Stop a watcher from `watcher` with everything it started, and wait until all of it is gone: stopped alone,
+        it left the `herdr` call it was making running, which wrote into the world's folder while the test removed it
+        (T409). Returns what it printed."""
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(watcher.pid, signal.SIGTERM)
+        out, _ = watcher.communicate(timeout=10)
+        self.wait_for("the watcher's processes to end", lambda: not self.group_alive(watcher.pid), timeout=10)
+        return out
+
+    def processes(self, program=""):
+        """The processes still running that this world started (they carry its folder in their environment) and whose
+        command line holds `program`, as `pid command`: none may be left when the test ends."""
+        ps = subprocess.run(["ps", "-E", "-ww", "-axo", "pid,stat,command"], capture_output=True, text=True).stdout
+        return [line[:200] for line in ps.splitlines() if program in line and f"FAKE_HERDR_DIR={self.herdr} " in line and " Z" not in line[:12]]
+
+    @staticmethod
+    def group_alive(group):
+        try:
+            os.killpg(group, 0)
+        except OSError:  # none of it left; EPERM on macOS when only exiting (zombie) members remain, as in `stop_watcher`
+            return False
+        return True
 
     def ack_all(self):
         self.hw("ack", "--all")
@@ -391,7 +483,7 @@ class World:
 
     def herdr_calls(self, *prefix):
         """The herdr commands received so far that start with `prefix`."""
-        return [c for c in store.read(self.herdr)["calls"] if c[:len(prefix)] == list(prefix)]
+        return [c for c in store.read(self.herdr)["calls"] if c[: len(prefix)] == list(prefix)]
 
     # ------------------------------------------------------------ making things happen
 
@@ -421,6 +513,14 @@ class World:
             conn.execute("UPDATE sessions SET created_at = strftime('%Y-%m-%d %H:%M', created_at, ?)", (f"-{minutes} minutes",))
         conn.close()
 
+    def age_files(self, folder, minutes):
+        """Stand in for waiting: every file under `folder` last changed `minutes` ago (the stall alarm counts a file
+        changed within STALL_MINUTES as progress)."""
+        then = time.time() - minutes * 60
+        for root, _, files in os.walk(folder):
+            for f in files:
+                os.utime(os.path.join(root, f), (then, then), follow_symlinks=False)
+
     def age_lapses(self, seconds=60):
         """Stand in for waiting: the watcher nudges a worker that stays idle with no report for half a minute. Call it
         while no watcher runs (the watcher keeps this file between its runs)."""
@@ -435,6 +535,7 @@ class World:
 
 class LoopCase(unittest.TestCase):
     """A test case with a fresh world whose coordinator already holds the profile lock."""
+
     RUNTIME = "claude"
 
     def setUp(self):

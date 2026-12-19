@@ -32,6 +32,7 @@ Usage
                                         shows it, the watcher raises an event after an hour)
   options: --skip <sha> (repeatable), --remote <name> (default origin)
 """
+
 import argparse
 import json
 import os
@@ -47,8 +48,7 @@ LEFT_OUT = ("ai-workspace/changes/",)  # never carried to main, but a commit cha
 
 
 def git(*args, cwd=HW_HOME, check=True, env=None):
-    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
-                       env=None if env is None else {**os.environ, **env})
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, env=None if env is None else {**os.environ, **env})
     if check and r.returncode != 0:
         die(f"git {' '.join(args)} failed:\n{r.stdout}{r.stderr}")
     return r
@@ -176,12 +176,13 @@ def outcome_problem(branch, changed, differing):
     if carried := [p for p in changed if p.startswith(PROFILE_PREFIX)]:
         return f"the sync would carry {', '.join(carried)} under {PROFILE_PREFIX} onto {CORE_BRANCH}: refused; {CORE_BRANCH} is unchanged"
     if carried := [p for p in changed if is_left_out(p)]:
-        return (f"the sync would carry {', '.join(carried)} onto {CORE_BRANCH}, which it leaves out: refused; "
-                f"{CORE_BRANCH} is unchanged")
+        return f"the sync would carry {', '.join(carried)} onto {CORE_BRANCH}, which it leaves out: refused; {CORE_BRANCH} is unchanged"
     if differing:
-        return (f"{CORE_BRANCH}'s files outside {PROFILE_PREFIX} would differ from {branch}'s in {', '.join(differing)}, "
-                f"which no merge commit since the last sync changed: refused; {CORE_BRANCH} is unchanged. Merge "
-                f"{CORE_BRANCH} into {branch}, then rerun")
+        return (
+            f"{CORE_BRANCH}'s files outside {PROFILE_PREFIX} would differ from {branch}'s in {', '.join(differing)}, "
+            f"which no merge commit since the last sync changed: refused; {CORE_BRANCH} is unchanged. Merge "
+            f"{CORE_BRANCH} into {branch}, then rerun"
+        )
     return None
 
 
@@ -204,8 +205,7 @@ def carry(worktree, branch, tip, owners, skipped):
     for merge, paths in by_merge.items():
         take(worktree, tip, paths)
         message = git("log", "-1", "--format=%B", merge).stdout.rstrip()
-        git("commit", "-q", "-m", f"{message}\n\n(what merge commit {merge} changed outside {PROFILE_PREFIX}, carried by "
-                                  f"hw-core-sync)", cwd=worktree)
+        git("commit", "-q", "-m", f"{message}\n\n(what merge commit {merge} changed outside {PROFILE_PREFIX}, carried by hw-core-sync)", cwd=worktree)
         new = git("rev-parse", "HEAD", cwd=worktree).stdout.strip()
         print(f"carried   {new[:9]} what merge commit {merge[:9]} changed outside {PROFILE_PREFIX}: {', '.join(paths)}")
         done.append(new)
@@ -236,8 +236,10 @@ def resolve_conflict(worktree, r, before, start, owners, tip, why):
     if not every or unresolved:
         git("cherry-pick", "--abort", cwd=worktree, check=False)
         git("reset", "-q", "--hard", start, cwd=worktree)
-        die(f"cherry-pick onto {CORE_BRANCH} failed and was aborted; {CORE_BRANCH} is unchanged:\n"
-            f"{r.stdout}{r.stderr}" + (f"({why(unresolved)})" if unresolved else ""))
+        die(
+            f"cherry-pick onto {CORE_BRANCH} failed and was aborted; {CORE_BRANCH} is unchanged:\n"
+            f"{r.stdout}{r.stderr}" + (f"({why(unresolved)})" if unresolved else "")
+        )
     sha = git("rev-parse", "CHERRY_PICK_HEAD", cwd=worktree).stdout.strip()
     take(worktree, before, [p for p in every if is_left_out(p)])  # main's side: they stay as main has them
     for path in paths:
@@ -250,12 +252,13 @@ def finish_resolved_pick(worktree, sha, paths, branch):
     commit it. Returns git's result and whether the pick was skipped."""
     if empty_pick(worktree):  # the reviewed version is what main has now: nothing of the commit is left
         if paths:
-            print(f"skipped {sha[:9]} {subject_of(sha)}: nothing of it is left once {', '.join(paths)} "
-                  f"took the reviewed version, which {CORE_BRANCH} already holds")
+            print(
+                f"skipped {sha[:9]} {subject_of(sha)}: nothing of it is left once {', '.join(paths)} "
+                f"took the reviewed version, which {CORE_BRANCH} already holds"
+            )
         return git("cherry-pick", "--skip", cwd=worktree, check=False), True
     if paths:
-        print(f"resolved  {sha[:9]} {subject_of(sha)}: took {branch}'s version of "
-              f"{', '.join(paths)} (the conflict was resolved in a merge commit)")
+        print(f"resolved  {sha[:9]} {subject_of(sha)}: took {branch}'s version of {', '.join(paths)} (the conflict was resolved in a merge commit)")
     return git("cherry-pick", "--continue", cwd=worktree, check=False, env={"GIT_EDITOR": "true"}), False
 
 
@@ -290,18 +293,15 @@ def unresolved_why(branch, paths, stop_at, main_merged, skipped):
     if stop_at:
         return "a mixed commit stops this sync, so conflicts are not resolved from the branch"
     if not main_merged:
-        return (f"{CORE_BRANCH} has commits {branch} has not merged, so its version is not the reviewed result: merge "
-                f"{CORE_BRANCH} into {branch}, then rerun")
+        return f"{CORE_BRANCH} has commits {branch} has not merged, so its version is not the reviewed result: merge {CORE_BRANCH} into {branch}, then rerun"
     if by_skip := [p for p in paths if p in skipped]:
-        return "; ".join(f"{p} is also changed by {skipped[p][:9]}, skipped with --skip: taking the branch's version "
-                         f"would bring it along" for p in by_skip)
+        return "; ".join(f"{p} is also changed by {skipped[p][:9]}, skipped with --skip: taking the branch's version would bring it along" for p in by_skip)
     return f"no merge commit on {branch} since the last sync changed {', '.join(paths)}"
 
 
 def unsynced(branch):
     """Core commits made on this branch that are not on main yet: [(sha, subject, commit_epoch)], oldest first."""
-    return [(sha, subject, int(git("log", "-1", "--format=%ct", sha).stdout))
-            for sha, kind, subject, _ in plan(branch, []) if kind == "core"]
+    return [(sha, subject, int(git("log", "-1", "--format=%ct", sha).stdout)) for sha, kind, subject, _ in plan(branch, []) if kind == "core"]
 
 
 def pin_hooks():
@@ -310,13 +310,11 @@ def pin_hooks():
     hooks = git("config", "core.hooksPath", check=False).stdout.strip()
     if hooks and not os.path.isabs(os.path.expanduser(hooks)):
         n = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
-        os.environ.update({"GIT_CONFIG_COUNT": str(n + 1), f"GIT_CONFIG_KEY_{n}": "core.hooksPath",
-                           f"GIT_CONFIG_VALUE_{n}": str(HW_HOME / hooks)})
+        os.environ.update({"GIT_CONFIG_COUNT": str(n + 1), f"GIT_CONFIG_KEY_{n}": "core.hooksPath", f"GIT_CONFIG_VALUE_{n}": str(HW_HOME / hooks)})
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="hw-core-sync", description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(prog="hw-core-sync", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--push", action="store_true")
     ap.add_argument("--remote", default="origin")
@@ -365,15 +363,17 @@ def main():
         elif kind == "core" and stop_at is None:
             picks.append(sha)
     if stop_at:
-        print(f"\nstopping at mixed commit {stop_at[:9]}: split it into a core commit and a profile commit "
-              f"(or pass --skip {stop_at[:9]}), then rerun. Commits after it are not synced yet.")
+        print(
+            f"\nstopping at mixed commit {stop_at[:9]}: split it into a core commit and a profile commit "
+            f"(or pass --skip {stop_at[:9]}), then rerun. Commits after it are not synced yet."
+        )
     if not a.apply:
         print(f"\n{len(picks)} commit(s) would be cherry-picked onto {CORE_BRANCH}. Rerun with --apply.")
         return
 
     # The new sync point: the last commit before the first mixed one, or the branch's tip, which also holds the
     # commits merged in from other branches (the last commit listed need not).
-    handled = steps[:[s[0] for s in steps].index(stop_at)] if stop_at else steps
+    handled = steps[: [s[0] for s in steps].index(stop_at)] if stop_at else steps
     if stop_at:
         upto = handled[-1][0] if handled else None
     else:
@@ -382,8 +382,7 @@ def main():
         tmp = Path(tempfile.mkdtemp(prefix="hw-core-sync-")) / "main"
         r = git("worktree", "add", str(tmp), CORE_BRANCH, check=False)
         if r.returncode != 0:
-            die(f"could not check out {CORE_BRANCH} in a temporary worktree "
-                f"(is it checked out elsewhere?):\n{r.stderr}")
+            die(f"could not check out {CORE_BRANCH} in a temporary worktree (is it checked out elsewhere?):\n{r.stderr}")
         try:
             start, tip = git("rev-parse", "HEAD", cwd=tmp).stdout.strip(), git("rev-parse", "HEAD").stdout.strip()
             # Resolve conflicts from merge commits only when this sync takes the whole branch and the branch holds all
@@ -413,8 +412,7 @@ def main():
             if a.push:
                 # Run here, from this checkout: the temporary worktree has no profile/, so its own pre-push hook may
                 # find no public remotes and pass everything.
-                check = subprocess.run([str(HW_HOME / "bin" / "hw-public-push"), "check", a.remote, CORE_BRANCH],
-                                       cwd=tmp, capture_output=True, text=True)
+                check = subprocess.run([str(HW_HOME / "bin" / "hw-public-push"), "check", a.remote, CORE_BRANCH], cwd=tmp, capture_output=True, text=True)
                 if check.returncode != 0:
                     die(f"{CORE_BRANCH} holds the cherry-picks but was not pushed to {a.remote}:\n{check.stderr}")
                 git("push", a.remote, CORE_BRANCH, cwd=tmp)

@@ -1,5 +1,6 @@
 """`bin/hw spawn`: the first session of a task prints the token range past tasks of its size took (T380), or says
 plainly why it cannot. Past tasks' figures come from a stubbed token index; herdr is stubbed as in test_hw_assign."""
+
 import json
 import unittest
 from unittest.mock import patch
@@ -22,15 +23,18 @@ class ExpectedTokensTests(AssignCase):
 
     def past(self, total, size="normal", status="done", not_counted=False):
         """A past task of the size, whose one session used total tokens (and one more session with no transcript)."""
-        tid = self.conn.execute("INSERT INTO tasks(title,status,size,created_at,updated_at) VALUES ('past',?,?,'t','t')",
-                                (status, size)).lastrowid
+        tid = self.conn.execute("INSERT INTO tasks(title,status,size,created_at,updated_at) VALUES ('past',?,?,'t','t')", (status, size)).lastrowid
         for counted in (True, False) if not_counted else (True,):
             sid = self.conn.execute(
                 "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) "
-                "VALUES (?,'api','main','b','w','a','closed','t','t')", (tid,)).lastrowid
+                "VALUES (?,'api','main','b','w','a','closed','t','t')",
+                (tid,),
+            ).lastrowid
             if counted:
-                self.index["sessions"][f"S{sid}"] = {"status": "ok", "tokens": {
-                    "input": total // 2, "output": total // 4, "cache_read": total // 4, "cache_write": 0}}
+                self.index["sessions"][f"S{sid}"] = {
+                    "status": "ok",
+                    "tokens": {"input": total // 2, "output": total // 4, "cache_read": total // 4, "cache_write": 0},
+                }
         self.conn.commit()
 
     def spawned(self, hat="plan"):
@@ -53,20 +57,17 @@ class ExpectedTokensTests(AssignCase):
         for _ in range(5):
             self.past(900 * M, size="small")  # another size: not in the range
         lines, spawned = self.spawned()
-        self.assertEqual(self.expected(lines),
-                         ["expected tokens for T20: 20.0M-40.0M, the middle half of 5 past normal tasks"])
+        self.assertEqual(self.expected(lines), ["expected tokens for T20: 20.0M-40.0M, the middle half of 5 past normal tasks"])
         self.assertEqual(spawned["task"], "T20")
 
     def test_too_few_past_tasks_says_no_history_yet(self):
         lines, _ = self.spawned()
-        self.assertEqual(self.expected(lines), ["expected tokens for T20: no history yet "
-                                                "(0 past normal tasks with every session counted; 5 needed)"])
+        self.assertEqual(self.expected(lines), ["expected tokens for T20: no history yet (0 past normal tasks with every session counted; 5 needed)"])
         self.conn.execute("DELETE FROM sessions")
         for total in (10, 20, 30, 40):
             self.past(total * M)
         lines, _ = self.spawned()
-        self.assertEqual(self.expected(lines), ["expected tokens for T20: no history yet "
-                                                "(4 past normal tasks with every session counted; 5 needed)"])
+        self.assertEqual(self.expected(lines), ["expected tokens for T20: no history yet (4 past normal tasks with every session counted; 5 needed)"])
 
     def test_only_done_fully_counted_tasks_make_the_range(self):
         for total in (10, 20, 30, 40, 50):
@@ -75,8 +76,7 @@ class ExpectedTokensTests(AssignCase):
         self.past(900 * M, status="cancelled")
         self.past(900 * M, status="active")
         lines, _ = self.spawned()
-        self.assertEqual(self.expected(lines),
-                         ["expected tokens for T20: 20.0M-40.0M, the middle half of 5 past normal tasks"])
+        self.assertEqual(self.expected(lines), ["expected tokens for T20: 20.0M-40.0M, the middle half of 5 past normal tasks"])
 
     def test_a_task_without_a_size_gets_no_range(self):
         for total in (10, 20, 30, 40, 50):

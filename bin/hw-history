@@ -55,6 +55,7 @@ Sources
   `bin/hw` loads this file as a module: every token figure it shows (status, task show, a DONE, the token cap) comes
   from this index.
 """
+
 import argparse
 import contextlib
 import glob
@@ -75,8 +76,7 @@ import hwlib  # noqa: E402
 INDEX_VERSION = 1
 TOP_COMMANDS = 10
 TOKEN_KEYS = ("input", "output", "cache_read", "cache_write")
-CLAUDE_USAGE = {"input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_input_tokens",
-                "cache_write": "cache_creation_input_tokens"}
+CLAUDE_USAGE = {"input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_input_tokens", "cache_write": "cache_creation_input_tokens"}
 SHELL_TOOLS = {"Bash", "bash", "shell"}
 OPENCODE_PREFIX = "ses_"
 GROUPINGS = ("task", "hat", "model", "day")
@@ -97,10 +97,12 @@ PROGRAM = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,39}")
 SUBCOMMAND = re.compile(r"[a-z][a-z-]{0,19}[0-9]{0,2}")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 # programs whose next word is data (a path, a pattern, a variable, text), never a subcommand: the program alone is kept
-NO_SUBCOMMAND = frozenset("""
+NO_SUBCOMMAND = frozenset(
+    """
     awk basename cat cd chmod chown cp curl cut diff dirname du echo env exec export file find for grep head if jq less
     ln ls mkdir mv mysql open printf psql read realpath rm rmdir scp sed sleep sort source ssh stat tail tee test time
-    timeout touch tr true false type uniq unset until wc wget which while xargs""".split())
+    timeout touch tr true false type uniq unset until wc wget which while xargs""".split()
+)
 
 
 def command_head(command):
@@ -127,9 +129,9 @@ def command_head(command):
 
 # --- Claude Code
 
+
 def empty_counts():
-    return {"calls": Counter(), "commands": Counter(), "messages": {}, "models": Counter(), "start": None, "end": None,
-            "context": None}
+    return {"calls": Counter(), "commands": Counter(), "messages": {}, "models": Counter(), "start": None, "end": None, "context": None}
 
 
 def last_context(counts):
@@ -217,7 +219,7 @@ class ClaudeFiles(dict):
             try:
                 for entry in os.scandir(project.path):
                     if entry.name.endswith(".jsonl"):
-                        self.setdefault(entry.name[:-len(".jsonl")], Path(entry.path))
+                        self.setdefault(entry.name[: -len(".jsonl")], Path(entry.path))
                         with contextlib.suppress(OSError):
                             mtime = entry.stat().st_mtime
                             oldest = min(oldest or mtime, mtime)
@@ -246,7 +248,7 @@ def fingerprint(paths):
 
 def transcript_files(path):
     """A Claude Code session's transcripts: its main one (path), then its sub-agents'."""
-    return [path, *sorted((path.parent / path.name[:-len(".jsonl")] / "subagents").glob("*.jsonl"))]
+    return [path, *sorted((path.parent / path.name[: -len(".jsonl")] / "subagents").glob("*.jsonl"))]
 
 
 def claude_session(path):
@@ -267,6 +269,7 @@ def claude_session(path):
             if n == 0:
                 total["context"] = last_context(part)  # the session's own context; a sub-agent's is its own
         return total, len(subagents)
+
     return fingerprint(files), read
 
 
@@ -281,6 +284,7 @@ def merge(total, part):
 
 
 # --- OpenCode
+
 
 def ms_iso(ms):
     return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -305,8 +309,7 @@ class OpenCode:
 
     def session(self, sid):
         try:
-            rows, updated = self.conn().execute(
-                "SELECT count(*), max(time_updated) FROM session_message WHERE session_id=?", (sid,)).fetchone()
+            rows, updated = self.conn().execute("SELECT count(*), max(time_updated) FROM session_message WHERE session_id=?", (sid,)).fetchone()
         except sqlite3.Error:
             raise Unreadable("OpenCode database unreadable") from None
         return [["opencode", rows, updated]], lambda: (self.read(sid), 0)
@@ -314,8 +317,7 @@ class OpenCode:
     def read(self, sid):
         counts = empty_counts()
         try:
-            rows = self.conn().execute("SELECT type, data, time_created FROM session_message WHERE session_id=? ORDER BY seq",
-                                       (sid,)).fetchall()
+            rows = self.conn().execute("SELECT type, data, time_created FROM session_message WHERE session_id=? ORDER BY seq", (sid,)).fetchall()
         except sqlite3.Error:
             raise Unreadable("OpenCode database unreadable") from None
         if not rows:
@@ -344,9 +346,13 @@ class OpenCode:
     def assistant(counts, n, d, created=None):
         tokens = d.get("tokens") if isinstance(d.get("tokens"), dict) else {}
         cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
-        counts["messages"][f"row-{n}"] = {"input": number(tokens.get("input")), "output": number(tokens.get("output")),
-                                          "cache_read": number(cache.get("read")), "cache_write": number(cache.get("write")),
-                                          "day": local_day(ms_iso(created)) if isinstance(created, int) else None}
+        counts["messages"][f"row-{n}"] = {
+            "input": number(tokens.get("input")),
+            "output": number(tokens.get("output")),
+            "cache_read": number(cache.get("read")),
+            "cache_write": number(cache.get("write")),
+            "day": local_day(ms_iso(created)) if isinstance(created, int) else None,
+        }
         model = (d.get("model") or {}).get("id") if isinstance(d.get("model"), dict) else None
         if isinstance(model, str):
             counts["models"][model] += 1
@@ -358,6 +364,7 @@ class OpenCode:
 
 
 # --- the index
+
 
 def session_rows(db_path, since):
     if not Path(db_path).is_file():
@@ -394,8 +401,7 @@ def build_index(db_path, claude_dir, opencode_db, index_path, since=None, stats=
         opencode.close()
     for s in sessions.values():
         s["model"] = s.get("db_model") or s.get("transcript_model")
-    index = {"version": INDEX_VERSION, "indexed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-             "sessions": sessions}
+    index = {"version": INDEX_VERSION, "indexed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "sessions": sessions}
     write_atomic(index_path, index)
     return index
 
@@ -409,9 +415,11 @@ def coordinator_rows(index_path, db_path):
     except (OSError, ValueError):
         return []
     workers = {r.get("claude_session_id") for r in session_rows(db_path, None)}
-    return [{"key": f"C{n}", "task_id": None, "hat": COORDINATOR, "created_at": c.get("acquired_at"),
-             "claude_session_id": c["session"], "runtime": None}
-            for n, c in enumerate(recorded, 1) if isinstance(c, dict) and c.get("session") and c["session"] not in workers]
+    return [
+        {"key": f"C{n}", "task_id": None, "hat": COORDINATOR, "created_at": c.get("acquired_at"), "claude_session_id": c["session"], "runtime": None}
+        for n, c in enumerate(recorded, 1)
+        if isinstance(c, dict) and c.get("session") and c["session"] not in workers
+    ]
 
 
 def index_sessions(sessions, rows, claude_dir, opencode, stats):
@@ -421,8 +429,7 @@ def index_sessions(sessions, rows, claude_dir, opencode, stats):
     for row in rows:
         key = row.get("key") or f"S{row['id']}"
         rid = row.get("claude_session_id")
-        entry = {"task": row.get("task_id"), "hat": row.get("hat"), "created": row.get("created_at"),
-                 "db_model": row.get("model")}
+        entry = {"task": row.get("task_id"), "hat": row.get("hat"), "created": row.get("created_at"), "db_model": row.get("model")}
         if not rid:
             sessions[key] = {**entry, "status": "no-id", "runtime": row.get("runtime") or "(unknown)"}
             stats["no-id"] += 1
@@ -464,10 +471,16 @@ def summarize(counts):
         for k in TOKEN_KEYS:
             day[k] += m[k]
     top_model = counts["models"].most_common(1)
-    return {"start": counts["start"], "end": counts["end"], "calls": dict(counts["calls"]), "tokens": tokens, "tokens_by_day": by_day,
-            "commands": [[h, n] for h, n in sorted(counts["commands"].items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_COMMANDS]],
-            "transcript_model": top_model[0][0] if top_model else None,
-            **({"context": counts["context"]} if counts.get("context") is not None else {})}
+    return {
+        "start": counts["start"],
+        "end": counts["end"],
+        "calls": dict(counts["calls"]),
+        "tokens": tokens,
+        "tokens_by_day": by_day,
+        "commands": [[h, n] for h, n in sorted(counts["commands"].items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_COMMANDS]],
+        "transcript_model": top_model[0][0] if top_model else None,
+        **({"context": counts["context"]} if counts.get("context") is not None else {}),
+    }
 
 
 def write_atomic(path, data):
@@ -485,6 +498,7 @@ def write_atomic(path, data):
 
 # --- usage
 
+
 def group_key(s, by):
     if by == "task":
         return f"T{s.get('task')}"
@@ -496,8 +510,13 @@ def group_key(s, by):
 
 
 def usage(index, by="task", task=None, since=None):
-    chosen = [s for key, s in index["sessions"].items() if not key.startswith("C")  # the coordinator's: coordinator_tokens
-              and (task is None or s.get("task") == task) and (not since or (s.get("created") or "")[:10] >= since)]
+    chosen = [
+        s
+        for key, s in index["sessions"].items()
+        if not key.startswith("C")  # the coordinator's: coordinator_tokens
+        and (task is None or s.get("task") == task)
+        and (not since or (s.get("created") or "")[:10] >= since)
+    ]
     ok = [s for s in chosen if s.get("status") == "ok"]
     groups = {}
     commands = Counter()
@@ -511,24 +530,32 @@ def usage(index, by="task", task=None, since=None):
     def row(key, g, total_calls, total_tokens):
         tokens = {k: g["tokens"].get(k, 0) for k in TOKEN_KEYS}
         tokens["total"] = sum(tokens.values())
-        return {"key": key, "sessions": g["sessions"], "calls": g["calls"], "tokens": tokens,
-                "share_calls": round(100 * g["calls"] / total_calls, 1) if total_calls else 0.0,
-                "share_tokens": round(100 * tokens["total"] / total_tokens, 1) if total_tokens else 0.0}
+        return {
+            "key": key,
+            "sessions": g["sessions"],
+            "calls": g["calls"],
+            "tokens": tokens,
+            "share_calls": round(100 * g["calls"] / total_calls, 1) if total_calls else 0.0,
+            "share_tokens": round(100 * tokens["total"] / total_tokens, 1) if total_tokens else 0.0,
+        }
 
     all_calls = sum(g["calls"] for g in groups.values())
     all_tokens = sum(sum(g["tokens"].values()) for g in groups.values())
     rows = [row(k, g, all_calls, all_tokens) for k, g in groups.items()]
     rows.sort(key=lambda r: r["key"] if by == "day" else (-r["tokens"]["total"], r["key"]))
-    total = row("total", {"sessions": len(ok), "calls": all_calls,
-                          "tokens": sum((g["tokens"] for g in groups.values()), Counter())}, all_calls, all_tokens)
-    return {"by": by, "rows": rows, "total": total,
-            "commands": [[h, n] for h, n in sorted(commands.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_COMMANDS]],
-            "unreadable": sum(1 for s in chosen if s.get("status") == "unreadable"),
-            "unreadable_by_reason": by_count(s.get("reason") for s in chosen if s.get("status") == "unreadable"),
-            "no_id": sum(1 for s in chosen if s.get("status") == "no-id"),
-            "no_id_by_runtime": by_count(s.get("runtime") or "(unknown)" for s in chosen if s.get("status") == "no-id"),
-            "transcript_gone": sum(1 for s in ok if s.get("transcript") == "gone"),
-            "indexed_at": index.get("indexed_at")}
+    total = row("total", {"sessions": len(ok), "calls": all_calls, "tokens": sum((g["tokens"] for g in groups.values()), Counter())}, all_calls, all_tokens)
+    return {
+        "by": by,
+        "rows": rows,
+        "total": total,
+        "commands": [[h, n] for h, n in sorted(commands.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_COMMANDS]],
+        "unreadable": sum(1 for s in chosen if s.get("status") == "unreadable"),
+        "unreadable_by_reason": by_count(s.get("reason") for s in chosen if s.get("status") == "unreadable"),
+        "no_id": sum(1 for s in chosen if s.get("status") == "no-id"),
+        "no_id_by_runtime": by_count(s.get("runtime") or "(unknown)" for s in chosen if s.get("status") == "no-id"),
+        "transcript_gone": sum(1 for s in ok if s.get("transcript") == "gone"),
+        "indexed_at": index.get("indexed_at"),
+    }
 
 
 def coordinator_tokens(index, day):
@@ -567,15 +594,20 @@ def compact(n):
 
 def render_usage(d):
     head = [d["by"], "sessions", "calls", "input", "output", "cache read", "cache write", "total", "calls %", "tokens %"]
-    table = [head] + [[r["key"], str(r["sessions"]), str(r["calls"])] + [compact(r["tokens"][k]) for k in (*TOKEN_KEYS, "total")]
-                      + [f"{r['share_calls']:.0f}%", f"{r['share_tokens']:.0f}%"] for r in [*d["rows"], d["total"]]]
+    table = [head] + [
+        [r["key"], str(r["sessions"]), str(r["calls"])]
+        + [compact(r["tokens"][k]) for k in (*TOKEN_KEYS, "total")]
+        + [f"{r['share_calls']:.0f}%", f"{r['share_tokens']:.0f}%"]
+        for r in [*d["rows"], d["total"]]
+    ]
     widths = [max(len(line[i]) for line in table) for i in range(len(head))]
-    lines = ["  ".join(c.ljust(w) if i == 0 else c.rjust(w) for i, (c, w) in enumerate(zip(line, widths))).rstrip()
-             for line in table]
+    lines = ["  ".join(c.ljust(w) if i == 0 else c.rjust(w) for i, (c, w) in enumerate(zip(line, widths))).rstrip() for line in table]
     lines.insert(len(lines) - 1, "-" * len(lines[0]))
-    lines.append(f"unreadable: {breakdown(d['unreadable'], d['unreadable_by_reason'])} · "
-                 f"no runtime session id: {breakdown(d['no_id'], d['no_id_by_runtime'])} · "
-                 f"transcript gone, counts kept: {d['transcript_gone']} · indexed {d['indexed_at']}")
+    lines.append(
+        f"unreadable: {breakdown(d['unreadable'], d['unreadable_by_reason'])} · "
+        f"no runtime session id: {breakdown(d['no_id'], d['no_id_by_runtime'])} · "
+        f"transcript gone, counts kept: {d['transcript_gone']} · indexed {d['indexed_at']}"
+    )
     lines.append("top commands: " + (", ".join(f"{h} ({n})" for h, n in d["commands"]) or "none"))
     return lines
 
@@ -587,10 +619,12 @@ FILE_READERS = frozenset({"cat", "head", "tail", "sed"})  # shell programs whose
 CLOSED_STATUSES = ("done", "cancelled")
 NOT_MEASURED = "tokens of single results (long output, re-reads): not measured"
 OPENCODE_NOT_MEASURED = "not measured for OpenCode"
-FIXES = {"cache reads": "shorter sessions: every call re-reads the whole context",
-         "starts": "fewer sessions per step (re-plans, rounds) and a shorter starting context",
-         "long output": "limit the output (head, tail, quieter flags)",
-         "re-reads": "read the file once, or the lines needed"}
+FIXES = {
+    "cache reads": "shorter sessions: every call re-reads the whole context",
+    "starts": "fewer sessions per step (re-plans, rounds) and a shorter starting context",
+    "long output": "limit the output (head, tail, quieter flags)",
+    "re-reads": "read the file once, or the lines needed",
+}
 
 
 def shell_read_paths(command):
@@ -660,7 +694,7 @@ def last_text(claude_dir, session_id):
         with open(found[0], "rb") as fh:
             start = max(0, fh.seek(0, os.SEEK_END) - TAIL_BYTES)
             fh.seek(start)
-            lines = fh.read().decode("utf-8", errors="replace").splitlines()[1 if start else 0:]  # the first may be cut
+            lines = fh.read().decode("utf-8", errors="replace").splitlines()[1 if start else 0 :]  # the first may be cut
     except OSError:
         return None
     text = None
@@ -792,10 +826,18 @@ def token_rows(sessions):
     cache_read = sum(c["cache_read"] for c in calls)
     new_input = sum(c["input"] + c["cache_write"] for c in calls)
     starts = sum(s["calls"][0]["input"] + s["calls"][0]["cache_write"] + s["calls"][0]["cache_read"] for s in sessions)
-    return [{"category": "cache reads", "unit": "tokens", "figure": cache_read, "tokens": cache_read,
-             "new_input": new_input, "ratio": round(cache_read / new_input, 1) if new_input else None, "calls": len(calls)},
-            {"category": "starts", "unit": "tokens", "figure": starts, "tokens": starts, "sessions": len(sessions),
-             "by_hat": by_count(s["hat"] for s in sessions)}]
+    return [
+        {
+            "category": "cache reads",
+            "unit": "tokens",
+            "figure": cache_read,
+            "tokens": cache_read,
+            "new_input": new_input,
+            "ratio": round(cache_read / new_input, 1) if new_input else None,
+            "calls": len(calls),
+        },
+        {"category": "starts", "unit": "tokens", "figure": starts, "tokens": starts, "sessions": len(sessions), "by_hat": by_count(s["hat"] for s in sessions)},
+    ]
 
 
 def reread_counts(reads):
@@ -816,11 +858,30 @@ def character_rows(sessions):
     counts = [reread_counts(reads) for s in claude for reads in s["reads"]]
     files, repeated, characters, unknown = map(sum, zip((0, 0, 0, 0), *counts))
     note = {"note": OPENCODE_NOT_MEASURED} if len(claude) < len(sessions) else {}
-    return [{"category": "long output", "unit": "characters", "figure": sum(long), "characters": sum(long),
-             "results": len(long), "largest": max(long, default=0), "over": LONG_OUTPUT_CHARS, "tokens": "not measured",
-             **note},
-            {"category": "re-reads", "unit": "characters", "figure": characters, "characters": characters, "files": files,
-             "repeated": repeated, "not_attributable": unknown, "tokens": "not measured", **note}]
+    return [
+        {
+            "category": "long output",
+            "unit": "characters",
+            "figure": sum(long),
+            "characters": sum(long),
+            "results": len(long),
+            "largest": max(long, default=0),
+            "over": LONG_OUTPUT_CHARS,
+            "tokens": "not measured",
+            **note,
+        },
+        {
+            "category": "re-reads",
+            "unit": "characters",
+            "figure": characters,
+            "characters": characters,
+            "files": files,
+            "repeated": repeated,
+            "not_attributable": unknown,
+            "tokens": "not measured",
+            **note,
+        },
+    ]
 
 
 def plural(n, word):
@@ -829,11 +890,12 @@ def plural(n, word):
 
 def fix_text(row):
     """The fix for a row, led by the figure it would have saved."""
-    figure = {"cache reads": lambda r: f"{r['tokens']:,} cache-read tokens against {r['new_input']:,} new input",
-              "starts": lambda r: f"{plural(r['sessions'], 'start')}, {r['tokens']:,} tokens",
-              "long output": lambda r: f"{plural(r['results'], 'result')} over {r['over']:,} characters, "
-                                       f"{r['characters']:,} characters",
-              "re-reads": lambda r: f"{plural(r['repeated'], 'repeated read')}, {r['characters']:,} characters"}
+    figure = {
+        "cache reads": lambda r: f"{r['tokens']:,} cache-read tokens against {r['new_input']:,} new input",
+        "starts": lambda r: f"{plural(r['sessions'], 'start')}, {r['tokens']:,} tokens",
+        "long output": lambda r: f"{plural(r['results'], 'result')} over {r['over']:,} characters, {r['characters']:,} characters",
+        "re-reads": lambda r: f"{plural(r['repeated'], 'repeated read')}, {r['characters']:,} characters",
+    }
     return f"{figure[row['category']](row)}: {FIXES[row['category']]}"
 
 
@@ -844,13 +906,15 @@ def insights(db_path, claude_dir, opencode_db, task):
     if found is None:
         return None
     sessions, not_counted = found
-    rows = sorted(token_rows(sessions) + character_rows(sessions),
-                  key=lambda r: (r["unit"] != "tokens", -r["figure"])) if sessions else []
-    return {"task": task, "open": task_is_open(db_path, task),
-            "sessions": {"counted": len(sessions), "not_counted": sum(not_counted.values()),
-                         "not_counted_by_reason": not_counted},
-            "rows": rows, "not_measured": [NOT_MEASURED],
-            "fixes": [{"category": r["category"], "text": fix_text(r)} for r in rows if r["figure"] > 0]}
+    rows = sorted(token_rows(sessions) + character_rows(sessions), key=lambda r: (r["unit"] != "tokens", -r["figure"])) if sessions else []
+    return {
+        "task": task,
+        "open": task_is_open(db_path, task),
+        "sessions": {"counted": len(sessions), "not_counted": sum(not_counted.values()), "not_counted_by_reason": not_counted},
+        "rows": rows,
+        "not_measured": [NOT_MEASURED],
+        "fixes": [{"category": r["category"], "text": fix_text(r)} for r in rows if r["figure"] > 0],
+    }
 
 
 def row_detail(r):
@@ -862,8 +926,9 @@ def row_detail(r):
     if r["category"] == "long output":
         detail = f"{plural(r['results'], 'result')} over {r['over']:,} characters, largest {r['largest']:,}"
     else:
-        detail = (f"{plural(r['files'], 'file')} read again, {plural(r['repeated'], 'repeated read')}, "
-                  f"{plural(r['not_attributable'], 'shell read')} not attributable")
+        detail = (
+            f"{plural(r['files'], 'file')} read again, {plural(r['repeated'], 'repeated read')}, {plural(r['not_attributable'], 'shell read')} not attributable"
+        )
     return f"{detail}; tokens not measured" + (f"; {r['note']}" if "note" in r else "")
 
 
@@ -887,6 +952,7 @@ def render_insights(d):
 
 # --- command line
 
+
 def date_arg(value):
     try:
         datetime.strptime(value, "%Y-%m-%d")
@@ -905,8 +971,12 @@ def task_arg(value):
 def default_paths():
     claude_home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
     data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share").expanduser()
-    return {"db": hwlib.DB_PATH, "claude_dir": claude_home / "projects", "opencode_db": data_home / "opencode" / "opencode.db",
-            "index": hwlib.PROFILE_DIR / ".cache" / "history" / "index.json"}
+    return {
+        "db": hwlib.DB_PATH,
+        "claude_dir": claude_home / "projects",
+        "opencode_db": data_home / "opencode" / "opencode.db",
+        "index": hwlib.PROFILE_DIR / ".cache" / "history" / "index.json",
+    }
 
 
 def main(argv=None):
@@ -937,10 +1007,12 @@ def main(argv=None):
         began = time.monotonic()
         stats = Counter()
         index = build_index(a.db, a.claude_dir, a.opencode_db, a.index, since=a.since, stats=stats)
-        print(f"indexed {sum(stats.values())} session(s): {stats['read']} read, {stats['reused']} unchanged, "
-              f"{stats['gone']} transcript gone (counts kept), {stats['unreadable']} unreadable, "
-              f"{stats['no-id']} without a runtime session id; "
-              f"{len(index['sessions'])} in the index ({a.index}); {time.monotonic() - began:.1f}s")
+        print(
+            f"indexed {sum(stats.values())} session(s): {stats['read']} read, {stats['reused']} unchanged, "
+            f"{stats['gone']} transcript gone (counts kept), {stats['unreadable']} unreadable, "
+            f"{stats['no-id']} without a runtime session id; "
+            f"{len(index['sessions'])} in the index ({a.index}); {time.monotonic() - began:.1f}s"
+        )
         return 0
     index = load_index(a.index)
     if index is None:

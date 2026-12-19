@@ -8,7 +8,8 @@ Usage
   hw-employee finish [--verdict clean|blockers] [--draft FILE] [--remove-untracked] [--as-hw --session S<id>]
       end the session before HW:DONE: ticks the plan's last step, stores the verdict of a review/qa with the code it
       is about (`blockers` needs the findings --draft) and records the draft for whoever fixes. Refuses an incomplete
-      plan, a missing verdict, a review/qa that changed the code, a second finish. A hat session finishes only itself (known
+      plan, a missing verdict, a review/qa that changed the code, a second finish, and a build after a verdict of
+      blockers while one of them (S<session>#<n>) is not named in a ticked plan step with evidence. A hat session finishes only itself (known
       from its herdr pane); `--as-hw --session S<id>` is Herdwright's own shell finishing a stuck worker, refused in a hat session.
       --remove-untracked: a plan or analyst session in a worktree of its own first removes what appeared untracked there
       since it started (a tool's output folder), only when that alone restores the worktree as the session found it.
@@ -26,6 +27,7 @@ Usage
 
 Exit codes: 0 ok · 1 refused (the reason is printed) · 2 usage or unknown hat
 """
+
 import argparse
 import json
 import os

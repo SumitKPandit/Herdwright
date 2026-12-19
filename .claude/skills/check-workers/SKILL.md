@@ -14,11 +14,14 @@ repeat), and flags a usage limit and wakes me once. Each event it prints is
 1. **Read `playbook.md` and `failure-modes.md` first**, once per session: they are not loaded at start, and their
    lessons and guards are about handling workers.
    **Read the event text once and trust it.** Don't re-read the worker's screen for what the event
-   already contains. Un-acked events from an earlier crashed turn are shown again (`bin/hw start`
-   lists them all).
+   already contains. `bin/hw start` lists every un-acked event.
 2. **Act on each kind:**
    - `HW:QUESTION` / `HW:BLOCKED` (Q-ids already recorded) → ask the user: numbered, with the Q-ids,
      the worker's trade-offs and recommendation, verbatim.
+   - a finished build's `HW:DONE` never arrives: the watcher closes the session and starts its review and QA itself
+     (queued when no slot is free). `S<s> T<t> build finished and was closed; review not started: …` means it could
+     not: do what the line says, then spawn it. A build's DONE that does arrive needs judgment (`finish` not run, a PR
+     with no QA).
    - `HW:DONE` → tell the user; consider `wrap-up`. A `⚠ PR with no real QA` line means send it back to
      QA first (the manual, directive 6); the task is not set to `pr_open` until QA is real. Whenever you send
      a worker's work back, log it: `bin/hw log T<id> "S<id> <why>" kind=sendback`
@@ -38,10 +41,15 @@ repeat), and flags a usage limit and wakes me once. Each event it prints is
      problems back before it goes further.
    - `Plan written` (a plan session's `HW:DONE`) → `bin/hw plan check T<id>`, read its rows against the brief's
      requirements, then `bin/hw plan check T<id> ok` and spawn the build; a plan that misses a requirement's test
-     or a behaviour to protect goes back to a plan session. With plan approval on, the user sees the plan first.
+     or a behaviour to protect goes back to a plan session. With plan approval on, the user sees the plan first: an
+     open decision it states that no question holds is recorded with `bin/hw q add T<id> "<decision>"`, so the user
+     answers it with the plan (`relay`).
    - a PR URL → `bin/hw-pr state <url>` instead of reading the PR by hand. Before accepting a PR as ready
      for review: `bin/hw-pr ready-check <url>`; send the worker back if it lists problems.
-   - when the DB and reality may disagree → `bin/hw-crew reconcile` (also run by `bin/hw start`). A
+   - when the DB and reality may disagree → `bin/hw-crew reconcile` (`bin/hw start` runs it for running, waiting and
+     finished sessions only; closed sessions' worktrees are looked at once a day in the background, by
+     `bin/hw closed-work-check`, and unlanded work found there arrives as one wake event, shown by the watcher or
+     the next `start`). A
      `closed-with-unlanded-work` finding the user has reviewed as deliberate → `bin/hw-crew accept <S> "<reason>"`
      (coordinator action; stays quiet until that worktree's unlanded state changes, then reports again);
      `bin/hw-crew unaccept <S>` reverses it.
@@ -57,8 +65,9 @@ repeat), and flags a usage limit and wakes me once. Each event it prints is
      automation requirement, not an active guarantee.
    - `GONE` → find out (pane closed? crash?), tell the user, propose resuming with a new session on the
      same branch.
-3. **Ack what you handled:** `bin/hw ack E<id> …` (or `--all`). An un-acked event is shown again once a whole turn of
-   yours has ended with it in front of you.
+3. **Acks:** on Claude Code the Stop hook retires the events a turn had in front of it when the turn ends: nothing to
+   run. On OpenCode, ack what you handled: `bin/hw ack E<id> …` (or `--all`); an un-acked event is shown again once a
+   whole turn of yours has ended with it in front of you.
 4. Commit the profile if anything changed.
-5. The watcher is kept running as the manual's "Runtime differences" say for this install's runtime.
+5. The watcher is kept running as `docs/reference.md` "On Claude Code" and "On OpenCode" say for this install's runtime.
    One watcher at a time; a second exits with `WATCH_ALREADY_RUNNING`.

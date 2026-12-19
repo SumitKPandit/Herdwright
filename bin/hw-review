@@ -23,8 +23,8 @@ Usage
         Verdict: clean | blockers
       exit 0 ok, 1 problems listed, 2 no such file
 """
+
 import argparse
-import json
 import re
 import sys
 from importlib.machinery import SourceFileLoader
@@ -34,21 +34,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import hwlib  # noqa: E402
 
 BIN = Path(__file__).resolve().parent
-LARGE_CHANGE_LINES = 50     # changed lines inside one function (from the hunk header) before it is flagged
-SHOW = 12                   # items listed per fact before "N more"
+LARGE_CHANGE_LINES = 50  # changed lines inside one function (from the hunk header) before it is flagged
+SHOW = 12  # items listed per fact before "N more"
 
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec|specs|e2e|cypress)/|[._-](test|spec)\.\w+$|(^|/)test_[^/]+$|_test\.\w+$", re.I)
-NON_SOURCE = re.compile(r"\.(md|txt|rst|json|ya?ml|toml|lock|svg|png|jpe?g|gif|ico|css|scss|snap|csv)$|\.d\.ts$|(^|/)Dockerfile[\w.-]*$|(^|/)(docs?|fixtures?)/|(^|/)\.", re.I)
+NON_SOURCE = re.compile(
+    r"\.(md|txt|rst|json|ya?ml|toml|lock|svg|png|jpe?g|gif|ico|css|scss|snap|csv)$|\.d\.ts$|(^|/)Dockerfile[\w.-]*$|(^|/)(docs?|fixtures?)/|(^|/)\.", re.I
+)
 MIGRATION_PATH = re.compile(r"(^|/)(migrations?|alembic|flyway|db/migrate)/|\.sql$", re.I)
-DEP_FILES = {"package.json": "npm", "requirements.txt": "pip", "pyproject.toml": "python", "Pipfile": "pip",
-             "go.mod": "go", "Cargo.toml": "cargo", "pom.xml": "maven", "build.gradle": "gradle", "Gemfile": "gem"}
+DEP_FILES = {
+    "package.json": "npm",
+    "requirements.txt": "pip",
+    "pyproject.toml": "python",
+    "Pipfile": "pip",
+    "go.mod": "go",
+    "Cargo.toml": "cargo",
+    "pom.xml": "maven",
+    "build.gradle": "gradle",
+    "Gemfile": "gem",
+}
 DEBUG_PATTERNS = [
     ("console.log", re.compile(r"\bconsole\.(log|debug)\s*\(")),
     ("print(", re.compile(r"(?<![\w.])print\s*\(")),
     ("debugger", re.compile(r"\bdebugger\b|\bbreakpoint\s*\(\)|\bpdb\.set_trace\s*\(|\bimport pdb\b")),
     ("TODO/FIXME", re.compile(r"\b(TODO|FIXME|XXX|HACK)\b")),
 ]
-COMMENTED_CODE = re.compile(r"^\s*(//|#)\s*(?:[\w.\[\]]+\s*=[^=]|(?:if|for|while|return|import|from|def|class|const|let|var)\b.*[:;{(]\s*$|[\w.]+\(.*\)\s*;?\s*$)")
+COMMENTED_CODE = re.compile(
+    r"^\s*(//|#)\s*(?:[\w.\[\]]+\s*=[^=]|(?:if|for|while|return|import|from|def|class|const|let|var)\b.*[:;{(]\s*$|[\w.]+\(.*\)\s*;?\s*$)"
+)
 SHEBANG_OR_DIRECTIVE = re.compile(r"^\s*#(!|\s*(noqa|type:|pragma|region|endregion|eslint|prettier|pylint|fmt:|isort))", re.I)
 
 
@@ -97,8 +110,9 @@ def is_source(path):
 def files_without_test(files):
     """Source files changed with no test change next to them: no test file in the diff at all, or none whose name
     mentions this file's stem (user_service.py ~ test_user_service.py, UserService.test.ts)."""
-    tests = [Path(f["path"]).stem.lower().replace("test_", "").replace("_test", "").replace(".test", "").replace(".spec", "")
-             for f in files if is_test(f["path"])]
+    tests = [
+        Path(f["path"]).stem.lower().replace("test_", "").replace("_test", "").replace(".test", "").replace(".spec", "") for f in files if is_test(f["path"])
+    ]
     out = []
     for f in files:
         if not is_source(f["path"]) or f["deleted"]:
@@ -123,11 +137,16 @@ def debug_leftovers(files):
     return out
 
 
+NPM_FIELDS = re.compile(r"(name|version|description|main|scripts?|license|private|type)$")
+NPM_VERSION = re.compile(r"[\^~<>=*]|\d|v\d|x$|latest$|next$|(npm|file|link|git|git\+[a-z]+|github|workspace|https?):")
+
+
 def dep_name(line, manager):
     line = line.strip()
     if manager == "npm":
-        m = re.match(r'"(@?[\w./-]+)"\s*:\s*"[^"]*"\s*,?$', line)
-        return m.group(1) if m and not re.match(r'(name|version|description|main|scripts?|license|private|type)$', m.group(1)) else None
+        m = re.match(r'"(@?[\w./-]+)"\s*:\s*"([^"]*)"\s*,?$', line)
+        # a dependency's value is a version or a source; a script or a build setting is anything else (T417)
+        return m.group(1) if m and NPM_VERSION.match(m.group(2)) and not NPM_FIELDS.match(m.group(1)) else None
     m = re.match(r"([A-Za-z0-9_.-]+)\s*(?:[=<>~!^\[;].*|=\s*.*)?$", line)
     if manager == "go":
         m = re.match(r"(?:require\s+)?([\w.-]+\.[\w./-]+)\s+v[\w.+-]+", line)
@@ -148,8 +167,13 @@ def new_dependencies(files):
 
 
 def large_changes(files):
-    return [{"file": f["path"], "function": name, "changed": n} for f in files if not is_test(f["path"])
-            for name, n in sorted(f["funcs"].items()) if n >= LARGE_CHANGE_LINES]
+    return [
+        {"file": f["path"], "function": name, "changed": n}
+        for f in files
+        if not is_test(f["path"])
+        for name, n in sorted(f["funcs"].items())
+        if n >= LARGE_CHANGE_LINES
+    ]
 
 
 def secrets(files):
@@ -162,18 +186,31 @@ def secrets(files):
     return out
 
 
+def without_moved_lines(files):
+    """The files with only the added lines that are new: one whose exact text the same diff removes was moved (T449)."""
+    removed = {t.strip() for f in files for t in f["removed"]}
+    return [dict(f, added=[(n, t) for n, t in f["added"] if t.strip() not in removed]) for f in files]
+
+
 def analyze(diff):
     files = parse_diff(diff)
-    return {"files": len(files), "added": sum(len(f["added"]) for f in files), "removed": sum(len(f["removed"]) for f in files),
-            "biggest": [{"file": f["path"], "added": len(f["added"]), "removed": len(f["removed"])}
-                        for f in sorted(files, key=lambda f: -(len(f["added"]) + len(f["removed"])))[:5]],
-            "tests_changed": [f["path"] for f in files if is_test(f["path"])],
-            "source_without_test": files_without_test(files),
-            "debug_leftovers": debug_leftovers(files),
-            "new_dependencies": new_dependencies(files),
-            "migrations": [f["path"] for f in files if MIGRATION_PATH.search(f["path"])],
-            "large_changes": large_changes(files),
-            "secrets": secrets(files)}
+    new = without_moved_lines(files)
+    return {
+        "files": len(files),
+        "added": sum(len(f["added"]) for f in files),
+        "removed": sum(len(f["removed"]) for f in files),
+        "biggest": [
+            {"file": f["path"], "added": len(f["added"]), "removed": len(f["removed"])}
+            for f in sorted(files, key=lambda f: -(len(f["added"]) + len(f["removed"])))[:5]
+        ],
+        "tests_changed": [f["path"] for f in files if is_test(f["path"])],
+        "source_without_test": files_without_test(files),
+        "debug_leftovers": debug_leftovers(new),
+        "new_dependencies": new_dependencies(files),
+        "migrations": [f["path"] for f in files if MIGRATION_PATH.search(f["path"])],
+        "large_changes": large_changes(files),
+        "secrets": secrets(new),
+    }
 
 
 def render_facts(d):
@@ -181,14 +218,18 @@ def render_facts(d):
         if not items:
             return [f"{title}: none"]
         return [f"{title}: {len(items)}"] + ["  " + fmt(i) for i in items[:SHOW]] + ([f"  ... {len(items) - SHOW} more"] if len(items) > SHOW else [])
+
     lines = [f"Diff: {d['files']} file(s), +{d['added']} -{d['removed']}; tests changed: {len(d['tests_changed'])}"]
     lines += ["  largest: " + ", ".join(f"{b['file']} (+{b['added']} -{b['removed']})" for b in d["biggest"])] if d["biggest"] else []
     lines += listing("Source files with no test change (heuristic: no changed test file names them)", d["source_without_test"], str)
     lines += listing("Debug leftovers in added lines", d["debug_leftovers"], lambda i: f"{i['file']}:{i['line']} {i['kind']}: {i['text']}")
     lines += listing("New dependencies", d["new_dependencies"], lambda i: f"{i['file']}: {i['name']} ({i['manager']})")
     lines += listing("Migrations", d["migrations"], str)
-    lines += listing(f"Functions with {LARGE_CHANGE_LINES}+ changed lines (from hunk headers)", d["large_changes"],
-                     lambda i: f"{i['file']}: {i['function']} ({i['changed']} lines)")
+    lines += listing(
+        f"Functions with {LARGE_CHANGE_LINES}+ changed lines (from hunk headers)",
+        d["large_changes"],
+        lambda i: f"{i['file']}: {i['function']} ({i['changed']} lines)",
+    )
     lines += listing("Secret-looking added lines (values not shown)", d["secrets"], lambda i: f"{i['file']}:{i['line']} {i['kind']}")
     ci = d.get("ci")
     lines += [f"CI: {ci}"] if ci else []
@@ -264,7 +305,7 @@ def check_draft(text):
             current = {"line": n, "sev": m.group("sev").strip().lower(), "text": m.group("rest")}
             findings.append(current)
         elif current and line.strip() and line.startswith((" ", "\t")):
-            current["text"] += " " + line.strip()   # an indented continuation belongs to the finding above
+            current["text"] += " " + line.strip()  # an indented continuation belongs to the finding above
         else:
             current = None
     for f in findings:
@@ -304,9 +345,18 @@ def cmd_check_draft(a):
         print(f"hw-review: no such file: {a.file}", file=sys.stderr)
         return 2
     result = check_draft(path.read_text())
-    hwlib.emit(result, a.json, lambda d: [f"{path.name}: " + ("ok" if not d["problems"] else f"{len(d['problems'])} problem(s)")
-                                           + f" ({d['findings']} finding(s), verdict {d['verdict'] or 'missing'})"]
-                + ["  - " + p for p in hwlib.cap_lines(d["problems"], 20)])
+    hwlib.emit(
+        result,
+        a.json,
+        lambda d: (
+            [
+                f"{path.name}: "
+                + ("ok" if not d["problems"] else f"{len(d['problems'])} problem(s)")
+                + f" ({d['findings']} finding(s), verdict {d['verdict'] or 'missing'})"
+            ]
+            + ["  - " + p for p in hwlib.cap_lines(d["problems"], 20)]
+        ),
+    )
     return 1 if result["problems"] else 0
 
 

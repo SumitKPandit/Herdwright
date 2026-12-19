@@ -4,8 +4,8 @@
 Rule: where all five lifecycle skills are installed, plan, build, review and qa follow them, the plan is the change
 folder plan in the worktree, and the worker's rules carry the layer.
 Lives in: `bin/lib/hwlib.py: AIDLC_SKILLS, USER_SKILLS, aidlc_skills` — detection; `bin/lib/hwemployee.py:
-AIDLC_HAT_SKILLS, hat_skills, skill_path, skill_names` — skills per hat; `bin/hw: plan_place_problem,
-session_plan_path, hat_kit` — plan place, `HW_PLAN`, the layer; `bin/hw: cmd_brief` and `templates/brief.md` —
+AIDLC_HAT_SKILLS, hat_skills, skill_path, skill_names` — skills per hat; `bin/lib/hw/spawn.py: plan_place_problem,
+session_plan_path, hat_kit` — plan place, `HW_PLAN`, the layer; `bin/lib/hw/spawn.py: cmd_brief` and `templates/brief.md` —
 the plan file and plan shape a new brief names; `bin/lib/hwdeny.py: own_plan` — the plan session's
 writes; `bin/lib/hwlib.py: plan_session_writes` and `bin/lib/hwemployee.py: worktree_unchanged` — its finish;
 `templates/aidlc-layer.md` — the overrides; `tests/_load.py` — tests see no installed skills.
@@ -15,33 +15,33 @@ Checked by: `tests/test_hw_aidlc.py`
 ## Plan shape
 Rule: a plan a build can follow; a Herdwright plan and an AI-DLC plan each have their own checks.
 Lives in: `bin/lib/hwlib.py: plan_check_problems, aidlc_plan_problems, plan_lint` — the checks; `bin/hw-plan:
-cmd_tick, main` — lint after a tick; `bin/hw: plan_shown` — what `bin/hw plan check` prints.
+cmd_tick, main` — lint after a tick; `bin/lib/hw/sessions.py: plan_shown` — what `bin/hw plan check` prints.
 Find all: `grep -rn "plan_lint\|plan_check_problems\|is_aidlc_plan" bin`
 Checked by: `tests/test_hw_plan.py`, `tests/test_hw_aidlc.py: PlanShapeTests`
 
 ## Token cap hold
 Rule: a task at its token cap (cap set, caps not lifted, total reached) gets no new session and no prompt.
-Lives in: `bin/hw: token_cap_hold` — the rule; `cmd_spawn`, `send_prompt`, `deliver_answers`, `cmd_relay` — each
+Lives in: `bin/lib/hw/tasks.py: token_cap_hold` — the rule; `cmd_spawn`, `send_prompt`, `deliver_answers`, `cmd_relay` — each
 refuses or skips a held task; `token_cap_check` — the watcher's question and stop prompt, once per crossing (a new cap, a cap holding again after a lift, or its question answered).
-Find all: `grep -n "token_cap_hold\|task_over_cap" bin/hw`
+Find all: `grep -n "token_cap_hold\|task_over_cap" bin/hw bin/lib/hw/*.py`
 Checked by: `tests/test_hw_tokens.py`
 
 ## Per-session token checks in the watcher
 Rule: the watcher checks every live session's tokens on each look: the task's cap (`token_cap_check`) and a build's
 hand-over level (`handover_check`); each prompts a working session once and keeps what it did in the `alerts` dict.
-Lives in: `bin/hw: health_events` — calls both; `tokens_wanted` — when the index is refreshed; `handover_level`,
+Lives in: `bin/lib/hw/watch.py: health_events` — calls both; `tokens_wanted` — when the index is refreshed; `handover_level`,
 `HANDOVER_TOKENS`, `HANDOVER_IGNORED`; `bin/lib/hwemployee.py: handover`; `bin/lib/hwconductor.py: handed_over_sessions,
-replace_handed_over` (needs the watcher's `idle` set); `bin/hw: hat_intro` — the fresh build's note line.
+replace_handed_over` (needs the watcher's `idle` set); `bin/lib/hw/sessions.py: hat_intro` — the fresh build's note line.
 Find all: `grep -rn "handover\|token_cap_check" bin`
 Checked by: `tests/test_hw_tokens.py`, `tests/test_hw_handover.py`, `tests/test_hw_employee.py: HandoverTests`,
 `tests/test_hw_conductor.py: HandoverTests`
 
 ## The coordinator's always-loaded context
-Rule: the coordinator, and no worker, gets `manual.md`, `profile.md` and `lessons.md` at every session start; together
+Rule: the coordinator, and no worker, gets `manual.md`, `profile.md`, `lessons.md` and `memory/index.md` at every session start; together
 they have a word budget. `AGENTS.md` is not among them: it is the repo file, under maintain-context's own budget.
-Lives in: `bin/hw: manual_file, manual_parts, start_reading, session_start_hook` — Claude Code, one hook per manual
-part and per start file; `.claude/settings.json` SessionStart — those hooks, one entry each; `bin/hw: coordinator_kit`
-— OpenCode's `instructions`; `bin/hw: context_words` — the budget; `hooks/pre-commit` — the files whose commit runs it; `bin/hw: cmd_tidy` and
+Lives in: `bin/lib/hw/watch.py: manual_file, manual_parts, start_reading, session_start_hook` — Claude Code, one hook per manual
+part and per start file; `.claude/settings.json` SessionStart — those hooks, one entry each; `bin/lib/hw/board.py: coordinator_kit`
+— OpenCode's `instructions`; `bin/lib/hw/watch.py: context_words` — the budget; `hooks/pre-commit` — the files whose commit runs it; `bin/lib/hw/doctor.py: cmd_tidy` and
 `bin/lib/hwtidy.py` — what could be pruned, suggested by `context_line` from 90% of the budget.
 Find all: `grep -rln 'manual_file\|manual_parts\|start_reading\|context_words\|session-start\|manual\\\.md' bin .claude/settings.json hooks`
 Checked by: `tests/test_hw_coordinator.py: StartTests, KitTests`, `tests/test_hw.py: test_context_budget_check`,
@@ -53,13 +53,30 @@ skills it reads on demand (T350). A pre-rename profile's old names in `rules.md`
 `zed-*`) render under the current names in the kit; `rules.md` itself is left as written. A profile `## ` section with `<!-- hats: ... -->` on its next line loads only for
 those hats. The PR checklist is in build's `raise-pr` skill; the helper scripts are in the shared `helpers` skill
 (review, qa) and in `raise-pr` (build). A charter stays under 150 words (`hwemployee.validate_manifest`).
-Lives in: `bin/hw: worker_rules_text, hat_kit` — the kit; `bin/lib/hwlib.py: profile_rules_for` — the filter;
+Lives in: `bin/lib/hw/tasks.py: worker_rules_text, hat_kit` — the kit; `bin/lib/hwlib.py: profile_rules_for` — the filter;
 `templates/worker-rules.md`, `templates/hats/<hat>/hat.md`, `templates/hats/build/skills/raise-pr/SKILL.md`,
 `templates/skills/helpers/SKILL.md`; skill lists `templates/hats/<hat>/capabilities.json` and
 `bin/lib/hwemployee.py: AIDLC_HAT_SKILLS`; `profile.template/rules.md` — the marker's note; the user's map of
 sections to hats: `profile/bin/check-worker-rules` (profile).
 Find all: `grep -rln "profile_rules_for\|worker_rules_text\|hats: " bin templates profile.template`
 Checked by: `tests/test_hw_worker_rules.py`, `tests/test_hw_worker_skills.py`, `profile/bin/check-worker-rules`
+
+## What a Claude worker starts with
+Rule: every call re-reads the start, so a worker starts with only what its hat uses (T446; measured per hat in
+`ai-workspace/changes/t446-smaller-session-start/verification.md`: first call 25,300 to 32,900 tokens). Its rules reach it once, as
+`--append-system-prompt-file`; the first prompt names no rules file. Seven built-in tools are denied in its settings
+file, `Skill` among them, which takes the skill list along: `Skill` denied without `Workflow` makes Claude Code put
+the workflow reference into `Workflow`'s schema. So the first prompt names the hat's skills and the folder names
+under the worktree's `hwlib.REPO_SKILL_FOLDERS` (not the lifecycle skills). A connector is left out per hat by
+`worker.connectors` of the profile (`deniedMcpServers`; denying its tools would leave its manual in the start); the
+one name core knows is `Claude in Chrome` (`--no-chrome`). With `claude-artifacts` off Claude Code offers larger
+built-in `Artifact` tools, which the profile then denies in `worker.deny_tools`. OpenCode workers are not changed.
+Lives in: `bin/lib/hw/spawn.py: CLAUDE_TOOLS_OFF, CLAUDE_IN_CHROME, claude_launch, worker_connectors_off, hat_kit, cmd_spawn,
+hat_intro, repo_skills_line`; `bin/lib/hwdeny.py: claude_settings`; `templates/worker-rules.md` ("Fan out sparingly"
+names no workflow); `profile.template/config/settings.json`; docs/reference.md "On Claude Code".
+Find all: `grep -rn "CLAUDE_TOOLS_OFF\|connectors_off\|deniedMcpServers\|repo_skills_line" bin`
+Checked by: `tests/test_hw_assign.py: RenderedPolicyTests, SpawnTests`, `tests/test_hw_release.py: TemplateDenyTests`,
+`tests/test_hw_worker_rules.py: ReachTests.test_fanning_out_names_sub_agents_only`
 
 ## A task's expected tokens
 Rule: the first `spawn` of a task (no session of it yet) prints `expected tokens for T<id>: … (pass this on to the user
@@ -68,8 +85,8 @@ the 25th-75th percentile of the totals of the other `done` tasks of the same `ta
 counted; with fewer than `EXPECTED_MIN_TASKS` (5) such tasks "no history yet (n …; 5 needed)", with no size "no
 range, the task has no size". Reads the token index as it is (no refresh). The ready message repeats it (T380). A
 queued first spawn started by the watcher carries the line in its started wake entry (T386).
-Lives in: `bin/hw: expected_tokens, EXPECTED_MIN_TASKS, cmd_spawn, ready_message`, `bin/lib/hwconductor.py: start_waiting`; the line itself tells the coordinator to pass it on (no `manual.md` line: its word budget, E7).
-Find all: `grep -n "expected_tokens\|EXPECTED_MIN_TASKS" bin/hw`
+Lives in: `bin/lib/hw/status.py: expected_tokens, EXPECTED_MIN_TASKS, cmd_spawn, ready_message`, `bin/lib/hwconductor.py: start_waiting`; the line itself tells the coordinator to pass it on (no `manual.md` line: its word budget, E7).
+Find all: `grep -n "expected_tokens\|EXPECTED_MIN_TASKS" bin/hw bin/lib/hw/*.py`
 Checked by: `tests/test_hw_expected_tokens.py: ExpectedTokensTests`, `tests/test_hw_ready.py: ReadyMessageTests`, `tests/test_hw_conductor.py: FreedSlotTests`
 
 ## A finished task's ready message
@@ -82,18 +99,72 @@ findings file), then up to three lines worth the user's eyes: review finding lin
 `sessions.summary` (set by `record_block`); a `done` event names no session, so for sessions recorded before that
 column it is the last `done` between the session's own `spawn` and `close` that no other session's `close` followed
 (a done may come before its `finish`, T342). Changes no record (T375); the index refresh writes only the history cache.
-Lives in: `bin/hw: cmd_ready, ready_message, session_records, changed_files, merge_commit, qa_gaps`; `record_block` —
+Lives in: `bin/lib/hw/tasks.py: cmd_ready, ready_message, session_records, changed_files, merge_commit, qa_gaps`; `record_block` —
 `sessions.summary` and the `follow-ups` event.
-Find all: `grep -n "def cmd_ready\|def session_records\|def changed_files\|def qa_gaps\|'follow-ups'" bin/hw`
+Find all: `grep -n "def cmd_ready\|def session_records\|def changed_files\|def qa_gaps\|'follow-ups'" bin/hw bin/lib/hw/*.py`
 Checked by: `tests/test_hw_ready.py: ReadyMessageTests`
+
+## Blockers a fix build answers
+Rule: a build after a verdict of `blockers` finishes only when each blocker since the task's last finished build is
+named whole (`S<session>#<n>`, or `S<session>` for a file with no readable blocker) in a ticked step of its plan with
+`Evidence:`; its first prompt lists the names with one fixed sentence (`ANSWER_BLOCKERS`, 37 words, at most 40). No
+charter, rules file or skill carries the rule (T445, Q1282).
+Lives in: `bin/lib/hwlib.py: findings_blockers` (reads a draft), `bin/lib/hwemployee.py: blockers_to_answer, unanswered,
+blocker_lines, finish`, `bin/lib/hw/sessions.py: hat_intro, ANSWER_BLOCKERS`. The draft formats it reads are written to two other
+readers' rules, which must stay in step: `bin/hw-review: FINDING` (a tagged item) and `bin/hw-qa: check_report` (a case
+and its `Result:`).
+Find all: `grep -rn "blockers_to_answer\|findings_blockers\|ANSWER_BLOCKERS" bin`
+Checked by: `tests/test_hw_finish.py: FinishTests` (the blocker tests), `tests/test_hw_employee.py: FindingsInTheFirstPromptTests`
 
 ## Queue order
 Rule: queued spawns start moved first (latest move first), then tasks with a ticket (`tasks.ticket` not blank), then
 the rest, queue order within each; a move or drop is a `conductor` event and lasts until the wait ends.
-Lives in: `bin/lib/hwconductor.py: waiting_for_slot, move_to_head, drop_wait, start_waiting`; `bin/hw: require_capacity`
+Lives in: `bin/lib/hwconductor.py: waiting_for_slot, move_to_head, drop_wait, start_waiting`; `bin/lib/hw/settings.py: require_capacity`
 — queues; `cmd_queue` — list, first, drop.
 Find all: `grep -rn "waiting_for_slot\|move_to_head\|drop_wait\|cmd_queue" bin`
 Checked by: `tests/test_hw_conductor.py: FreedSlotTests`, `tests/test_hw.py: QueueCommandTests`
+
+## A finished build's review and QA
+Rule: a build's DONE wakes nobody when its `finish` ran and nothing needs judgment (a PR with no real QA does): the
+conductor closes the session and spawns `hat=review` then `hat=qa` with the build's task, repo, base, branch and brief,
+after the spawns already waiting; exit 75 queues one, any other refusal is one wake line with the command. A build
+whose DONE did wake (`told` in the conductor's alerts) starts nothing, and a later DONE of it wakes too. Any session
+sent back after its DONE goes from `finished` back to `running` (`bin/lib/hw/sessions.py: send_prompt`), so it is closed only after
+its next DONE is read, never on `finish` alone. A failed
+close of a build the conductor has says who starts its review and QA (`close_failed`). Follow-ups and Learnings are
+logged as events (`keep_notes`), also from a screen block its `done:` status line already recorded; wrap-up reads
+`learnings` from `bin/hw task show`.
+Lives in: `bin/lib/hwconductor.py: takes_done, start_review_and_qa, close_failed, tick`; `bin/lib/hw/reports.py: report_block, record_block, keep_notes, send_prompt`
+Tell: `.claude/skills/check-workers/SKILL.md`, `.claude/skills/wrap-up/SKILL.md`, `docs/reference.md`
+Checked by: `tests/test_hw_conductor.py: ReviewAndQaAfterBuildTests`, `tests/test_e2e_wake.py: WhoIsWoken, Judgment, SentBack`,
+`tests/test_hw_gates.py: PromptTests`,
+`tests/test_e2e_loop.py: Merge, FourSteps` (they drive the conductor-started sessions)
+
+## Standing go-aheads
+Rule: three settings, each on unless `settings.json` holds `false` (`hwlib.auto_merge_on`, `auto_plan_approval_on`,
+`core_sync_after_merge_on`; `bin/hw configure --auto-merge|--auto-plan-approval|--core-sync-after-merge on|off`).
+With plan approval on, `plan check <T> ok` also records a `plan-approve` event "approved by rule" unless
+`open=<Product|Design|Business>` is given, the task has an open question or the judged plan session left follow-ups (T475). When a conductor pass closes a review or
+QA session, it merges the task's branch with `bin/hw merge <branch>` if it belongs to Herdwright's checkout, is based
+on its current branch, is not in it and passes the gate (`clean_unmerged`), then runs `hw-core-sync --apply` (never
+`--push`) and `--check`; a refused merge or stopped sync wakes once per reason. Each logs a `conductor` event the
+ready message's "Without you:" line reads (`without_you`).
+Lives in: `bin/lib/hwlib.py`; `bin/lib/hw/configure.py: cmd_configure, GO_AHEADS, plan_checked, without_you`; `bin/lib/hwconductor.py: clean_unmerged, merge_clean, tick`
+Tell: `AGENTS.md` (Core directive 1), `manual.md`, `docs/reference.md`, `templates/aidlc-layer.md`
+Checked by: `tests/test_hw_conductor.py: AutomaticMergeTests`, `tests/test_hw_assign.py: FourStepTests`,
+`tests/test_hw_configure.py`, `tests/test_hw_ready.py`
+
+## The coordinator's conversation is compacted
+Rule: at `compaction_level()` tokens (`coordinator_compact_tokens`, 100,000 when absent, 0 = off) the desktop app
+compacts at a turn's end with nothing queued and no card open, once per growth past the level; the compaction is a turn
+of the runtime's own on both (Claude Code: the prompt `/compact`; OpenCode: `POST /api/session/<id>/compact`), so the
+queue holds later messages. A Claude Code terminal coordinator (OpenCode has no such hook) is told once by `hook turn-start` (`compaction_notice`, mark file
+`.cache/compaction-told`). `render_brief` names plans awaiting approval and queued spawns for the start after it.
+Lives in: `app/src/main/coordinator/coordinator.ts: compactIfDue, startTurn`; `claude-code.ts` and `opencode.ts: compact`,
+the `context` driver event; `app/src/main/main-view.ts: openMainView` (asks `bin/hw compaction-level`);
+`bin/lib/hw/tasks.py: compaction_level, cmd_compaction_level, compaction_notice, render_brief`
+Checked by: `app/test/coordinator.test.ts`, `app/test/main-view.test.ts`, `tests/test_app.py: RealClaudeCode, RealOpenCode`,
+`tests/test_hw_coordinator.py: CompactionLevelTests, StartTests`, `tests/test_hw.py: HwTests` (turn-start)
 
 ## A worker's turn end, as the watcher reports it
 Rule: each look reads a session's status file first, then judges its herdr state; a status-file report wins and the
@@ -101,7 +172,7 @@ screen only adds what the file lacks (`block_known`). A QUESTION or BLOCKED the 
 screen's next block of that kind, with no more items, its copy, whatever its words (`status_copy`: workers summarise
 the status line, the screen drops code marks and wraps); a turn end clears it, and a line read after its turn was
 settled counts for no turn (it would swallow the next turn's block). DONE is not paired: only its screen
-copy carries Follow-ups and Learnings (T370); `record_block` keeps Follow-ups as a `follow-ups` event `S<sid>: <text>` ("none", "None.", "-", "N/A" are not kept) and the
+copy carries Follow-ups and Learnings (T370); `record_block` keeps Follow-ups and Learnings as `follow-ups` and `learnings` events `S<sid>: <text>` ("none", "None.", "-", "N/A" are not kept) and the
 Summary on `sessions.summary` (T375). Every agent's state is taken once at the top of a look
 (`live_agents`) and its screen is read later, so before judging an idle/done turn from the screen the look takes
 the state again: if `state_change_seq` moved during the screen reads, it judges nothing and leaves the change to the
@@ -111,10 +182,10 @@ would be judged by the next turn's text (T371). `cmd_spawn` commits the session 
 see a worker idle before its first prompt; that raises nothing (`is_young`). The status file is read from a byte
 offset kept with a hash of the bytes before it (`status_read` in watch-alerts): a file rewritten with `>` no longer
 matches and is read again from its start; an old line count (`status_lines`) is turned into an offset once (T401).
-Lives in: `bin/hw: cmd_watch` — the look; `status_events, new_status_lines, status_blocks` — the status file;
+Lives in: `bin/lib/hw/watch.py: cmd_watch` — the look; `status_events, new_status_lines, status_blocks` — the status file;
 `settle_turn, turn_text, turn_wait, scan_working, parse_block, status_copy, block_known, record_block` — the screen at a turn's end; `lapse_tick, is_young` — no block;
 `cmd_spawn` — the row, then the brief.
-Find all: `grep -n "def cmd_watch\|def settle_turn\|def new_status_lines\|def lapse_tick\|INSERT INTO sessions" bin/hw`
+Find all: `grep -n "def cmd_watch\|def settle_turn\|def new_status_lines\|def lapse_tick\|INSERT INTO sessions" bin/hw bin/lib/hw/*.py`
 Checked by: `tests/test_hw.py: HwTests.test_watch_reports_fast_turns_once_and_records_first_idle,
 test_a_first_turn_ending_mid_look_is_reported_from_the_status_file, test_a_later_turn_ending_mid_look_is_reported_from_the_status_file,
 test_a_reworded_screen_copy_of_a_status_question_is_no_second_question,
@@ -131,7 +202,7 @@ Rule (T399, from the T398 fault drill): the state files in `.cache` (`wake-queue
 in unshown, so the next reader shows it). Each session's look has its own `try`: a failure is told once
 (`look_error` in its alerts) when the same error comes on two looks in a row; the other sessions are still reported.
 The PR read runs `gh` with a time limit (`PR_READ_SECONDS`); a timeout reads as "could not be read".
-Lives in: `bin/hw: read_state, write_state, wake_queue, cmd_watch, pr_snapshot`.
+Lives in: `bin/lib/hw/settings.py: read_state, write_state, wake_queue, cmd_watch, pr_snapshot`.
 Checked by: `tests/test_hw.py: HwTests.test_a_cut_state_file_is_moved_aside_and_reported_once,
 test_a_cut_wake_queue_is_moved_aside_and_reported, test_one_failing_session_does_not_hide_the_others,
 test_pr_snapshot_gives_up_on_a_hanging_gh`
@@ -145,7 +216,7 @@ last known value) is told once per change. A lock file that cannot be parsed rea
 unknown session, so acquiring needs `--take-over` and every message says corrupt. `lock` waits at most
 `LOCK_GUARD_WAIT` for the guard and names the pid written in it (`LockGuardHeld`, which `start` reports as such, not as another
 session's lock, and calls itself read-only only when it does not hold the lock). The wake-queue guard still blocks.
-Lives in: `bin/hw: gone_events, cmd_watch, pr_events, read_lock, describe, require_lock, take_lock_guard, cmd_lock,
+Lives in: `bin/lib/hw/watch.py: gone_events, cmd_watch, pr_events, read_lock, describe, require_lock, take_lock_guard, cmd_lock,
 cmd_start, live_agents`.
 Checked by: `tests/test_hw.py: HwTests.test_a_session_whose_agent_stays_gone_is_closed_with_one_event,
 test_no_session_is_closed_while_herdr_cannot_be_reached, test_a_pr_unread_three_times_in_a_row_raises_one_event,
@@ -154,16 +225,19 @@ test_a_held_lock_guard_ends_lock_with_the_holders_pid, test_a_session_is_closed_
 test_start_with_the_lock_guard_held_says_so_not_that_another_session_holds_the_lock`, `tests/test_e2e_loop.py: test_a_vanished_pane_is_reported_once`
 
 ## The stall alarm
-Rule: a working session raises STALL after `STALL_MINUTES` awake minutes with no progress mark (its start or its own
+Rule: a working session, or one idle or done on its recorded HW:WAITING (`seen["waiting"]`, T425: a hung background
+run never starts its next turn), raises STALL after `STALL_MINUTES` awake minutes with no progress mark (its start or its own
 plan file's last change; an older plan never lengthens it). Time asleep is left out (T393): `time_asleep` reads the
 OS clocks since boot that count and skip sleep (macOS `CLOCK_MONOTONIC` - `CLOCK_UPTIME_RAW`, Linux `CLOCK_BOOTTIME` -
 `CLOCK_MONOTONIC`), kept per session in watch-alerts as `asleep_at` when a mark is first seen. No such clocks, a
 reboot since, or sleep before the watcher saw the mark: counted as wall time. A stall that lasts is told again every
-2 × `STALL_MINUTES` of wall time (`stall_at`, T401).
-Lives in: `bin/hw: health_events, time_asleep, seconds_asleep_since, output_files_since`.
+2 × `STALL_MINUTES` of wall time (`stall_at`, T401). A waiting one's line names the wait ("STALL: waiting on ...").
+Lives in: `bin/lib/hw/watch.py: health_events, time_asleep, seconds_asleep_since, output_files_since`.
 Checked by: `tests/test_hw.py: HwTests.test_the_stall_alarm_does_not_count_time_the_machine_slept,
-test_a_worker_waiting_on_its_own_run_raises_no_stall_and_a_working_one_still_does, test_a_long_wait_raises_no_stall,
-test_a_stall_that_lasts_is_reported_again_every_hour`
+test_a_worker_waiting_on_its_own_run_is_not_nudged_and_a_working_one_still_stalls, test_a_long_wait_raises_one_stall,
+test_a_long_wait_is_reported_again_every_hour, test_a_long_wait_that_still_writes_files_raises_no_stall,
+test_an_idle_worker_without_a_wait_raises_no_stall, test_a_stall_that_lasts_is_reported_again_every_hour`;
+`tests/test_e2e_loop.py: Watch.test_a_worker_waiting_past_the_stall_limit_wakes_the_coordinator`
 
 ## What the README says
 Rule: every block of the README and `docs/reference.md` names what backs it, and some tests hold its exact sentences and commands.
@@ -186,7 +260,7 @@ Rule: no `profile.md` in the profile folder means a first run: `start` asks for 
 `projects.json`; `rules.md` from `templates/first-run-rules.md`; `setup_pending` in `config/settings.json`), committed
 and not pushed. With no git identity it stops before changing anything and names the two `git config` commands to run. Repos are added when a task names one (`bin/hw repo add`, a repo's top folder and a plain name only); the first sets `worktree_root` beside it.
 `start` shows SETUP PENDING from the first task until onboarding runs `bin/hw setup-done`. Onboarding runs on request.
-Lives in: `bin/hw: cmd_start` — `first_run_note`, no lock, and the SETUP PENDING line; `cmd_first_run`, `cmd_setup_done`,
+Lives in: `bin/lib/hw/configure.py: cmd_start` — `first_run_note`, no lock, and the SETUP PENDING line; `cmd_first_run`, `cmd_setup_done`,
 `cmd_repo`; `session_start_hook` — no start files; `require_profile` — guards `db`, `cmd_lock`, `cmd_ack`,
 `cmd_configure`, `cmd_name --set`, `cmd_repo`; `old_profile_variable_note` — an upgrade is not a new user;
 `coordinator_kit` — a temporary folder on OpenCode; `step_choice` seed, `store_config` seed and `install_runtime` —
@@ -202,28 +276,164 @@ Checked by: `tests/test_hw_coordinator.py: StartTests`, `tests/test_hw.py: First
 ## What waits on the user
 Rule: an open question, and a task in `waiting_user` with no open question, wait on the user. The board adds a plan
 awaiting the user's approval (not while a plan session writes that plan again) and a task in `pr_open`.
-Lives in: `bin/hw: render_digest` — `status`'s "Waiting on you"; `bin/hw: needs_input, plan_awaits_approval` — the
+Lives in: `bin/lib/hw/status.py: render_digest` — `status`'s "Waiting on you"; `bin/lib/hw/status.py: needs_input, plan_awaits_approval` — the
 board's Needs input strip; `bin/lib/hwlib.py: plan_recorded` — a plan's check or approval since it was written, shared
 with `build_wait_problem`.
-Find all: `grep -n "waiting_user\|plan_recorded\|plan_awaits_approval" bin/hw bin/lib/hwlib.py`
+Find all: `grep -n "waiting_user\|plan_recorded\|plan_awaits_approval" bin/hw bin/lib/hw/*.py bin/lib/hwlib.py`
 Checked by: `tests/test_hw.py: HwTests.test_status_prints_one_line_per_task_with_a_session_count`, `tests/test_hw_board.py: BoardColumnTests`
+
+## A question's options
+Rule: a question's ask, then options, `* Label: why` the recommended one and `- Label: why` the others, all or
+nothing; recommended first. A worker's question is stored as text and parted by newlines or ` || ` only when the
+board is read: its Needs input item then has `text` `Q<n> <ask>` and `options`. `bin/hw next` brings it into the
+app's conversation as a `question Q<n>` block (T434); choosing one sends `answerMessage` as a typed answer does. Only
+Engineering questions carry options.
+Lives in: `bin/lib/hw/status.py: OPTION_PART, question_parts, question_item` — the board; `app/src/main/reply.ts: question` — the
+chat's block, the same rule; `bin/lib/hw/tasks.py: question_block, cmd_next` — the brought item; `templates/worker-rules.md`
+("Report status") — the form workers write.
+Find all: `grep -n "OPTION_PART\|question_parts\|\[\*-\]" bin/hw bin/lib/hw/*.py app/src/main/reply.ts`
+Checked by: `tests/test_hw_board.py: BoardColumnTests` (option tests), `tests/test_hw.py` (`test_next_*`),
+`app/test/reply.test.ts`, `app/test/reply-question.test.ts`, `app/test/window-checks.ts` (brought plan)
 
 ## Board stage columns
 Rule: each open task sits in one stage column, from its state and its sessions' hats; the page draws the columns in
 the order `/board.json` lists them.
-Lives in: `bin/hw: BOARD_COLUMNS, HAT_COLUMNS, NOT_STARTED, DONE_CARDS, board_column` — the rule; `board/index.html`
-— names no column. A new hat (`bin/lib/hwemployee.py: hat_names`) needs a `HAT_COLUMNS` entry.
-Find all: `grep -n "HAT_COLUMNS\|BOARD_COLUMNS" bin/hw`
-Checked by: `tests/test_hw_board.py: BoardColumnTests`
+Lives in: `bin/lib/hw/status.py: BOARD_COLUMNS, HAT_COLUMNS, NOT_STARTED, DONE_CARDS, board_column` — the rule; `board/index.html`
+— names no column. A new hat (`bin/lib/hwemployee.py: hat_names`) needs a `HAT_COLUMNS` entry. The desktop app draws
+the same columns a second time (`app/src/renderer/board-view.ts`, its five-cards-then-"+N more" rule in
+`app/src/renderer/board.ts: BoardModel.stage`, as `board/index.html: limited`) and names the in-progress stages for its
+Board row (`app/src/renderer/board.ts: IN_PROGRESS_STAGES`, T427 Q2a): a renamed or added stage changes it too.
+Find all: `grep -n "HAT_COLUMNS\|BOARD_COLUMNS" bin/hw bin/lib/hw/*.py; grep -rn "IN_PROGRESS_STAGES\|CARDS_SHOWN\|CARD_LIMIT" app/src board`
+Checked by: `tests/test_hw_board.py: BoardColumnTests`; `app/test/board-model.test.ts`, `app/test/window-checks.ts`
 
 ## Worktree setup recipe
 A repo's `"setup"` in `projects.json` (a shell command, or `{"cmd", "timeout"}`; `""` = asked, none needed) runs once in
 each worktree spawn creates, after the git guard and before the workspace, with `HW_REPO_PATH` and `HW_TASK`. A failure
 stops the spawn (event, no session, worktree kept); the marker `hw-setup-pending` in the worktree's git dir makes the
 next spawn retry. A worktree spawn did not create, or a project run in place, never runs it. Asked once by new-task.
-Lives in: `bin/hw: setup_worktree, cmd_spawn` (step 1), `cmd_repo` (`repo setup`); runs through
+Lives in: `bin/lib/hw/spawn.py: setup_worktree, cmd_spawn` (step 1), `cmd_repo` (`repo setup`); runs through
 `bin/hw-checks: run_shell`; `.claude/skills/new-task/SKILL.md` (repo bullet), `profile.template/config/projects.json`,
 `docs/reference.md` "Your first task" 1 and 3.
 Find all: `grep -rn "setup_worktree\|WORKTREE_SETUP_PENDING\|repo setup" bin .claude docs`
 Checked by: `tests/test_hw_assign.py: SpawnTests` (recipe tests), `tests/test_hw.py: RepoAddTests`,
 `tests/test_hw_repo_instructions.py: ToolInsideItselfTests.test_new_task_asks_a_repos_recipe_once`
+
+## Coordinator memory (T460)
+Rule: the coordinator's conversation is kept without being asked, folded at the next start into topics (rules to
+`lessons.md`, facts to `knowledge/`, never core), deleted only after every write; the start index stays inside the
+context budget, and so do lessons (one that does not fit waits in `lessons-waiting.md`, retried each fold); a
+compacted session is pointed back to its short-term file. Forgetting by use (T481): code counts, with no model call, when
+a topic is shown (`memory show`), listed by `memory search`, or written by a fold; a topic unused for
+`MEMORY_FORGET_AFTER_FOLDS` folds leaves the start index and is condensed once (in the fold), and stays in its file and
+in `memory search`. The record is `profile/.cache/memory-use.db` (not committed); a lost record forgets nothing.
+Lives in: `bin/lib/hw/memory.py: remember_prompt, remember_reply` (from `bin/lib/hw/watch.py: cmd_hook` turn-start and arm); `previous_memories,
+fold_in_background, memory_fold, fold_answer, write_lessons, write_topics, consolidate, write_index, forgotten_topics,
+condense_forgotten_topics, use_record` (from `bin/lib/hw/configure.py: cmd_start`, which words the forgotten-topics note);
+`bin/lib/hwuse.py: UseRecord` (counts folds and use; names nothing of memory, so per-member memory can reuse it);
+`memory_index, memory_search, cmd_memory`; `bin/lib/hw/watch.py: start_reading` names `profile/memory/index.md`, so `.claude/settings.json`
+has a third start-file hook. OpenCode has no capture yet.
+Find all: `grep -rn "memory" bin/hw bin/lib/hw .claude/settings.json`
+Checked by: `tests/test_memory.py`, `tests/test_hw_use.py`
+
+## Who answered a question (T477)
+Rule: an answer is the user's unless Herdwright gave it itself (`--herdwright`); a worker is told whose it is, and a
+brief notes the user's under "Decisions already made by the user" and Herdwright's under "Decisions Herdwright made".
+Lives in: `bin/lib/hw/store.py: SCHEMA` and `bin/lib/hwlib.py: ensure_session_schema` — `questions.answered_by`;
+`bin/lib/hwlib.py: HERDWRIGHT_ANSWER, answerer, answer_line, take_answers, task_answers` — the wording;
+`bin/lib/hw/tasks.py: answer_question, cmd_q` and `bin/lib/hw/sessions.py: cmd_relay, note_decision,
+HERDWRIGHT_DECISIONS_HEADING` — recording; `bin/lib/hwemployee.py: answers` — `hw-employee answers --task`.
+Find all: `grep -rn "answered_by\|HERDWRIGHT_ANSWER\|answerer\|answer_line" bin`
+Checked by: `tests/test_hw_coordinator.py: RelayTests`
+
+## Watcher arming and acks on Claude Code (T477)
+Rule: the Stop hook arms the watcher and, at a turn's end, retires the events that turn had in front of it (one
+delivered mid-turn waits for the turn that reads it); the coordinator never runs `bin/hw watch` itself unless the
+stop-guard just asked, once. OpenCode keeps acking by hand (`WAKE_HEADING`, `due_by_reply`).
+Lives in: `bin/lib/hw/reports.py: queue_end_turn, due_by_turn` — the ack; `bin/lib/hw/watch.py: cmd_hook` — arm and
+stop-guard (its stamp `hwlib.stop_guard_asked_path`); `bin/hw-pretool: watcher_problem` — the refusal;
+`bin/lib/hw/configure.py: cmd_start, cmd_help` — the watcher and un-acked lines; `manual.md` "Watch";
+`.claude/skills/check-workers/SKILL.md` step 3; `docs/reference.md` "On Claude Code".
+Find all: `grep -rn "queue_end_turn\|stop_guard_asked_path\|watcher_problem\|bin/hw ack" bin manual.md docs .claude`
+Checked by: `tests/test_hw.py: HwTests`, `tests/test_hw_pretool.py: PretoolTests`, `tests/test_hw_assign.py: WatcherAndStartTests`
+
+## Where a task branch starts (T477)
+Rule: a new branch starts at from= when given, else at the newer of `origin/<base>` and the local `<base>` (origin's
+when they diverged, said in one line); a reused worktree behind that start is fast-forwarded when its branch has no
+commits of its own and no tracked changes, else named and left.
+Lives in: `bin/lib/hw/settings.py: branch_start, has_ref, is_ancestor`; `bin/lib/hw/spawn.py: cmd_spawn, catch_up`.
+Find all: `grep -n "branch_start\|catch_up" bin/lib/hw/*.py`
+Checked by: `tests/test_e2e_loop.py: Spawn`
+
+## Spawn refuses a brief once (T477)
+Rule: every problem of a brief (placeholders, missing sections, an analyst's report and evidence paths) is named in
+one refusal.
+Lives in: `bin/lib/hw/spawn.py: brief_problems, analyst_brief_paths, cmd_spawn`.
+Find all: `grep -n "brief_problems\|analyst_brief_paths" bin/lib/hw/spawn.py`
+Checked by: `tests/test_hw_assign.py: SpawnTests, AnalystTests`, `tests/test_e2e_loop.py: Brief`
+
+## A build's plan records (T477)
+Rule: a build's first prompt cites its plan's recorded check and approval (or says approval is off), so it does not ask.
+Lives in: `bin/lib/hwlib.py: plan_record, plan_recorded, plan_records_line`; `bin/lib/hw/sessions.py: hat_intro`.
+Find all: `grep -rn "plan_records_line\|plan_record(" bin`
+Checked by: `tests/test_hw_assign.py: FourStepTests`
+
+## Core PR gate and the suite stamp (T478)
+Rule: a core PR is opened only when the full suite passed on the head's code and every task in its commits has a clean
+review and QA by non-authors; a merge into a Herdwright checkout needs the suite record too, a push never does. A PR from
+`main` has a tree no verdict names (core reaches it by cherry-picks), so the check is the commits' tasks (`T<n> | `), not the tree; a commit that names no task is ignored (T490).
+Lives in: `bin/lib/hwgates.py: suite_stamp, suite_problem, merge_problems(suite=), carried_problems, pr_problems, gate_reason(pr=),
+pr_gate_reason` — the rules; `bin/lib/hw/sessions.py: cmd_gate, gate_suite, cmd_merge` — `gate check --suite|--pr --base`, `gate
+suite` (runs the suite in a clean checkout, writes `<profile>/.cache/suite-passed/<core tree>`), `merge`; `hooks/reference-transaction`
+and `bin/lib/hwconductor.py: clean_unmerged` — merges ask for it; `bin/hw-pr: cmd_create` — opens the PR; `bin/lib/hwdeny.py` —
+a build's `gh pr create` passes `pr=True`; `bin/hw-pretool: commands_problem` — the coordinator's refusal;
+`templates/hats/qa/hat.md` — QA runs `gate suite` in its scratch clone (`bin/lib/hwlib.py: is_herdwright_checkout`).
+Find all: `grep -rn "suite_stamp\|suite_problem\|pr_problems\|--suite" bin hooks templates`
+Checked by: `tests/test_hw_gates.py: SuiteStampTests, PullRequestGateTests, MergeGateTests, HwCheckoutMergeTests, MergeHookTests,
+MergeHookEndToEndTests`, `tests/test_hw_pr.py: CreateTests`, `tests/test_hw_deny.py`, `tests/test_hw_pretool.py`,
+`tests/test_hooks.py: ReferenceTransaction`, `tests/test_hw_conductor.py: AutomaticMergeTests` (their stamp: `tests/_stamp.py`)
+
+## Saved profiles of older releases (T478)
+Rule: every change opens a profile and database made by an older release without losing or breaking anything.
+Lives in: `tests/old_profiles/<tag>/` — `profile/` (every file of a profile made by the tag's own `bin/hw`, but `.cache/` and
+the database) and `hw.sql` (its dump), paths as `/saved`, one fixed timestamp, nothing personal (the tags have no `app/`);
+`tests/old_profiles/make.py <tag>` — builds the tag (`git archive`), runs its `first-run`, `repo add`, `task add`, `q add`,
+`q answer`, `log`, `configure`, `name --set`, adds the closed sessions no command makes, and refuses to write a file holding a
+machine path, an email or a term of the profile's public deny list.
+Find all: `ls tests/old_profiles; grep -n "READS\|ELSEWHERE" tests/test_hw_old_profiles.py`
+Add a release: `python3 tests/old_profiles/make.py <tag>`, add it to `TAGS` in the test. A new command of `bin/hw` is read in `READS` or named in `ELSEWHERE` with its reason (a test fails until it is).
+Checked by: `tests/test_hw_old_profiles.py` (`BreakingChangeIsCaughtTests` proves a renamed column or a dropped settings key fails it)
+
+## Teammates and the picking rule (T483)
+Rule: with team mode on, `spawn` gives each step to a free teammate whose roles include it, by `hwteam.pick_teammate`, with no
+model call; the builder of a task never takes its review or QA, a pin is kept unless that rule forbids it, and the team's size
+replaces `max_running`. A task keeps the mode it started in (`is_team_task`). Off: no teammate, no pick, `require_capacity` as
+before. The builder rule is the per-person twin of the author's-verdict refusals (`hwemployee.finish`, `hwgates.independent`),
+which are by hat and stay.
+Lives in: `bin/lib/hwteam.py` — the files, the rule, pins, memory text; `bin/lib/hw/team.py` — `team list|check|pick|pin|unpin`,
+`team_task`, `require_teammate` (a wait queues as a full house does: `hwconductor.TEAM_WAIT`, which `start_waiting` does not stop at),
+`teammate_model`, `tokens_this_month`; `bin/lib/hw/spawn.py: cmd_spawn, hat_kit` — the pick before `require_capacity`, her name
+(`<handle>-<hat>-t<id>`), model, effort, voice card and memory in the rules, the `sessions.teammate` column
+(`hwlib.SESSION_COLUMNS`); `bin/lib/hwconductor.py: fresh_session_args` — a replacement build is hers; `bin/lib/hw/reports.py:
+keep_notes` — her Learnings go into `team/<handle>/learnings.md`; `bin/lib/hw/configure.py` — `--team-mode`, the report and
+digest lines.
+Find all: `grep -rn "teammate\|team_mode\|hwteam" bin docs`
+Checked by: `tests/test_hw_team.py`, `tests/test_hw_team_spawn.py`, `tests/test_hw_configure.py: TeamModeTests`,
+`tests/test_hw_conductor.py: TeamSessionTests`, `tests/test_hw_old_profiles.py: TeamAddedTests`
+
+## Hiring, editing and removing a teammate; the levels (T489)
+Rule: `bin/hw team propose|add|edit|remove|rehire` are the only writers of `profile/team/` (the Settings page runs them and
+copies none of their rules); a teammate's file is replaced whole or not at all, a removed teammate and their memory move to
+`team/.archive/<handle>/` (at once if idle, else `status: leaving` until their last session closes: `team_sweep`, called by
+`cmd_close` and `team remove`), and a teammate with no `model`/`effort` of their own follows their seniority level, read at
+each step start: for each of model and effort, given to `spawn`, then the file's own, then the level's, then the step's.
+Levels are `configure --level junior|mid|senior`, stored as `levels` beside `steps` in the runtime's config file.
+Lives in: `bin/lib/hwroster.py` (the writes), `bin/lib/hwteam.py` (`teammate_from_text`, `slug_for`, `COLOUR`, `PROPOSED_NAMES`),
+`bin/lib/hw/team.py` (`team_propose|add|edit|remove|rehire`, `team_sweep`, `team_list`'s `former`, `roles`, `open_steps`,
+`last_active`, `level_model`, `level_effort`, `teammate_model`), `bin/lib/hw/settings.py: level_own_choice` (the one level
+lookup), `bin/lib/hw/configure.py` (`--level`, `levels` in `configure --json`), `bin/lib/hw/sessions.py: cmd_close` (the
+sweep); the app: `app/src/main/team-change.ts`, `settings.ts` (`level` flag), `app/src/renderer/roster-model.ts`,
+`roster-view.ts`, `settings-model.ts` (`GROUPS` levels), `settings-view.ts`, `settings-words.ts`, `app.css`.
+Find all: `grep -rn "level_own_choice\|team_sweep\|hwroster\|level_model\|PROPOSED_NAMES" bin app/src docs`
+Checked by: `tests/test_hw_team_hiring.py`, `tests/test_hw_configure.py: ConfigureLevelsTests`,
+`tests/test_hw_team_spawn.py: LevelFollowTests`, `app/test/roster-model.test.ts`, `levels.test.ts`, `team-change.test.ts`,
+`app/test/window-checks.ts` (the real dialogs)

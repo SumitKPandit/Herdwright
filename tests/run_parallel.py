@@ -11,6 +11,7 @@ One run at a time on the machine: a run holds an flock on a slot file (the temp 
 or $HW_TEST_RUN_SLOT) and a second run waits for it, saying which run it waits for. The kernel frees the lock when
 its holder dies, so a killed run never blocks the next.
 """
+
 import argparse
 import concurrent.futures
 import contextlib
@@ -25,7 +26,7 @@ import time
 import unittest
 from pathlib import Path
 
-DEFAULT_JOBS = 4  # two runs at once stay green at 4; at 6 or 8 load-sensitive tests time out (T357 plan, Decisions)
+DEFAULT_JOBS = 5  # one run at a time holds the machine (T395 slot): 5 stayed green three times, 6 timed out load-sensitive tests (T449 plan, Q1380)
 TIMINGS = Path(".timings.json")
 SUMMARY = re.compile(r"^Ran (\d+) tests? in ", re.M)
 
@@ -59,8 +60,13 @@ def run_unit(unit):
     r = subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", unit], capture_output=True, text=True)
     output = r.stdout + r.stderr
     summary = SUMMARY.search(output)
-    return {"unit": unit, "passed": r.returncode == 0 and summary is not None, "tests": int(summary.group(1)) if summary else 0,
-            "seconds": round(time.monotonic() - started, 1), "output": output}
+    return {
+        "unit": unit,
+        "passed": r.returncode == 0 and summary is not None,
+        "tests": int(summary.group(1)) if summary else 0,
+        "seconds": round(time.monotonic() - started, 1),
+        "output": output,
+    }
 
 
 def read_timings():
@@ -108,15 +114,16 @@ def run_all(jobs):
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         for result in pool.map(run_unit, units):
             results.append(result)
-            print(f"{'ok' if result['passed'] else 'FAILED'} {result['unit']} ({result['tests']} tests, "
-                  f"{result['seconds']} s)", flush=True)
+            print(f"{'ok' if result['passed'] else 'FAILED'} {result['unit']} ({result['tests']} tests, {result['seconds']} s)", flush=True)
     TIMINGS.write_text(json.dumps({r["unit"]: r["seconds"] for r in results}, indent=1, sort_keys=True) + "\n")
     failed = [r for r in results if not r["passed"]]
     for r in failed:
-        print(f"\n{'=' * 70}\nFAILED {r['unit']}" + ("" if r["tests"] else " (no unittest summary: it crashed or did not "
-                                                         "import)") + f"\n{'=' * 70}\n{r['output']}")
-    print(f"\nran {sum(r['tests'] for r in results)} tests in {len(results)} classes, {jobs} at a time, in "
-          f"{round(time.monotonic() - started)} s")
+        print(
+            f"\n{'=' * 70}\nFAILED {r['unit']}"
+            + ("" if r["tests"] else " (no unittest summary: it crashed or did not import)")
+            + f"\n{'=' * 70}\n{r['output']}"
+        )
+    print(f"\nran {sum(r['tests'] for r in results)} tests in {len(results)} classes, {jobs} at a time, in {round(time.monotonic() - started)} s")
     print("FAILED: " + ", ".join(r["unit"] for r in failed) if failed else "OK")
     return 1 if failed else 0
 

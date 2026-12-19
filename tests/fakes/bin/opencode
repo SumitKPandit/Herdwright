@@ -28,6 +28,7 @@ The screen is what `herdr agent read` showed of OpenCode v2.2.7 on 2026-11-12: a
 message is indented without a bullet and followed by a line naming the agent, model and time, and the idle input box
 is four barred lines, the last naming the mode and model, over a ruler and the folder.
 """
+
 import argparse
 import base64
 import json
@@ -46,10 +47,14 @@ import agent  # noqa: E402
 import store  # noqa: E402
 
 VERSION = "9.9.9 (fake OpenCode)"
-SCREEN = {"bullet": "     ", "indent": "     ", "prompt_echo": "  ┃  ", "rest": "done",
-          "turn_end": ["", "     Build · Fake Model · 0.1s · 20.0 tok/s", ""],
-          "footer": ["  ┃", "  ┃", "  ┃", "  ┃  Build auto · Fake Model Fake Provider · low", "  ╹" + "▀" * 40,
-                     "  /…/work  shift+tab agents  ctrl+p commands"]}
+SCREEN = {
+    "bullet": "     ",
+    "indent": "     ",
+    "prompt_echo": "  ┃  ",
+    "rest": "done",
+    "turn_end": ["", "     Build · Fake Model · 0.1s · 20.0 tok/s", ""],
+    "footer": ["  ┃", "  ┃", "  ┃", "  ┃  Build auto · Fake Model Fake Provider · low", "  ╹" + "▀" * 40, "  /…/work  shift+tab agents  ctrl+p commands"],
+}
 ONE_SHELL_CALL = re.compile(r"Call the shell tool exactly once with exactly this command: (.+)")
 PLUGIN_PROGRAM = re.compile(r"spawnSync\((\"(?:[^\"\\]|\\.)*\")")
 PLUGIN_ENV = re.compile(r"^const ENV = (\{.*\});$", re.M)
@@ -86,8 +91,9 @@ def guard_refusal(command, directory, session):
         if "Plugin.define(" not in text or not program:
             continue
         call = {"tool_name": "shell", "tool_input": {"command": command}, "cwd": directory, "session_id": session}
-        r = subprocess.run([json.loads(program.group(1))], input=json.dumps(call), capture_output=True, text=True,
-                           env=os.environ | (json.loads(env.group(1)) if env else {}))
+        r = subprocess.run(
+            [json.loads(program.group(1))], input=json.dumps(call), capture_output=True, text=True, env=os.environ | (json.loads(env.group(1)) if env else {})
+        )
         if r.returncode:
             return (r.stderr or r.stdout).strip()
         decision = json.loads(r.stdout).get("hookSpecificOutput", {}) if r.stdout.strip() else {}
@@ -123,7 +129,10 @@ class Api(BaseHTTPRequestHandler):
             session = f"ses_{uuid.uuid4().hex[:12]}"
             with store.locked() as state:
                 state["panes"][self.pane].setdefault("opencode", {})[session] = {
-                    "directory": body["location"]["directory"], "model": body.get("model"), "messages": []}
+                    "directory": body["location"]["directory"],
+                    "model": body.get("model"),
+                    "messages": [],
+                }
             return self.answer(200, {"id": session, "model": body.get("model")})
         m = re.fullmatch(r"(?:/experimental)?/session/([^/]+)/(prompt|wait|message)", path)
         session = m and store.read()["panes"][self.pane].get("opencode", {}).get(m.group(1))
@@ -134,7 +143,7 @@ class Api(BaseHTTPRequestHandler):
         if m.group(2) == "message":
             limit = re.fullmatch(r"limit=(\d+)", query)
             newest_first = session["messages"][::-1]
-            return self.answer(200, newest_first[:int(limit.group(1))] if limit else newest_first)
+            return self.answer(200, newest_first[: int(limit.group(1))] if limit else newest_first)
         if self.told("opencode-down"):
             return self.answer(500, "the server cannot take a prompt now")
         if self.told("opencode-cut"):
@@ -163,12 +172,14 @@ class Api(BaseHTTPRequestHandler):
         if call:
             command = call.group(1).strip()
             refusal = guard_refusal(command, session["directory"], session_id)
-            state = {"status": "error", "input": {"command": command}, "error": {"type": "unknown", "message": refusal}} if refusal else \
-                {"status": "completed", "input": {"command": command}}
+            state = (
+                {"status": "error", "input": {"command": command}, "error": {"type": "unknown", "message": refusal}}
+                if refusal
+                else {"status": "completed", "input": {"command": command}}
+            )
             reply["content"].append({"type": "tool", "name": "shell", "executed": False, "state": state})
         with store.locked() as state:
-            state["panes"][self.pane]["opencode"][session_id]["messages"] += [message] if on_screen else \
-                [message, reply, store.idle_message()]
+            state["panes"][self.pane]["opencode"][session_id]["messages"] += [message] if on_screen else [message, reply, store.idle_message()]
         if on_screen:
             store.agent_event(self.pane, "prompt", text)
         return {k: message[k] for k in ("id", "sessionID")}
@@ -196,6 +207,7 @@ def serve(port):
         while pane_alive():
             time.sleep(0.2)
         os._exit(0)
+
     threading.Thread(target=watch_pane, daemon=True).start()
     server.serve_forever()
 

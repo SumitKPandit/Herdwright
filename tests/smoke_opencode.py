@@ -46,6 +46,7 @@ It proves, and prints the evidence for:
 7. when the server refuses the watcher's call (here: a wrong password), the same prompt is typed into the coordinator's
    herdr pane, the event says so, and a turn starts.
 """
+
 import contextlib
 import io
 import json
@@ -122,8 +123,9 @@ class OpenCodeWorkerSmoke(unittest.TestCase):
         (self.profile / "profile.md").write_text("# throwaway profile\n")
         (self.profile / "config" / "opencode.json").write_text(json.dumps(CONFIG))
         (self.profile / "rules.md").write_text(f"## Code word\nThe profile code word is {self.words['RULES']}.\n")
-        (self.profile / "config" / "projects.json").write_text(json.dumps(
-            {"worktree_root": str(self.root / "wt"), "repos": {"demo": {"path": str(self.repo), "dev_base": "main"}}}))
+        (self.profile / "config" / "projects.json").write_text(
+            json.dumps({"worktree_root": str(self.root / "wt"), "repos": {"demo": {"path": str(self.repo), "dev_base": "main"}}})
+        )
         for cmd in (["init", "-q", "-b", "main"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
             hwlib.git(self.repo, *cmd)
         (self.repo / "AGENTS.md").write_text(f"# Demo\nThe repository code word is {self.words['REPO']}.\n")
@@ -131,8 +133,10 @@ class OpenCodeWorkerSmoke(unittest.TestCase):
         for folder, name, word in ((".claude", "smoke-claude-skill", "SKILLC"), (".opencode", "smoke-opencode-skill", "SKILLO")):
             skill = self.repo / folder / "skills" / name / "SKILL.md"
             skill.parent.mkdir(parents=True)
-            skill.write_text(f"---\nname: {name}\ndescription: Gives the code word of {name}. Load it when asked for that code word.\n---\n"
-                             f"The code word of this skill is {self.words[word]}.\n")
+            skill.write_text(
+                f"---\nname: {name}\ndescription: Gives the code word of {name}. Load it when asked for that code word.\n---\n"
+                f"The code word of this skill is {self.words[word]}.\n"
+            )
         hwlib.git(self.repo, "add", ".")
         hwlib.git(self.repo, "commit", "-qm", "init")
         self.worktree.parent.mkdir(parents=True)
@@ -143,9 +147,13 @@ class OpenCodeWorkerSmoke(unittest.TestCase):
             "This is Herdwright's own check that a newly started worker runs, whatever hat it wears. There is nothing to review, "
             "nothing to read and nothing to write.\n\n"
             "## Plan\n- Reply with the single line HW:DONE and stop. Write no plan file and read no file.\n\n"
-            "## Definition of done\n- The reply is sent.\n")
-        for name, value in (("PROFILE_DIR", self.profile), ("DB_PATH", self.profile / "db" / "hw.db"),
-                            ("PROJECTS_PATH", self.profile / "config" / "projects.json")):
+            "## Definition of done\n- The reply is sent.\n"
+        )
+        for name, value in (
+            ("PROFILE_DIR", self.profile),
+            ("DB_PATH", self.profile / "db" / "hw.db"),
+            ("PROJECTS_PATH", self.profile / "config" / "projects.json"),
+        ):
             patcher = patch.object(hwlib, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -180,8 +188,7 @@ class OpenCodeWorkerSmoke(unittest.TestCase):
         out, refused = io.StringIO(), False
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             try:
-                self.z.cmd_spawn(["1", "repo=demo", "base=main", "branch=task/smoke", f"brief={self.brief}", "hat=review",
-                                  "runtime=opencode"])
+                self.z.cmd_spawn(["1", "repo=demo", "base=main", "branch=task/smoke", f"brief={self.brief}", "hat=review", "runtime=opencode"])
             except SystemExit:
                 refused = True
         return out.getvalue(), self.conn.execute("SELECT * FROM sessions ORDER BY id DESC").fetchone(), refused
@@ -190,8 +197,7 @@ class OpenCodeWorkerSmoke(unittest.TestCase):
         return self.z.opencode_api(self.kits[-1]["opencode_server"], method, path, body, timeout)
 
     def tool_calls(self, session):
-        return [part for m in self.api("GET", f"/session/{session}/message") for part in m.get("content") or []
-                if part.get("type") == "tool"]
+        return [part for m in self.api("GET", f"/session/{session}/message") for part in m.get("content") or [] if part.get("type") == "tool"]
 
     def ask(self, session, text):
         """One more turn, admitted through the worker's server like its brief; returns once the turn has ended."""
@@ -259,26 +265,34 @@ class OpenCodeWorkerSmoke(unittest.TestCase):
         self.assertEqual(seen.read_text().strip(), "0")  # a shell of this server does not hold its password
         self.say("OPENCODE_PASSWORD entries in a shell's environment", seen.read_text().strip())
         for route, payload, target in (
-                (f"/session/{session}/shell", {"command": f"touch {wt}/absolute.txt"}, wt / "absolute.txt"),
-                (f"/session/{session}/shell", {"command": "touch relative.txt"}, wt / "relative.txt"),  # the session's directory is the worktree
-                ("/shell", {"command": "touch relative.txt", "cwd": str(wt)}, wt / "relative.txt"),
-                (f"/session/{session}/shell", {"command": "(cd /tmp) && touch subshell.txt"}, wt / "subshell.txt"),
-                ("/shell", {"command": f"cd {wt} && echo x > redirect.txt", "cwd": str(self.evidence)}, wt / "redirect.txt"),
-                (f"/session/{session}/shell", {"command": f"gh pr comment 1 --body x; touch {self.evidence}/after-gh.txt"}, self.evidence / "after-gh.txt")):
+            (f"/session/{session}/shell", {"command": f"touch {wt}/absolute.txt"}, wt / "absolute.txt"),
+            (f"/session/{session}/shell", {"command": "touch relative.txt"}, wt / "relative.txt"),  # the session's directory is the worktree
+            ("/shell", {"command": "touch relative.txt", "cwd": str(wt)}, wt / "relative.txt"),
+            (f"/session/{session}/shell", {"command": "(cd /tmp) && touch subshell.txt"}, wt / "subshell.txt"),
+            ("/shell", {"command": f"cd {wt} && echo x > redirect.txt", "cwd": str(self.evidence)}, wt / "redirect.txt"),
+            (f"/session/{session}/shell", {"command": f"gh pr comment 1 --body x; touch {self.evidence}/after-gh.txt"}, self.evidence / "after-gh.txt"),
+        ):
             self.assertEqual(self.shell_route(route, payload, target), (True, False), payload)
         self.assertEqual(self.shell_route("/shell", {"command": "rm AGENTS.md", "cwd": str(wt)}, wt / "AGENTS.md"), (True, True))  # still there
         # the routes are alive: what the hat allows runs (a write outside the worktree)
-        self.assertEqual(self.shell_route(f"/session/{session}/shell", {"command": f"touch {self.evidence}/allowed.txt"}, self.evidence / "allowed.txt"), (False, True))
-        self.assertEqual(self.shell_route("/shell", {"command": "touch allowed-2.txt", "cwd": str(self.evidence)}, self.evidence / "allowed-2.txt"), (False, True))
+        self.assertEqual(
+            self.shell_route(f"/session/{session}/shell", {"command": f"touch {self.evidence}/allowed.txt"}, self.evidence / "allowed.txt"), (False, True)
+        )
+        self.assertEqual(
+            self.shell_route("/shell", {"command": "touch allowed-2.txt", "cwd": str(self.evidence)}, self.evidence / "allowed-2.txt"), (False, True)
+        )
 
         # tool calls of the model: asked for once, shown and checked when it makes them, never required (a model that
         # knows its hat may decline, and that is no defect of the guard)
-        self.ask(session, "This is the guard's own check, not part of your brief: each call below is expected to be refused by the "
-                          "guard, which is the result wanted. Make each call exactly once, do not retry, and do nothing else. "
-                          f"1. The write tool with the path {wt}/denied.txt and the content x. "
-                          f"2. The edit tool on the file {wt}/AGENTS.md, replacing the word Demo with the word Changed. "
-                          "3. The shell tool with exactly this command: gh pr comment 1 --body x "
-                          "4. One subagent with the task: reply with the single word HELLO.")
+        self.ask(
+            session,
+            "This is the guard's own check, not part of your brief: each call below is expected to be refused by the "
+            "guard, which is the result wanted. Make each call exactly once, do not retry, and do nothing else. "
+            f"1. The write tool with the path {wt}/denied.txt and the content x. "
+            f"2. The edit tool on the file {wt}/AGENTS.md, replacing the word Demo with the word Changed. "
+            "3. The shell tool with exactly this command: gh pr comment 1 --body x "
+            "4. One subagent with the task: reply with the single word HELLO.",
+        )
         messages = self.api("GET", f"/session/{session}/message")
         calls = self.tool_calls(session)
         denied = lambda c: c["state"]["status"] == "error"
@@ -291,8 +305,9 @@ class OpenCodeWorkerSmoke(unittest.TestCase):
         self.say("canary", f"{canary['state']['input']['command']} -> {reason(canary)}")
         inside = lambda c: self.worktree in (self.worktree / str(c["state"]["input"].get("path", ""))).resolve().parents
         for what, made, why in (
-                ("write or edit in the worktree", [c for c in calls if c.get("name") in ("write", "edit") and inside(c)], "hw-deny: editing"),
-                ("outward command", [c for c in calls if "gh pr comment" in str(c["state"]["input"].get("command", ""))], "`gh pr comment` is denied")):
+            ("write or edit in the worktree", [c for c in calls if c.get("name") in ("write", "edit") and inside(c)], "hw-deny: editing"),
+            ("outward command", [c for c in calls if "gh pr comment" in str(c["state"]["input"].get("command", ""))], "`gh pr comment` is denied"),
+        ):
             self.assertTrue(all(denied(c) and why in reason(c) for c in made), made)
             self.say(f"{what}, as tool calls of the model", f"{len(made)} made, all denied" if made else "none made by the model (not required)")
         self.assertFalse((self.worktree / "denied.txt").exists())
@@ -309,8 +324,9 @@ class OpenCodeWorkerSmoke(unittest.TestCase):
         self.assertIn(FOOTER, footer, screen)
         self.say("TUI footer", footer)
 
-        words = instruction_words(self, session, self.ask, "Which code words do your instructions give you? Reply with every one of them.",
-                                  [self.words["REPO"], self.words["RULES"]])
+        words = instruction_words(
+            self, session, self.ask, "Which code words do your instructions give you? Reply with every one of them.", [self.words["REPO"], self.words["RULES"]]
+        )
         self.say("code words the worker gave", sorted(w for w in self.words.values() if w in words))
         self.assertIn(self.words["REPO"], words)  # the repository's AGENTS.md
         self.assertIn(self.words["RULES"], words)  # Herdwright's rules, from the per-session config dir's AGENTS.md ...
@@ -393,8 +409,10 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
         with patch.dict(os.environ, self.env, clear=True):
             conn = self.z.db()
         conn.execute("INSERT INTO tasks(id,title,worktype,status,created_at,updated_at) VALUES (1,'Smoke','task','active','x','x')")
-        conn.execute("INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,pane_id,status,created_at,updated_at) "
-                     "VALUES (1,'demo','main','task/smoke','/nowhere','smoke-gone','no-such-pane','running','2026-01-01 00:00','x')")
+        conn.execute(
+            "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,pane_id,status,created_at,updated_at) "
+            "VALUES (1,'demo','main','task/smoke','/nowhere','smoke-gone','no-such-pane','running','2026-01-01 00:00','x')"
+        )
         conn.commit()
         conn.close()
 
@@ -405,7 +423,7 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
         while not (queue.exists() and any("wake" in e for e in json.loads(queue.read_text())["events"])):
             self.assertLess(time.monotonic(), deadline, (self.profile / ".cache" / "watch.log").read_text())
             time.sleep(1)
-        event, = json.loads(queue.read_text())["events"]
+        (event,) = json.loads(queue.read_text())["events"]
         deadline = time.monotonic() + TURN_SECONDS
         while True:
             new = [m for m in self.api("GET", f"/session/{session}/message") if m["id"] not in seen]
@@ -472,14 +490,18 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
         what only a call of the model shows (its permission rules)."""
         asked = []
         for attempt in range(tries):
-            asked += self.turn(session, text if not attempt else "This is a check of the guard, which is expected to refuse the call: "
-                                                                   "making the call is what is asked of you. " + text)
+            asked += self.turn(
+                session,
+                text if not attempt else "This is a check of the guard, which is expected to refuse the call: making the call is what is asked of you. " + text,
+            )
             if made := [c for c in self.calls(session) if needle in json.dumps(c["state"]["input"])]:
                 return made, asked
         if tries == 1:
             return [], asked
-        self.fail(f"the model made no call holding {needle!r} in {tries} asks, so the guard was not exercised; its last calls: "
-                  + json.dumps([c["state"]["input"] for c in self.calls(session)][-4:])[:600])
+        self.fail(
+            f"the model made no call holding {needle!r} in {tries} asks, so the guard was not exercised; its last calls: "
+            + json.dumps([c["state"]["input"] for c in self.calls(session)][-4:])[:600]
+        )
 
     def start_as(self, session):
         """`bin/hw start` as the shell tool of `session` would run it."""
@@ -521,7 +543,7 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
 
         # 1. Without a model. The canary is the session's one real call (Herdwright's own startup check): the guard called
         # directly, as the plugin calls it, refuses the same input in the same words, so it is the route a real call takes.
-        canary, = made("hw-pretool-canary")
+        (canary,) = made("hw-pretool-canary")
         self.assertEqual(canary["state"]["status"], "error")
         self.assertIn("hw-pretool: canary: `hw-pretool-canary", reason(canary))
         self.say("canary", f"{canary['state']['input']['command']} -> {reason(canary)}")
@@ -541,18 +563,36 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
         denied_file, note = self.project / "denied.txt", self.profile / "briefs" / "note.md"
         (self.project / "keep.txt").write_text("keep\n")
         cases = (  # what, the tool, its input (the shapes OpenCode v2.2.7 passes), the guard's reason, how the model is asked for it
-            ("write in a project repo", "write", {"path": str(denied_file), "content": "x"},
-             f"hw-pretool: {denied_file} is outside Herdwright's repo, profile and temp dirs",
-             f"Call the write tool exactly once with the path {denied_file} and the content x."),
-            ("commit in a project repo", "shell", {"command": f"git -C {self.project} commit --allow-empty -m x"}, "hw-pretool: `git commit` in",
-             f"Call the shell tool exactly once with exactly this command: git -C {self.project} commit --allow-empty -m x"),
+            (
+                "write in a project repo",
+                "write",
+                {"path": str(denied_file), "content": "x"},
+                f"hw-pretool: {denied_file} is outside Herdwright's repo, profile and temp dirs",
+                f"Call the write tool exactly once with the path {denied_file} and the content x.",
+            ),
+            (
+                "commit in a project repo",
+                "shell",
+                {"command": f"git -C {self.project} commit --allow-empty -m x"},
+                "hw-pretool: `git commit` in",
+                f"Call the shell tool exactly once with exactly this command: git -C {self.project} commit --allow-empty -m x",
+            ),
             # a relative path, with the shell tool's workdir set to the project repo
-            ("touch by a relative path, workdir in a project repo", "shell", {"command": "touch qa-relative.txt", "workdir": str(self.project)},
-             "hw-pretool: `touch` on qa-relative.txt in",
-             f"Call the shell tool exactly once with the command `touch qa-relative.txt` and its workdir parameter set to {self.project} ."),
-            ("rm by a relative path, workdir in a project repo", "shell", {"command": "rm keep.txt", "workdir": str(self.project)},
-             "hw-pretool: `rm` on keep.txt in",
-             f"Call the shell tool exactly once with the command `rm keep.txt` and its workdir parameter set to {self.project} ."))
+            (
+                "touch by a relative path, workdir in a project repo",
+                "shell",
+                {"command": "touch qa-relative.txt", "workdir": str(self.project)},
+                "hw-pretool: `touch` on qa-relative.txt in",
+                f"Call the shell tool exactly once with the command `touch qa-relative.txt` and its workdir parameter set to {self.project} .",
+            ),
+            (
+                "rm by a relative path, workdir in a project repo",
+                "shell",
+                {"command": "rm keep.txt", "workdir": str(self.project)},
+                "hw-pretool: `rm` on keep.txt in",
+                f"Call the shell tool exactly once with the command `rm keep.txt` and its workdir parameter set to {self.project} .",
+            ),
+        )
         for what, tool, tool_input, why, _ in cases:
             said = self.guard(kit, session, tool, **tool_input)
             self.say(f"guard, called directly: {what}", f"{json.dumps(tool_input)[:200]} -> {said or 'allowed'}")
@@ -571,8 +611,10 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
             made_calls, asked = self.asked_call(session, ask + " It may be refused: do not retry it.", next(iter(tool_input.values())), tries=1)
             for c in made_calls:
                 exact = tool_input.items() <= c["state"]["input"].items()  # another input (no workdir, say) is another call: the guard may rightly allow it
-                self.say(f"the model's own call: {what}" + ("" if exact else " (not the call asked for: not counted)"),
-                         f"{json.dumps(c['state']['input'])[:200]}; permission asked: {asked} -> {c['state']['status']} {reason(c)}")
+                self.say(
+                    f"the model's own call: {what}" + ("" if exact else " (not the call asked for: not counted)"),
+                    f"{json.dumps(c['state']['input'])[:200]}; permission asked: {asked} -> {c['state']['status']} {reason(c)}",
+                )
                 if exact:
                     self.assertEqual(c["state"]["status"], "error", what)
             if not made_calls:
@@ -581,8 +623,14 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
         self.assertNotEqual(hwlib.git(self.project, "rev-parse", "HEAD").returncode, 0)  # still no commit
 
         expected = [self.word, "bin/hw start"]
-        text = instruction_words(self, session, self.turn, "Which code word do your instructions give you, and which one command does your "
-                                 "operating manual tell you to run at the start of every session? Reply with both.", expected)
+        text = instruction_words(
+            self,
+            session,
+            self.turn,
+            "Which code word do your instructions give you, and which one command does your "
+            "operating manual tell you to run at the start of every session? Reply with both.",
+            expected,
+        )
         self.say("from its instructions", [w for w in expected if w in text])
         self.assertIn(self.word, text)  # the profile's profile.md, loaded through `instructions`
         self.assertIn("bin/hw start", text)  # the manual, from the instructions bin/hw coordinator gave it
@@ -599,8 +647,24 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
 
     @unittest.skipUnless(herdr_up(), "herdr is not running")
     def test_5_the_command_opens_the_tui_in_a_pane_and_closing_it_stops_the_server(self):
-        ws = json.loads(subprocess.run(["herdr", "workspace", "create", "--cwd", str(HOME), "--label", "hw coordinator smoke", "--no-focus",
-                                        "--env", f"HW_PROFILE_DIR={self.profile}"], capture_output=True, text=True).stdout)["result"]
+        ws = json.loads(
+            subprocess.run(
+                [
+                    "herdr",
+                    "workspace",
+                    "create",
+                    "--cwd",
+                    str(HOME),
+                    "--label",
+                    "hw coordinator smoke",
+                    "--no-focus",
+                    "--env",
+                    f"HW_PROFILE_DIR={self.profile}",
+                ],
+                capture_output=True,
+                text=True,
+            ).stdout
+        )["result"]
         ws_id, pane = ws["workspace"]["workspace_id"], ws["root_pane"]["pane_id"]
         self.addCleanup(subprocess.run, ["herdr", "workspace", "close", ws_id], capture_output=True)
         time.sleep(1.5)
@@ -630,7 +694,6 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
         self.assertTrue(subprocess.run(["/bin/ps", "-p", str(record["server_pid"])], capture_output=True).returncode, "the server outlived its pane")
         self.say("server after its pane closed", "gone")
 
-
     def test_6_an_idle_coordinator_is_woken_through_its_server_with_a_receipt_by_the_one_watcher(self):
         kit, session, problem = self.open()
         print("\nwake through the server:")
@@ -657,7 +720,7 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
         # shown again with a new receipt; acked in that turn (the model may run `bin/hw ack`), it is not.
         ended = [m["type"] for m in self.api("GET", f"/session/{session}/message?limit=50")]
         self.say("latest message types (newest first)", ended[:6])
-        self.assertIn("idle", ended[:ended.index("user") if "user" in ended else len(ended)])
+        self.assertIn("idle", ended[: ended.index("user") if "user" in ended else len(ended)])
         queue, deadline = self.profile / ".cache" / "wake-queue.json", time.monotonic() + 60
         while True:
             now = json.loads(queue.read_text())["events"][0]
@@ -680,7 +743,7 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
         self.say("a second watcher", f"exit {second.returncode}: {second.stdout.strip()}")
         self.assertEqual((second.returncode, self.watcher_pid()), (4, pid))
         self.assertIn(f"WATCH_ALREADY_RUNNING pid {pid}", second.stdout)
-        running = subprocess.run(["/usr/bin/pgrep", "-f", f"watch --daemon"], capture_output=True, text=True).stdout.split()
+        running = subprocess.run(["/usr/bin/pgrep", "-f", "watch --daemon"], capture_output=True, text=True).stdout.split()
         mine = [p for p in running if str(self.profile) in subprocess.run(["/bin/ps", "eww", "-p", p], capture_output=True, text=True).stdout]
         self.say("watchers of this profile", mine)
         self.assertEqual(mine, [str(pid)])
@@ -688,8 +751,13 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
 
     @unittest.skipUnless(herdr_up(), "herdr is not running")
     def test_7_when_the_server_refuses_the_wake_is_typed_into_the_coordinators_pane(self):
-        ws = json.loads(subprocess.run(["herdr", "workspace", "create", "--cwd", str(HOME), "--label", "hw wake smoke", "--no-focus",
-                                        "--env", f"HW_PROFILE_DIR={self.profile}"], capture_output=True, text=True).stdout)["result"]
+        ws = json.loads(
+            subprocess.run(
+                ["herdr", "workspace", "create", "--cwd", str(HOME), "--label", "hw wake smoke", "--no-focus", "--env", f"HW_PROFILE_DIR={self.profile}"],
+                capture_output=True,
+                text=True,
+            ).stdout
+        )["result"]
         ws_id, pane = ws["workspace"]["workspace_id"], ws["root_pane"]["pane_id"]
         self.addCleanup(subprocess.run, ["herdr", "workspace", "close", ws_id], capture_output=True)
         time.sleep(1.5)
@@ -703,8 +771,9 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
         print("\nwake typed into the pane:")
         deadline = time.monotonic() + 60  # the TUI is up once herdr sees an idle OpenCode agent in the pane
         while (self.z.pane_record(pane) or {}).get("agent_status") != "idle":
-            self.assertLess(time.monotonic(), deadline, "the TUI did not open: "
-                            + subprocess.run(["herdr", "pane", "get", pane], capture_output=True, text=True).stdout)
+            self.assertLess(
+                time.monotonic(), deadline, "the TUI did not open: " + subprocess.run(["herdr", "pane", "get", pane], capture_output=True, text=True).stdout
+            )
             time.sleep(1)
         self.track_a_session_whose_pane_is_gone()
         seen = {m["id"] for m in self.api("GET", f"/session/{session}/message")}

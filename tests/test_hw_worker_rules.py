@@ -1,10 +1,11 @@
-"""The rules a worker loads before its brief (bin/hw: hat_kit): only what its hat needs, and no rule lost (T350).
+"""The rules a worker loads before its brief (bin/lib/hw/spawn.py: hat_kit): only what its hat needs, and no rule lost (T350).
 The core rules every hat loads, the profile's rules.md sections scoped to hats, and the on-demand skills a hat reads."""
+
 import re
 import unittest
 from unittest.mock import patch
 
-import _load
+import _load  # noqa: F401  (puts bin/lib on the path for the imports below)
 import hwemployee as emp
 import hwlib
 from test_hw import throwaway_checkout
@@ -113,17 +114,18 @@ class ProfileScopeTests(KitCase):
             self.assertIn(UNSCOPED_PROFILE, self.kit_text(hat), hat)
 
     def test_placeholders_are_filled_in_scoped_text(self):
-        (self.profile / "rules.md").write_text(
-            "# Rules\n\n## Pull requests\n<!-- hats: build -->\n- see {{PROFILE}}/knowledge and {{HW_HOME}}/bin\n")
+        (self.profile / "rules.md").write_text("# Rules\n\n## Pull requests\n<!-- hats: build -->\n- see {{PROFILE}}/knowledge and {{HW_HOME}}/bin\n")
         text = self.kit_text("build")
         self.assertIn(f"- see {self.profile}/knowledge and {HOME}/bin", text)
         self.assertNotIn("{{", text)
 
-    OLD_RULES = ("# Rules\n\n## Reporting\n"
-                 "- home is {{ZED_HOME}}; read answers with `{{ZED_HOME}}/bin/zed-employee answers`\n"
-                 "- wait for CI with `bin/zed-pr wait <pr-url>`; start with `bin/zed start`\n"
-                 "- the session is named by ZED_PROFILE_DIR, ZED_SESSION and ZED_HAT\n"
-                 "- report with ZED:QUESTION, ZED:BLOCKED or ZED:DONE, in your ZED: block\n")
+    OLD_RULES = (
+        "# Rules\n\n## Reporting\n"
+        "- home is {{ZED_HOME}}; read answers with `{{ZED_HOME}}/bin/zed-employee answers`\n"
+        "- wait for CI with `bin/zed-pr wait <pr-url>`; start with `bin/zed start`\n"
+        "- the session is named by ZED_PROFILE_DIR, ZED_SESSION and ZED_HAT\n"
+        "- report with ZED:QUESTION, ZED:BLOCKED or ZED:DONE, in your ZED: block\n"
+    )
 
     def test_old_names_in_profile_rules_reach_a_worker_rendered(self):
         (self.profile / "rules.md").write_text(self.OLD_RULES)
@@ -145,22 +147,20 @@ class ProfileScopeTests(KitCase):
         self.assertEqual(rules.read_text(), self.OLD_RULES)
 
     def test_a_word_that_only_contains_the_old_helper_prefix_is_left_alone(self):
-        (self.profile / "rules.md").write_text(
-            "# Rules\n\n## Never\n- do not reach for a right-sized-tool when a plain one does\n")
+        (self.profile / "rules.md").write_text("# Rules\n\n## Never\n- do not reach for a right-sized-tool when a plain one does\n")
         self.assertIn("a right-sized-tool when a plain one does", self.kit_text("build"))
 
     def test_a_token_that_only_contains_the_old_variable_or_marker_prefix_is_left_alone(self):
         (self.profile / "rules.md").write_text(
-            "# Rules\n\n## Never\n"
-            "- leave AZED_FOO and AZED:QUESTION alone; a standalone ZED_HOME and ZED:QUESTION still convert\n")
+            "# Rules\n\n## Never\n- leave AZED_FOO and AZED:QUESTION alone; a standalone ZED_HOME and ZED:QUESTION still convert\n"
+        )
         text = self.kit_text("build")
         self.assertIn("- leave AZED_FOO and AZED:QUESTION alone; a standalone HW_HOME and HW:QUESTION still convert", text)
         self.assertNotIn("AHW_FOO", text)
         self.assertNotIn("AHW:QUESTION", text)
 
     def test_a_scoped_section_reaches_only_its_hats(self):
-        (self.profile / "rules.md").write_text(
-            "# Rules\n\n## Never\n- push to main\n\n## Branches\n<!-- hats: build -->\n- story/<ticket>\n")
+        (self.profile / "rules.md").write_text("# Rules\n\n## Never\n- push to main\n\n## Branches\n<!-- hats: build -->\n- story/<ticket>\n")
         build, review = self.kit_text("build"), self.kit_text("review")
         self.assertIn("## Never\n- push to main", build)
         self.assertIn("## Branches\n- story/<ticket>", build)
@@ -182,17 +182,23 @@ class FirstRunRulesTests(KitCase):
         with patch.object(self.z, "HW_HOME", checkout), patch.object(self.z, "PROFILE_TEMPLATE", checkout / "profile.template"):
             self.z.cmd_first_run(["sam"])
         text = self.kit_text("build")
-        profile_part = " ".join(text[text.index("# Rules for workers"):].split())
+        profile_part = " ".join(text[text.index("# Rules for workers") :].split())
         self.assertNotRegex(profile_part, r"<[^>]*>")  # no template placeholder or guidance comment
-        for rule in ("the way the repo's recent branches are named", "`git branch -a --sort=-committerdate`",
-                     "the way the repo's recent ones are written (`git log -10`", "Commit only on your own task branch.",
-                     "Push your own task branch to the remote without being told; never push any other branch.",
-                     "Open a PR only when the user says so for this task.",
-                     "This covers task branches in the user's project repos only: never push a branch of Herdwright's own "
-                     "checkout, such as its profile branch, which may hold details the user keeps local.",
-                     "If the repo has no remote, say so in your HW:DONE; that is not a failure.",
-                     "no branch besides its base, or fewer than three commits", "`feat/add-maintainer-line`",
-                     "one short line in the imperative mood", "Say in your HW:DONE which convention you followed and why."):
+        for rule in (
+            "the way the repo's recent branches are named",
+            "`git branch -a --sort=-committerdate`",
+            "the way the repo's recent ones are written (`git log -10`",
+            "Commit only on your own task branch.",
+            "Push your own task branch to the remote without being told; never push any other branch.",
+            "Open a PR only when the user says so for this task.",
+            "This covers task branches in the user's project repos only: never push a branch of Herdwright's own "
+            "checkout, such as its profile branch, which may hold details the user keeps local.",
+            "If the repo has no remote, say so in your HW:DONE; that is not a failure.",
+            "no branch besides its base, or fewer than three commits",
+            "`feat/add-maintainer-line`",
+            "one short line in the imperative mood",
+            "Say in your HW:DONE which convention you followed and why.",
+        ):
             self.assertIn(rule, profile_part)
 
     def test_the_first_run_rules_are_generic(self):
@@ -201,6 +207,7 @@ class FirstRunRulesTests(KitCase):
         deny_list = HOME / "profile" / "config" / "public-deny-list.txt"  # the user's terms, on a profile branch only
         if deny_list.exists():
             import hwpublic
+
             self.assertEqual(hwpublic.text_hits("first-run-rules.md", text, hwpublic.parse_deny_list(deny_list.read_text())), [])
 
 
@@ -213,9 +220,16 @@ class ReachTests(KitCase):
                     if hat in hats:
                         self.assertIn(flat(anchor), reachable, f"{hat} ({where}) misses: {anchor[:60]}")
 
+    def test_fanning_out_names_sub_agents_only(self):
+        """No worker has the `Workflow` tool (bin/lib/hw/spawn.py: CLAUDE_TOOLS_OFF), so the rule names no workflow."""
+        for hat in HATS:
+            self.assertIn("- **Fan out sparingly.** Use sub-agents only for many independent units of work, at most", self.kit_text(hat), hat)
+
     def test_the_pr_checklist_moved_word_for_word(self):
-        homes = {"templates/hats/build/skills/raise-pr/SKILL.md": (PR_CHECKLIST, HW_CHECKS, HW_REVIEW_PREP, CHECK_DRAFT, HW_QA),
-                 "templates/skills/helpers/SKILL.md": (PR_CHECKLIST.splitlines()[-1], HW_CHECKS, HW_REVIEW_PREP, CHECK_DRAFT, HW_QA)}
+        homes = {
+            "templates/hats/build/skills/raise-pr/SKILL.md": (PR_CHECKLIST, HW_CHECKS, HW_REVIEW_PREP, CHECK_DRAFT, HW_QA),
+            "templates/skills/helpers/SKILL.md": (PR_CHECKLIST.splitlines()[-1], HW_CHECKS, HW_REVIEW_PREP, CHECK_DRAFT, HW_QA),
+        }
         for home, parts in homes.items():
             text = flat((HOME / home).read_text())
             for part in parts:

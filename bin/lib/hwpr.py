@@ -5,10 +5,25 @@ through its own runner, and each reads the answer itself; the words below are wh
 values. Nothing here posts or changes a PR.
 """
 
-FIELDS = ",".join([
-    "state", "isDraft", "title", "baseRefName", "headRefOid", "author",
-    "mergeable", "mergeStateStatus", "mergeCommit", "reviewDecision",
-    "statusCheckRollup", "reviewRequests", "latestReviews", "reviews", "comments"])
+FIELDS = ",".join(
+    [
+        "state",
+        "isDraft",
+        "title",
+        "baseRefName",
+        "headRefOid",
+        "author",
+        "mergeable",
+        "mergeStateStatus",
+        "mergeCommit",
+        "reviewDecision",
+        "statusCheckRollup",
+        "reviewRequests",
+        "latestReviews",
+        "reviews",
+        "comments",
+    ]
+)
 
 MERGEABLE_WORDS = {"MERGEABLE": "yes", "CONFLICTING": "no"}
 

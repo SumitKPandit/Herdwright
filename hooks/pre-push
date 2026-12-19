@@ -4,6 +4,7 @@
 # to a public remote (bin/hw-public-push). Worker worktrees chain to this hook from hw-guard's own.
 zero=0000000000000000000000000000000000000000
 input=$(cat)
+# shellcheck disable=SC2034  # the fourth field of git's pre-push line, named but not needed
 printf '%s\n' "$input" | while read -r local_ref local_sha remote_ref remote_sha; do
   [ "$remote_ref" = refs/heads/main ] || continue
   [ "$local_sha" = "$zero" ] && continue

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""hw-pr — read-only PR state, blocking CI wait and ready-for-review check (GitHub, through `gh`).
+"""hw-pr — PR state, blocking CI wait, ready-for-review check and a gated PR opening (GitHub, through `gh`).
 
-Ported from firstmate's fm-pr-state / fm-pr-health / fm-pr-poll. It never posts, approves, marks ready or merges:
-outward actions stay with the worker or the user.
+Ported from firstmate's fm-pr-state / fm-pr-health / fm-pr-poll. Apart from `create`, which opens a core PR only past
+the PR gate, it never posts, approves, marks ready or merges: outward actions stay with the worker or the user.
 firstmate: Copyright (c) 2026 Kun Chen, MIT licence, see THIRD_PARTY_LICENSES.md.
 
 Usage
@@ -20,21 +20,31 @@ Usage
       and that the user's reviewers were requested (default list: GitHub handles in profile knowledge/people.md).
       exit 0 ready · 1 problems listed · 2 lookup error
 
+  hw-pr create --head <ref> --base <ref> [--repo-dir <dir>] -- <gh pr create arguments>
+      open a core PR of Herdwright, once, with `gh pr create <arguments>` run in <dir> (default .), but only when the core PR
+      gate is clean for <ref> against <base-ref> (the branch the PR is against, e.g. origin/main): the full suite passed on
+      the head's code (`bin/hw gate suite`), and every task named in the commits <base>..<head> has a clean review and qa
+      by non-authors, and the PR is opened from that exact code: the checkout is on <ref>, and a --head/--base among the
+      arguments names <ref>'s and <base-ref>'s branch. Otherwise nothing is opened: every problem is printed, exit 1. HW_GATE_OVERRIDE is not honoured here.
+
 Waiting never exceeds the Bash tool's 600 s limit with the default --timeout.
 """
+
 import argparse
 import json
 import re
 import sqlite3
+import subprocess
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import hwgates  # noqa: E402
 import hwlib  # noqa: E402
 import hwpr  # noqa: E402
 
-TITLE_PATTERN = r"^[A-Z][A-Z0-9]*-\d+ \| \S.*"   # default title rule: `TICKET-ID | Description`
+TITLE_PATTERN = r"^[A-Z][A-Z0-9]*-\d+ \| \S.*"  # default title rule: `TICKET-ID | Description`
 PASS_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 GH_STATUS_PASS = {"SUCCESS"}
 GH_STATUS_PENDING = {"PENDING", "EXPECTED"}
@@ -75,8 +85,10 @@ def summarize_github_checks(rollup):
 
 def latest_reviews(j):
     """Each reviewer's latest review as {login, verdict, at}, newest first."""
-    out = [{"login": (r.get("author") or {}).get("login") or "?", "verdict": r.get("state") or "?", "at": r.get("submittedAt") or ""}
-           for r in j.get("latestReviews") or []]
+    out = [
+        {"login": (r.get("author") or {}).get("login") or "?", "verdict": r.get("state") or "?", "at": r.get("submittedAt") or ""}
+        for r in j.get("latestReviews") or []
+    ]
     return sorted(out, key=lambda r: r["at"], reverse=True)
 
 
@@ -88,15 +100,24 @@ def fetch(url):
     j = json.loads(r.stdout)
     requested = [(x.get("login") or x.get("slug") or "").lower() for x in j.get("reviewRequests") or []]
     reviewed = [(x.get("author") or {}).get("login", "").lower() for x in j.get("latestReviews") or []]
-    return {"url": url, "state": j["state"], "draft": j["isDraft"], "title": j["title"],
-            "base": j["baseRefName"], "head": j["headRefOid"], "author": ((j.get("author") or {}).get("login") or "").lower(),
-            "conflicts": {"CONFLICTING": True, "MERGEABLE": False}.get(j.get("mergeable")),
-            "changes_requested": j.get("reviewDecision") == "CHANGES_REQUESTED",
-            "checks": summarize_github_checks(j.get("statusCheckRollup")),
-            "reviewers": sorted(set(requested + reviewed) - {""}),
-            "reviews": latest_reviews(j), "review_decision": j.get("reviewDecision") or None,
-            "mergeable": j.get("mergeable"), "merge_state": j.get("mergeStateStatus"),
-            "merge_commit": (j.get("mergeCommit") or {}).get("oid")}
+    return {
+        "url": url,
+        "state": j["state"],
+        "draft": j["isDraft"],
+        "title": j["title"],
+        "base": j["baseRefName"],
+        "head": j["headRefOid"],
+        "author": ((j.get("author") or {}).get("login") or "").lower(),
+        "conflicts": {"CONFLICTING": True, "MERGEABLE": False}.get(j.get("mergeable")),
+        "changes_requested": j.get("reviewDecision") == "CHANGES_REQUESTED",
+        "checks": summarize_github_checks(j.get("statusCheckRollup")),
+        "reviewers": sorted(set(requested + reviewed) - {""}),
+        "reviews": latest_reviews(j),
+        "review_decision": j.get("reviewDecision") or None,
+        "mergeable": j.get("mergeable"),
+        "merge_state": j.get("mergeStateStatus"),
+        "merge_commit": (j.get("mergeCommit") or {}).get("oid"),
+    }
 
 
 def verdict(pr):
@@ -121,8 +142,10 @@ def verdict(pr):
 def render_state(pr):
     v = verdict(pr)
     c = pr["checks"]
-    lines = [f"{v}{' (draft)' if pr['draft'] and pr['state'] == 'OPEN' else ''}: {pr['url']} "
-             f"[checks {c['passing']} pass / {len(c['failing'])} fail / {len(c['pending'])} pending]"]
+    lines = [
+        f"{v}{' (draft)' if pr['draft'] and pr['state'] == 'OPEN' else ''}: {pr['url']} "
+        f"[checks {c['passing']} pass / {len(c['failing'])} fail / {len(c['pending'])} pending]"
+    ]
     if c["failing"]:
         lines.append("  failing: " + ", ".join(c["failing"]))
     if c["pending"]:
@@ -132,8 +155,10 @@ def render_state(pr):
     if pr["state"] == "OPEN" and pr["changes_requested"]:
         lines.append("  changes requested by a reviewer")
     merge = f" ({pr['merge_state'].lower()})" if pr.get("merge_state") not in (None, "UNKNOWN") else ""
-    lines.append(f"  review {hwpr.decision_word(pr.get('review_decision'))} · mergeable {hwpr.mergeable_word(pr.get('mergeable'))}{merge}"
-                 f" · head {(pr['head'] or '?')[:7]}")
+    lines.append(
+        f"  review {hwpr.decision_word(pr.get('review_decision'))} · mergeable {hwpr.mergeable_word(pr.get('mergeable'))}{merge}"
+        f" · head {(pr['head'] or '?')[:7]}"
+    )
     if pr.get("merge_commit"):
         lines.append(f"  merged as {pr['merge_commit'][:7]}")
     if pr.get("reviews"):
@@ -200,7 +225,7 @@ def people_github_handles(path=None):
         return []
     for i, ln in enumerate(lines):
         if "GitHub handles" in ln:
-            return [h.lower() for h in re.findall(r"`([^`]+)`", " ".join(lines[i:i + 3]))]
+            return [h.lower() for h in re.findall(r"`([^`]+)`", " ".join(lines[i : i + 3]))]
     return []
 
 
@@ -239,6 +264,51 @@ def cmd_ready(a, fetcher=fetch, handles=people_github_handles):
     return 0 if not problems else 1
 
 
+def _git(repo_dir, *args):
+    r = subprocess.run(["git", "-C", repo_dir, *args], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def _branch_name(repo_dir, ref):
+    """The branch a ref names (`origin/main` -> `main`), or the ref itself when git cannot say."""
+    full = _git(repo_dir, "rev-parse", "--symbolic-full-name", ref) or ref
+    return re.sub(r"^refs/(heads|remotes/[^/]+)/", "", full)
+
+
+def _flag_value(arguments, long, short):
+    """The value given for `--long`, `-S` (`--long v`, `--long=v`, `-S v`, `-Sv`) in `gh pr create` arguments, or None."""
+    for i, arg in enumerate(arguments):
+        if arg in (f"--{long}", f"-{short}"):
+            return arguments[i + 1] if i + 1 < len(arguments) else ""
+        if arg.startswith(f"--{long}="):
+            return arg.split("=", 1)[1]
+        if arg.startswith(f"-{short}") and not arg.startswith("--"):
+            return arg[2:]
+    return None
+
+
+def opened_code_problems(repo_dir, head, base, gh_arguments):
+    """Why `gh pr create` would open the PR from other code than the gate vetted (`head`, against `base`), or []."""
+    problems = []
+    if _git(repo_dir, "rev-parse", "HEAD") != _git(repo_dir, "rev-parse", head):
+        problems.append(f"the checked-out code is not {head}: check out {head}, the CLI opens the PR from the checked-out branch")
+    for name, long, short, expected in (("head", "head", "H", head), ("base", "base", "B", base)):
+        given = _flag_value(gh_arguments, long, short)
+        if given is not None and given.rsplit(":", 1)[-1] != _branch_name(repo_dir, expected):
+            problems.append(f"--{name} {given} is not the branch {_branch_name(repo_dir, expected)} the gate vetted")
+    if (repo := _flag_value(gh_arguments, "repo", "R")) is not None:
+        problems.append(f"--repo {repo}: the PR must open in this checkout's own repository, not another one")
+    return problems
+
+
+def cmd_create(a):
+    reason = "\n".join(opened_code_problems(a.repo_dir, a.head, a.base, a.gh_arguments)) or hwgates.pr_gate_reason(a.repo_dir, a.head, a.base)
+    if reason:
+        print(f"hw-pr: not opened, the PR gate is not clean:\n{reason}", file=sys.stderr)
+        return 1
+    return subprocess.run(["gh", "pr", "create", *a.gh_arguments], cwd=a.repo_dir).returncode
+
+
 def build_parser():
     ap = argparse.ArgumentParser(prog="hw-pr", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -253,13 +323,20 @@ def build_parser():
             p.add_argument("--title-pattern", default=TITLE_PATTERN)
             p.add_argument("--base")
             p.add_argument("--reviewers", help="comma-separated; default from knowledge/people.md (GitHub only)")
+    create = sub.add_parser("create")
+    create.add_argument("--head", required=True, help="the ref the PR is from (a branch of the checkout)")
+    create.add_argument("--base", required=True, help="the ref the PR is against, as the checkout has it (e.g. origin/main)")
+    create.add_argument("--repo-dir", default=".")
+    create.add_argument("gh_arguments", nargs=argparse.REMAINDER, help="after `--`: the arguments of `gh pr create`")
     return ap
 
 
 def main(argv=None):
     a = build_parser().parse_args(argv)
     try:
-        return {"state": cmd_state, "wait": cmd_wait, "ready-check": cmd_ready}[a.cmd](a)
+        if a.cmd == "create":
+            a.gh_arguments = a.gh_arguments[1:] if a.gh_arguments[:1] == ["--"] else a.gh_arguments
+        return {"state": cmd_state, "wait": cmd_wait, "ready-check": cmd_ready, "create": cmd_create}[a.cmd](a)
     except PrLookupError as e:
         print(f"hw-pr: {e}", file=sys.stderr)
         return 2

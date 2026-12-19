@@ -5,6 +5,7 @@ branch needs a clean review and QA.
 The copy links to this checkout's hooks/ and bin/ and has a `main` with core files, a worker's branch `task/work` cut
 from it, and a profile branch `profile/me` (checked out) with a profile in profile/. So git runs the real hooks, and
 they call the real `bin/hw` on the copy's profile."""
+
 import json
 import shutil
 import sqlite3
@@ -16,6 +17,7 @@ from pathlib import Path
 import _load  # noqa: F401 (puts bin/lib on the path)
 import hwlib
 from _e2e import clean_env
+from _stamp import stamp_suite
 
 HOME = Path(__file__).resolve().parents[1]
 PROFILE_BRANCH = "profile/me"
@@ -33,6 +35,7 @@ def setUpModule():
 
     def git(*args):
         subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
+
     repo.mkdir()
     for shared in ("hooks", "bin"):  # links, not copies: the hooks and the `bin/hw` they call are this checkout's own files
         (repo / shared).symlink_to(HOME / shared)
@@ -177,8 +180,9 @@ class PrePush(HookCase):
         self.assertNotEqual(r.returncode, 0)
         hit = f"{self.head()[:9]} feature.txt:1: matches 'acme'"
         self.assertIn(hit, r.stderr)
-        manual = subprocess.run([str(self.repo / "bin" / "hw-public-push"), "check", "public", "topic"], cwd=self.repo,
-                                env=self.env, capture_output=True, text=True)
+        manual = subprocess.run(
+            [str(self.repo / "bin" / "hw-public-push"), "check", "public", "topic"], cwd=self.repo, env=self.env, capture_output=True, text=True
+        )
         self.assertEqual(manual.returncode, 1)
         self.assertIn(hit, manual.stderr)
         self.git("push", "-q", "origin", "topic")  # origin is not public: not scanned
@@ -195,8 +199,9 @@ class ReferenceTransaction(HookCase):
     def merge(self, branch="task/work", **env):
         return self.git("merge", "--no-ff", "-m", f"Merge {branch}", branch, check=False, **env)
 
-    def verdicts(self, **by_hat):
-        """Record a finished session per hat with its verdict about the work's code, as `hw-employee finish` does."""
+    def verdicts(self, suite=True, **by_hat):
+        """Record a finished session per hat with its verdict about the work's code, as `hw-employee finish` does, and the
+        suite stamp for that code (a merge here needs it) unless `suite` is False."""
         subprocess.run([str(self.repo / "bin" / "hw"), "task", "list"], env=self.env, check=True, capture_output=True)  # creates the DB
         tree = hwlib.core_tree(self.repo, self.work)
         conn = sqlite3.connect(self.repo / "profile" / "db" / "hw.db")
@@ -205,8 +210,11 @@ class ReferenceTransaction(HookCase):
                 conn.execute(
                     "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,verdict,verdict_tree,core_start,"
                     "created_at,updated_at) VALUES (1,'hw','main','task/work',?,?,'closed',?,?,?,?,'2026-11-11 10:00','2026-11-11 10:00')",
-                    (str(self.repo), f"{hat}-t1", hat, verdict, tree, tree))
+                    (str(self.repo), f"{hat}-t1", hat, verdict, tree, tree),
+                )
         conn.close()
+        if suite:
+            stamp_suite(tree, self.repo / "profile")
 
     def assert_refused(self, r):
         self.assertNotEqual(r.returncode, 0)
@@ -232,6 +240,14 @@ class ReferenceTransaction(HookCase):
 
     def test_work_with_a_clean_review_and_qa_is_merged(self):
         self.verdicts(review="clean", qa="clean")
+        self.assert_merged(self.merge())
+
+    def test_work_with_clean_verdicts_but_no_suite_run_is_not_merged(self):
+        self.verdicts(suite=False, review="clean", qa="clean")
+        r = self.merge()
+        self.assertIn("the full suite has not passed on this code", r.stderr)
+        self.assert_refused(r)
+        self.verdicts(review="clean", qa="clean")  # the stamp: nothing else changed
         self.assert_merged(self.merge())
 
     def test_work_that_changed_after_its_verdicts_is_not_merged(self):

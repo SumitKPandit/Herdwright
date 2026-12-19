@@ -23,6 +23,8 @@ tests, with the coordinator and the workers on Claude Code, then on OpenCode.
 |                                                                   | longer_new                                                           |
 | A worker waiting on its own background run is neither nudged nor | Watch.test_a_worker_waiting_on_its_own_run_is_neither_nudged_nor_    |
 | reported, and is not asked for a question                         | reported                                                             |
+| ... and wakes the coordinator once it waits past the stall limit  | Watch.test_a_worker_waiting_past_the_stall_limit_wakes_the_          |
+|                                                                   | coordinator                                                          |
 | The watcher reports a block once                                  | Watch.test_a_block_is_reported_once                                  |
 | The watcher reports a DONE once and closes the finished session   | Watch.test_a_done_is_reported_once_and_the_session_closed            |
 | The watcher reports a permission prompt once                      | Watch.test_a_permission_prompt_is_reported_once                      |
@@ -56,6 +58,7 @@ tests, with the coordinator and the workers on Claude Code, then on OpenCode.
 | An empty profile reaches a first spawned worker: no interview, no | FirstRun.test_an_empty_profile_reaches_a_first_spawned_worker        |
 | account check, no push; on OpenCode across the coordinator restart|                                                                      |
 """
+
 import json
 import os
 import re
@@ -64,6 +67,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 from _e2e import BASE, FILL, HOME, MODELS, REPO, RUN_HW, LoopCase, ask, done, per_runtime, store
 
@@ -73,13 +77,16 @@ TRUST_DIALOG = "Do you trust the files in this folder?\n❯ 1. Yes, I trust this
 PERMISSION_PROMPT = "Bash(rm -rf build)\nDo you want to proceed?\n❯ 1. Yes\n  2. No"
 # a small task's build writes its own plan, test first, with every step ticked but the one `finish` ticks
 PLANNED = [{"plan": ["Do the work"], "test_first": True}, {"tick": "all"}]
+WAIT = {"pause": True}  # a review or QA the conductor started on a finished build waits here until the test goes on
 
 
 class Record(LoopCase):
     def test_a_task_is_recorded(self):
         tid = self.w.task("Add a greeting", description="Say hello on the home page")
-        self.assertEqual(self.w.rows("SELECT title, status, description FROM tasks WHERE id=?", tid),
-                         [{"title": "Add a greeting", "status": "intake", "description": "Say hello on the home page"}])
+        self.assertEqual(
+            self.w.rows("SELECT title, status, description FROM tasks WHERE id=?", tid),
+            [{"title": "Add a greeting", "status": "intake", "description": "Say hello on the home page"}],
+        )
         self.assertEqual(self.w.events("created"), ["Add a greeting"])
         self.assertIn("Add a greeting", self.w.hw("task", "list").stdout)
         self.assertIn("Add a greeting", self.w.hw("task", "show", f"T{tid}").stdout)
@@ -125,8 +132,7 @@ class Spawn(LoopCase):
         self.assertIn(str(worktree), self.w.git("worktree", "list").stdout)
 
         row = self.w.session(s["session"])
-        self.assertEqual((row["status"], row["hat"], row["worktree"], row["branch"], row["pane_id"]),
-                         ("running", "build", str(worktree), BRANCH, s["pane"]))
+        self.assertEqual((row["status"], row["hat"], row["worktree"], row["branch"], row["pane_id"]), ("running", "build", str(worktree), BRANCH, s["pane"]))
         self.assertEqual(self.w.rows("SELECT status FROM tasks WHERE id=?", s["tid"]), [{"status": "active"}])
         self.assertEqual(len(self.w.events("spawn")), 1)
 
@@ -139,11 +145,9 @@ class Spawn(LoopCase):
         self.assertEqual(agent["facts"]["status_file"], str(self.w.profile / ".cache" / "status" / f"{s['session']}.log"))
         rules = self.w.worker_rules(s["agent"])
         self.assertIn("Hat: build", rules.read_text())
-        if self.RUNTIME == "claude":
-            self.assertEqual(agent["facts"]["rules"], str(rules))  # the rules it is told to read are the ones it runs under
-        else:  # OpenCode loaded them as an instruction file: the brief names no second copy
-            self.assertIn("Your worker rules are already in your instructions", agent["prompts"][0])
-            self.assertIsNone(agent["facts"]["rules"])
+        # either runtime loaded them at its start (`rules` is that file): the brief names no second copy
+        self.assertIn("Your worker rules are already in your instructions", agent["prompts"][0])
+        self.assertIsNone(agent["facts"]["rules"])
 
         # the worktree is guarded: its own branch takes a commit, a protected one does not
         (worktree / "a.txt").write_text("a\n")
@@ -190,8 +194,72 @@ class Spawn(LoopCase):
         self.w.brief(tid, BRANCH)
         self.w.script(default={"turns": []})
         self.w.spawn(tid, BRANCH, start=BASE)
-        self.assertEqual(self.w.git("rev-parse", "HEAD", cwd=self.w.worktrees / REPO / "demo").stdout,
-                         self.w.git("rev-parse", BASE).stdout)
+        self.assertEqual(self.w.git("rev-parse", "HEAD", cwd=self.w.worktrees / REPO / "demo").stdout, self.w.git("rev-parse", BASE).stdout)
+
+    def worktree_ahead_of_base(self, branch):
+        """The worktree spawn would use for BRANCH, already there on `branch`, which starts at BASE; then BASE gains a
+        commit, so the worktree is behind it. Returns the worktree."""
+        worktree = self.w.worktrees / REPO / "demo"
+        worktree.parent.mkdir(parents=True)
+        self.w.git("worktree", "add", "-q", "-b", branch, str(worktree), BASE)
+        (self.w.repo / "later.txt").write_text("later\n")
+        self.w.git("add", "-A")
+        self.w.git("commit", "-q", "-m", "Add a later commit")
+        self.w.git("push", "-q", "origin", BASE)
+        return worktree
+
+    def test_a_worktree_on_another_branch_is_left_untouched(self):
+        worktree = self.worktree_ahead_of_base("task/other")
+        head = self.w.git("rev-parse", "HEAD", cwd=worktree).stdout
+        tid = self.w.task()
+        self.w.brief(tid, BRANCH)
+        self.w.script(default={"turns": []})
+        r = self.w.spawn(tid, BRANCH, check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("is on 'task/other', not 'task/demo'; left untouched", r.stderr)
+        self.assertEqual(self.w.git("branch", "--show-current", cwd=worktree).stdout.strip(), "task/other")
+        self.assertEqual(self.w.git("rev-parse", "HEAD", cwd=worktree).stdout, head)
+
+    def spawned(self):
+        """`bin/hw spawn` of a new task on BRANCH; returns the process result, which must succeed."""
+        tid = self.w.task()
+        self.w.brief(tid, BRANCH)
+        self.w.script(default={"turns": []})
+        return self.w.hw("spawn", f"T{tid}", f"repo={REPO}", f"base={BASE}", f"branch={BRANCH}", f"brief={self.w.profile / 'briefs' / f'T{tid}-{REPO}.md'}")
+
+    def commit(self, name, cwd=None):
+        (Path(cwd or self.w.repo) / name).write_text(f"{name}\n")
+        self.w.git("add", "-A", cwd=cwd)
+        self.w.git("commit", "-q", "-m", f"Add {name}", cwd=cwd)
+
+    def test_a_local_base_ahead_of_origins_is_where_the_branch_starts(self):
+        self.commit("unpushed.txt")  # origin's base is an ancestor of the local one
+        self.spawned()
+        self.assertEqual(self.w.git("rev-parse", "HEAD", cwd=self.w.worktrees / REPO / "demo").stdout, self.w.git("rev-parse", BASE).stdout)
+
+    def test_a_diverged_local_base_keeps_origin_and_is_named(self):
+        self.commit("pushed.txt")
+        self.w.git("push", "-q", "origin", BASE)
+        pushed = self.w.git("rev-parse", BASE).stdout
+        self.w.git("reset", "-q", "--hard", "HEAD~1")
+        self.commit("local.txt")  # the local base and origin's have diverged
+        r = self.spawned()
+        self.assertEqual(self.w.git("rev-parse", "HEAD", cwd=self.w.worktrees / REPO / "demo").stdout, pushed)
+        self.assertIn(f"local {BASE} and origin/{BASE} have diverged: {BRANCH} starts from origin/{BASE}", r.stdout + r.stderr)
+
+    def test_a_reused_worktree_without_its_own_work_is_fast_forwarded(self):
+        worktree = self.worktree_ahead_of_base(BRANCH)
+        r = self.spawned()
+        self.assertEqual(self.w.git("rev-parse", "HEAD", cwd=worktree).stdout, self.w.git("rev-parse", BASE).stdout)
+        self.assertIn(f"fast-forwarded {BRANCH} to origin/{BASE} (1 commit): it had no work of its own", r.stdout)
+
+    def test_a_reused_worktree_with_its_own_work_is_left_and_named(self):
+        worktree = self.worktree_ahead_of_base(BRANCH)
+        self.commit("own.txt", cwd=worktree)
+        head = self.w.git("rev-parse", "HEAD", cwd=worktree).stdout
+        r = self.spawned()
+        self.assertEqual(self.w.git("rev-parse", "HEAD", cwd=worktree).stdout, head)
+        self.assertIn(f"{BRANCH} is 1 commit behind origin/{BASE} and has work of its own: left as it is", r.stdout)
 
     def test_a_repo_without_an_origin_remote_gets_a_worktree_from_its_local_base(self):
         self.w.git("remote", "remove", "origin")
@@ -208,8 +276,9 @@ class Spawn(LoopCase):
         self.w.git("remote", "remove", "origin")
         tid = self.w.task()
         self.w.brief(tid, BRANCH)
-        r = self.w.hw("spawn", f"T{tid}", f"repo={REPO}", "base=nope", f"branch={BRANCH}",
-                      f"brief={self.w.profile / 'briefs' / f'T{tid}-{REPO}.md'}", check=False)
+        r = self.w.hw(
+            "spawn", f"T{tid}", f"repo={REPO}", "base=nope", f"branch={BRANCH}", f"brief={self.w.profile / 'briefs' / f'T{tid}-{REPO}.md'}", check=False
+        )
         self.assertEqual(r.returncode, 1)
         self.assertIn("no `origin` remote and no local branch 'nope'", r.stderr)
         self.assertFalse((self.w.worktrees / REPO / "demo").exists())
@@ -290,9 +359,13 @@ class Watch(LoopCase):
         self.assertIn("[E1] ", self.w.start().stdout)  # and a coordinator session is told at its start
         self.reported_once(first, "HW:QUESTION", "Q1: Red or blue? I recommend red.", "Q2: Round or square corners?")
         self.assertNotIn("[E1]", self.w.start().stdout)
-        self.assertEqual(self.w.rows("SELECT question, status, session_id FROM questions ORDER BY id"),
-                         [{"question": "Red or blue? I recommend red.", "status": "open", "session_id": 1},
-                          {"question": "Round or square corners?", "status": "open", "session_id": 1}])
+        self.assertEqual(
+            self.w.rows("SELECT question, status, session_id FROM questions ORDER BY id"),
+            [
+                {"question": "Red or blue? I recommend red.", "status": "open", "session_id": 1},
+                {"question": "Round or square corners?", "status": "open", "session_id": 1},
+            ],
+        )
         self.assertEqual(self.w.session(s["session"])["status"], "waiting_user")
         self.assertEqual(self.w.rows("SELECT status FROM tasks"), [{"status": "waiting_user"}])
         self.assertIn("Q1 T1 S1", self.w.hw("q", "list").stdout)
@@ -310,9 +383,15 @@ class Watch(LoopCase):
     def test_a_question_whose_screen_copy_is_reworded_is_reported_once(self):
         """Workers sum a question up in their status line and say it at length in the block; the screen also drops
         code marks and wraps long lines. The block is the same asking, not a second question."""
-        self.w.started(BRANCH, turns=[[{"status": "needs-decision: Red or blue? I recommend red."},
-                                       {"block": "QUESTION", "text": "1. Should the `button` be red or blue? I would go with red,\n"
-                                                                     "   as the home page uses it already."}]])
+        self.w.started(
+            BRANCH,
+            turns=[
+                [
+                    {"status": "needs-decision: Red or blue? I recommend red."},
+                    {"block": "QUESTION", "text": "1. Should the `button` be red or blue? I would go with red,\n   as the home page uses it already."},
+                ]
+            ],
+        )
         self.reported_once(self.w.watch_once().stdout, "HW:QUESTION", "Q1: Red or blue? I recommend red.")
         self.assertEqual(self.w.rows("SELECT question FROM questions"), [{"question": "Red or blue? I recommend red."}])
 
@@ -338,8 +417,7 @@ class Watch(LoopCase):
         self.w.age_lapses()
         self.assertNotIn("[E", self.w.watch_ticks(2))  # a first nudge does not wake the coordinator
         self.assertEqual(self.w.events("auto"), ["S1 idle with no HW block; sent the standard nudge"])
-        self.assertEqual(self.w.agent(s["agent"])["prompts"][1:],
-                         ["Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING."])
+        self.assertEqual(self.w.agent(s["agent"])["prompts"][1:], ["Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING."])
 
     def test_a_worker_waiting_on_its_own_run_is_neither_nudged_nor_reported(self):
         """It ended its turn while its test run went on in the background. The nudge asked for a block, so it wrote an
@@ -354,20 +432,37 @@ class Watch(LoopCase):
         self.assertEqual((self.w.wakes(), self.w.rows("SELECT id FROM questions")), ([], []))
         self.assertEqual(self.w.events("waiting"), ["S1 waiting: the full test suite, in the background"])
 
+    def test_a_worker_waiting_past_the_stall_limit_wakes_the_coordinator(self):
+        """T425: S1577 ended its turn with HW:WAITING on two background shells that hung, and sat idle for 3 h while
+        nothing woke the coordinator. Past STALL_MINUTES with no progress, the watcher raises one STALL naming the wait;
+        the worker itself is not nudged."""
+        s = self.w.started(BRANCH, turns=[[{"block": "WAITING", "text": "the full test suite, in the background"}]])
+        self.w.age_sessions(40)
+        self.w.age_files(self.w.session(s["session"])["worktree"], 40)  # checked out at spawn: not the run's output
+        out = self.w.watch_once().stdout
+        self.assertRegex(out, r"\[E\d+\] S1 T\d+ .* · STALL: waiting on the full test suite, in the background, ")
+        self.assertEqual(len(self.w.wakes()), 1)
+        self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 1)  # the brief only
+
     def test_a_block_is_reported_once(self):
         reason = "No access to the staging database; I need a login."
         s = self.w.started(BRANCH, turns=[[{"block": "BLOCKED", "text": reason}]])  # on its screen only: no status line
-        self.reported_once(self.w.watch_once().stdout, "HW:BLOCKED",
-                           "Q1: BLOCKED: No access to the staging database; I need a login.")
+        self.reported_once(self.w.watch_once().stdout, "HW:BLOCKED", "Q1: BLOCKED: No access to the staging database; I need a login.")
         self.assertEqual(len(self.w.rows("SELECT id FROM questions")), 1)
         self.assertEqual(self.w.session(s["session"])["status"], "waiting_user")
 
     def test_a_done_is_reported_once_and_the_session_closed(self):
-        s = self.w.started(BRANCH, turns=[[*PLANNED, FINISH, *done("Added the greeting", qa="ran the page, saw hello")]])
+        """A plan session's: a finished build's DONE wakes nobody (T448, test_e2e_wake.WhoIsWoken)."""
+        tid = self.w.task(size="normal")
+        self.w.brief(tid, BRANCH)
+        self.w.script(
+            default={"turns": [[{"plan": ["Add the greeting"], "test_first": True}, FINISH, *done("Added the greeting", qa="ran the page, saw hello")]]}
+        )
+        s = self.w.spawn(tid, BRANCH, hat="plan")
         self.assertEqual(self.w.agent(s["agent"])["results"][0]["rc"], 0, self.w.agent(s["agent"])["results"])
         self.reported_once(self.w.watch_once().stdout, "HW:DONE · Added the greeting", "QA: ran the page, saw hello")
         self.assertEqual(self.w.events("done"), ["Added the greeting"])
-        self.assertEqual(self.w.events("finish"), ["S1 build"])
+        self.assertEqual(self.w.events("finish"), ["S1 plan"])
         self.assertEqual(self.w.session(s["session"])["status"], "closed")  # finished and `finish` ran: closed without a turn
         self.assertIsNone(self.w.agent(s["agent"]))
         self.assertEqual(len(self.w.herdr_calls("workspace", "close")), 1)
@@ -375,9 +470,18 @@ class Watch(LoopCase):
 
     def test_a_screen_done_after_a_status_done_still_reports_its_learnings(self):
         """A DONE is not paired with its status line: only the screen copy carries Follow-ups and Learnings."""
-        self.w.started(BRANCH, turns=[[{"status": "done: Added the greeting; pr=none; qa=ran the page"},
-                                       {"block": "DONE", "text": "Summary: Added a greeting to the home page\nPR: not raised\n"
-                                                                 "QA: ran the page, saw hello\nLearnings: run make before the tests"}]])
+        self.w.started(
+            BRANCH,
+            turns=[
+                [
+                    {"status": "done: Added the greeting; pr=none; qa=ran the page"},
+                    {
+                        "block": "DONE",
+                        "text": "Summary: Added a greeting to the home page\nPR: not raised\nQA: ran the page, saw hello\nLearnings: run make before the tests",
+                    },
+                ]
+            ],
+        )
         out = self.w.watch_ticks(2)
         self.assertIn("status file: HW:DONE", out)
         self.assertIn("Learnings: run make before the tests", out)
@@ -395,8 +499,7 @@ class Watch(LoopCase):
         self.w.kill_pane(s["agent"])
         first = self.w.watch_once().stdout
         self.assertNotIn("→ gone", first)
-        self.reported_once(first, "S1 T1 build-t1 · GONE: its agent has been gone for",
-                           f"closed the session, worktree kept at {s['worktree']}")
+        self.reported_once(first, "S1 T1 build-t1 · GONE: its agent has been gone for", f"closed the session, worktree kept at {s['worktree']}")
         self.assertEqual(self.w.session(s["session"])["status"], "closed")
         self.assertTrue(os.path.isdir(s["worktree"]))
         self.assertNotIn("waits on S1", self.w.hw("status").stdout)
@@ -444,6 +547,7 @@ class Relay(LoopCase):
 class Answers(LoopCase):
     """On 2026-11-11 a worker asked, went on with other steps, and waited over an hour for an answer the user had
     given: nothing prompts a working session, and it asked again."""
+
     ASKING = {"status": "needs-decision: Red or blue?"}  # in its status file only: the turn goes on
     READ = {"run": ["{bin}/hw-employee", "answers"]}
     GIVEN = "Answer from the user to your question Q1 (Red or blue?): Blue, as on the home page.\nContinue."
@@ -496,8 +600,10 @@ class Answers(LoopCase):
 
     def test_an_answer_given_with_q_answer_reaches_an_idle_worker_through_the_watcher(self):
         s = self.asked(ask("Red or blue?"))
-        self.assertIn("recorded Q1: S1 reads it with `hw-employee answers`, or the watcher prompts it once it is idle",
-                      self.w.hw("q", "answer", "Q1", "Blue, as on the home page.").stdout)
+        self.assertIn(
+            "recorded Q1: S1 reads it with `hw-employee answers`, or the watcher prompts it once it is idle",
+            self.w.hw("q", "answer", "Q1", "Blue, as on the home page.").stdout,
+        )
         self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 1)
         self.w.watch_ticks(2)
         self.assertEqual(self.w.agent(s["agent"])["prompts"][1:], [self.GIVEN])
@@ -576,8 +682,7 @@ class Answers(LoopCase):
 
 class Close(LoopCase):
     def test_closing_refuses_unlanded_work(self):
-        s = self.w.started(BRANCH, turns=[[{"plan": ["Do the work"], "test_first": True}, {"write": "greeting.txt", "text": "hello\n"},
-                                           *ask("Red or blue?")]])
+        s = self.w.started(BRANCH, turns=[[{"plan": ["Do the work"], "test_first": True}, {"write": "greeting.txt", "text": "hello\n"}, *ask("Red or blue?")]])
         worktree = self.w.worktrees / REPO / "demo"
         self.w.watch_once()
 
@@ -639,8 +744,7 @@ class Lock(LoopCase):
         self.w.hw("task", "add", "title=Mine now", coordinator=self.other)
 
     def test_a_watcher_stops_when_its_coordinator_loses_the_lock(self):
-        watcher = subprocess.Popen([*RUN_HW, "watch", "0.05"], env=self.w.env(), cwd=self.w.root,
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        watcher = subprocess.Popen([*RUN_HW, "watch", "0.05"], env=self.w.env(), cwd=self.w.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.addCleanup(watcher.kill)
         self.w.watch_state_changes(1)
         self.w.hw("lock", "acquire", "--take-over", coordinator=self.other)
@@ -656,29 +760,46 @@ class Lock(LoopCase):
 
 
 class Merge(LoopCase):
-    BUILD = [[*PLANNED, {"write": "greeting.txt", "text": "hello\n"}, {"git": ["add", "-A"]},
-              {"git": ["commit", "-q", "-m", "Add the greeting"]}, FINISH, *done("Added the greeting", qa="ran it")]]
+    BUILD = [
+        [
+            *PLANNED,
+            {"write": "greeting.txt", "text": "hello\n"},
+            {"git": ["add", "-A"]},
+            {"git": ["commit", "-q", "-m", "Add the greeting"]},
+            FINISH,
+            *done("Added the greeting", qa="ran it"),
+        ]
+    ]
     FINDINGS = "../findings.md"  # beside the worktree: a review leaves the code as it found it
 
     def setUp(self):
-        """A task whose build is done and whose build session is closed."""
+        """A task whose build is done and whose build session is closed: its DONE woke nobody, and the review and the
+        QA the conductor started on it wait (T448)."""
         super().setUp()
-        self.w.script(default={"turns": self.BUILD})
         self.tid = self.w.task()
+        self.w.script(**{f"build_t{self.tid}": {"turns": self.BUILD}}, default={"turns": [[WAIT]]})
         self.w.brief(self.tid, BRANCH)
         self.w.spawn(self.tid, BRANCH)
-        self.assertIn("HW:DONE", self.w.watch_once().stdout)
-        self.w.ack_all()
+        self.w.watch_ticks(2)
+        self.assertEqual(self.w.wakes(), [])
+        self.assertEqual(self.w.rows("SELECT hat FROM sessions WHERE status='running' ORDER BY id"), [{"hat": "review"}, {"hat": "qa"}])
         self.worktree = self.w.worktrees / REPO / "demo"
 
     def gate(self, hat, verdict, before=()):
-        """Run a review or QA session on the build's worktree that does `before` and then finishes with `verdict`.
-        Returns the result of its `hw-employee finish`."""
+        """Run a review or QA session on the build's worktree that does `before` and then finishes with `verdict`: the
+        one the conductor started when the build finished, which waits, else a new one. Returns the result of its
+        `hw-employee finish`."""
         finish = ["{bin}/hw-employee", "finish", "--verdict", verdict, *(["--draft", self.FINDINGS] if verdict == "blockers" else [])]
-        self.w.script(default={"turns": [[*PLANNED, *before, {"run": finish},
-                                          *done(f"{hat} of the greeting: {verdict}", qa="read and ran the change")]]})
-        s = self.w.spawn(self.tid, BRANCH, hat=hat, brief=self.w.brief(self.tid, BRANCH, name=f"{hat}-{verdict}"))
-        result = self.w.agent(s["agent"])["results"][-1]
+        turn = [*PLANNED, *before, {"run": finish}, *done(f"{hat} of the greeting: {verdict}", qa="read and ran the change")]
+        waiting = self.w.rows("SELECT agent FROM sessions WHERE hat=? AND status='running'", hat)
+        if waiting:
+            agent = waiting[0]["agent"]
+            self.w.script(default={"turns": [[WAIT, *turn]]})
+            self.w.advance(agent)
+        else:
+            self.w.script(default={"turns": [turn]})
+            agent = self.w.spawn(self.tid, BRANCH, hat=hat, brief=self.w.brief(self.tid, BRANCH, name=f"{hat}-{verdict}"))["agent"]
+        result = self.w.agent(agent)["results"][-1]
         self.assertIn("HW:DONE", self.w.watch_once().stdout)
         self.w.ack_all()
         return result
@@ -726,6 +847,7 @@ class Merge(LoopCase):
 
 class FourSteps(LoopCase):
     """plan, build, qa, review: each a session of its own, in that order, on the real commands."""
+
     PLAN = [[{"plan": ["Add the greeting"], "test_first": True}, FINISH, *done("Planned the greeting", qa="hw-plan check passes")]]
     WORK = [{"write": "greeting.txt", "text": "hello\n"}, {"git": ["add", "-A"]}, {"git": ["commit", "-q", "-m", "Add the greeting"]}]
 
@@ -758,19 +880,29 @@ class FourSteps(LoopCase):
         self.refused(tid, "has not been checked against the brief")
 
     def build(self, tid, turns):
-        s = self.session(tid, "build", turns)
+        """The build session, finished: its DONE wakes nobody, and the review and the QA the conductor starts on it
+        wait until `verified_together` (T448)."""
+        self.w.script(**{f"build_t{tid}": {"turns": turns}}, default={"turns": [[WAIT]]})
+        raised = len(self.w.wakes())
+        s = self.w.agent(self.w.spawn(tid, BRANCH, hat="build")["agent"])
         self.assertEqual(s["results"][-1]["rc"], 0, s["results"][-1]["out"])
+        self.w.watch_ticks(2)
+        self.assertEqual(len(self.w.wakes()), raised)
         return s
 
     def verified_together(self, tid, first=()):
-        """qa and review open at the same time on the finished build, and each gives a clean verdict (`first`: what
-        each does before)."""
-        verdict = [*PLANNED, *first, {"pause": True}, {"run": ["{bin}/hw-employee", "finish", "--verdict", "clean"]},
-                   *done("Checked the greeting: clean", qa="read and ran the change")]
+        """qa and review are open at the same time on the finished build (the conductor started them), and each gives
+        a clean verdict (`first`: what each does before)."""
+        verdict = [
+            WAIT,
+            *PLANNED,
+            *first,
+            {"run": ["{bin}/hw-employee", "finish", "--verdict", "clean"]},
+            *done("Checked the greeting: clean", qa="read and ran the change"),
+        ]
         self.w.script(default={"turns": [verdict]})
-        opened = [self.w.spawn(tid, BRANCH, hat=hat, brief=self.w.brief(tid, BRANCH, name=hat)) for hat in ("qa", "review")]
-        self.assertEqual(self.w.rows("SELECT hat, status FROM sessions WHERE hat IN ('qa','review') ORDER BY id"),
-                         [{"hat": "qa", "status": "running"}, {"hat": "review", "status": "running"}])
+        opened = self.w.rows("SELECT hat, status, agent FROM sessions WHERE hat IN ('qa','review') ORDER BY hat")
+        self.assertEqual([(s["hat"], s["status"]) for s in opened], [("qa", "running"), ("review", "running")])
         for s in opened:
             self.w.advance(s["agent"])
             self.assertEqual(self.w.agent(s["agent"])["results"][-1]["rc"], 0)
@@ -813,7 +945,7 @@ class FourSteps(LoopCase):
         self.assertFalse(self.worktree.exists())
 
     def test_with_plan_approval_on_the_build_waits_for_the_users_approval(self):
-        self.w.hw("configure", "--plan-approval", "on")
+        self.w.hw("configure", "--plan-approval", "on", "--auto-plan-approval", "off")
         tid = self.w.task(size="normal")
         self.w.brief(tid, BRANCH)
         self.planned(tid)
@@ -825,8 +957,9 @@ class FourSteps(LoopCase):
     def test_a_small_task_runs_build_with_its_own_plan_then_qa_and_review(self):
         tid = self.w.task(size="small")
         self.w.brief(tid, BRANCH)
-        build = self.build(tid, [[{"plan": ["Add the greeting"], "test_first": True}, {"tick": "all"}, *self.WORK, FINISH,
-                                  *done("Added the greeting", qa="ran it")]])
+        build = self.build(
+            tid, [[{"plan": ["Add the greeting"], "test_first": True}, {"tick": "all"}, *self.WORK, FINISH, *done("Added the greeting", qa="ran it")]]
+        )
         self.assertNotIn("The plan is written", build["prompts"][0])
         self.verified_together(tid)
         self.merged()
@@ -846,10 +979,10 @@ class FourSteps(LoopCase):
     def test_a_small_tasks_build_finishes_only_on_a_test_first_plan(self):
         tid = self.w.task(size="small")
         self.w.brief(tid, BRANCH)
-        s = self.session(tid, "build", [[{"plan": ["Add the greeting"]}, {"tick": "all"}, *self.WORK, FINISH,
-                                         *done("Added the greeting", qa="ran it")]])
+        s = self.session(tid, "build", [[{"plan": ["Add the greeting"]}, {"tick": "all"}, *self.WORK, FINISH, *done("Added the greeting", qa="ran it")]])
         self.assertEqual(s["results"][-1]["rc"], 1)
         self.assertIn("no section '## Existing behaviour to protect'; no section '## New tests'", s["results"][-1]["out"])
+
 
 class FirstRun(LoopCase):
     """A newcomer's first run, in a throwaway copy of this checkout (core only, on `main`) with no profile: `first-run`
@@ -859,9 +992,12 @@ class FirstRun(LoopCase):
     def setUp(self):
         super().setUp()
         self.checkout = self.w.root / "checkout"
-        tracked = subprocess.run(["git", "-C", str(HOME), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
-                                  ".", ":(exclude)profile"],
-                                 capture_output=True, text=True, check=True).stdout
+        tracked = subprocess.run(
+            ["git", "-C", str(HOME), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", ":(exclude)profile"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
         for name in filter(None, tracked.split("\0")):
             if (HOME / name).is_file():
                 (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
@@ -882,8 +1018,14 @@ class FirstRun(LoopCase):
         self.env = self.w.env() | {"HW_PROFILE_DIR": str(self.profile), "PATH": f"{shims}{os.pathsep}{self.w.env()['PATH']}"}
 
     def hw(self, *args):
-        r = subprocess.run([sys.executable, str(self.checkout / "tests" / "fakes" / "run_hw.py"), *args], env=self.env,
-                           capture_output=True, text=True, timeout=90, cwd=self.w.root)
+        r = subprocess.run(
+            [sys.executable, str(self.checkout / "tests" / "fakes" / "run_hw.py"), *args],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=90,
+            cwd=self.w.root,
+        )
         self.assertEqual(r.returncode, 0, f"bin/hw {' '.join(args)}\n{r.stdout}{r.stderr}")
         return r.stdout
 
@@ -946,6 +1088,7 @@ class DatabaseFailure(LoopCase):
         self.assertTrue(restore, line)
         subprocess.run(shlex.split(restore.group(1)), check=True)
         self.assertIn("Keep me", self.w.hw("task", "list").stdout)
+
 
 per_runtime(globals(), Record, Brief, Spawn, Watch, Relay, Answers, Close, Lock, Merge, FourSteps, FirstRun)
 

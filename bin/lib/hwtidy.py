@@ -1,6 +1,7 @@
 """Tidy proposals for the profile's lessons and knowledge files (`bin/hw tidy`): duplicate lines, lines that cite
 Herdwright code (which may enforce them now) and "as of" facts gone stale. Pure functions: the files' text, Herdwright's
 home and today in, items or new text out. Nothing here writes a file."""
+
 import re
 from datetime import date
 
@@ -40,12 +41,11 @@ def read_lines(file, text):
 
 
 def words_of(lines):
-    return sum(len(line.text.split()) for line in lines)  # as `bin/hw: context_words` counts
+    return sum(len(line.text.split()) for line in lines)  # as `bin/lib/hw/watch.py: context_words` counts
 
 
 def item(kind, lines, reason):
-    return {"kind": kind, "file": lines[0].file, "lines": [[line.number, line.text] for line in lines],
-            "reason": reason, "words": words_of(lines)}
+    return {"kind": kind, "file": lines[0].file, "lines": [[line.number, line.text] for line in lines], "reason": reason, "words": words_of(lines)}
 
 
 def overlap(a, b):
@@ -62,8 +62,7 @@ def duplicates(files):
                 continue
             first = next((k for k in kept if overlap(k.words, line.words) >= OVERLAP), None)
             if first and editable:
-                items.append(item("duplicate", [line], f"repeats {first.where}: {first.text.strip()}")
-                             | {"keeps": [first.file, first.number]})
+                items.append(item("duplicate", [line], f"repeats {first.where}: {first.text.strip()}") | {"keeps": [first.file, first.number]})
             else:
                 kept.append(line)
     return items
@@ -95,9 +94,10 @@ def as_of(text):
 def section(lines, i):
     """The heading at lines[i] and every line up to the next heading of its level or above, trailing blanks left."""
     level = len(lines[i].text) - len(lines[i].text.lstrip("#"))
-    end = next((j for j in range(i + 1, len(lines))
-                if lines[j].heading and not lines[j].in_code
-                and len(lines[j].text) - len(lines[j].text.lstrip("#")) <= level), len(lines))
+    end = next(
+        (j for j in range(i + 1, len(lines)) if lines[j].heading and not lines[j].in_code and len(lines[j].text) - len(lines[j].text.lstrip("#")) <= level),
+        len(lines),
+    )
     while end > i + 1 and not lines[end - 1].text.strip():
         end -= 1
     return lines[i:end]

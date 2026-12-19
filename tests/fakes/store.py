@@ -12,6 +12,7 @@ in the background and a test acting in the foreground never tear it; `read()` on
                        "server": {"port", "pid"}, "opencode": {session id: {..}}}},   an OpenCode pane only (bin/opencode)
    "calls": [[argv..], ..]}                    every herdr command received, oldest first
 """
+
 import contextlib
 import fcntl
 import json
@@ -71,8 +72,7 @@ def new_pane(state, cwd, env=None, label="", shell_pid=None, busy=0):
     state["next"] += 1
     pane = f"{ws}:p1"
     state["workspaces"][ws] = {"pane": pane, "label": label}
-    state["panes"][pane] = {"workspace_id": ws, "cwd": str(cwd), "env": dict(env or {}), "shell_pid": shell_pid,
-                            "foreground": [], "busy": busy, "agent": None}
+    state["panes"][pane] = {"workspace_id": ws, "cwd": str(cwd), "env": dict(env or {}), "shell_pid": shell_pid, "foreground": [], "busy": busy, "agent": None}
     return ws, pane
 
 
@@ -81,9 +81,25 @@ def new_agent(name, kind, argv):
     status change. `launch` is what the runtime's wrapper read from its flags, with how its screen looks (set when the
     CLI starts; see bin/claude). The rest is the fake agent's own memory: its `screen`, the `prompts` it received in order, the text
     `unsent` in its input box, the `dialog` it is blocked on, the `keys` it was sent, and where it is in its script."""
-    return {"name": name, "kind": kind, "argv": list(argv), "status": "idle", "seq": 0, "session": str(uuid.uuid4()),
-            "launch": {}, "screen": [], "prompts": [], "queued": [], "unsent": None, "dialog": None, "keys": [],
-            "turn": 0, "step": 0, "paused": False, "facts": {}}
+    return {
+        "name": name,
+        "kind": kind,
+        "argv": list(argv),
+        "status": "idle",
+        "seq": 0,
+        "session": str(uuid.uuid4()),
+        "launch": {},
+        "screen": [],
+        "prompts": [],
+        "queued": [],
+        "unsent": None,
+        "dialog": None,
+        "keys": [],
+        "turn": 0,
+        "step": 0,
+        "paused": False,
+        "facts": {},
+    }
 
 
 def set_status(agent, status):
@@ -118,9 +134,16 @@ def find_agent(state, ref):
 def agent_record(pane_id, pane):
     """The agent as `herdr agent list` / `agent get` print it."""
     agent = pane["agent"]
-    return {"agent": agent["kind"], "name": agent["name"], "pane_id": pane_id, "workspace_id": pane["workspace_id"],
-            "agent_status": agent["status"], "state_change_seq": agent["seq"], "cwd": pane["cwd"],
-            "agent_session": {"agent": agent["kind"], "kind": "id", "source": f"herdr:{agent['kind']}", "value": agent["session"]}}
+    return {
+        "agent": agent["kind"],
+        "name": agent["name"],
+        "pane_id": pane_id,
+        "workspace_id": pane["workspace_id"],
+        "agent_status": agent["status"],
+        "state_change_seq": agent["seq"],
+        "cwd": pane["cwd"],
+        "agent_session": {"agent": agent["kind"], "kind": "id", "source": f"herdr:{agent['kind']}", "value": agent["session"]},
+    }
 
 
 def pane_record(pane_id, pane):

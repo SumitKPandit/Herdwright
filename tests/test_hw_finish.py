@@ -1,4 +1,5 @@
 """`hw-employee finish`: how a hat session ends (plan ticked, verdict stored with the code it is about) and the Stop guard."""
+
 import gc
 import io
 import json
@@ -59,15 +60,31 @@ class AssignDb(ProfileCase):
         with self.hw_shell():
             return run("finish", "--as-hw", *argv)
 
-    def seed(self, hat, status="running", tid=20, branch="story/abc-20-guard", repo="api", verdict=None,
-             pr=None, pr_state=None, plan=None, core_start=None):
+    def seed(self, hat, status="running", tid=20, branch="story/abc-20-guard", repo="api", verdict=None, pr=None, pr_state=None, plan=None, core_start=None):
         """`plan` is the session's own plan file name under briefs/ (what spawn records from the brief)."""
         self.n += 1
         self.conn.execute(
             "INSERT INTO sessions(id,task_id,repo,base,branch,worktree,agent,status,hat,verdict,pr_url,pr_state,plan,core_start,created_at,updated_at) "
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (self.n, tid, repo, "main", branch, "/wt", f"{hat}-t{tid}-{self.n}", status, hat, verdict, pr, pr_state,
-             str(self.profile / "briefs" / plan) if plan else None, core_start, f"2026-10-2{self.n % 10} 09:00", "x"))
+            (
+                self.n,
+                tid,
+                repo,
+                "main",
+                branch,
+                "/wt",
+                f"{hat}-t{tid}-{self.n}",
+                status,
+                hat,
+                verdict,
+                pr,
+                pr_state,
+                str(self.profile / "briefs" / plan) if plan else None,
+                core_start,
+                f"2026-10-2{self.n % 10} 09:00",
+                "x",
+            ),
+        )
         self.conn.commit()
         return self.n
 
@@ -80,10 +97,12 @@ class ProcessTreeTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         script = Path(tmp.name) / "herdr"
-        script.write_text("#!/usr/bin/env python3\nimport json, sys\npanes = %r\na = sys.argv[1:]\n"
-                          "if a[:2] == ['pane', 'list']:\n    r = {'panes': [{'pane_id': p} for p in panes]}\n"
-                          "else:\n    r = {'process_info': {'shell_pid': panes[a[3]], 'foreground_processes': []}}\n"
-                          "print(json.dumps({'result': r}))\n" % panes)
+        script.write_text(
+            "#!/usr/bin/env python3\nimport json, sys\npanes = %r\na = sys.argv[1:]\n"
+            "if a[:2] == ['pane', 'list']:\n    r = {'panes': [{'pane_id': p} for p in panes]}\n"
+            "else:\n    r = {'process_info': {'shell_pid': panes[a[3]], 'foreground_processes': []}}\n"
+            "print(json.dumps({'result': r}))\n" % panes
+        )
         script.chmod(0o755)
         self.enterContext(patch.dict(os.environ, {"PATH": f"{tmp.name}:{os.environ['PATH']}"}))
 
@@ -185,11 +204,13 @@ class FinishTests(AssignDb):
         self.assertIn(("finish", f"S{sid} build"), [tuple(r) for r in self.conn.execute("SELECT kind, text FROM events")])
         self.assertEqual(self.conn.execute("SELECT verdict, verdict_tree FROM sessions").fetchone()[:], (None, None))
 
-    PLAN = ("## Existing behaviour to protect\nNone: the repository has no tests for this code\n\n## New tests\n"
-            "| Requirement | Test | Fails today because |\n|---|---|---|\n| greets by name | test_greets_by_name | no name |\n\n## Steps\n"
-            "- [{0}] 1. Greet by name. Done when: the test passes. Tests: test_greets_by_name. (~20 min){1}\n"
-            "- [ ] 2. Raise a draft PR against main [after-review]. Done when: it is open. (~5 min)\n"
-            "- [ ] 3. Run hw-employee finish and report (HW:DONE)\n")
+    PLAN = (
+        "## Existing behaviour to protect\nNone: the repository has no tests for this code\n\n## New tests\n"
+        "| Requirement | Test | Fails today because |\n|---|---|---|\n| greets by name | test_greets_by_name | no name |\n\n## Steps\n"
+        "- [{0}] 1. Greet by name. Done when: the test passes. Tests: test_greets_by_name. (~20 min){1}\n"
+        "- [ ] 2. Raise a draft PR against main [after-review]. Done when: it is open. (~5 min)\n"
+        "- [ ] 3. Run hw-employee finish and report (HW:DONE)\n"
+    )
 
     def planned(self, hat="plan", text=None):
         """A session of `hat` on a real checkout whose plan file holds `text` (default: a test-first plan, nothing ticked)."""
@@ -251,8 +272,7 @@ class FinishTests(AssignDb):
         code, _, err = self.finish()
         self.assertEqual(code, 1)
         self.assertIn("changed during this plan session", err)
-        self.assertIn("Nothing is uncommitted there now: the difference is a committed change, or something "
-                      "uncommitted at the start that is gone now.", err)
+        self.assertIn("Nothing is uncommitted there now: the difference is a committed change, or something uncommitted at the start that is gone now.", err)
         self.assertNotIn("the change is committed.", err)
         self.conn.execute("UPDATE sessions SET core_start=? WHERE id=1", (hwlib.worktree_state(wt),))
         self.conn.commit()  # a clean start, then a committed change: the same true sentence
@@ -261,8 +281,7 @@ class FinishTests(AssignDb):
         self.git(wt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "a change")
         code, _, err = self.finish()
         self.assertEqual(code, 1)
-        self.assertIn("Nothing is uncommitted there now: the difference is a committed change, or something "
-                      "uncommitted at the start that is gone now.", err)
+        self.assertIn("Nothing is uncommitted there now: the difference is a committed change, or something uncommitted at the start that is gone now.", err)
 
     def test_a_cache_folder_a_test_run_leaves_behind_does_not_hold_a_plan_session_back_and_any_other_change_still_does(self):
         """A project whose `.gitignore` does not name `__pycache__/` stalled on it. A cache folder no
@@ -276,8 +295,13 @@ class FinishTests(AssignDb):
         self.git(wt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "code")
         self.conn.execute("UPDATE sessions SET core_start=? WHERE id=1", (hwlib.worktree_state(wt),))
         self.conn.commit()
-        for path in ("__pycache__/test_x.cpython-314.pyc", "pkg/__pycache__/mod.cpython-314.pyc", ".pytest_cache/v/lastfailed",
-                     ".mypy_cache/3.14/x.json", ".ruff_cache/0.1/y"):
+        for path in (
+            "__pycache__/test_x.cpython-314.pyc",
+            "pkg/__pycache__/mod.cpython-314.pyc",
+            ".pytest_cache/v/lastfailed",
+            ".mypy_cache/3.14/x.json",
+            ".ruff_cache/0.1/y",
+        ):
             Path(wt, path).parent.mkdir(parents=True, exist_ok=True)
             Path(wt, path).write_text("cache\n")
         Path(wt, "notes.txt").write_text("a change\n")
@@ -315,8 +339,9 @@ class FinishTests(AssignDb):
         self.git(wt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "a file")
         Path(wt, "before.txt").write_text("lay there when the session began\n")
         os.utime(Path(wt, "before.txt"), (1e9, 1e9))  # written before the session started
-        self.conn.execute("UPDATE sessions SET core_start=?, created_at=? WHERE id=?",
-                          (hwlib.worktree_state(wt), datetime.now().strftime("%Y-%m-%d %H:%M"), sid))
+        self.conn.execute(
+            "UPDATE sessions SET core_start=?, created_at=? WHERE id=?", (hwlib.worktree_state(wt), datetime.now().strftime("%Y-%m-%d %H:%M"), sid)
+        )
         self.conn.commit()
         Path(wt, "new.txt").write_text("left by this session\n")
         Path(wt, "seen.py").write_text("x = 2\n")  # a tracked file changed too: removing the untracked does not restore the start
@@ -444,18 +469,23 @@ class FinishTests(AssignDb):
     def test_a_build_plan_with_an_analyst_section_is_still_held_to_test_first(self):
         """Which rules a plan is held to comes from the session's hat, never from the sections the plan carries."""
         self.conn.execute("UPDATE tasks SET size='normal' WHERE id=20")
-        self.planned("build", "## Questions\n1. Why?\n\n## Sources\n- a.py\n\n## Evidence\nfile:line\n\n## Out of scope\nNone\n\n"
-                              "## Steps\n- [x] 1. Answer why. Done when: answered (~20 min) Evidence: notes\n"
-                              "- [ ] 2. Run hw-employee finish and report (HW:DONE)\n")
+        self.planned(
+            "build",
+            "## Questions\n1. Why?\n\n## Sources\n- a.py\n\n## Evidence\nfile:line\n\n## Out of scope\nNone\n\n"
+            "## Steps\n- [x] 1. Answer why. Done when: answered (~20 min) Evidence: notes\n"
+            "- [ ] 2. Run hw-employee finish and report (HW:DONE)\n",
+        )
         code, _, err = self.finish()
         self.assertEqual(code, 1)
         self.assertIn("S1's plan (T20-api-plan.md): no section '## Existing behaviour to protect'", err)
 
-    ANALYSIS = ("## Questions\n1. Why does the guard refuse admins?\n\n## Sources\n- guard.py\n\n"
-                "## Evidence\nfile:line for each claim\n\n## Out of scope\n- Fixing it\n\n## Steps\n"
-                "- [x] 1. Read guard.py. Done when: the line is found. (~20 min) Evidence: guard.py:1\n"
-                "- [x] 2. Write the report. Done when: it answers question 1. (~20 min) Evidence: the report\n"
-                "- [ ] 3. Run hw-employee finish and report (HW:DONE)\n")
+    ANALYSIS = (
+        "## Questions\n1. Why does the guard refuse admins?\n\n## Sources\n- guard.py\n\n"
+        "## Evidence\nfile:line for each claim\n\n## Out of scope\n- Fixing it\n\n## Steps\n"
+        "- [x] 1. Read guard.py. Done when: the line is found. (~20 min) Evidence: guard.py:1\n"
+        "- [x] 2. Write the report. Done when: it answers question 1. (~20 min) Evidence: the report\n"
+        "- [ ] 3. Run hw-employee finish and report (HW:DONE)\n"
+    )
     REPORT = "# Why\n\n## Bottom line\nThe guard refuses admins (guard.py:1).\n\n## Not established\n- Nothing.\n"
 
     def analysed(self, report=REPORT, plan=ANALYSIS):
@@ -465,8 +495,10 @@ class FinishTests(AssignDb):
         briefs = self.profile / "briefs"
         briefs.mkdir(exist_ok=True)
         report_file, brief = briefs / "T20-api-report.md", briefs / "T20-api.md"
-        brief.write_text(f"# Brief\n\n## Report\n- Report: `{report_file}`\n- Evidence folder: "
-                         f"`{self.profile / '.cache' / 'evidence' / 'T20'}`\n\n## Plan\n- `{briefs / 'T20-api-plan.md'}`\n")
+        brief.write_text(
+            f"# Brief\n\n## Report\n- Report: `{report_file}`\n- Evidence folder: "
+            f"`{self.profile / '.cache' / 'evidence' / 'T20'}`\n\n## Plan\n- `{briefs / 'T20-api-plan.md'}`\n"
+        )
         self.conn.execute("UPDATE sessions SET core_start=?, brief=? WHERE id=?", (hwlib.worktree_state(wt), str(brief), sid))
         self.conn.commit()
         (briefs / "T20-api-plan.md").write_text(plan)
@@ -603,8 +635,7 @@ class FinishTests(AssignDb):
 
     def test_a_review_or_qa_that_never_wrote_its_own_plan_is_refused(self):
         """A missing own plan read as no open steps, so finish passed without any plan."""
-        for sid, hat in ((self.seed("review", plan="T20-review-S1-plan.md"), "review"),
-                         (self.seed("qa", plan="T20-qa-S2-plan.md"), "qa")):
+        for sid, hat in ((self.seed("review", plan="T20-review-S1-plan.md"), "review"), (self.seed("qa", plan="T20-qa-S2-plan.md"), "qa")):
             self.checkout(sid)
             plan = self.profile / "briefs" / f"T20-{hat}-S{sid}-plan.md"
             code, _, err = self.finish("--verdict", "clean", session=sid)
@@ -741,9 +772,14 @@ class FinishTests(AssignDb):
     def test_as_hw_needs_a_positive_identity_not_just_the_absence_of_one(self):
         """The author strips every identity variable (`env -uHW_SESSION -uHW_HAT -uHERDR_PANE_ID ...`): that must not read as Herdwright."""
         author, review, qa = self.reviewed_by_author_setup()
-        shells = {"every variable stripped": ({}, None), "only HW_HAT left": ({"HW_HAT": "build"}, None),
-                  "only HW_SESSION left": ({"HW_SESSION": f"S{author}"}, None), "an unknown pane": ({"HERDR_PANE_ID": "elsewhere"}, None),
-                  "the pane of a hat session": ({"HERDR_PANE_ID": "p1"}, "p1"), "stripped, in the hat's own pane": ({}, "p1")}
+        shells = {
+            "every variable stripped": ({}, None),
+            "only HW_HAT left": ({"HW_HAT": "build"}, None),
+            "only HW_SESSION left": ({"HW_SESSION": f"S{author}"}, None),
+            "an unknown pane": ({"HERDR_PANE_ID": "elsewhere"}, None),
+            "the pane of a hat session": ({"HERDR_PANE_ID": "p1"}, "p1"),
+            "stripped, in the hat's own pane": ({}, "p1"),
+        }
         self.conn.execute("UPDATE sessions SET pane_id='p1' WHERE id=?", (author,))
         self.conn.commit()
         for label, (env, pane) in shells.items():
@@ -758,12 +794,15 @@ class FinishTests(AssignDb):
     def test_as_hw_is_refused_when_the_lock_or_herdr_cannot_confirm_the_pane(self):
         _, review, _ = self.reviewed_by_author_setup()
         lock = self.profile / ".cache" / "hw.lock"
-        for label, content, herdr in (("no lock file", None, "hw-agent"), ("a lock without a session", {"pane": "hwpane"}, "hw-agent"),
-                                      ("another pane holds it", {"pane": "other", "agent_session": "hw-agent"}, "hw-agent"),
-                                      ("herdr says another session", {"pane": "hwpane", "agent_session": "hw-agent"}, "someone-else"),
-                                      ("herdr cannot say", {"pane": "hwpane", "agent_session": "hw-agent"}, None),
-                                      ("a lock without a pid", {"pane": "hwpane", "agent_session": "hw-agent"}, "hw-agent"),
-                                      ("another pid holds it", {"pane": "hwpane", "agent_session": "hw-agent", "pid": 1234}, "hw-agent")):
+        for label, content, herdr in (
+            ("no lock file", None, "hw-agent"),
+            ("a lock without a session", {"pane": "hwpane"}, "hw-agent"),
+            ("another pane holds it", {"pane": "other", "agent_session": "hw-agent"}, "hw-agent"),
+            ("herdr says another session", {"pane": "hwpane", "agent_session": "hw-agent"}, "someone-else"),
+            ("herdr cannot say", {"pane": "hwpane", "agent_session": "hw-agent"}, None),
+            ("a lock without a pid", {"pane": "hwpane", "agent_session": "hw-agent"}, "hw-agent"),
+            ("another pid holds it", {"pane": "hwpane", "agent_session": "hw-agent", "pid": 1234}, "hw-agent"),
+        ):
             lock.unlink(missing_ok=True) if content is None else lock.write_text(json.dumps(content))
             with patch.object(emp, "herdr_session", lambda pane, herdr=herdr: herdr):
                 code, _, err = self.as_hw("--verdict", "clean", "--session", f"S{review}")
@@ -773,9 +812,14 @@ class FinishTests(AssignDb):
 
     def test_malformed_session_ids_are_refused_with_a_message_not_a_traceback(self):
         self.seed("build")
-        for env, argv in (({"HW_SESSION": "abc"}, []), ({"HW_SESSION": "s2"}, []), ({"HW_SESSION": "2x"}, []),
-                          ({"HERDR_PANE_ID": "hwpane"}, ["--as-hw", "--session", "s2"]),
-                          ({"HERDR_PANE_ID": "hwpane"}, ["--as-hw", "--session", "S"]), ({"HW_SESSION": "S1 "}, [])):
+        for env, argv in (
+            ({"HW_SESSION": "abc"}, []),
+            ({"HW_SESSION": "s2"}, []),
+            ({"HW_SESSION": "2x"}, []),
+            ({"HERDR_PANE_ID": "hwpane"}, ["--as-hw", "--session", "s2"]),
+            ({"HERDR_PANE_ID": "hwpane"}, ["--as-hw", "--session", "S"]),
+            ({"HW_SESSION": "S1 "}, []),
+        ):
             pane = "hwpane" if "--as-hw" in argv else "p1"
             self.conn.execute("UPDATE sessions SET pane_id='p1' WHERE id=1")
             self.conn.commit()
@@ -799,12 +843,12 @@ class FinishTests(AssignDb):
         draft.write_text("- src/a.py:3 high: fix\nverdict: blockers\n")
         code, out, err = self.finish("--verdict", "blockers", "--draft", str(draft))
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual(tuple(self.conn.execute("SELECT verdict, verdict_tree FROM sessions WHERE id=1").fetchone()),
-                         ("blockers", self.git(wt, "rev-parse", "HEAD^{tree}")))  # a repo that is not Herdwright: its tree id
+        self.assertEqual(
+            tuple(self.conn.execute("SELECT verdict, verdict_tree FROM sessions WHERE id=1").fetchone()), ("blockers", self.git(wt, "rev-parse", "HEAD^{tree}"))
+        )  # a repo that is not Herdwright: its tree id
         placed = self.profile / "briefs" / "T20-review-S1-findings.md"  # copied to where the hat may write and fixers look
         self.assertEqual(placed.read_text(), draft.read_text())
-        self.assertEqual(self.conn.execute("SELECT text FROM events WHERE kind='findings'").fetchone()[0],
-                         f"S1 review blockers: {placed}")
+        self.assertEqual(self.conn.execute("SELECT text FROM events WHERE kind='findings'").fetchone()[0], f"S1 review blockers: {placed}")
         self.assertIn("verdict blockers, findings", out)
 
     def test_a_draft_already_in_place_is_left_alone(self):
@@ -874,6 +918,174 @@ class FinishTests(AssignDb):
         self.assertEqual(self.finish("--verdict", "blockers", "--draft", str(draft))[0], 0)
         self.assertEqual(self.conn.execute("SELECT verdict_tree FROM sessions WHERE id=1").fetchone()[0], emp.nogit_stand_in(1, draft))
         self.assertNotEqual(emp.nogit_stand_in(1, draft), emp.nogit_stand_in(1, None))
+
+    def blocked(self, draft, hat="review", verdict="blockers", tid=20):
+        """A `hat` session of task `tid` that finished with `verdict` on a findings draft holding `draft`; returns its id."""
+        sid = self.seed(hat, tid=tid)
+        self.checkout(sid)
+        path = self.root / f"draft-{sid}.md"
+        path.write_text(draft)
+        code, out, err = self.finish("--verdict", verdict, "--draft", str(path), session=sid)
+        self.assertEqual((code, err), (0, ""), out)
+        return sid
+
+    def fix_build(self, *ticked, tid=20):
+        """A build of task `tid` whose plan holds the steps `ticked`, each ticked, and the finish line; returns (id, plan)."""
+        sid = self.seed("build", tid=tid, plan=f"T{tid}-fix-{self.n + 1}-plan.md")
+        plan = self.profile / "briefs" / f"T{tid}-fix-{sid}-plan.md"
+        plan.write_text(
+            "".join(f"- [x] {n}. {step}\n" for n, step in enumerate(ticked, 1)) + f"- [ ] {len(ticked) + 1}. Run hw-employee finish and report (HW:DONE)\n"
+        )
+        return sid, plan
+
+    TWO_BLOCKERS = (
+        "# Review\n\n- [blocker] src/a.py:3 ground: bug. The guard lets an admin without a role through\n"
+        "- [nit] src/a.py:9 a name\n- [blocker] src/b.py:7 ground: requirement. The export drops the last row\n"
+        "Verdict: blockers\n"
+    )
+
+    def test_a_clean_verdicts_notes_draft_asks_a_build_nothing(self):
+        self.blocked(self.TWO_BLOCKERS, verdict="clean")  # recorded as `S1 review clean: <file>`: notes, whatever they hold
+        sid, _ = self.fix_build("Fix the parser. Evidence: test_parser")
+        code, out, err = self.finish(session=sid)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(out.splitlines(), [f"finished S{sid} (build, T20)", "  plan 2/2 steps ticked"])
+
+    def test_only_a_build_is_held_to_the_tasks_blockers(self):
+        self.blocked(self.TWO_BLOCKERS)  # S1: two blockers nobody answered
+        self.blocked(self.TWO_BLOCKERS)  # S2: a review finishes on the same task
+        self.blocked("### 1. Login\nResult: fail\n", hat="qa")  # S3: so does a QA
+        sid = self.seed("review")
+        self.checkout(sid)
+        self.assertEqual(self.finish("--verdict", "clean", session=sid)[0], 0)
+        (self.profile / "briefs" / "T20-api-plan.md").unlink(missing_ok=True)
+        sid, _, _ = self.planned()
+        self.assertEqual(self.finish(session=sid)[0], 0)
+        sid, _, _ = self.analysed()
+        code, out, err = self.finish(session=sid)
+        self.assertEqual((code, err), (0, ""), out)
+
+    def state(self):
+        """Everything a finish may change: the events, the sessions' rows and the plan files."""
+        return (
+            [tuple(r) for r in self.conn.execute("SELECT * FROM events")],
+            [tuple(r) for r in self.conn.execute("SELECT * FROM sessions")],
+            {f.name: f.read_text() for f in (self.profile / "briefs").glob("*-plan.md")},
+        )
+
+    def test_a_fix_build_with_an_unanswered_blocker_is_refused_and_names_it(self):
+        self.blocked(self.TWO_BLOCKERS)
+        sid, _ = self.fix_build("Close S1#1: the guard asks for a role. Evidence: test_an_admin_without_a_role_is_refused")
+        before = self.state()
+        code, out, err = self.finish(session=sid)
+        self.assertEqual((code, out), (1, ""), err)
+        self.assertIn("S1#2 (src/b.py:7 ground: requirement. The export drops the last row)", err)
+        self.assertNotIn("S1#1", err)
+        self.assertIn("tick a step of your plan that names it", err)
+        self.assertIn("--evidence", err)
+        self.assertEqual(self.state(), before)
+
+    def test_a_fix_build_finishes_when_each_blocker_has_a_ticked_step_with_evidence(self):
+        self.blocked(self.TWO_BLOCKERS)
+        sid, _ = self.fix_build(
+            "Close S1#1: the guard asks for a role. Evidence: test_an_admin_without_a_role_is_refused", "S1#2 stays as it is. Evidence: not fixed: Q12"
+        )
+        code, out, err = self.finish(session=sid)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("  blockers answered: 2", out.splitlines())
+
+    def test_a_blocker_named_in_an_unticked_step_or_one_without_evidence_is_unanswered(self):
+        self.blocked(self.TWO_BLOCKERS)
+        sid, plan = self.fix_build("Close S1#1. Evidence: test_a", "Close S1#2")
+        self.assertIn("S1#2", self.finish(session=sid)[2])
+        plan.write_text("- [x] 1. Close S1#1. Evidence: test_a\n- [ ] 2. Push `S1#2`. Evidence: test_b\n")  # open: a push step may be
+        self.assertIn("S1#2", self.finish(session=sid)[2])
+
+    def test_a_qa_reports_failed_and_blocked_cases_are_blockers_to_answer(self):
+        self.blocked(
+            "# QA\n\n### 1. Login\nResult: pass\nEvidence: a.png\n\n### 2. Export a report\nResult: fail\n\n"
+            "### 3. Reset the password\n- **Result**: `blocked`\n\n## Verdict\nblockers\n",
+            hat="qa",
+        )
+        sid, _ = self.fix_build("Fix it. Evidence: test_export")
+        code, _, err = self.finish(session=sid)
+        self.assertEqual(code, 1)
+        self.assertIn("S1#1 (Export a report)", err)
+        self.assertIn("S1#2 (Reset the password)", err)
+        self.assertNotIn("Login", err)
+        self.assertNotIn("S1#3", err)
+
+    def test_a_numbered_or_capitalised_blocker_tag_is_read(self):
+        self.blocked(
+            "## Findings\n1. [Blocker] ground: requirement (Q1201). A script opens the browser\n   with no click\n"
+            "2. [Blocker] ground: requirement. The button is hidden\n3. [Should-fix] a name\n* [ blocker ] c.py:1 a third\n",
+            hat="qa",
+        )
+        sid, _ = self.fix_build("Fix it. Evidence: test_frames")
+        code, _, err = self.finish(session=sid)
+        self.assertEqual(code, 1)
+        for named in (
+            "S1#1 (ground: requirement (Q1201). A script opens the browser)",
+            "S1#2 (ground: requirement. The button is hidden)",
+            "S1#3 (c.py:1 a third)",
+        ):
+            self.assertIn(named, err)
+        self.assertNotIn("S1#4", err)
+
+    def test_a_blockers_file_with_no_readable_blocker_needs_one_proof_for_the_file(self):
+        self.blocked("- src/a.py:3 high: fix\nverdict: blockers\n")
+        sid, plan = self.fix_build("Fix it. Evidence: test_a")
+        code, _, err = self.finish(session=sid)
+        self.assertEqual(code, 1)
+        self.assertIn(f"S1 (no blocker could be read in {self.profile / 'briefs' / 'T20-review-S1-findings.md'})", err)
+        self.assertNotIn("S1#", err)
+        plan.write_text("- [x] 1. Fix what S1#1 would be. Evidence: test_a\n")  # the name of a blocker is not the file's
+        self.assertEqual(self.finish(session=sid)[0], 1)
+        plan.write_text("- [x] 1. Fix what S1 found. Evidence: test_a\n")
+        code, out, err = self.finish(session=sid)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("  blockers answered: 1", out.splitlines())
+
+    def test_a_findings_file_that_is_gone_needs_one_proof_for_the_file(self):
+        self.blocked(self.TWO_BLOCKERS)
+        (self.profile / "briefs" / "T20-review-S1-findings.md").unlink()
+        sid, plan = self.fix_build("Close S1#1 and S1#2. Evidence: test_a")
+        self.assertIn("S1 (no blocker could be read in ", self.finish(session=sid)[2])
+        plan.write_text("- [x] 1. Answer S1. Evidence: Q12\n")
+        self.assertEqual(self.finish(session=sid)[0], 0)
+
+    def test_a_step_naming_one_blocker_does_not_answer_another_whose_name_it_contains(self):
+        self.blocked("".join(f"- [blocker] a.py:{n} finding {n}\n" for n in range(1, 13)))
+        sid, _ = self.fix_build("Close S1#12 and TS1#2, S1#3x. Evidence: test_twelve")
+        code, _, err = self.finish(session=sid)
+        self.assertEqual(code, 1)
+        self.assertIn("S1#1 (a.py:1 finding 1)", err)
+        self.assertIn("S1#2 (", err)
+        self.assertIn("S1#3 (", err)
+        self.assertNotIn("S1#12", err)
+
+    def test_only_the_blockers_since_the_last_finished_build_are_asked(self):
+        one = "- [blocker] a.py:1 the first\n"
+        self.blocked(one)  # S1
+        sid, _ = self.fix_build("Close S1#1. Evidence: test_a")  # S2 answers it and finishes
+        self.assertEqual(self.finish(session=sid)[0], 0)
+        self.blocked(one)  # S3
+        sid, _ = self.fix_build("Close S3#1. Evidence: test_b")  # S4
+        code, out, err = self.finish(session=sid)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("  blockers answered: 1", out.splitlines())
+        # a build that handed over wrote no `finish` event: the round is not over, its successor answers both
+        self.blocked(one, tid=21)  # S5
+        self.fix_build("Close S5#1. Evidence: test_a", tid=21)  # S6 never finished
+        self.blocked(one, tid=21)  # S7
+        sid, plan = self.fix_build("Close S7#1. Evidence: test_b", tid=21)  # S8
+        code, _, err = self.finish(session=sid)
+        self.assertEqual(code, 1)
+        self.assertIn("S5#1 (a.py:1 the first)", err)
+        self.assertNotIn("S7#1", err)
+        self.assertNotIn("S1#1", err)  # another task's blockers are never asked
+        plan.write_text("- [x] 1. Close S7#1. Evidence: test_b\n- [x] 2. Close S5#1. Evidence: test_a\n")
+        self.assertIn("  blockers answered: 2", self.finish(session=sid)[1].splitlines())
 
     def test_refusals_change_nothing(self):
         self.seed("review")

@@ -2,19 +2,21 @@
 rename keeps working (`start` renames what still carries the old name, once, and says so).
 
 The old names appear here on purpose: they are what the migration looks for."""
+
 import json
 import shutil
 import subprocess
 import sys
 import unittest
 
-from _e2e import HOME, LoopCase
+from _e2e import HOME, RUN_HW, LoopCase
 
 
 def refs(checkout):
     """Every ref of a checkout with what it points at."""
-    return subprocess.run(["git", "-C", str(checkout), "for-each-ref", "--format=%(refname) %(objectname)"],
-                          capture_output=True, text=True, check=True).stdout.splitlines()
+    return subprocess.run(
+        ["git", "-C", str(checkout), "for-each-ref", "--format=%(refname) %(objectname)"], capture_output=True, text=True, check=True
+    ).stdout.splitlines()
 
 
 class AssistantName(LoopCase):
@@ -50,21 +52,19 @@ class OldProfile(LoopCase):
     def setUp(self):
         super().setUp()
         self.w.task("Made before the rename")  # creates db/hw.db
-        self.w.start()                          # takes the lock: .cache/hw.lock
+        self.w.start()  # takes the lock: .cache/hw.lock
         self.db, self.cache = self.w.profile / "db", self.w.profile / ".cache"
         (self.db / "hw.db").rename(self.db / "zed.db")
         (self.cache / "hw.lock").rename(self.cache / "zed.lock")
         (self.cache / "hw.guard").rename(self.cache / "zed.guard")
-        self.plugins = [self.cache / "coordinator-opencode" / "plugins" / "zed-pretool",
-                        self.cache / "hats" / "build-t1-opencode" / "plugins" / "zed-deny"]
+        self.plugins = [self.cache / "coordinator-opencode" / "plugins" / "zed-pretool", self.cache / "hats" / "build-t1-opencode" / "plugins" / "zed-deny"]
         for folder in self.plugins:
             folder.mkdir(parents=True)
             (folder / "index.js").write_text("// written by the old code\n")
 
     def test_start_renames_the_old_names_once_and_says_so(self):
         out = self.w.start().stdout
-        for old, new in ((self.db / "zed.db", "hw.db"), (self.cache / "zed.lock", "hw.lock"),
-                         (self.plugins[0], "hw-pretool"), (self.plugins[1], "hw-deny")):
+        for old, new in ((self.db / "zed.db", "hw.db"), (self.cache / "zed.lock", "hw.lock"), (self.plugins[0], "hw-pretool"), (self.plugins[1], "hw-deny")):
             self.assertIn(f"renamed {old} to {new} (a profile from before the rename to Herdwright)", out)
             self.assertFalse(old.exists(), old)
             self.assertTrue(old.with_name(new).exists(), new)
@@ -74,15 +74,19 @@ class OldProfile(LoopCase):
         self.assertIn("Made before the rename", self.w.hw("task", "list").stdout)
         again = self.w.start().stdout
         self.assertNotIn("renamed", again)
-        self.assertEqual(sorted(p.name for p in self.db.iterdir() if p.name.startswith(("hw", "zed"))),
-                         sorted(p.name for p in self.db.iterdir() if p.name.startswith("hw")))
+        self.assertEqual(
+            sorted(p.name for p in self.db.iterdir() if p.name.startswith(("hw", "zed"))), sorted(p.name for p in self.db.iterdir() if p.name.startswith("hw"))
+        )
 
     def test_an_old_name_next_to_its_new_one_is_left_alone_and_start_says_which_database_holds_the_tasks(self):
         (self.db / "hw.db").write_bytes(b"")
         (self.db / "zed.db-journal").write_bytes(b"")
         out = self.w.start().stdout
-        self.assertIn(f"OLD NAME LEFT ALONE: {self.db / 'zed.db'} and {self.db / 'hw.db'} both exist "
-                      "(zed.db holds 1 task(s); hw.db holds 0 task(s) and is the one in use); keep the one that is current", out)
+        self.assertIn(
+            f"OLD NAME LEFT ALONE: {self.db / 'zed.db'} and {self.db / 'hw.db'} both exist "
+            "(zed.db holds 1 task(s); hw.db holds 0 task(s) and is the one in use); keep the one that is current",
+            out,
+        )
         self.assertTrue((self.db / "zed.db").exists())
         self.assertTrue((self.db / "zed.db-journal").exists())  # a side file stays with its database
         self.assertFalse((self.db / "hw.db-journal").exists())
@@ -103,8 +107,11 @@ class OldProfile(LoopCase):
         for command in (["status"], ["task", "list"], ["task", "add", "title=Lost"], ["q", "list"]):
             r = self.w.hw(*command, check=False)
             self.assertEqual(r.returncode, 1, command)
-            self.assertEqual(r.stderr, f"hw: this profile is from before the rename to Herdwright: its database is still "
-                                       f"{self.db / 'zed.db'}. Run `bin/hw start` first: it renames the profile's old names once.\n")
+            self.assertEqual(
+                r.stderr,
+                f"hw: this profile is from before the rename to Herdwright: its database is still "
+                f"{self.db / 'zed.db'}. Run `bin/hw start` first: it renames the profile's old names once.\n",
+            )
             self.assertFalse((self.db / "hw.db").exists(), command)
         self.w.start()
         self.assertIn("Made before the rename", self.w.hw("task", "list").stdout)
@@ -170,8 +177,7 @@ class OldNamesInACheckout(LoopCase):
         super().setUp()
         self.checkout = self.w.root / "checkout"
         # core only: on a profile branch `profile/` is tracked too, and a copy holding it would always have a profile
-        tracked = subprocess.run(["git", "-C", str(HOME), "ls-files", "-z", "--", ".", ":(exclude)profile"],
-                                 capture_output=True, text=True, check=True).stdout
+        tracked = subprocess.run(["git", "-C", str(HOME), "ls-files", "-z", "--", ".", ":(exclude)profile"], capture_output=True, text=True, check=True).stdout
         for name in filter(None, tracked.split("\0")):
             if (HOME / name).is_file():
                 (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
@@ -190,7 +196,8 @@ class OldNamesInACheckout(LoopCase):
     def start(self, **env):
         """`bin/hw start` of the copy, as the world's coordinator; `HW_PROFILE_DIR=None` leaves the profile to its default."""
         env = {k: v for k, v in (self.w.env() | env).items() if v is not None}
-        r = subprocess.run([sys.executable, str(self.checkout / "bin" / "hw"), "start"], capture_output=True, text=True, cwd=self.w.root, env=env)
+        env["FAKE_HW_PROGRAM"] = str(self.checkout / "bin" / "hw")  # the fake world's runner: its `start` starts no board (T412)
+        r = subprocess.run([*RUN_HW, "start"], capture_output=True, text=True, cwd=self.w.root, env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout
 
@@ -199,37 +206,57 @@ class OldNamesInACheckout(LoopCase):
         shutil.copytree(self.w.profile, self.checkout / "profile")
         return {"HW_PROFILE_DIR": None}
 
+    def test_the_copys_start_starts_no_board_server(self):
+        """T412: it ran the copy's real `start`, whose board took the real board's port 8378 and outlived the test."""
+        self.assertIn("board: (not started in the fake world)", self.start().splitlines())
+        self.assertFalse((self.w.profile / ".cache" / "board.json").exists())
+
     def test_with_the_profile_elsewhere_start_touches_no_ref_of_the_checkout_and_says_how_to_keep_the_sync_point(self):
         """The old ref was skipped without a word and hw-core-sync fell back to the merge-base."""
         before = refs(self.checkout)
         out = self.start()
-        self.assertIn(f"OLD NAME LEFT ALONE: git ref refs/zed/core-sync/profile/ada ({self.head[:9]}): the profile in use is outside "
-                      "this checkout, so no ref of it is renamed. If this checkout's branch belongs to that profile, record its sync "
-                      f"point under the new name: `bin/hw-core-sync --mark {self.head[:9]}`.", out.splitlines())
+        self.assertIn(
+            f"OLD NAME LEFT ALONE: git ref refs/zed/core-sync/profile/ada ({self.head[:9]}): the profile in use is outside "
+            "this checkout, so no ref of it is renamed. If this checkout's branch belongs to that profile, record its sync "
+            f"point under the new name: `bin/hw-core-sync --mark {self.head[:9]}`.",
+            out.splitlines(),
+        )
         self.assertNotIn("profile/bob", out)  # another branch's ref is not this checkout's
         self.assertEqual(refs(self.checkout), before)
-        r = subprocess.run([sys.executable, str(self.checkout / "bin" / "hw-core-sync"), "--mark", self.head[:9]], capture_output=True,
-                           text=True, cwd=self.checkout, env=self.w.env())
+        r = subprocess.run(
+            [sys.executable, str(self.checkout / "bin" / "hw-core-sync"), "--mark", self.head[:9]],
+            capture_output=True,
+            text=True,
+            cwd=self.checkout,
+            env=self.w.env(),
+        )
         self.assertEqual((r.returncode, r.stdout), (0, f"marked {self.head[:9]} as synced for profile/ada\n"), r.stderr)
-        self.assertIn("OLD NAME LEFT ALONE: git refs refs/zed/core-sync/profile/ada and refs/hw/core-sync/profile/ada both exist; "
-                      "refs/hw/core-sync/profile/ada is the one in use. Once the old one is not needed, drop it: "
-                      "`git update-ref -d refs/zed/core-sync/profile/ada`.", self.start().splitlines())  # as for any old name beside its new one
+        self.assertIn(
+            "OLD NAME LEFT ALONE: git refs refs/zed/core-sync/profile/ada and refs/hw/core-sync/profile/ada both exist; "
+            "refs/hw/core-sync/profile/ada is the one in use. Once the old one is not needed, drop it: "
+            "`git update-ref -d refs/zed/core-sync/profile/ada`.",
+            self.start().splitlines(),
+        )  # as for any old name beside its new one
         self.git("update-ref", "-d", "refs/zed/core-sync/profile/ada")  # the step the line names
         self.assertNotIn("refs/zed/core-sync/profile/ada", self.start())
 
     def test_on_its_own_profile_start_renames_the_sync_point_of_its_branch_once_and_no_other(self):
         env = self.own_profile()
         self.assertIn("renamed git ref refs/zed/core-sync/profile/ada to refs/hw/core-sync/profile/ada", self.start(**env).splitlines())
-        self.assertEqual([r for r in refs(self.checkout) if "core-sync" in r],
-                         [f"refs/hw/core-sync/profile/ada {self.head}", f"refs/zed/core-sync/profile/bob {self.head}"])
+        self.assertEqual(
+            [r for r in refs(self.checkout) if "core-sync" in r], [f"refs/hw/core-sync/profile/ada {self.head}", f"refs/zed/core-sync/profile/bob {self.head}"]
+        )
         self.assertNotIn("git ref", self.start(**env))
 
     def test_an_old_sync_point_next_to_its_new_one_is_left_alone_and_reported(self):
         self.git("update-ref", "refs/hw/core-sync/profile/ada", self.head)
         before = refs(self.checkout)
-        self.assertIn("OLD NAME LEFT ALONE: git refs refs/zed/core-sync/profile/ada and refs/hw/core-sync/profile/ada both exist; "
-                      "refs/hw/core-sync/profile/ada is the one in use. Once the old one is not needed, drop it: "
-                      "`git update-ref -d refs/zed/core-sync/profile/ada`.", self.start(**self.own_profile()).splitlines())
+        self.assertIn(
+            "OLD NAME LEFT ALONE: git refs refs/zed/core-sync/profile/ada and refs/hw/core-sync/profile/ada both exist; "
+            "refs/hw/core-sync/profile/ada is the one in use. Once the old one is not needed, drop it: "
+            "`git update-ref -d refs/zed/core-sync/profile/ada`.",
+            self.start(**self.own_profile()).splitlines(),
+        )
         self.assertEqual(refs(self.checkout), before)
 
     def test_an_old_variable_is_not_read_and_start_names_it(self):
@@ -242,19 +269,27 @@ class OldNamesInACheckout(LoopCase):
     def test_with_only_the_old_variable_set_start_says_one_thing_and_does_not_send_the_assistant_to_onboard(self):
         """It named the variable and then still printed NEW USER, which starts a second profile."""
         out = self.start(HW_PROFILE_DIR=None, ZED_PROFILE_DIR=str(self.w.profile))
-        self.assertEqual(out.splitlines(), [
-            f"OLD VARIABLE, NO PROFILE: ZED_PROFILE_DIR={self.w.profile} is set and no longer read, and there is no profile at "
-            f"{self.checkout / 'profile'}. Do not onboard. Tell the user to set HW_PROFILE_DIR to that folder and start again; run the "
-            "`onboarding` skill only if they say there is no earlier profile."])
+        self.assertEqual(
+            out.splitlines(),
+            [
+                f"OLD VARIABLE, NO PROFILE: ZED_PROFILE_DIR={self.w.profile} is set and no longer read, and there is no profile at "
+                f"{self.checkout / 'profile'}. Do not onboard. Tell the user to set HW_PROFILE_DIR to that folder and start again; run the "
+                "`onboarding` skill only if they say there is no earlier profile."
+            ],
+        )
         self.assertNotIn("NEW USER", out)
         self.assertFalse((self.checkout / "profile").exists())
 
     def test_a_new_user_with_no_old_variable_is_asked_for_a_name(self):
         out = self.start(HW_PROFILE_DIR=None)
-        self.assertEqual(out.splitlines(), [
-            f"FIRST RUN: there is no profile at {self.checkout / 'profile'}. Ask the user one thing: a short name for their "
-            "profile branch (lowercase letters, digits and hyphens, e.g. their first name). Then run `bin/hw first-run <name>`, "
-            "then `bin/hw start` again, and ask them for a first task. Run the `onboarding` skill only if the user asks for it."])
+        self.assertEqual(
+            out.splitlines(),
+            [
+                f"FIRST RUN: there is no profile at {self.checkout / 'profile'}. Ask the user one thing: a short name for their "
+                "profile branch (lowercase letters, digits and hyphens, e.g. their first name). Then run `bin/hw first-run <name>`, "
+                "then `bin/hw start` again, and ask them for a first task. Run the `onboarding` skill only if the user asks for it."
+            ],
+        )
         self.assertFalse((self.checkout / "profile").exists())
 
     def test_only_the_profile_variable_gets_a_new_name_to_set_a_workers_own_variables_are_just_named(self):

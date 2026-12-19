@@ -1,0 +1,100 @@
+// What the app reads from the board server and the coordinator.
+
+/** One item of `/board.json`'s `needs_input`, as `bin/lib/hw/status.py: needs_input` writes it. */
+export type NeedsItem = {
+  task: string | null;
+  kind: string;
+  text: string;
+  url: string | null;
+  since: string;
+  options?: { label: string; why: string; recommended: boolean }[]; // a question in the option form, recommended first
+};
+
+/** One row of `/workers.json`. */
+export type Worker = { session: string; task: string; title: string; hat: string; state: string };
+
+/** A tool the coordinator asks to use: Allow or Deny, never Later (Q11). */
+export type PermissionRequest = { id: string; tool: string; input: string };
+
+/** What the assistant runs on, as its runtime gives it: a part it does not give is absent (T428). Context is 0-100. */
+export type AssistantModel = { model?: string; effort?: string; context?: number };
+/** T455: one model the assistant can switch to, as its runtime lists it; `efforts` empty when it takes none. */
+export type ModelChoice = { value: string; name: string; description: string; efforts: string[] };
+
+/** T464: a file given to the assistant in the chat; it reads it by path. A thumbnail (data URL) for an image only. */
+export type Attachment = { path: string; name: string; kind: "image" | "file" | "folder"; thumbnail?: string };
+
+/** What the coordinator module tells the window. */
+/** One step of the coordinator's turn, as the runtime reports it (T430): the model asked, compacting, or a tool used. */
+export type Step = { kind: "thinking" } | { kind: "compacting" } | { kind: "tool"; tool: string; detail: string };
+
+export type CoordinatorEvent =
+  | { type: "state"; state: "starting" | "working" | "idle" | "ended" }
+  | { type: "turn"; wake: boolean }
+  | { type: "reply"; text: string }
+  | { type: "user"; id: number; text: string; files: Attachment[]; queued: boolean }
+  | { type: "delivered"; id: number }
+  | { type: "permission"; request: PermissionRequest }
+  | { type: "permission-closed"; id: string }
+  | { type: "notice"; text: string; takeOver: boolean }
+  | { type: "step"; step: Step }
+  | { type: "start-up-check" } // Herdwright's start-up check began, before the opening turn (T436)
+  | ({ type: "model" } & AssistantModel)
+  | { type: "model-waiting"; waiting: string | null }; // T455: a pick made mid-reply ("Opus 5.5 · high"), null once applied
+
+/** T487: what `bin/hw configure --json` prints: every setting as stored (off is false, a choice never made is null). A
+ * choice holds the runtime's two keys: model and effort (Claude Code) or model and variant (OpenCode). */
+export type Choice = Record<string, string | null>;
+export type SettingsState = {
+  runtime: "claude" | "opencode";
+  choice_keys: string[];
+  efforts: string[] | null; // Claude Code's efforts; null on OpenCode
+  every_session: Choice;
+  steps: Record<string, Choice>; // each step, with what it sets for itself
+  levels: Record<string, Choice>; // T489: junior, mid, senior, with the model and effort a teammate of that level follows
+  max_sessions: number | null;
+  plan_approval: boolean;
+  team_mode: boolean;
+  go_aheads: { auto_merge: boolean; auto_plan_approval: boolean; core_sync_after_merge: boolean };
+  notes: { coordinator: string; team_mode: string };
+};
+/** One teammate, as `bin/hw team list --json` prints it. */
+export type Teammate = {
+  slug: string;
+  name: string;
+  colour: string;
+  seniority: string;
+  roles: string[];
+  status: string;
+  model: string | null; // the file's own; null: the teammate follows their level
+  effort: string | null;
+  open_steps: { task: number; hat: string }[]; // the sessions that keep them busy
+  last_active: boolean; // removing them would leave no active teammate
+  level_model: string | null; // what their level sets, null when it sets none
+  level_effort: string | null;
+  skills: string[];
+};
+/** A removed teammate, kept in the archive with their memory until a re-hire (T489). */
+export type FormerTeammate = { slug: string; name: string; colour: string; seniority: string };
+export type TeamList = { teammates: Teammate[]; problems: { file: string; problem: string }[]; former: FormerTeammate[]; roles: string[] };
+export type SettingsRead = { state: SettingsState; team: TeamList } | { problem: string };
+/** The answer to a change: the new state, or the command's own words for why it was refused. */
+export type SettingsChanged = { state: SettingsState } | { problem: string };
+/** One change the page can name; the main process turns it into one `bin/hw configure` command. `step` null is every session. */
+export type SettingChange =
+  | { setting: "go-ahead"; name: "auto_merge" | "auto_plan_approval" | "core_sync_after_merge"; on: boolean }
+  | { setting: "plan-approval" | "team-mode"; on: boolean }
+  | { setting: "max-sessions"; value: number | null }
+  | { setting: "model" | "effort" | "variant"; step: string | null; value: string | null }
+  | { setting: "model" | "effort" | "variant"; level: string; value: string | null }; // T489: what a seniority level sets
+
+/** T489: a name and a colour to start the add dialog with (`bin/hw team propose`); the name is null when the list has none left. */
+export type Proposal = { name: string | null; slug: string | null; colour: string };
+/** One change of the team the page can name; the main process turns it into one `bin/hw team` command. In an edit a
+ * missing key is left as it is and a null model or effort is cleared (the teammate follows their level again). */
+export type TeamChange =
+  | { action: "add"; name: string; colour: string; seniority: string; roles: string[]; model?: string; effort?: string }
+  | { action: "edit"; slug: string; name?: string; colour?: string; roles?: string[]; seniority?: string; model?: string | null; effort?: string | null }
+  | { action: "remove" | "rehire"; slug: string };
+/** The answer to a team change: the command's sentence, or its own words for why it was refused. */
+export type TeamChanged = { done: string } | { problem: string };

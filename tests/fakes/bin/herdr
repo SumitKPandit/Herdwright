@@ -7,6 +7,12 @@ shapes and error words (`pane_not_found`, `workspace_not_found`, `agent_not_read
   pane get <pane>  |  pane list  |  pane process-info --pane <pane>  |  pane run <pane> <command line>
   agent list | get <a> | read <a> [--source S] [--lines N] | start <a> --kind K --pane P [--timeout MS] -- <cli args>
         | prompt <a> <text> [--wait ..] | send-keys <a> <key..> | wait <a> --until <state> [--timeout MS]
+  status [server] [--json]  |  server  |  server stop
+
+The server runs unless the world's folder holds a file `herdr-stopped`: then every workspace, pane and agent command
+fails with `server_not_running`, as real herdr's do. `server stop` makes that file; `server` removes it and returns at
+once (real herdr's stays in the foreground) or, with a file `herdr-server-hangs`, waits without ever starting one;
+a second `server` refuses, as herdr's does.
 
 `agent start` launches the executable named by --kind (found on PATH, as herdr types it into the pane's shell); later
 events reach the same executable (see agent.py). Nothing here waits: an agent is whatever its script made it.
@@ -16,7 +22,10 @@ A file `herdr-refuses` in the world's folder makes every command that starts wit
 A file `herdr-busy` holding a number N makes each new pane's shell busy for its first N `agent start` calls (`forever`:
 every call), as real herdr refuses an agent while the shell still runs its startup files: it answers `agent_pane_busy`
 and types nothing.
+A file `herdr-slow` holding a number of seconds makes every command wait that long before it starts, as a busy machine
+slows each one.
 """
+
 import json
 import os
 import subprocess
@@ -52,8 +61,7 @@ def workspace(args):
         busy = store.home() / "herdr-busy"
         busy = busy.read_text().strip() if busy.exists() else 0
         with store.locked() as state:
-            ws, pane = store.new_pane(state, option(args, "--cwd", os.getcwd()), env, option(args, "--label", ""),
-                                      busy=-1 if busy == "forever" else int(busy))
+            ws, pane = store.new_pane(state, option(args, "--cwd", os.getcwd()), env, option(args, "--label", ""), busy=-1 if busy == "forever" else int(busy))
         return ok({"type": "workspace_created", "workspace": {"workspace_id": ws}, "root_pane": {"pane_id": pane}})
     if args[0] == "close":
         with store.locked() as state:
@@ -73,8 +81,15 @@ def pane(args):
     if not found:
         return fail("pane_not_found")
     if args[0] == "run":
-        subprocess.run(["sh", "-c", args[2]], cwd=found["cwd"], env=store.pane_env(pane_id, found), stdin=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        subprocess.run(
+            ["sh", "-c", args[2]],
+            cwd=found["cwd"],
+            env=store.pane_env(pane_id, found),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
         deadline = time.monotonic() + 10
         while " serve " in args[2] and "server" not in store.read()["panes"][pane_id] and time.monotonic() < deadline:
             time.sleep(0.02)
@@ -82,8 +97,9 @@ def pane(args):
     if args[0] == "get":
         return ok({"type": "pane", "pane": store.pane_record(pane_id, found)})
     if args[0] == "process-info":
-        return ok({"type": "pane_process_info", "process_info": {
-            "shell_pid": found["shell_pid"], "foreground_processes": [{"pid": p} for p in found["foreground"]]}})
+        return ok(
+            {"type": "pane_process_info", "process_info": {"shell_pid": found["shell_pid"], "foreground_processes": [{"pid": p} for p in found["foreground"]]}}
+        )
     return fail("unknown_command")
 
 
@@ -91,8 +107,7 @@ def agent(args):
     sub = args[0]
     if sub == "list":
         state = store.read()
-        return ok({"type": "agent_list",
-                   "agents": [store.agent_record(i, p) for i, p in state["panes"].items() if p["agent"]]})
+        return ok({"type": "agent_list", "agents": [store.agent_record(i, p) for i, p in state["panes"].items() if p["agent"]]})
     if sub == "start":
         name, pane_id = args[1], option(args, "--pane")
         with store.locked() as state:
@@ -101,7 +116,7 @@ def agent(args):
             if state["panes"][pane_id]["busy"]:
                 state["panes"][pane_id]["busy"] -= state["panes"][pane_id]["busy"] > 0  # -1 stays busy
                 return fail("agent_pane_busy", f"agent target pane {pane_id} is not an available shell")
-            state["panes"][pane_id]["agent"] = store.new_agent(name, option(args, "--kind"), args[args.index("--") + 1:])
+            state["panes"][pane_id]["agent"] = store.new_agent(name, option(args, "--kind"), args[args.index("--") + 1 :])
         store.agent_event(pane_id, "start")
         return ready(name, "idle")
     pane_id, found = store.find_agent(store.read(), args[1])
@@ -112,9 +127,9 @@ def agent(args):
     if sub == "read":
         screen = found["agent"]["screen"] + ([] if found["agent"]["dialog"] else found["agent"]["launch"].get("footer", []))
         if option(args, "--source", "visible") == "visible":
-            screen = screen[-store.VISIBLE_LINES:]
+            screen = screen[-store.VISIBLE_LINES :]
         if lines := option(args, "--lines"):
-            screen = screen[-int(lines):]
+            screen = screen[-int(lines) :]
         print("\n".join(screen))
         return 0
     if sub == "prompt":
@@ -139,15 +154,50 @@ def ready(name, *states):
     return fail("agent_not_ready", f"{name} is {found['agent']['status'] if found else 'gone'}, not {' or '.join(states)}")
 
 
+def server_running():
+    return not (store.home() / "herdr-stopped").exists()
+
+
+def status(args):
+    running = server_running()
+    if "--json" in args:
+        print(json.dumps({"server": {"status": "running" if running else "not_running", "running": running}}))
+        return 0
+    print(f"status: {'running' if running else 'not running'}")
+    return 0
+
+
+def server(args):
+    if args[:1] == ["stop"]:
+        if not server_running():
+            return fail("server_not_running", "herdr server is not running")
+        (store.home() / "herdr-stopped").write_text("")
+        return 0
+    if server_running():
+        print("error: herdr server is already running", file=sys.stderr)
+        return 1
+    if (store.home() / "herdr-server-hangs").exists():
+        time.sleep(3600)  # killed by whoever started it
+    (store.home() / "herdr-stopped").unlink()
+    return 0
+
+
 def main(argv):
+    slow = store.home() / "herdr-slow"
+    if slow.exists():
+        time.sleep(float(slow.read_text()))
     with store.locked() as state:
         state["calls"].append(argv)
     refuses = store.home() / "herdr-refuses"
-    if refuses.exists() and any(line and argv[:len(line.split())] == line.split() for line in refuses.read_text().splitlines()):
+    if refuses.exists() and any(line and argv[: len(line.split())] == line.split() for line in refuses.read_text().splitlines()):
         return fail("refused", "herdr refuses this command")
+    if argv[:1] in (["status"], ["server"]):
+        return {"status": status, "server": server}[argv[0]](argv[1:])
     groups = {"workspace": workspace, "pane": pane, "agent": agent}
     if len(argv) < 2 or argv[0] not in groups:
         return fail("unknown_command", " ".join(argv))
+    if not server_running():
+        return fail("server_not_running", "herdr server is not running")
     return groups[argv[0]](argv[1:])
 
 

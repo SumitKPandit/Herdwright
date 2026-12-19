@@ -1,6 +1,8 @@
+<img src="docs/favicon.svg" alt="" width="64" height="64"><!-- note: the logo, docs/favicon.svg -->
+
 # Herdwright
 
-**Hand off a task and get back work that is already tested and reviewed.**
+**Run a team of coding agents without babysitting them.**
 <!-- test: test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges -->
 
 For someone who leads engineering work in git repositories and wants AI coding sessions on
@@ -24,13 +26,14 @@ in [herdr](https://herdr.dev), each in its own git worktree with a written brief
 
 ## Start
 
-1. Clone Herdwright and check your tools: `git clone https://github.com/SumitKPandit/Herdwright.git ~/herdwright && cd ~/herdwright && bin/hw-setup`
-   <!-- steps -->
-2. Answer `y` to install what is missing (macOS), do what is `left for you`, rerun it.
+1. [Download the app for Mac](https://github.com/SumitKPandit/Herdwright/releases/latest) (Apple silicon); the first
+   time, right-click > Open (not notarised). It walks you through setup.
+   <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_app.py::AppSuite.test_the_apps_types_check -->
+2. Or in a terminal: `git clone https://github.com/SumitKPandit/Herdwright.git ~/herdwright && cd ~/herdwright && bin/hw-setup`;
+   answer `y` to install what is missing, do what is `left for you`, rerun it.
    <!-- test: test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_setup.py::SetupCase.test_in_a_terminal_a_missing_github_login_runs_gh_auth_login; test_hw_setup.py::SetupCase.test_each_missing_tool_is_named_with_its_install_line_and_fails_the_run; test_hw_setup.py::SetupCase.test_a_complete_machine_passes_and_gets_the_guard_hooks -->
 3. Start herdr, `cd ~/herdwright`, then the coordinator: `claude` on Claude Code, or `bin/hw coordinator` on OpenCode.
-   Say hello, give it a name (no interview), and ask for a small change in one of your repositories: it asks
-   only what that task needs.
+   Ask for a small change in a repository: it asks only what that task needs.
    <!-- steps -->
 
 ## Watch it
@@ -42,8 +45,8 @@ recorded, the [shot-by-shot script](docs/demo-script.md) says what it shows.
 ## More
 
 Everything else is in the [reference](docs/reference.md): [what you need](docs/reference.md#what-you-need),
-[your first task](docs/reference.md#your-first-task), [troubleshooting](docs/reference.md#troubleshooting) and
-[what the guards are not](docs/reference.md#what-the-guards-are-and-what-they-are-not). Every statement there and here
+[your first task](docs/reference.md#your-first-task), [the desktop app](docs/reference.md#the-desktop-app), [troubleshooting](docs/reference.md#troubleshooting) and
+[what the guards are not](docs/reference.md#what-the-guards-are-and-what-they-are-not). Every statement
 names its test, and `tests/test_readme_claims.py` fails when one has none.
 <!-- test: test_readme_claims.py::ReadmeClaims.test_every_block_is_backed_by_a_test_or_says_what_else_it_is; test_readme_claims.py::ReadmeClaims.test_every_link_in_the_user_docs_resolves -->
 
