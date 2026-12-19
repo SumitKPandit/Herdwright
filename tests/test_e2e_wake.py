@@ -243,7 +243,11 @@ class WhoIsWoken(DaemonCase):
         """The order a worker's rules give: the `done:` line, which holds neither, then the block (QA S1699)."""
         self.taken_care_of([{"status": "done: Added the greeting; pr=none; qa=ran the page"}])
 
-    def taken_care_of(self, before_the_block):
+    def test_a_done_read_before_its_turn_ended_keeps_its_learnings_and_follow_ups(self):
+        """The watcher can read the `done:` line while the worker is still at work: it is closed after its block (T394)."""
+        self.taken_care_of([{"status": "done: Added the greeting; pr=none; qa=ran the page"}, {"pause": True}], paused=True)
+
+    def taken_care_of(self, before_the_block, paused=False):
         tid = self.w.task()
         self.w.brief(tid, BRANCH)
         report = [
@@ -257,6 +261,11 @@ class WhoIsWoken(DaemonCase):
         self.w.script(**{f"build_t{tid}": {"turns": [[*PLANNED, *WORK, FINISH, *report]]}, f"review_t{tid}": waits, f"qa_t{tid}": waits})
         build = self.w.spawn(tid, BRANCH)
         running = lambda: self.w.rows("SELECT hat FROM sessions WHERE status='running' ORDER BY hat")  # noqa: E731
+        if paused:
+            self.w.wait_for("the build's DONE to be read", lambda: self.w.events("done"))
+            self.w.watch_state_changes(3)
+            self.assertEqual(self.w.session(build["session"])["status"], "finished")  # its turn has not ended: not closed
+            self.w.advance(build["agent"])
         self.w.wait_for("review and QA to be running", lambda: running() == [{"hat": "qa"}, {"hat": "review"}])
         self.w.watch_state_changes(2)
         self.assertEqual((self.w.wakes(), self.prompts()), ([], []))  # no turn of the coordinator
