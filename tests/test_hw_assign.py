@@ -169,7 +169,8 @@ class SpawnTests(AssignCase):
         out = self.profile / ".cache" / "hats"
         rules = (out / "build-t20-rules.md").read_text()
         self.assertIn("Hat: build", rules)
-        self.assertNotIn("memory", rules.lower())
+        no_paths = re.sub(r"`/[^`\n]*`", "``", rules)  # the home and profile paths: a folder name may hold the word
+        self.assertNotIn("memory", no_paths.lower())
         workspace = next(c for c in self.herdr_calls if c[:3] == ["herdr", "workspace", "create"])
         env = [workspace[i + 1] for i, a in enumerate(workspace) if a == "--env"]
         self.assertEqual(
