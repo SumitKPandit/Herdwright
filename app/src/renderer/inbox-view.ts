@@ -12,6 +12,7 @@ import { SettingsView } from "./settings-view.ts";
 import { WORDS } from "./settings-words.ts";
 import { WORDS as TEAM_CHAT_WORDS } from "./team-chat-words.ts";
 import { WORDS as TEAM_WORDS } from "./team-words.ts";
+import { TeamChatView } from "./team-chat-view.ts";
 import { TeamView } from "./team-view.ts";
 import { WorkerScreen } from "./workers-view.ts";
 import { WorkersModel } from "./workers.ts";
@@ -29,6 +30,7 @@ export class InboxView {
   private readonly boardView: BoardView;
   private readonly settings = new SettingsView();
   private readonly team: TeamView;
+  private readonly teamChat: TeamChatView;
   private readonly screen = new WorkerScreen();
   private readonly workers = new WorkersModel();
   private workersRead = false;
@@ -53,6 +55,7 @@ export class InboxView {
       },
     });
     this.team = new TeamView(assistant);
+    this.teamChat = new TeamChatView();
     this.boardView = new BoardView(this.board, { changed: () => this.draw() });
     for (const id of ["assistant", "strip-assistant"]) byId(id).textContent = assistant;
     byId("hide-list").addEventListener("click", () => this.toggleList());
@@ -202,6 +205,7 @@ export class InboxView {
     if (kind === "settings") byId("settings-open").setAttribute("aria-current", "true");
     else byId("settings-open").removeAttribute("aria-current");
     this.settings.shown(kind === "settings");
+    this.teamChat.shown(kind === "team-chat");
     if (kind === "settings") {
       byId("content-title").textContent = WORDS.title;
       byId("content-meta").textContent = "";
@@ -219,7 +223,6 @@ export class InboxView {
     }
     if (kind === "team-chat") {
       byId("content-title").textContent = TEAM_CHAT_WORDS.title;
-      byId("team-chat-note").textContent = TEAM_CHAT_WORDS.empty; // the channel itself comes with the Thread view part
       byId("content-meta").textContent = "";
       this.drawnContent = key;
       return;

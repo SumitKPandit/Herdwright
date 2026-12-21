@@ -55,6 +55,13 @@
       </section>
       <section class="detail team-chat-view" id="team-chat-view" aria-labelledby="content-title" hidden>
         <p class="state-note" id="team-chat-note"></p>
+        <div class="team-chat-page" id="team-chat-page" hidden>
+          <ul class="chat-list" id="team-chat-posts" aria-label="Team chat"></ul>
+          <aside class="thread" id="team-chat-thread" aria-labelledby="thread-title" hidden>
+            <header><h3 id="thread-title"></h3><button type="button" id="thread-close" aria-label="Close thread">Close</button></header>
+            <ul class="chat-list" id="thread-messages"></ul>
+          </aside>
+        </div>
       </section>
       <section class="detail team-view" id="team-view" aria-labelledby="content-title" hidden>
         <p class="state-note" id="team-note" hidden></p>

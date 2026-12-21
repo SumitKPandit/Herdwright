@@ -18,6 +18,54 @@ test("team chat entry: a row under Team in team mode only, and it opens the page
   assert.deepEqual(seen.teamChatEntryOff.rows, [], "with team mode off the row is not listed");
 });
 
+// T501: the channel (one post per task, Zed shaped like a teammate) and a task's thread on its right.
+const POSTS = [
+  { initial: "Z", swatch: "", name: "Zed", text: "T1 · Task 1", time: "2026-01-05", replies: "12 replies" },
+  { initial: "Z", swatch: "", name: "Zed", text: "T2 · Task 2", time: "2026-01-05", replies: "1 reply" },
+  { initial: "Z", swatch: "", name: "Zed", text: "T3 · Task 3", time: "2026-01-05", replies: null },
+];
+const message = (name: string, swatch: string, text: string, time = "2026-01-05") => ({ initial: name[0], swatch, name, text, time, replies: null });
+
+test("the channel: a post per task with its picture, name, text, time and reply count, and no list of tasks beside it", () => {
+  const c = seen.teamChat;
+  assert.equal(c.state, "ready");
+  assert.deepEqual(c.posts, POSTS);
+  assert.deepEqual([c.thread, c.tasksBeside], [null, 0]);
+  assert.deepEqual(c.reads, ["/chat.json"], "opening the channel reads the channel and no thread");
+});
+
+test("a thread opens on the right and shows the post and its replies, each with picture, name, text and time", () => {
+  const t = seen.teamThread;
+  assert.deepEqual(t.thread.messages, [
+    message("Zed", "", "T1 · Task 1"),
+    message("Maya", "teal", "Starting on the guard."),
+    message("Zed", "", "Merged story/x into main."),
+  ]);
+  assert.deepEqual([t.thread.title, t.thread.onTheRight, t.thread.replyOpen], ["T1 · Task 1", true, 1]);
+  assert.deepEqual(t.posts, POSTS, "the channel stays as it was");
+  assert.ok(t.reads.includes("/chat/T1.json") && !t.reads.includes("/chat/T2.json"));
+  const s = seen.teamThreadSwitch.thread;
+  assert.deepEqual(
+    s.messages.map((m: { name: string }) => m.name),
+    ["Zed", "Iris"],
+    "another post's replies replace the first thread",
+  );
+  assert.equal(s.title, "T2 · Task 2");
+  assert.equal(seen.teamThreadClosed.thread, null, "closing leaves the right side empty");
+});
+
+test("the channel says why it is empty or cannot be read, and reads nothing while the page is away", () => {
+  assert.equal(seen.teamChatEmpty.state, "No task has been posted yet. A task the team runs gets one.");
+  assert.equal(seen.teamChatDown.state, "The board is not answering: connection refused. Retrying.");
+  assert.deepEqual(seen.teamChatAway.reads, [], "the chat is silent: nothing is read until the page is opened");
+});
+
+for (const width of ["teamChat720", "teamChat1360"]) {
+  test(`the Team chat page does not scroll sideways at ${width.slice(8)} wide`, () => {
+    assert.deepEqual(seen[width], { sideways: false, shown: true, thread: true });
+  });
+}
+
 // T422 round 2: the built window in Electron with a stubbed bridge (test/electron/window.mjs), checked as a reader
 // sees it: line length, contrast, what the list and the header say, and what a brought question or plan does (T434).
 // Imported by built-renderer.test.ts after its build: two test files building dist at once would clobber it.

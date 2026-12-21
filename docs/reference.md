@@ -354,6 +354,12 @@ updates Herdwright; rebuild the app only for a new version of the app itself.
   shows the live screen as a Workers row does. A session with no teammate is listed below them as a worker. Under Team a
   Team chat row opens the team chat's page (with team mode off there is no such row and the heading reads Workers).
   <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_board.py::WorkersTeammateTests.test_a_row_names_its_teammate_in_team_mode; test_hw_board.py::WorkersTeammateTests.test_a_session_with_no_teammate_has_none; test_hw_board.py::BoardTeamModeTests.test_the_board_says_whether_team_mode_is_on -->
+- The team chat's page lists one post per task, Zed's, with its picture, name, text, time and how many replies it has
+  ("12 replies", "1 reply", none for 0); a click on the replies opens that task's thread on the right (the post and its
+  replies, each with picture, name, text and time), another post's replies replace it and Close hides it. It reads the
+  board's `/chat.json` and `/chat/T<n>.json` every five seconds while the page is open and nothing while it is away; it
+  says why it is empty or cannot be read.
+  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_board.py::ChatEndpointTests.test_the_channel_and_a_thread_are_served_read_only -->
 
 ## Model, effort and sessions
 

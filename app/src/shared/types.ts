@@ -101,3 +101,8 @@ export type TeamChange =
   | { action: "remove" | "rehire"; slug: string };
 /** The answer to a team change: the command's sentence, or its own words for why it was refused. */
 export type TeamChanged = { done: string } | { problem: string };
+
+/** T501: one message of the team chat, as `bin/hw chat show --json` prints it (speaker "coordinator" is Zed, colour null). */
+export type TeamChatMessage = { id: number; reply_to: number | null; speaker: string; name: string; colour: string | null; text: string; at: string };
+/** A task's post in the channel, with how many replies it has and when the last came (null for none). */
+export type TeamChatPost = TeamChatMessage & { task: string; replies: number; last_reply: string | null };
