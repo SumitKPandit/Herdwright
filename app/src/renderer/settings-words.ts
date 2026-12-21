@@ -62,6 +62,8 @@ export const WORDS = {
   levels: {
     intro: "The model and effort each seniority sets. The models are the runtime's own list; the effort follows the model.",
     columns: ["Level", "Model", "Effort"],
+    refused: (level: string, key: string, value: string, why: string) =>
+      `${level} sets the ${key} ${value}, which this runtime refuses: ${why}. Choose another below, or Not set.`,
     note: "A change moves every teammate at that level who has no model or effort of their own, from their next step. A step already running is not changed.",
   },
   models: {

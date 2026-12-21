@@ -68,7 +68,7 @@ const OWN = { open_steps: [], last_active: false, skills: [] };
 const SETTINGS = {
   state: { runtime: "claude", choice_keys: ["model", "effort"], efforts: ["low", "medium", "high", "xhigh", "max"],
     every_session: { model: "claude-fable-5-2", effort: "xhigh" }, steps: Object.fromEntries(STEPS.map((name) => [name, { model: null, effort: null }])),
-    levels: structuredClone(LEVELS),
+    levels: structuredClone(LEVELS), level_problems: [],
     max_sessions: 12, plan_approval: true, team_mode: true, go_aheads: { auto_merge: true, auto_plan_approval: true, core_sync_after_merge: true },
     notes: { coordinator: "The coordinator's choice holds from its next start.", team_mode: "team mode on" } },
   team: { teammates: [
@@ -92,6 +92,9 @@ const TEAM = {
     SETTINGS.team.teammates[2]] }, // Iris: the colour word "notacolour", which the browser cannot read
 };
 const none = { ...SETTINGS.team, teammates: [] };
+// T496: the mid level holds an effort the runtime refuses; `configure --json` still answered, with the problem
+const STALE_LEVEL = { ...SETTINGS, state: { ...SETTINGS.state, levels: { ...LEVELS, mid: { model: "claude-opus-5-5", effort: "turbo" } },
+  level_problems: [{ level: "mid", key: "effort", value: "turbo", problem: "'turbo' is not an effort of Claude Code: low, medium, high, xhigh, max" }] } };
 const openTeam = [["press", "#team-rows .row"]];
 const WORDS = "Claude Code keeps the effort 'max' for one session only, never as a setting";
 const openSettings = [["press", "#settings-open"]];
@@ -280,6 +283,8 @@ const SCENARIOS = {
   rosterFormer: { settings: { ...SETTINGS, team: BUSY_TEAM }, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-rehire='zoe']"]], probe: "probe.roster()" },
   rosterNobody: { settings: { ...SETTINGS, team: { ...SETTINGS.team, teammates: [], former: [] }, state: { ...SETTINGS.state, team_mode: false } }, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-add]"]], probe: "probe.roster()" },
   levelsSet: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openGroup("levels"), ["tabTo", "[data-field='level-model:junior']"], ["type", "Opus"], ["press", ".pane:not([hidden]) [data-save]"]], probe: "probe.levels()" },
+  levelsStale: { settings: STALE_LEVEL, choices: CHOICES, events: [idle], input: openGroup("levels"), probe: "probe.levelsStale()" },
+  levelsStaleFixed: { settings: STALE_LEVEL, choices: CHOICES, events: [idle], input: [...openGroup("levels"), ["tabTo", "[data-field='level-effort:mid']"], ["type", "high"], ["press", ".pane:not([hidden]) [data-save]"]], probe: "probe.levelsStale()" },
   levelsOpen: { settings: SETTINGS, choices: CHOICES, events: [idle], input: openGroup("levels"), probe: "probe.levels()" },
   settingsCannotRead: { settings: { problem: "no profile: run `bin/hw first-run`" }, events: [idle], input: openSettings, probe: "probe.settingsCannotRead()" },
   settingsReadAfterSave: { settings: SETTINGS, events: [idle], input: openGroup("go-aheads"), probe: "probe.settingsReadAfterSave()" },
@@ -352,6 +357,7 @@ const STUB = `(() => {
       else if (change.setting === "team-mode") now.team_mode = change.on;
       else if (change.setting === "max-sessions") now.max_sessions = change.value;
       else own[change.setting] = change.value;
+      if (change.level) now.level_problems = now.level_problems.filter((p) => !(p.level === change.level && p.key === change.setting)); // the command no longer finds it refused
       return { state: now };
     },
     // T489: the roster's bridge: a change is applied to the copy the next read shows, as the commands would
@@ -886,6 +892,11 @@ const PROBE = `window.probe = (() => {
       return { shown: Boolean(pane && shown(pane)), note: pane?.querySelector("p.note")?.textContent.trim() ?? null, rows: $$(".pane[data-group='levels'] .mt-name").map((n) => n.textContent.trim()),
         tags: ["junior", "mid", "senior"].map((l) => [field("level-model:" + l)?.tagName, field("level-effort:" + l)?.tagName]), junior: [field("level-model:junior")?.value, field("level-effort:junior")?.value],
         sent: window.changes, status: pane?.querySelector("[data-status]")?.textContent.trim() ?? null };
+    },
+    levelsStale: async () => {
+      await sleep(200);
+      const pane = $(".pane[data-group='levels']");
+      return { problems: $$(".pane[data-group='levels'] p.problem").map((p) => p.textContent.trim()), mid: pane?.querySelector("[data-field='level-effort:mid']")?.value ?? null, status: pane?.querySelector("[data-status]")?.textContent.trim() ?? null };
     },
     settingsCannotRead: async () => {
       const seen = { problem: $("#settings-problem")?.textContent.trim() ?? null, retry: shown($("#settings-retry")), fields: $$("[data-field]").filter(shown).length, groups: $$("#settings-groups button").filter(shown).length };

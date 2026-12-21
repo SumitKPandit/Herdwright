@@ -321,8 +321,17 @@ class TeamListAsJson(TeamCase):
         self.assertEqual(skills, {"ben": [], "maya": ["plan-change", "implement-change"]})
 
     def test_no_team_folder_is_an_empty_list(self):
-        self.assertEqual(self.listed(), {"teammates": [], "problems": [], "former": [], "roles": list(emp.hat_names())})
+        self.assertEqual(self.listed(), {"teammates": [], "problems": [], "level_problems": [], "former": [], "roles": list(emp.hat_names())})
         self.assertFalse((self.profile / "team").exists())
+
+    def test_a_level_the_runtime_refuses_is_listed_and_does_not_stop_the_list(self):
+        """T496: the Settings page must open to correct the level, so the list names the problem instead of ending."""
+        self.teammate("ben")
+        (self.profile / "config" / "claude.json").write_text(json.dumps({"levels": {"mid": {"effort": "turbo"}}}))
+        listed = self.listed()
+        self.assertEqual(listed["teammates"][0]["level_effort"], "turbo")
+        why = "'turbo' is not an effort of Claude Code: low, medium, high, xhigh, max"
+        self.assertEqual(listed["level_problems"], [{"level": "mid", "key": "effort", "value": "turbo", "problem": why}])
 
     def test_the_list_is_the_same_with_team_mode_on_or_off(self):
         self.teammate("maya")

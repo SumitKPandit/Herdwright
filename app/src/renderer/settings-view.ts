@@ -107,6 +107,7 @@ export class SettingsView {
     else if (group.id === "levels")
       pane.append(
         element("p", "intro", WORDS.levels.intro),
+        ...this.model.levelProblems().map((text) => element("p", "problem", text)), // the line the Models group shows for an unread list
         this.modelsTable(group, WORDS.levels.columns, LEVEL_COLUMNS, "Model and effort for each level"),
         element("p", "note", WORDS.levels.note),
       );

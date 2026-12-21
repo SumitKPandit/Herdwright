@@ -556,6 +556,45 @@ class ConfigureLevelsOnOpenCode(LevelCase, OnOpenCode):
         self.assertEqual(self.config.read_text(), before)
 
 
+class StaleLevelTests(LevelCase):
+    """T496: a level the runtime refuses (a model after a runtime switch) must not stop the Settings page opening: the
+    JSON still prints, carries the problem and the stored value, and the level can be corrected through the same command."""
+
+    KEY, VALUE, WHY = "effort", "turbo", "'turbo' is not an effort of Claude Code: low, medium, high, xhigh, max"
+    FIX = ("--effort", "high")
+
+    def stale(self):
+        self.config.write_text(json.dumps({"levels": {"mid": {self.KEY: self.VALUE}}}))
+
+    def state(self, *args):
+        return json.loads("\n".join(self.configure(*args, "--json")))
+
+    def test_the_state_prints_the_stored_value_and_names_the_problem(self):
+        self.stale()
+        state = self.state()
+        self.assertEqual(state["levels"]["mid"][self.KEY], self.VALUE)
+        self.assertEqual(state["level_problems"], [{"level": "mid", "key": self.KEY, "value": self.VALUE, "problem": self.WHY}])
+
+    def test_without_a_stale_level_there_is_no_problem(self):
+        self.configure("--level", "mid", *self.FIX)
+        self.assertEqual(self.state()["level_problems"], [])
+
+    def test_the_level_is_corrected_through_the_same_command(self):
+        self.stale()
+        self.assertEqual(self.state("--level", "mid", *self.FIX)["level_problems"], [])
+        self.stale()
+        self.assertEqual(self.state("--level", "mid", "--clear", self.KEY)["level_problems"], [])
+
+    def test_the_text_report_still_ends_with_the_sentence(self):
+        self.stale()
+        self.refused(f"level mid: {self.WHY}. Set it with `bin/hw configure --level mid --{self.KEY} <{self.KEY}>`, or `--clear {self.KEY}`.")
+
+
+class StaleLevelOnOpenCode(StaleLevelTests, OnOpenCode):
+    KEY, VALUE, WHY = "model", "big", "an OpenCode model is written provider/model, not 'big'"
+    FIX = ("--model", "acme/big")
+
+
 class StartSaysWhatWorkersRunOn(LoopCase):
     """The real command, as the assistant runs it in its session, on each runtime."""
 

@@ -803,6 +803,15 @@ test("setting a level through the real page is one configure --level command", (
   ]);
 });
 
+test("a level the runtime refuses opens the page, says why, and can be corrected there (T496)", () => {
+  const stale = seen.levelsStale;
+  assert.equal(stale.problems.length, 1);
+  assert.match(stale.problems[0], /^Mid sets the effort turbo, which this runtime refuses: 'turbo' is not an effort of Claude Code.*Choose another below, or Not set\.$/);
+  assert.equal(stale.mid, "turbo", "the stored value stays in the select, so the page shows what is held");
+  const fixed = seen.levelsStaleFixed;
+  assert.deepEqual([fixed.problems, fixed.mid, fixed.status], [[], "high", "Saved"]);
+});
+
 test("a read that fails says so and offers Try again", () => {
   const c = seen.settingsCannotRead;
   assert.deepEqual({ retry: c.retry, fields: c.fields, groups: c.groups }, { retry: true, fields: 0, groups: 0 });

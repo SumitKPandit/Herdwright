@@ -429,11 +429,11 @@ each step start: for each of model and effort, given to `spawn`, then the file's
 Levels are `configure --level junior|mid|senior`, stored as `levels` beside `steps` in the runtime's config file.
 Lives in: `bin/lib/hwroster.py` (the writes), `bin/lib/hwteam.py` (`teammate_from_text`, `slug_for`, `COLOUR`, `PROPOSED_NAMES`),
 `bin/lib/hw/team.py` (`team_propose|add|edit|remove|rehire`, `team_sweep`, `team_list`'s `former`, `roles`, `open_steps`,
-`last_active`, `level_model`, `level_effort`, `teammate_model`), `bin/lib/hw/settings.py: level_own_choice` (the one level
-lookup), `bin/lib/hw/configure.py` (`--level`, `levels` in `configure --json`), `bin/lib/hw/sessions.py: cmd_close` (the
+`last_active`, `level_model`, `level_effort`, `teammate_model`), `bin/lib/hw/settings.py: level_own_read` (the one level
+lookup; `level_own_choice` ends the command on a refused value, `level_problems` lists them for the JSON), `bin/lib/hw/configure.py` (`--level`, `levels` and `level_problems` in `configure --json`), `bin/lib/hw/sessions.py: cmd_close` (the
 sweep); the app: `app/src/main/team-change.ts`, `settings.ts` (`level` flag), `app/src/renderer/roster-model.ts`,
-`roster-view.ts`, `settings-model.ts` (`GROUPS` levels), `settings-view.ts`, `settings-words.ts`, `app.css`.
-Find all: `grep -rn "level_own_choice\|team_sweep\|hwroster\|level_model\|PROPOSED_NAMES" bin app/src docs`
-Checked by: `tests/test_hw_team_hiring.py`, `tests/test_hw_configure.py: ConfigureLevelsTests`,
+`roster-view.ts`, `settings-model.ts` (`GROUPS` levels, `levelProblems`), `settings-view.ts`, `settings-words.ts`, `app.css`.
+Find all: `grep -rn "level_own_read\|level_own_choice\|level_problems\|team_sweep\|hwroster\|level_model\|PROPOSED_NAMES" bin app/src docs`
+Checked by: `tests/test_hw_team_hiring.py`, `tests/test_hw_configure.py: ConfigureLevelsTests, StaleLevelTests`,
 `tests/test_hw_team_spawn.py: LevelFollowTests`, `app/test/roster-model.test.ts`, `levels.test.ts`, `team-change.test.ts`,
 `app/test/window-checks.ts` (the real dialogs)

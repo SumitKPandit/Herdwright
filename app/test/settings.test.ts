@@ -15,6 +15,7 @@ const state: SettingsState = {
   every_session: { model: "opus", effort: "high" },
   steps: Object.fromEntries(["plan", "build", "qa", "review", "analyst", "coordinator"].map((s) => [s, { model: null, effort: null }])),
   levels: Object.fromEntries(["junior", "mid", "senior"].map((s) => [s, { model: null, effort: null }])),
+  level_problems: [],
   max_sessions: 12,
   plan_approval: false,
   team_mode: true,

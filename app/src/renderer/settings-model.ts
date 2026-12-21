@@ -168,6 +168,11 @@ export class SettingsModel {
     return !this.models.length;
   }
 
+  /** What each level the runtime refuses says, for the page to show above the Levels table. */
+  levelProblems(): string[] {
+    return this.state.level_problems.map((p) => WORDS.levels.refused(capital(p.level), p.key, p.value, p.problem));
+  }
+
   /** A read: the stored values replace what was shown; edits not yet saved stay. */
   load(state: SettingsState, team: TeamList, models: ModelChoice[]): void {
     this.state = state;

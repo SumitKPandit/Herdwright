@@ -21,6 +21,7 @@ function stateWith(changes: Partial<SettingsState> = {}, steps: Record<string, {
     every_session: { model: "opus", effort: "high" },
     steps: Object.fromEntries(STEPS.map((s) => [s, { ...none, ...steps[s] }])),
     levels: Object.fromEntries(["junior", "mid", "senior"].map((level) => [level, none])),
+    level_problems: [],
     max_sessions: 12,
     plan_approval: false,
     team_mode: true,

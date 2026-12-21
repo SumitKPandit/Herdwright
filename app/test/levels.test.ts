@@ -22,6 +22,7 @@ function loaded(levels: SettingsState["levels"] = { junior: NONE, mid: { model: 
     every_session: NONE,
     steps: {},
     levels,
+    level_problems: [],
     max_sessions: null,
     plan_approval: false,
     team_mode: true,
@@ -124,4 +125,19 @@ test("on OpenCode a level holds a model and a variant, and the variant can only 
   model.load(opencode, TEAM, [{ value: "acme/big", name: "acme/big", description: "", efforts: [] }]);
   assert.equal(field(model, "level-variant:junior").kind, "clear-only");
   assert.equal(field(model, "level-variant:junior").value, "high");
+});
+
+// T496: a level the runtime refuses must not stop the page opening: it is shown with the command's reason, and its selects still change it.
+test("a level the runtime refuses is named with the command's reason, and none is named without one", () => {
+  const { model, state } = loaded();
+  assert.deepEqual(model.levelProblems(), []);
+  const stale = { level: "mid", key: "model", value: "big", problem: "an OpenCode model is written provider/model, not 'big'" };
+  model.load({ ...state, levels: { ...state.levels, mid: { model: "big", effort: null } }, level_problems: [stale] }, TEAM, MODELS);
+  assert.deepEqual(model.levelProblems(), [WORDS.levels.refused("Mid", "model", "big", stale.problem)]);
+  assert.match(model.levelProblems()[0], /Mid.*model.*big.*provider\/model/);
+  const shown = field(model, "level-model:mid");
+  assert.equal(shown.value, "big");
+  assert.deepEqual(shown.options.find((o) => o.value === "big"), { value: "big", label: "big", listed: false }); // the stale value stays a choice the page can show
+  model.edit("level-model:mid", "opus");
+  assert.equal(levels(model).changed, true);
 });

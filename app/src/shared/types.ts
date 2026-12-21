@@ -45,6 +45,8 @@ export type CoordinatorEvent =
 /** T487: what `bin/hw configure --json` prints: every setting as stored (off is false, a choice never made is null). A
  * choice holds the runtime's two keys: model and effort (Claude Code) or model and variant (OpenCode). */
 export type Choice = Record<string, string | null>;
+/** T496: a value a level holds that the runtime refuses, with the command's reason (`bin/hw configure --json`, `level_problems`). */
+export type LevelProblem = { level: string; key: string; value: string; problem: string };
 export type SettingsState = {
   runtime: "claude" | "opencode";
   choice_keys: string[];
@@ -52,6 +54,7 @@ export type SettingsState = {
   every_session: Choice;
   steps: Record<string, Choice>; // each step, with what it sets for itself
   levels: Record<string, Choice>; // T489: junior, mid, senior, with the model and effort a teammate of that level follows
+  level_problems: LevelProblem[]; // T496: the values of `levels` the runtime refuses, e.g. after a runtime switch; they are still in `levels`
   max_sessions: number | null;
   plan_approval: boolean;
   team_mode: boolean;

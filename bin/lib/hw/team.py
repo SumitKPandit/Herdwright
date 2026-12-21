@@ -42,9 +42,10 @@ def cmd_team(args):
     die(TEAM_USAGE)
 
 
-def level_choice(runtime, mate):
-    """(model, effort) the seniority level of `mate` sets, None for each it does not (an OpenCode variant is its effort)."""
-    own = level_own_choice(runtime, mate.seniority)
+def level_choice(runtime, mate, tolerant=False):
+    """(model, effort) the seniority level of `mate` sets, None for each it does not (an OpenCode variant is its effort).
+    A value the runtime refuses ends the command, or with `tolerant` (the JSON list) is returned for the page to show."""
+    own = level_own_read(runtime, mate.seniority)[0] if tolerant else level_own_choice(runtime, mate.seniority)
     return own.get("model"), own.get(MODEL_CONFIG[runtime][1][1])
 
 
@@ -60,7 +61,7 @@ def team_list(as_json=False):
     problems = hwteam.check_team(PROFILE_DIR, runtime)
     team = [mate for mate in hwteam.read_team(PROFILE_DIR) if f"{mate.slug}.md" not in dict(problems)]
     former = hwroster.former_teammates(PROFILE_DIR)
-    levels = {m.slug: level_choice(runtime, m) for m in team}
+    levels = {m.slug: level_choice(runtime, m, tolerant=as_json) for m in team}
     if as_json:
         conn = db() if team else None  # nobody to ask about: read only files, as before
         mates = [
@@ -82,7 +83,11 @@ def team_list(as_json=False):
             for m in team
         ]
         gone = [{"slug": m.slug, "name": m.name, "colour": m.colour, "seniority": m.seniority} for m in former]
-        listed = {"teammates": mates, "problems": [{"file": name, "problem": problem} for name, problem in problems]}
+        listed = {
+            "teammates": mates,
+            "problems": [{"file": name, "problem": problem} for name, problem in problems],
+            "level_problems": level_problems(runtime),
+        }
         return print(json.dumps(listed | {"former": gone, "roles": list(emp.hat_names())}))
     if not team and not problems and not former:
         return print("no team: a teammate is one file, profile/team/<name>.md (docs/reference.md has the template)")
