@@ -162,6 +162,7 @@ READS = [
     ["compaction-level"],
     ["team", "list"],
     ["team", "check"],
+    ["chat", "show", "1"],
 ]
 # Commands of `bin/hw` (COMMANDS) that are not in READS, and where they are checked instead or why they are left out.
 # What each shows of the saved profile (the open question only: `q list` lists open ones; the answered one is `q show 1`).
