@@ -530,9 +530,9 @@ def cmd_help(args):
   team list | check | pick T<id> <hat> | pin T<id> <hat> <name> | unpin T<id> <hat>
                                      the team (profile/team/<name>.md): who is in it and each file that is not valid;
                                      who would take a step now and why (starts nothing); give a step to one teammate
-  team propose | add | edit <name> | remove <name> | rehire <name>
+  team propose | add | edit <name> | remove <name> | rehire <name> | fold <name>
                                      hire: a name and a colour to start from; add, change, remove (the memory is
-                                     archived) and bring back a teammate
+                                     archived) and bring back a teammate; fold her waiting lines into topics
   chat show T<id> [--json] | say T<id> "<text>"
                                      the team chat of a team task: its post and replies, oldest first; the
                                      coordinator says one line (no chat for a task that began without team mode)

@@ -144,9 +144,8 @@ def fold_answer(raw):
     return topics, lessons, knowledge
 
 
-def write_topics(topics):
-    """Add each topic's entry to its file; the slugs written (the fold counts them as used and writes the index)."""
-    folder = long_memory_dir()
+def write_topics(topics, folder):
+    """Add each topic's entry to its file in `folder`; the slugs written (the fold counts them as used and writes the index)."""
     folder.mkdir(parents=True, exist_ok=True)
     for t in topics:
         path = folder / f"{t['slug']}.md"
@@ -230,11 +229,11 @@ def condense(path, title, old, kept):
     path.write_text(title + summary + "".join(kept))
 
 
-def condense_forgotten_topics():
-    """A forgotten topic is condensed into one summary, once (it is then a single summary, which is skipped). A failure
-    does not undo the fold that found it: the topic is tried again at the next fold."""
-    for slug in forgotten_topics():
-        path = long_memory_dir() / f"{slug}.md"
+def condense_forgotten_topics(folder, forgotten):
+    """Each forgotten topic of `folder` is condensed into one summary, once (it is then a single summary, which is skipped).
+    A failure does not undo the fold that found it: the topic is tried again at the next fold."""
+    for slug in forgotten:
+        path = folder / f"{slug}.md"
         title, *entries = re.split(r"(?m)^(?=## )", path.read_text())
         if entries and not (len(entries) == 1 and entries[0].startswith("## Summary of entries up to ")):
             try:
@@ -321,7 +320,7 @@ def memory_fold(path):
     try:
         topics, lessons, knowledge = fold_answer(fold_model(folding.read_text()))
         write_lessons(lessons)
-        written = write_topics(topics)
+        written = write_topics(topics, long_memory_dir())
         write_knowledge(knowledge)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
         folding.rename(path)
@@ -330,8 +329,84 @@ def memory_fold(path):
     use.count_fold()
     use.mark_used(written)
     folding.unlink()
-    condense_forgotten_topics()
+    condense_forgotten_topics(long_memory_dir(), forgotten_topics())
     write_index()
+
+
+TEAM_FOLD_PROMPT = """You fold the lines below into the long-term memory of a teammate on an engineering team. Each
+line is what she learned at the end of one step of a task. Keep what a later step of hers could use again (how the repos
+work, what the user prefers, mistakes to avoid), grouped into topics of one subject each. Leave out what only matters to
+the one task it came from. Answer with one JSON object and nothing else:
+{{"topics": [{{"slug": "kebab-case-name", "title": "one line", "text": "what to remember, in your own plain words, with the
+names, commands and dates that matter"}}]}}
+The list may be empty.
+
+Topics already in her memory (reuse a slug to add to that topic):
+{index}
+
+The lines:
+{lines}"""
+TEAM_FOLD_STALE_SECONDS = 900  # a set-aside file this old belongs to a fold that died (ask_model gives up after 600 s)
+
+
+def team_fold_model(lines, index):
+    """The model's answer for one fold of a teammate's lines (TEAM_FOLD_PROMPT)."""
+    return ask_model(TEAM_FOLD_PROMPT.format(lines=lines, index=index))
+
+
+def team_fold_in_background(slug):
+    """Fold one teammate's waiting lines without holding up the start of her step (`team fold`)."""
+    (PROFILE_DIR / ".cache").mkdir(exist_ok=True)
+    log = (PROFILE_DIR / ".cache" / "memory-fold.log").open("a")
+    subprocess.Popen(
+        [sys.executable, str(HW_HOME / "bin" / "hw"), "team", "fold", slug],
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+        env=os.environ | {"HW_PROFILE_DIR": str(PROFILE_DIR)},
+    )
+
+
+def put_back(path, folding):
+    """Her set-aside lines go back in front of the ones that arrived meanwhile; nothing when her folder is gone (she was removed)."""
+    if path.parent.is_dir():
+        path.write_text(folding.read_text() + (path.read_text() if path.exists() else ""))
+        folding.unlink()
+
+
+def team_fold(slug):
+    """Fold teammate `slug`'s waiting lines into her topic files (`team fold`); delete them only after every write
+    succeeded. Her file is set aside while the model works, so a line that arrives meanwhile is kept and a second fold
+    does not take it; a failed fold puts the lines back. Never makes her folder: a removed teammate's fold changes nothing."""
+    mate = roster_write(lambda: hwroster.usable(PROFILE_DIR, slug))
+    path = hwteam.memory_file(PROFILE_DIR, slug)
+    folding = path.with_suffix(".folding")
+    if folding.exists():
+        if time.time() - folding.stat().st_mtime < TEAM_FOLD_STALE_SECONDS:
+            die(f"team fold {slug}: a fold of {mate.name}'s memory is already under way")
+        put_back(path, folding)  # the fold that set it aside died
+    lines = hwteammemory.waiting_lines(PROFILE_DIR, slug)
+    if not lines:
+        return print(f"{mate.name} has nothing waiting to fold.")
+    path.rename(folding)
+    os.utime(folding)  # when this fold began, not when her last line was written
+    try:
+        index = "\n".join(f"- {p.stem}: {hwteammemory.split_topic(p)[0]}" for p in hwteammemory.topic_files(PROFILE_DIR, slug)) or "(none)"
+        topics = fold_answer(team_fold_model(folding.read_text(), index))[0]
+        if not path.parent.is_dir():
+            raise OSError(f"{mate.name} was removed while it ran")
+        written = write_topics(topics, hwteammemory.topics_folder(PROFILE_DIR, slug))
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
+        put_back(path, folding)
+        die(f"team fold {slug}: {e}; her lines are kept for the next fold")
+    use = hwteammemory.use_record(PROFILE_DIR, slug)  # only after every write succeeded: a failed fold is folded again and must not count twice
+    use.idle_of([p.stem for p in hwteammemory.topic_files(PROFILE_DIR, slug)])  # a topic seen now counts its idle folds from this one
+    use.count_fold()
+    use.mark_used(written)
+    folding.unlink()
+    condense_forgotten_topics(hwteammemory.topics_folder(PROFILE_DIR, slug), hwteammemory.forgotten(PROFILE_DIR, slug))
+    print(f"Folded {len(lines)} line{'s' * (len(lines) != 1)} of {mate.name}'s memory into {len(written)} topic{'s' * (len(written) != 1)}.")
 
 
 def cmd_memory(args):

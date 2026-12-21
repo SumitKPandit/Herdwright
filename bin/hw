@@ -60,6 +60,7 @@ import hwpr  # noqa: E402
 import hwrunner  # noqa: E402
 import hwroster  # noqa: E402
 import hwteam  # noqa: E402
+import hwteammemory  # noqa: E402
 import hwtidy  # noqa: E402
 import hwuse  # noqa: E402
 

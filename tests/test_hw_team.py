@@ -30,6 +30,9 @@ class TeamCase(AssignCase):
     def setUp(self):
         super().setUp()
         self.settings(team_mode=True)
+        # a started step may start a teammate's fold (T506): never a real one, which would ask the real model
+        self.real_team_fold_in_background = self.z.team_fold_in_background
+        self.enterContext(patch.object(self.z, "team_fold_in_background"))
 
     def settings(self, **values):
         (self.profile / "config" / "settings.json").write_text(json.dumps({"runtime": "claude", **values}))

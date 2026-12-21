@@ -540,9 +540,25 @@ pinned teammate who is busy is waited for.
 model and effort, her own or her level's (what is given to `spawn` still wins), her voice card is the last block of its rules file on both
 runtimes, and the session records which teammate ran it. A teammate starts fresh on each step: her `Learnings:` from a
 finished step are added, by code, to `team/<handle>/learnings.md` as one dated line, once, and a new session starts with
-the newest 1,000 words of it; the file is never cut. `bin/hw team list` also shows what each teammate used this month,
+her working memory (below), at most 1,000 words, never cutting an entry. `bin/hw team list` also shows what each teammate used this month,
 from the token counts Herdwright already keeps.
-<!-- test: test_hw_team_spawn.py::SpawnForATeammateTests.test_a_session_uses_her_name_model_and_effort_and_records_her; test_hw_team_spawn.py::SpawnForATeammateTests.test_the_voice_card_is_in_the_rules_file_for_both_runtimes; test_hw_team_spawn.py::TeammateMemoryTests.test_a_report_learnings_are_added_to_her_memory_once; test_hw_team_spawn.py::TeammateMemoryTests.test_her_rules_hold_the_newest_memory_within_its_word_limit; test_hw_team.py::TeamCommandTests.test_list_shows_each_teammates_tokens_this_month -->
+<!-- test: test_hw_team_spawn.py::SpawnForATeammateTests.test_a_session_uses_her_name_model_and_effort_and_records_her; test_hw_team_spawn.py::SpawnForATeammateTests.test_the_voice_card_is_in_the_rules_file_for_both_runtimes; test_hw_team_spawn.py::TeammateMemoryTests.test_a_report_learnings_are_added_to_her_memory_once; test_hw_team_spawn.py::TeammateMemoryTests.test_her_rules_hold_the_newest_memory_within_its_word_limit; test_hw_team.py::TeamCommandTests.test_list_shows_each_teammates_tokens_this_month ; test_hw_team_memory.py::WorkingMemoryTests.test_the_rules_file_of_a_started_step_holds_the_matching_topic -->
+
+**A teammate's memory is short-term, then folded into topics, then forgotten by use.** The lines she keeps wait in
+`team/<handle>/learnings.md`. When 5 or more wait, the next step started for her folds them in the background (it never
+waits for it): the model gathers them into topic files, `team/<handle>/memory/<topic>.md`, each a title and dated entries,
+and the lines leave `learnings.md`. A fold that fails loses nothing: every line stays for the next one, and a line that
+arrives while a fold runs is kept. `bin/hw team fold <handle>` runs one by hand and says what it did. A report recorded
+again after its line was folded adds nothing, and a fold never makes the folder of a teammate who was removed.
+<!-- test: test_hw_team_memory.py::FoldTests.test_waiting_lines_become_topics_and_leave_the_short_term_file; test_hw_team_memory.py::FoldTests.test_a_failed_fold_keeps_every_line_and_counts_nothing; test_hw_team_memory.py::FoldTests.test_a_line_written_during_a_fold_is_kept_whether_the_fold_succeeds_or_fails; test_hw_team_memory.py::FoldTests.test_a_fold_under_way_is_left_alone_and_one_that_died_is_put_back_and_folded; test_hw_team_memory.py::FoldTests.test_a_report_recorded_again_after_its_fold_is_not_remembered_twice; test_hw_team_memory.py::FoldTests.test_a_fold_for_a_removed_teammate_makes_no_folder; test_hw_team_memory.py::FoldTests.test_a_topic_past_the_word_cap_is_condensed_as_in_the_coordinators_memory; test_hw_team_memory.py::FoldTriggerTests.test_a_start_folds_only_when_enough_lines_wait; test_hw_team_memory.py::FoldTriggerTests.test_a_start_never_waits_for_the_fold; test_hw_team_memory.py::FoldTriggerTests.test_team_fold_runs_one_fold_and_refuses_an_unknown_handle; test_hw_team_memory.py::FoldTriggerTests.test_team_fold_with_nothing_waiting_asks_no_model -->
+
+**What a session starts with is built by code, and what no step uses is condensed.** At a step's start her working memory is
+her waiting lines (the newest that fit), then the topics that share words with the task's title and description, best
+match first, in all at most 1,000 words and only whole entries; no model is called. A topic counts as used when it is built
+into a working memory or a fold adds to it. A topic unused for 5 folds is forgotten: condensed once into one dated summary,
+its file kept, and it comes back, counted as used, when a task matches its words again. A lost use record
+(`profile/.cache/team-memory/<handle>.db`) forgets nothing. Removing a teammate and re-hiring her keeps her lines and topics.
+<!-- test: test_hw_team_memory.py::WorkingMemoryTests.test_lines_then_matching_topics_within_the_word_limit_never_cut; test_hw_team_memory.py::WorkingMemoryTests.test_a_topic_built_into_a_session_counts_as_used; test_hw_team_memory.py::ForgettingTests.test_a_topic_in_use_stays; test_hw_team_memory.py::ForgettingTests.test_an_idle_topic_leaves_the_working_memory_is_condensed_once_and_kept; test_hw_team_memory.py::ForgettingTests.test_counting_asks_no_model_and_a_lost_record_forgets_nothing; test_hw_team_memory.py::ForgettingTests.test_a_forgotten_topic_returns_when_a_task_matches_it; test_hw_team_memory.py::RosterMemoryTests.test_remove_and_rehire_keep_waiting_lines_topics_and_their_use; test_hw_team_memory.py::RosterMemoryTests.test_archive_and_rehire_move_a_memory_subfolder_whole -->
 
 While team mode is on, `bin/hw start` adds one line naming the team and how to pin a step.
 <!-- test: test_hw_configure.py::TeamModeTests.test_the_digest_has_one_team_line_only_when_team_mode_is_on -->

@@ -263,16 +263,17 @@ def record_block(conn, s, block, again=()):
 def keep_notes(conn, s, block):
     """Log a DONE's Follow-ups and Learnings as events, once each: kept for `ready` (T375) and wrap-up (T448). Also
     called for a screen block already recorded from the status file, whose `done:` line holds neither. A teammate's
-    Learnings are also added to her memory (hwteam.remember)."""
+    Learnings are also added to her memory (hwteam.remember), the first time only."""
     if block["kind"] != "DONE":
         return
     for kind, field in (("follow-ups", "Follow-ups"), ("learnings", "Learnings")):
         said = block["fields"].get(field, "").strip()
         if said.rstrip(".").lower() in ("", "none", "-", "n/a"):
             continue
-        if not conn.execute("SELECT 1 FROM events WHERE task_id=? AND kind=? AND text=?", (s["task_id"], kind, f"S{s['id']}: {said}")).fetchone():
-            log_event(conn, s["task_id"], kind, f"S{s['id']}: {said}")
-        if kind == "learnings" and s["teammate"]:  # her memory grows from her own reports (T483)
+        if conn.execute("SELECT 1 FROM events WHERE task_id=? AND kind=? AND text=?", (s["task_id"], kind, f"S{s['id']}: {said}")).fetchone():
+            continue
+        log_event(conn, s["task_id"], kind, f"S{s['id']}: {said}")
+        if kind == "learnings" and s["teammate"]:  # her memory grows from her own reports, once: a fold may have taken the line since (T483, T506)
             hwteam.remember(PROFILE_DIR, s["teammate"], s["task_id"], s["id"], said, now()[:10])
 
 

@@ -3,7 +3,7 @@ TEAM_USAGE = (
     "usage: hw team list [--json] | check | pick T<id> <hat> | pin T<id> <hat> <name> | unpin T<id> <hat> | propose [--json] [--not <name>]… | "
     "add --name N --colour #rrggbb --seniority S --roles R [--model M] [--effort E] | "
     "edit <name> [--name N] [--colour #rrggbb] [--roles R] [--seniority S] [--model M | --clear model] [--effort E | --clear effort] | "
-    "remove <name> | rehire <name>"
+    "remove <name> | rehire <name> | fold <name>"
 )
 EDIT_FLAGS = {"--name": "name", "--colour": "colour", "--roles": "roles", "--seniority": "seniority", "--model": "model", "--effort": "effort"}
 
@@ -17,7 +17,9 @@ def cmd_team(args):
     team propose [--json] [--not <name>]… — a name of the built-in list and a colour for the next teammate; writes nothing.
     team add | edit <name> | remove <name> | rehire <name> — write the team: a teammate with no model or effort of their own
     follows their seniority level (`configure --level`); remove lets a teammate finish the step they are on, then archives
-    their file and memory in team/.archive/<name>/; rehire brings them back. Each write is one sentence, or `hw: <why>` and
+    their file and memory in team/.archive/<name>/; rehire brings them back.
+    team fold <name> — fold a teammate's waiting lines (learnings.md) into topic files with the model (T506); the next step
+    started for a teammate does it by itself when 5 lines wait. Each write is one sentence, or `hw: <why>` and
     exit 1 with nothing changed. The slug (the file's name) comes from the name, never from the caller."""
     if args[:1] == ["list"] and args[1:] in ([], ["--json"]):
         return team_list(as_json=bool(args[1:]))
@@ -39,6 +41,8 @@ def cmd_team(args):
         return team_remove(args[1])
     if args[:1] == ["rehire"] and len(args) == 2:
         return team_rehire(args[1])
+    if args[:1] == ["fold"] and len(args) == 2:
+        return team_fold(args[1])
     die(TEAM_USAGE)
 
 

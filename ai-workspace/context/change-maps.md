@@ -340,6 +340,23 @@ Find all: `grep -rn "setup_worktree\|WORKTREE_SETUP_PENDING\|repo setup" bin .cl
 Checked by: `tests/test_hw_assign.py: SpawnTests` (recipe tests), `tests/test_hw.py: RepoAddTests`,
 `tests/test_hw_repo_instructions.py: ToolInsideItselfTests.test_new_task_asks_a_repos_recipe_once`
 
+## A teammate's memory (T506)
+Rule: a teammate's `Learnings:` wait as dated lines in `team/<handle>/learnings.md` (short-term); when `FOLD_AFTER_LINES`
+(5) wait, the next step started for her runs `team fold <handle>` detached, which sets the file aside, has the model gather the
+lines into topic files `team/<handle>/memory/<topic>.md` (long-term), and deletes the lines only after every write succeeded
+(a failed fold puts them back in front of newer ones; a fold never makes her folder). Use is counted by code in
+`profile/.cache/team-memory/<handle>.db` (`UseRecord`, not archived with her): a topic is used when built into a working
+memory or added to by a fold; unused for `FORGET_AFTER_FOLDS` (5) folds it is condensed once and its file kept. A session's
+working memory (`working_memory`, no model) is her newest waiting lines, then topics sharing words with the task, within
+`TEAMMATE_MEMORY_WORDS`, whole entries. `keep_notes` remembers a learning only the first time its event is logged, so a folded
+line is not added again. Zed's own memory is separate (next section) and shares only `write_topics`, `condense_forgotten_topics`,
+`fold_answer`, `ask_model` and `UseRecord`.
+Lives in: `bin/lib/hwteammemory.py` (topics, ranking, working memory, use record; pure); `bin/lib/hw/memory.py: team_fold,
+team_fold_model, team_fold_in_background, put_back`; `bin/lib/hw/team.py: cmd_team` (`fold`); `bin/lib/hw/spawn.py: cmd_spawn,
+hat_kit`; `bin/lib/hw/reports.py: keep_notes`; `bin/lib/hwteam.py: memory_text, remember`.
+Find all: `grep -rn "learnings.md\|team_fold\|working_memory\|hwteammemory" bin tests`
+Checked by: `tests/test_hw_team_memory.py`, `tests/test_hw_team_spawn.py: TeammateMemoryTests`
+
 ## Coordinator memory (T460)
 Rule: the coordinator's conversation is kept without being asked, folded at the next start into topics (rules to
 `lessons.md`, facts to `knowledge/`, never core), deleted only after every write; the start index stays inside the
@@ -351,7 +368,7 @@ in `memory search`. The record is `profile/.cache/memory-use.db` (not committed)
 Lives in: `bin/lib/hw/memory.py: remember_prompt, remember_reply` (from `bin/lib/hw/watch.py: cmd_hook` turn-start and arm); `previous_memories,
 fold_in_background, memory_fold, fold_answer, write_lessons, write_topics, consolidate, write_index, forgotten_topics,
 condense_forgotten_topics, use_record` (from `bin/lib/hw/configure.py: cmd_start`, which words the forgotten-topics note);
-`bin/lib/hwuse.py: UseRecord` (counts folds and use; names nothing of memory, so per-member memory can reuse it);
+`bin/lib/hwuse.py: UseRecord` (counts folds and use; names nothing of memory, so a teammate's memory reuses it, T506);
 `memory_index, memory_search, cmd_memory`; `bin/lib/hw/watch.py: start_reading` names `profile/memory/index.md`, so `.claude/settings.json`
 has a third start-file hook. OpenCode has no capture yet.
 Find all: `grep -rn "memory" bin/hw bin/lib/hw .claude/settings.json`
