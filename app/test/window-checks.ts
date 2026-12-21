@@ -915,9 +915,21 @@ test("Add carries the traits, the face and the prepared picture, and the dialog'
 });
 
 test("the chosen face looks chosen: its button differs from the other five, as a ticked trait box does", () => {
-  const [chosen, ...others] = seen.rosterAdd.voice.looks.filter(([pressed]: string[]) => pressed === "true").concat(seen.rosterAdd.voice.looks.filter(([pressed]: string[]) => pressed === "false"));
-  assert.equal(seen.rosterAdd.voice.looks.filter(([pressed]: string[]) => pressed === "true").length, 1);
-  assert.ok(others.length === 5 && others.every((o: string[]) => o[1] !== chosen[1] && o[2] !== chosen[2]), "the chosen face has its own background and border");
+  const { looks } = seen.rosterAdd.voice;
+  const chosen = looks.filter(([pressed]: string[]) => pressed === "true");
+  const others = looks.filter(([pressed]: string[]) => pressed === "false");
+  assert.equal(chosen.length, 1);
+  assert.equal(others.length, 5);
+  assert.ok(
+    others.every((o: string[]) => o[1] !== chosen[0][1] && o[2] !== chosen[0][2]),
+    "the chosen face has its own background and border",
+  );
+});
+
+test("the edit dialog draws the same face buttons; a teammate with no face has none chosen, so none looks chosen", () => {
+  const { looks } = seen.rosterEditOpen.voice;
+  assert.equal(looks.length, 6);
+  assert.ok(looks.every(([pressed, background, border]: string[]) => pressed === "false" && background === looks[0][1] && border === looks[0][2]));
 });
 
 test("a picture the app cannot use is the dialog's sentence", () => {
