@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import type { BoardColumn } from "../src/renderer/activity.ts";
 import { BoardModel } from "../src/renderer/board.ts";
 import { InboxModel, LIST_HIDDEN_KEY, EarlyEvents, needsLabel, notSentNotice, waitingHeading, type Store } from "../src/renderer/inbox.ts";
+import * as teamWords from "../src/renderer/team-words.ts";
 import { NEXT_ITEM } from "../src/shared/messages.ts";
 import type { Worker } from "../src/shared/types.ts";
 
@@ -62,6 +63,82 @@ test("with team mode off the heading, notes and rows are today's", () => {
     { key: "worker:S1", title: "T1 T1 work", meta: ["S1", "build", "working"], waiting: false },
     { key: "worker:S2", title: "T5 T5 work", meta: ["S2", "build", "waits on you"], waiting: true },
   ]); // the heading word and notes are drawn by the window: test/window-checks.ts pins them
+});
+
+const TEAM_CHAT = "team-chat"; // the Team chat row's key
+// T501 Story: the sidebar in team mode (the user, 2026-12-21: under Teammates "a circle with first letter of teammate's name
+// against their color and then their name and then what they're doing ... in the second line, the task").
+const mate = (session: string, task: string, title: string, hat: string, teammate: string, colour: string | null, state = "running"): Worker =>
+  ({ session, task, title, hat, state, teammate, colour }) as Worker;
+
+function teamInbox() {
+  const made = inbox();
+  made.model.teamModeRead(true);
+  return made;
+}
+
+test("in team mode the Teammates rows show a letter circle, the name, the activity and the task", () => {
+  const { model } = teamInbox();
+  model.workersRead([mate("S1", "T1", "Fix the board", "build", "Maya", "teal"), mate("S2", "T2", "Add retries", "review", "Iris", "violet", "waiting_user")]);
+  assert.equal(model.heading, "Teammates");
+  assert.deepEqual(model.sections().workers, [
+    { key: "worker:S1", title: "Maya", meta: ["Build · T1 Fix the board"], face: { name: "Maya", colour: "teal" }, waiting: false },
+    { key: "worker:S2", title: "Iris", meta: ["Review · T2 Add retries", "waits on you"], face: { name: "Iris", colour: "violet" }, waiting: true },
+  ]);
+});
+
+test("the five hats are worded analysis, plan, build, review and QA", () => {
+  assert.deepEqual((teamWords as Record<string, unknown>).ACTIVITY, { analyst: "Analysis", plan: "Plan", build: "Build", review: "Review", qa: "QA" });
+});
+
+test("the Teammates notes: reading, nobody working, cannot read", () => {
+  const { model } = teamInbox();
+  assert.equal(model.workersNote(false), "Reading teammates…");
+  assert.equal(model.workersNote(true), "No teammate is working.");
+  model.workersRead([mate("S1", "T1", "Fix", "build", "Maya", "teal")]);
+  assert.equal(model.workersNote(true), null);
+  const off = inbox().model;
+  assert.deepEqual([off.workersNote(false), off.workersNote(true)], ["Reading workers…", "No worker is running."]);
+  assert.equal(off.heading, "Workers");
+});
+
+test("a Teammates row keeps the worker key and its screen", () => {
+  const { model } = teamInbox();
+  model.workersRead([mate("S7", "T1", "Fix", "build", "Maya", "teal")]);
+  model.select("worker:S7");
+  assert.equal(model.selected, "worker:S7");
+  model.workersRead([]);
+  assert.equal(model.selected, "conversation", "a session that ended hands the selection back, as a Workers row does");
+});
+
+test("a session with no teammate is listed as a worker row below the teammates", () => {
+  const { model } = teamInbox();
+  model.workersRead([{ ...worker("S2", "T5"), teammate: null, colour: null } as Worker, mate("S3", "T6", "Fix", "qa", "Ben", null)]);
+  assert.deepEqual(model.sections().workers, [
+    { key: "worker:S3", title: "Ben", meta: ["QA · T6 Fix"], face: { name: "Ben", colour: null }, waiting: false },
+    { key: "worker:S2", title: "T5 T5 work", meta: ["S2", "build", "working"], waiting: false },
+  ]);
+});
+
+test("the Team chat row is listed in team mode only and stays selected", () => {
+  const { model } = inbox();
+  assert.equal(model.teamChat, null);
+  model.teamModeRead(true);
+  assert.deepEqual(model.teamChat, { key: TEAM_CHAT, title: "Team chat", meta: [] });
+  model.select(TEAM_CHAT);
+  model.boardRead(2, []);
+  model.workersRead([]);
+  assert.equal(model.selected, TEAM_CHAT, "what the board or the workers hold never hands the selection on");
+  model.teamModeRead(false);
+  assert.equal(model.selected, "conversation", "with team mode off there is no such row to stay on");
+});
+
+test("a channel read changes no count, badge or arrival", () => {
+  const { model } = teamInbox();
+  model.boardRead(3, [], 0);
+  model.select(TEAM_CHAT);
+  assert.deepEqual([model.sections().count, model.waiting], ["3 need you", 3]);
+  assert.equal(model.boardRead(3, [], 1), 0, "no arrival either");
 });
 
 test("a message sent while a permission request is open says it waits, and why", () => {

@@ -1,3 +1,23 @@
+// T501: the sidebar in team mode (the user, 2026-12-21): Teammates, each a letter on the colour in a circle, the name, then what they do and the task.
+test("sidebar in team mode: Teammates rows with a circle, the name, the activity and the task", () => {
+  const t = seen.teamSidebar;
+  assert.deepEqual([t.heading, t.note], ["Teammates", null]);
+  assert.deepEqual(t.rows, [
+    ["Maya", "Build · T12 Widget", false],
+    ["Iris", "Review · T12 Widgetwaits on you", true],
+    ["T12 Widget", "S42qaworking", false], // a session with no teammate is listed below, as a worker row
+  ]);
+  assert.deepEqual(t.faces, [{ initial: "M", swatch: "teal", circle: true }, { initial: "I", swatch: "violet", circle: true }, null]);
+  assert.deepEqual([seen.teamSidebarNone.heading, seen.teamSidebarNone.note, seen.teamSidebarNone.rows], ["Teammates", "No teammate is working.", []]);
+});
+
+test("team chat entry: a row under Team in team mode only, and it opens the page", () => {
+  const e = seen.teamChatEntry;
+  assert.deepEqual(e.rows, [["Team chat", true]]);
+  assert.deepEqual([e.page, e.title, e.conversation, e.selected], [true, "Team chat", false, ["team-chat-rows"]]);
+  assert.deepEqual(seen.teamChatEntryOff.rows, [], "with team mode off the row is not listed");
+});
+
 // T422 round 2: the built window in Electron with a stubbed bridge (test/electron/window.mjs), checked as a reader
 // sees it: line length, contrast, what the list and the header say, and what a brought question or plan does (T434).
 // Imported by built-renderer.test.ts after its build: two test files building dist at once would clobber it.
@@ -519,6 +539,7 @@ test("with team mode off the sidebar's Workers heading, note and rows are today'
       ["T12 Widget", "S40buildworking", false],
       ["T12 Widget", "S41qawaits on you", true],
     ],
+    faces: [null, null],
   });
   assert.deepEqual([seen.workersNone.heading, seen.workersNone.note, seen.workersNone.rows], ["Workers", "No worker is running.", []]);
 });

@@ -14,3 +14,12 @@ export const WORDS = {
   facts: { seniority: "Seniority", model: "Model", effort: "Effort", skills: "Skills" },
   roster: "Teammates",
 };
+
+/** What a session's hat is called under Teammates: the user's words, "analysis, plan, build, review, QA" (T501, 2026-12-21). */
+export const ACTIVITY: Record<string, string> = { analyst: "Analysis", plan: "Plan", build: "Build", review: "Review", qa: "QA" };
+
+/** The sidebar's heading and the notes under it, with team mode on and off (the Teammates ones are stand-ins until Design says, plan D4). */
+export const SIDEBAR = {
+  on: { heading: "Teammates", reading: "Reading teammates…", nobody: "No teammate is working." },
+  off: { heading: "Workers", reading: "Reading workers…", nobody: "No worker is running." },
+};

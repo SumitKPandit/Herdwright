@@ -3,12 +3,14 @@
 // is hidden. Workers come from /workers.json.
 import type { BoardModel } from "./board.ts";
 import type { NeedsItem, Worker } from "../shared/types.ts";
+import { WORDS as TEAM_CHAT_WORDS } from "./team-chat-words.ts";
+import { ACTIVITY, SIDEBAR } from "./team-words.ts";
 
 export type Store = { getItem(key: string): string | null; setItem(key: string, value: string): void };
 
 /** A row's key: "conversation", "board" or "worker:<session>"; or "team", the row under Board, or "settings", the entry in the list's foot. */
 export type RowKey = string;
-export type Row = { key: RowKey; title: string; meta: string[]; waiting?: boolean; new?: boolean };
+export type Row = { key: RowKey; title: string; meta: string[]; waiting?: boolean; new?: boolean; face?: { name: string; colour: string | null } };
 export type Sections = { conversation: Row; board: Row; workers: Row[]; count: string | null };
 
 /** How long a new worker question waits unseen, so the coordinator can answer its own first (T476 D1, Q1430). */
@@ -19,6 +21,7 @@ export const CONVERSATION = "conversation";
 export const BOARD = "board";
 export const SETTINGS = "settings"; // the entry in the list's foot: selected like a row, never handed on, no section
 export const TEAM = "team"; // the Team row under Board: the same, never handed on, no section (T488)
+export const TEAM_CHAT = "team-chat"; // the Team chat row under Team, listed in team mode only: the same, never handed on (T501)
 
 export const WORKER_STATES: Record<string, string> = { running: "working", waiting_user: "waits on you" };
 
@@ -48,6 +51,7 @@ export class InboxModel {
   private readonly board: BoardModel;
   private readonly store: Store | null;
   private workers: Worker[] = [];
+  private teamMode = false; // `/board.json` `team_mode`: the heading says Teammates and the Team chat row is listed (T501)
   private opened = false;
   private preview = "";
   private unread = false;
@@ -112,6 +116,27 @@ export class InboxModel {
     this.changed();
   }
 
+  teamModeRead(on: boolean): void {
+    this.teamMode = on;
+    this.changed();
+  }
+
+  /** The heading over the running sessions. */
+  get heading(): string {
+    return (this.teamMode ? SIDEBAR.on : SIDEBAR.off).heading;
+  }
+
+  /** The Team chat row, or null with team mode off (no task has a thread then). */
+  get teamChat(): Row | null {
+    return this.teamMode ? { key: TEAM_CHAT, title: TEAM_CHAT_WORDS.title, meta: [] } : null;
+  }
+
+  /** The note under the heading: while reading, or when no session runs; null when there are rows. */
+  workersNote(read: boolean): string | null {
+    const words = this.teamMode ? SIDEBAR.on : SIDEBAR.off;
+    return !read ? words.reading : this.workers.length ? null : words.nobody;
+  }
+
   /** Something the list shows changed: a selected item that is gone hands the selection to the conversation (O1). */
   changed(): void {
     if (!this.listed(this.selected)) this.selected = CONVERSATION;
@@ -143,18 +168,34 @@ export class InboxModel {
     return {
       conversation: { key: CONVERSATION, title: "Conversation", meta: this.preview ? [this.preview] : [], new: this.unread }, // the name is at the list's top only (Q1205)
       board: { key: BOARD, title: "Board", meta: this.opened ? [this.inProgress()] : [] },
-      workers: this.workers.map((w) => ({
-        key: `worker:${w.session}`,
-        title: `${w.task} ${w.title}`,
-        meta: [w.session, w.hat, WORKER_STATES[w.state] ?? w.state],
-        waiting: w.state === "waiting_user",
-      })),
+      workers: this.workerRows(),
       count: needsLabel(this.count),
     };
   }
 
+  /** Today's worker rows; in team mode a teammate's session is a row with their picture, name, activity and task, listed before the sessions with no teammate. */
+  private workerRows(): Row[] {
+    const waiting = (w: Worker) => w.state === "waiting_user";
+    const worker = (w: Worker): Row => ({
+      key: `worker:${w.session}`,
+      title: `${w.task} ${w.title}`,
+      meta: [w.session, w.hat, WORKER_STATES[w.state] ?? w.state],
+      waiting: waiting(w),
+    });
+    if (!this.teamMode) return this.workers.map(worker);
+    const teammate = (w: Worker): Row => ({
+      key: `worker:${w.session}`,
+      title: w.teammate ?? "",
+      meta: [`${ACTIVITY[w.hat] ?? w.hat} · ${w.task} ${w.title}`, ...(waiting(w) ? [WORKER_STATES[w.state]] : [])],
+      face: { name: w.teammate ?? "", colour: w.colour ?? null },
+      waiting: waiting(w),
+    });
+    return [...this.workers.filter((w) => w.teammate).map(teammate), ...this.workers.filter((w) => !w.teammate).map(worker)];
+  }
+
   private listed(key: RowKey): boolean {
     if (key.startsWith("worker:")) return this.workers.some((w) => `worker:${w.session}` === key);
+    if (key === TEAM_CHAT) return this.teamMode;
     return key === CONVERSATION || key === BOARD || key === TEAM || key === SETTINGS;
   }
 

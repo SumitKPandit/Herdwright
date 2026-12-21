@@ -2,6 +2,7 @@
 // Read only: the rules are in TeamModel, and the answer is the Settings page's own read (`settings:read`), so the app
 // keeps no second reader and no team rule.
 import { api, byId, element } from "./api.ts";
+import { face } from "./face.ts";
 import { teamShown, type Member } from "./team-model.ts";
 import { WORDS } from "./team-words.ts";
 import type { SettingsRead } from "../shared/types.ts";
@@ -69,21 +70,13 @@ export class TeamView {
     if (member.key === this.chosen) button.setAttribute("aria-current", "true");
     const text = element("span", "pick-text");
     text.append(element("span", "title", member.name), element("span", "meta cap", member.seniority ?? WORDS.coordinator));
-    button.append(this.face(member, "small"), text);
+    button.append(face(member.name, member.colour, "small"), text);
     button.addEventListener("click", () => {
       this.chosen = member.key;
       this.draw();
     });
     item.append(button);
     return item;
-  }
-
-  /** A disc in the teammate's colour with her first letter; a colour the browser cannot read, or none, leaves it neutral (the app keeps no list of colours). */
-  private face(member: Member, size: "small" | "big"): HTMLElement {
-    const face = element("span", `face ${size}`, member.name.slice(0, 1).toUpperCase());
-    face.setAttribute("aria-hidden", "true");
-    if (member.colour && CSS.supports("color", member.colour)) face.style.setProperty("--swatch", member.colour);
-    return face;
   }
 
   private profile(member: Member): HTMLElement {
@@ -95,7 +88,7 @@ export class TeamView {
     if (member.colour) line.append(member.colour, " · ");
     line.append(element("span", "cap", member.seniority ?? WORDS.coordinator));
     names.append(element("h3", undefined, member.name), line);
-    head.append(this.face(member, "big"), names);
+    head.append(face(member.name, member.colour, "big"), names);
     const facts = element("dl", "facts");
     for (const [label, value] of [
       [WORDS.facts.seniority, member.seniority],

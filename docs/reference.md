@@ -349,6 +349,11 @@ updates Herdwright; rebuild the app only for a new version of the app itself.
 - Workers lists each running worker with its task, hat and state; a row shows its live screen, read-only. Quitting
   with workers running asks first: they go on unwatched until you open the app again.
   <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_board.py::WorkerRouteTests.test_workers_json_lists_running_and_waiting_sessions_only; test_hw_board.py::WorkerRouteTests.test_screen_route_returns_the_workers_screen_and_404s_an_unknown_one -->
+- With team mode on, the list's heading reads Teammates and lists each teammate at work: their first letter on their
+  colour in a circle, their name and, under it, what they do (analysis, plan, build, review or QA) and the task; a click
+  shows the live screen as a Workers row does. A session with no teammate is listed below them as a worker. Under Team a
+  Team chat row opens the team chat's page (with team mode off there is no such row and the heading reads Workers).
+  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_board.py::WorkersTeammateTests.test_a_row_names_its_teammate_in_team_mode; test_hw_board.py::WorkersTeammateTests.test_a_session_with_no_teammate_has_none; test_hw_board.py::BoardTeamModeTests.test_the_board_says_whether_team_mode_is_on -->
 
 ## Model, effort and sessions
 

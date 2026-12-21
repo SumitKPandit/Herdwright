@@ -6,9 +6,11 @@ import { api, byId, element, type ShownEvent } from "./api.ts";
 import { BoardModel } from "./board.ts";
 import { BoardView } from "./board-view.ts";
 import { ChatView } from "./chat.ts";
-import { BOARD, CONVERSATION, InboxModel, SETTINGS, TEAM, type Row, type Store } from "./inbox.ts";
+import { face } from "./face.ts";
+import { BOARD, CONVERSATION, InboxModel, SETTINGS, TEAM, TEAM_CHAT, type Row, type Store } from "./inbox.ts";
 import { SettingsView } from "./settings-view.ts";
 import { WORDS } from "./settings-words.ts";
+import { WORDS as TEAM_CHAT_WORDS } from "./team-chat-words.ts";
 import { WORDS as TEAM_WORDS } from "./team-words.ts";
 import { TeamView } from "./team-view.ts";
 import { WorkerScreen } from "./workers-view.ts";
@@ -86,7 +88,8 @@ export class InboxView {
     const answer = await api.board("/board.json");
     this.problems.board = answer.ok ? null : answer.problem;
     if (!answer.ok) return this.draw();
-    const board = JSON.parse(answer.body) as { updated?: string; needs_input: NeedsItem[]; needs_count: number; columns?: BoardColumn[] };
+    const board = JSON.parse(answer.body) as { updated?: string; needs_input: NeedsItem[]; needs_count: number; team_mode?: boolean; columns?: BoardColumn[] };
+    this.model.teamModeRead(board.team_mode === true);
     const arrivals = this.model.boardRead(board.needs_count, board.needs_input);
     this.needs = this.model.shown; // held questions stay out of a task's detail (T476 D2)
     if (arrivals) api.needsYou(arrivals);
@@ -132,7 +135,7 @@ export class InboxView {
     }
     if (this.menuSays !== !hidden) api.listShown((this.menuSays = !hidden));
 
-    const list = JSON.stringify([sections, this.model.selected, this.problems, this.workersRead]);
+    const list = JSON.stringify([sections, this.model.heading, this.model.teamChat, this.model.selected, this.problems, this.workersRead]);
     if (list !== this.drawnList) {
       this.drawnList = list;
       this.drawList(sections);
@@ -141,10 +144,13 @@ export class InboxView {
   }
 
   private drawList(sections: ReturnType<InboxModel["sections"]>): void {
-    this.note("workers-note", this.problems.workers, !this.workersRead ? "Reading workers…" : this.workers.rows.length ? null : "No worker is running.");
+    byId("workers-title").textContent = this.model.heading;
+    this.note("workers-note", this.problems.workers, this.model.workersNote(this.workersRead));
     byId("conversation-rows").replaceChildren(this.row(sections.conversation));
     byId("board-rows").replaceChildren(this.row(sections.board));
     byId("team-rows").replaceChildren(this.row({ key: TEAM, title: TEAM_WORDS.title, meta: [] }));
+    const chat = this.model.teamChat;
+    byId("team-chat-rows").replaceChildren(...(chat ? [this.row(chat)] : []));
     byId("worker-rows").replaceChildren(...sections.workers.map((r) => this.row(r)));
   }
 
@@ -164,6 +170,10 @@ export class InboxView {
     if (row.key === this.model.selected) button.setAttribute("aria-current", "true");
     const meta = element("span", "meta");
     row.meta.forEach((part, i) => meta.append(element("span", row.waiting && i === row.meta.length - 1 ? "waiting" : undefined, part)));
+    if (row.face) {
+      button.classList.add("has-face");
+      button.append(face(row.face.name, row.face.colour, "small"));
+    }
     button.append(element("span", "title", row.title), meta);
     button.addEventListener("click", () => this.select(row.key));
     item.append(button);
@@ -173,10 +183,22 @@ export class InboxView {
   /** The selected item in the content area; redrawn only when what it shows changed (keeps the answer box as typed). */
   private drawContent(): void {
     const key = this.model.selected;
-    const kind = key === CONVERSATION ? "conversation" : key === BOARD ? "board" : key === TEAM ? "team" : key === SETTINGS ? "settings" : "worker";
+    const kind =
+      key === CONVERSATION
+        ? "conversation"
+        : key === BOARD
+          ? "board"
+          : key === TEAM
+            ? "team"
+            : key === TEAM_CHAT
+              ? "team-chat"
+              : key === SETTINGS
+                ? "settings"
+                : "worker";
     byId("conversation").hidden = kind !== "conversation";
     byId("settings-view").hidden = kind !== "settings";
     byId("team-view").hidden = kind !== "team";
+    byId("team-chat-view").hidden = kind !== "team-chat";
     if (kind === "settings") byId("settings-open").setAttribute("aria-current", "true");
     else byId("settings-open").removeAttribute("aria-current");
     this.settings.shown(kind === "settings");
@@ -192,6 +214,13 @@ export class InboxView {
     if (kind === "team") {
       byId("content-title").textContent = TEAM_WORDS.title;
       byId("content-meta").textContent = TEAM_WORDS.line;
+      this.drawnContent = key;
+      return;
+    }
+    if (kind === "team-chat") {
+      byId("content-title").textContent = TEAM_CHAT_WORDS.title;
+      byId("team-chat-note").textContent = TEAM_CHAT_WORDS.empty; // the channel itself comes with the Thread view part
+      byId("content-meta").textContent = "";
       this.drawnContent = key;
       return;
     }

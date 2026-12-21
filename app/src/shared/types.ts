@@ -10,8 +10,8 @@ export type NeedsItem = {
   options?: { label: string; why: string; recommended: boolean }[]; // a question in the option form, recommended first
 };
 
-/** One row of `/workers.json`. */
-export type Worker = { session: string; task: string; title: string; hat: string; state: string };
+/** One row of `/workers.json`; in team mode it also names the teammate (null: a session with none) and their colour. */
+export type Worker = { session: string; task: string; title: string; hat: string; state: string; teammate?: string | null; colour?: string | null };
 
 /** A tool the coordinator asks to use: Allow or Deny, never Later (Q11). */
 export type PermissionRequest = { id: string; tool: string; input: string };

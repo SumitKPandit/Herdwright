@@ -450,6 +450,44 @@ class ChatEndpointTests(BoardServerCase):
             self.assertEqual(self.request(path=path, host="evil.example")[0], 403, path)
 
 
+class WorkersTeammateTests(BoardServerCase):
+    """T501: in team mode each row of `/workers.json` names the teammate who runs it (the sidebar draws a letter circle)."""
+
+    def teammate(self, slug, name, colour):
+        (self.root / "team").mkdir(exist_ok=True)
+        (self.root / "team" / f"{slug}.md").write_text(
+            f"---\nname: {name}\ncolour: {colour}\nseniority: mid\nroles: all\nskills:\nstatus: active\n---\nVoice.\n"
+        )
+
+    def named_session(self, task, slug, hat="build", status="running"):
+        s = self.session(task, hat, status)
+        self.conn.execute("UPDATE sessions SET teammate=? WHERE id=?", (slug, s["id"]))
+        self.conn.commit()
+        return s
+
+    def rows(self):
+        return json.loads(self.request(path="/workers.json")[1])
+
+    def test_a_row_names_its_teammate_in_team_mode(self):
+        self.settings({"team_mode": True})
+        self.teammate("maya", "Maya", "teal")
+        one, two = self.task(title="One"), self.task(title="Two")
+        s1, s2 = self.named_session(one, "maya"), self.named_session(two, "ben", "review", "waiting_user")
+        self.assertEqual(
+            self.rows(),
+            [
+                {"session": f"S{s1['id']}", "task": f"T{one}", "title": "One", "hat": "build", "state": "running", "teammate": "Maya", "colour": "teal"},
+                {"session": f"S{s2['id']}", "task": f"T{two}", "title": "Two", "hat": "review", "state": "waiting_user", "teammate": "ben", "colour": None},
+            ],
+            "a teammate whose file cannot be read is shown by the slug, with no colour",
+        )
+
+    def test_a_session_with_no_teammate_has_none(self):
+        self.settings({"team_mode": True})
+        s = self.session(self.task(title="Old"), "build")
+        self.assertEqual([(r["session"], r["teammate"], r["colour"]) for r in self.rows()], [(f"S{s['id']}", None, None)])
+
+
 class WorkerRouteTests(BoardServerCase):
     """T417: the desktop app's Workers pane reads the running workers and a worker's screen from the board server."""
 

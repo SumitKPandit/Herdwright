@@ -81,13 +81,26 @@ def read_chat(read, *args):
 
 
 def running_workers():
-    """The worker sessions that run or wait on the user, oldest first: the desktop app's Workers pane."""
+    """The worker sessions that run or wait on the user, oldest first: the desktop app's Workers pane. In team mode each
+    row also names its teammate and colour (null for a session with none), for the sidebar's Teammates rows (T501)."""
     with contextlib.closing(db()) as conn:
         rows = conn.execute(
-            "SELECT s.id, s.task_id, t.title, s.hat, s.status FROM sessions s JOIN tasks t ON t.id=s.task_id "
+            "SELECT s.id, s.task_id, t.title, s.hat, s.status, s.teammate FROM sessions s JOIN tasks t ON t.id=s.task_id "
             "WHERE s.status IN ('running','waiting_user') ORDER BY s.id"
         ).fetchall()
-    return [{"session": f"S{r['id']}", "task": f"T{r['task_id']}", "title": r["title"], "hat": r["hat"], "state": r["status"]} for r in rows]
+    team = {m.slug: m for m in hwteam.read_team(PROFILE_DIR)} if hwlib.team_mode_on() else None
+    return [
+        {"session": f"S{r['id']}", "task": f"T{r['task_id']}", "title": r["title"], "hat": r["hat"], "state": r["status"]}
+        | ({} if team is None else teammate_shown(team, r["teammate"]))
+        for r in rows
+    ]
+
+
+def teammate_shown(team, slug):
+    """The `teammate` and `colour` of a /workers.json row: the name and colour of the teammate's file, the slug alone when
+    the file cannot be read, nothing for a session with no teammate."""
+    mate = team.get(slug)
+    return {"teammate": mate.name if mate else slug, "colour": (mate.colour or None) if mate else None}
 
 
 def plan_to_approve(task):

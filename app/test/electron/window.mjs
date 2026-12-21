@@ -48,6 +48,7 @@ const MOVED = COLUMNS.map((c) => c.name === "Building" ? { ...c, cards: c.cards.
   : c.name === "Reviewing" ? { ...c, cards: [task(13, "Search filters")] } : c); // T13 moved on to Reviewing
 const T12_QUESTION = card("T12", "question", "Q7 (Engineering): Which base branch should the widget start from?");
 const session = (s, hat, state = "running") => ({ session: s, task: "T12", title: "Widget", hat, state });
+const teammateSession = (s, hat, teammate, colour, state = "running") => ({ ...session(s, hat, state), teammate, colour }); // /workers.json in team mode (T501)
 const opener = [idle, said(1, "Where are we?"), { type: "turn", wake: false }, reply(PROSE), idle];
 const starting = { type: "state", state: "starting" };
 const TAKEN = "NOT THE ACTIVE HERDWRIGHT: the lock is held by another live session.";
@@ -216,6 +217,11 @@ const SCENARIOS = {
   // T501: the Workers heading, its note and its rows as they are with team mode off
   workersToday: { workers: [session("S40", "build"), session("S41", "qa", "waiting_user")], events: [idle], probe: "probe.workersToday()" },
   workersNone: { events: [idle], probe: "probe.workersToday()" },
+  // T501: the sidebar in team mode: Teammates with a letter circle, name, activity and task; the Team chat entry
+  teamSidebar: { teamMode: true, workers: [teammateSession("S40", "build", "Maya", "teal"), teammateSession("S41", "review", "Iris", "violet", "waiting_user"), session("S42", "qa")], events: [idle], probe: "probe.workersToday()" },
+  teamSidebarNone: { teamMode: true, events: [idle], probe: "probe.workersToday()" },
+  teamChatEntry: { teamMode: true, events: [idle], input: [["press", "#team-chat-rows .row"]], probe: "probe.teamChatEntry()" },
+  teamChatEntryOff: { events: [idle], probe: "probe.teamChatEntry()" },
   planInChat: { plans: { "/plan/T423": PLAN }, events: [idle, said(1, NEXT), { type: "turn", wake: false }, reply(BROUGHT), idle], probe: "probe.planInChat()" },
   planGone: { events: [idle, said(1, NEXT), { type: "turn", wake: false }, reply(BROUGHT), idle], probe: "probe.planInChat()" },
   broughtNotSent: { events: [idle, said(1, NEXT), { type: "turn", wake: false }, reply(BROUGHT), idle], sends: false, probe: "probe.ownAnswer('my words')" },
@@ -327,7 +333,7 @@ const STUB = `(() => {
     ready: async () => ({ view: "main", assistant: S.assistant || "Zed", problem: null, stopped: false, ...S.ready }),
     board: async (path) => path === "/board.json"
         ? ((window.BOARD_NEXT && S.fails) || window.BOARD_FAILS ? { ok: false, problem: "connection refused" }
-          : { ok: true, body: JSON.stringify({ needs_input: (window.BOARD_NEXT && S.nextNeeds) || S.board || [], needs_count: S.count ?? ((window.BOARD_NEXT && S.nextNeeds) || S.board || []).length, columns: (window.BOARD_NEXT && S.next) || S.columns || [] }) })
+          : { ok: true, body: JSON.stringify({ team_mode: S.teamMode, needs_input: (window.BOARD_NEXT && S.nextNeeds) || S.board || [], needs_count: S.count ?? ((window.BOARD_NEXT && S.nextNeeds) || S.board || []).length, columns: (window.BOARD_NEXT && S.next) || S.columns || [] }) })
       : path === "/workers.json" ? { ok: true, body: JSON.stringify(S.workers || []) }
       : path.startsWith("/screen/") ? { ok: true, body: "screen of " + path.slice("/screen/".length) }
       : path in (S.plans || {}) ? { ok: true, body: S.plans[path] } : { ok: false, problem: "the board answered 404" },
@@ -927,7 +933,14 @@ const PROBE = `window.probe = (() => {
       await sleep(200); // /workers.json is read after the board
       const note = $("#workers-note");
       return { heading: $("#workers-title").textContent, note: shown(note) ? note.textContent : null,
-        rows: $$("#worker-rows .row").map((r) => [r.querySelector(".title").textContent.trim(), r.querySelector(".meta").textContent.trim(), Boolean(r.querySelector(".meta .waiting"))]) };
+        rows: $$("#worker-rows .row").map((r) => [r.querySelector(".title").textContent.trim(), r.querySelector(".meta").textContent.trim(), Boolean(r.querySelector(".meta .waiting"))]),
+        faces: $$("#worker-rows .row").map((r) => { const f = r.querySelector(".face"); return f && { initial: f.textContent.trim(), swatch: f.style.getPropertyValue("--swatch"), circle: getComputedStyle(f).borderRadius === "50%" }; }) };
+    },
+    teamChatEntry: async () => {
+      await sleep(200); // team_mode comes with the board
+      const view = $("#team-chat-view");
+      return { rows: $$("#team-chat-rows .row").map((r) => [r.querySelector(".title").textContent.trim(), r.getAttribute("aria-current") === "true"]),
+        page: shown(view), title: $("#content-title").textContent, conversation: shown($("#conversation")), selected: $$(".row[aria-current='true']").map((el) => el.closest("ul").id) };
     },
     needsCount: async () => {
       const count = $("#needs-count");

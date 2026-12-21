@@ -92,6 +92,10 @@ button.icon-only { display: inline-grid; place-items: center; min-width: 36px; p
 .row .meta { grid-column: 1; display: flex; gap: var(--space-xs); min-width: 0; font-size: var(--text-xs); color: var(--color-muted); overflow: hidden; white-space: nowrap; }
 .row .meta > :last-child { overflow: hidden; text-overflow: ellipsis; }
 .row .waiting { color: var(--color-focus); font-weight: 600; }
+.row.has-face { grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: var(--space-sm); } /* a teammate's row (T501): the picture, then the name over what they do */
+.row.has-face .face { grid-row: 1 / span 2; }
+.row.has-face .title, .row.has-face .meta { grid-column: 2; }
+.row.has-face .meta > :first-child:not(:last-child) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .row.new .meta { color: var(--color-ink); font-weight: 700; }
 .row.new .title { font-weight: 700; } /* the new-reply mark: weight and colour only (Q1181, design F15) */
 /* the selected row: a solid ink fill, text inverted (user, round 2: the side stripe read as "cheap ai slop"; Hallmark
@@ -421,6 +425,7 @@ dialog#roster-dialog::backdrop { background: var(--color-scrim); }
 }
 
 /* T488 the Team page: the coordinator and the teammates in a short list, the chosen one's profile beside it (mock-up B) */
+.team-chat-view .state-note { padding: var(--space-md) var(--space-lg); }
 .team-view { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-height: 0; }
 .team-view .state-note { padding: var(--space-md) var(--space-lg); }
 .team-page { overflow-y: auto; min-height: 0; padding: var(--space-lg); }

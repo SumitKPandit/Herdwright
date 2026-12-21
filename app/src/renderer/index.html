@@ -17,7 +17,7 @@
         <button class="quiet icon-only" type="button" id="hide-list" aria-label="Hide sidebar" title="Hide sidebar (Control-Command-S)"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" focusable="false"> <path d="M19 21L5 21C3.89543 21 3 20.1046 3 19L3 5C3 3.89543 3.89543 3 5 3L19 3C20.1046 3 21 3.89543 21 5L21 19C21 20.1046 20.1046 21 19 21Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M7.25 10L5.5 12L7.25 14" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> <path d="M9.5 21V3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/> </svg></button>
       </header>
       <nav class="sections" aria-label="The conversation, the board, the team and the workers">
-        <section class="conversation-section" aria-label="Conversation and board"><ul class="rows" id="conversation-rows"></ul><ul class="rows" id="board-rows"></ul><ul class="rows" id="team-rows"></ul></section>
+        <section class="conversation-section" aria-label="Conversation and board"><ul class="rows" id="conversation-rows"></ul><ul class="rows" id="board-rows"></ul><ul class="rows" id="team-rows"></ul><ul class="rows" id="team-chat-rows"></ul></section>
         <section aria-labelledby="workers-title"><h2 id="workers-title">Workers</h2><p class="state-note" id="workers-note">Reading workers…</p><ul class="rows" id="worker-rows"></ul></section>
       </nav>
       <footer class="list-foot">
@@ -52,6 +52,9 @@
         <p class="visually-hidden" id="settings-live" role="status"></p>
         <div class="settings-problem" id="settings-problem-box" hidden><p class="problem" id="settings-problem"></p><button type="button" id="settings-retry">Try again</button></div>
         <div class="settings-split" id="settings-split" hidden><nav class="group-nav" id="settings-groups" aria-label="Settings groups"></nav><div class="detail-scroll" id="settings-detail"></div></div>
+      </section>
+      <section class="detail team-chat-view" id="team-chat-view" aria-labelledby="content-title" hidden>
+        <p class="state-note" id="team-chat-note"></p>
       </section>
       <section class="detail team-view" id="team-view" aria-labelledby="content-title" hidden>
         <p class="state-note" id="team-note" hidden></p>
