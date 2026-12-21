@@ -2,6 +2,7 @@
 // in the pane, because the Settings page rebuilds its panes on every draw. The rules (what a dialog offers, what a change
 // sends) are the model's; this file only draws them and passes the user's input back.
 import { api, element } from "./api.ts";
+import { face } from "./face.ts";
 import type { FormShown, RemoveShown } from "./roster-model.ts";
 import { RosterModel } from "./roster-model.ts";
 import type { OptionShown } from "./settings-model.ts";
@@ -23,7 +24,12 @@ const button = (text: string, attributes: Record<string, string>, className?: st
 };
 
 export class RosterView {
-  private readonly model = new RosterModel({ propose: (shown) => api.proposeTeammate(shown), change: (change) => api.changeTeam(change) });
+  private readonly model = new RosterModel({
+    propose: (shown) => api.proposeTeammate(shown),
+    change: (change) => api.changeTeam(change),
+    pickFace: () => api.pickFace(),
+    release: (path) => api.releaseFace(path),
+  });
   private readonly dialog = element("dialog");
   private readonly onChanged: () => void;
   private busy = false;
@@ -161,7 +167,16 @@ export class RosterView {
     form.setAttribute("aria-labelledby", "roster-title");
     const title = element("h4", undefined, shown.title);
     title.id = "roster-title";
-    form.append(title, this.nameField(shown), this.colourField(shown), this.rolesField(shown), this.seniorityField(shown), this.advancedPart(shown));
+    form.append(
+      title,
+      this.nameField(shown),
+      this.colourField(shown),
+      this.rolesField(shown),
+      this.seniorityField(shown),
+      this.voiceField(shown),
+      this.faceField(shown),
+      this.advancedPart(shown),
+    );
     if (shown.roleNote) {
       const note = element("p", "note", shown.roleNote);
       note.dataset.roleNote = "";
@@ -267,7 +282,7 @@ export class RosterView {
     name?: string,
   ): HTMLLabelElement {
     const chip = element("label", "choice");
-    chip.dataset[chipKey === "role" ? "roleChip" : "seniorityChip"] = value;
+    chip.dataset[`${chipKey}Chip`] = value;
     const input = element("input", "visually-hidden");
     input.type = kind;
     input.checked = checked;
@@ -300,6 +315,70 @@ export class RosterView {
       choices.append(this.chip("radio", "seniority", s.value, s.label, s.checked, () => this.model.setSeniority(s.value), "roster-seniority"));
     set.append(choices, element("span", "note", shown.levelHint));
     return set;
+  }
+
+  private voiceField(shown: FormShown): HTMLElement {
+    const set = element("fieldset", "field");
+    set.dataset.voice = "";
+    set.append(element("legend", "label", WORDS.roster.voiceLegend));
+    if (shown.voice.handWritten) {
+      set.append(element("span", "note", WORDS.roster.voiceByHand(shown.title.replace(/^Edit /, ""))));
+      return set;
+    }
+    set.append(element("span", "note", WORDS.roster.voiceHint(shown.voice.max)));
+    const choices = element("div", "choices");
+    for (const option of shown.voice.options) {
+      const chip = this.chip("checkbox", "trait", option.id, option.label, option.ticked, () => this.model.toggleTrait(option.id));
+      chip.querySelector("input")!.disabled = option.disabled;
+      choices.append(chip);
+    }
+    set.append(choices);
+    return set;
+  }
+
+  private faceField(shown: FormShown): HTMLElement {
+    const set = element("fieldset", "field");
+    set.dataset.face = "";
+    set.append(element("legend", "label", WORDS.roster.faceLegend), element("span", "note", WORDS.roster.faceHint));
+    const choices = element("div", "faces");
+    for (const number of shown.face.candidates) {
+      const pick = button("", { faceNumber: String(number), focus: `face:${number}` }, "face-pick");
+      pick.setAttribute("aria-label", WORDS.roster.faceChoice(number));
+      pick.setAttribute("aria-pressed", String(shown.face.picture === null && shown.face.chosen === number));
+      pick.append(face({ name: shown.name, colour: shown.colourText, face: number }, "small"));
+      pick.addEventListener("click", () => {
+        this.model.setFace(number);
+        this.model.useDrawnFace();
+        this.drawDialog();
+      });
+      choices.append(pick);
+    }
+    const others = button(WORDS.roster.showOthers, { showOthers: "", focus: "others" }, "outline");
+    others.addEventListener("click", () => {
+      this.model.moreFaces();
+      this.drawDialog();
+    });
+    const upload = button(WORDS.roster.upload, { upload: "", focus: "upload" }, "outline");
+    upload.addEventListener("click", () => void this.upload());
+    const row = element("div", "face-actions");
+    row.append(others, upload);
+    if (shown.face.picture) {
+      const own = element("div", "own-picture");
+      own.append(face({ name: shown.name, colour: shown.colourText, face_image: shown.face.picture }, "big"), element("span", "note", WORDS.roster.ownPicture));
+      const drawn = button(WORDS.roster.useDrawn, { useDrawn: "", focus: "drawn" }, "outline");
+      drawn.addEventListener("click", () => {
+        this.model.useDrawnFace();
+        this.drawDialog();
+      });
+      own.append(drawn);
+      set.append(choices, row, own);
+    } else set.append(choices, row);
+    return set;
+  }
+
+  private async upload(): Promise<void> {
+    await this.model.uploadFace();
+    this.drawDialog();
   }
 
   private select(id: string, label: string, options: OptionShown[], value: string | null, change: (value: string | null) => void): HTMLElement {

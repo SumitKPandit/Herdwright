@@ -349,11 +349,11 @@ updates Herdwright; rebuild the app only for a new version of the app itself.
 - Workers lists each running worker with its task, hat and state; a row shows its live screen, read-only. Quitting
   with workers running asks first: they go on unwatched until you open the app again.
   <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_board.py::WorkerRouteTests.test_workers_json_lists_running_and_waiting_sessions_only; test_hw_board.py::WorkerRouteTests.test_screen_route_returns_the_workers_screen_and_404s_an_unknown_one -->
-- With team mode on, the list's heading reads Teammates and lists each teammate at work: their first letter on their
-  colour in a circle, their name and, under it, what they do (analysis, plan, build, review or QA) and the task; a click
+- With team mode on, the list's heading reads Teammates and lists each teammate at work: their face in a circle (the
+  picture they uploaded, else the face drawn for them, else their first letter on their colour), their name and, under it, what they do (analysis, plan, build, review or QA) and the task; a click
   shows the live screen as a Workers row does. A session with no teammate is listed below them as a worker. Under Team a
   Team chat row opens the team chat's page (with team mode off there is no such row and the heading reads Workers).
-  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_board.py::WorkersTeammateTests.test_a_row_names_its_teammate_in_team_mode; test_hw_board.py::WorkersTeammateTests.test_a_session_with_no_teammate_has_none; test_hw_board.py::BoardTeamModeTests.test_the_board_says_whether_team_mode_is_on -->
+  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_board.py::WorkersTeammateTests.test_a_row_names_its_teammate_in_team_mode; test_hw_board.py::WorkersTeammateTests.test_a_session_with_no_teammate_has_none; test_hw_board.py::BoardTeamModeTests.test_the_board_says_whether_team_mode_is_on; test_hw_board.py::WorkersTeammateTests.test_a_row_carries_the_teammates_face_number_and_picture -->
 - The team chat's page lists one post per task, Zed's, with its picture, name, text, time and how many replies it has
   ("12 replies", "1 reply", none for 0); a click on the replies opens that task's thread on the right (the post and its
   replies, each with picture, name, text and time), another post's replies replace it and Close hides it. It reads the
@@ -489,6 +489,25 @@ already open is left alone. Each command prints one sentence, or `hw: <why>` and
 a name already on the team, a colour that is not `#rrggbb`, an effort the runtime does not take, an unknown role.
 Every write is a whole file or nothing.
 <!-- test: test_hw_team_hiring.py::ProposalTests.test_a_proposal_is_free_and_changes_nothing; test_hw_team_hiring.py::ProposalTests.test_another_proposal_skips_the_ones_already_shown; test_hw_team_hiring.py::ProposalTests.test_with_no_name_left_the_user_types_one; test_hw_team_hiring.py::ProposalTests.test_the_starting_colour_is_not_one_a_teammate_holds; test_hw_team_hiring.py::AddTeammateTests.test_an_added_teammate_is_a_valid_file_with_a_memory_folder_and_can_be_picked; test_hw_team_hiring.py::AddTeammateTests.test_roles_are_any_combination_of_the_hats_and_an_unknown_or_no_role_is_refused; test_hw_team_hiring.py::AddTeammateTests.test_a_new_teammate_holds_no_model_or_effort_and_follows_the_level; test_hw_team_hiring.py::AddTeammateTests.test_each_refusal_says_why_and_leaves_nothing_behind; test_hw_team_hiring.py::EditTeammateTests.test_an_edit_changes_only_what_it_names_and_keeps_the_file_and_memory; test_hw_team_hiring.py::EditTeammateTests.test_a_new_seniority_writes_no_model_or_effort_and_keeps_an_override; test_hw_team_hiring.py::EditTeammateTests.test_a_role_change_leaves_the_open_step_alone_and_applies_to_the_next; test_hw_team_hiring.py::EditTeammateTests.test_each_refused_edit_says_why_and_changes_nothing; test_hw_team_hiring.py::WriteSafetyTests.test_a_failed_add_leaves_no_half_written_teammate -->
+
+**A teammate's voice and face are ticked, not typed.** Two more header lines are optional: `traits: direct, concise` (up to
+three of `warm`, `dry`, `direct`, `concise`, `curious`, `careful`, `encouraging`, `playful`) and `face: 17` (a number from 0
+to 999999 that the app draws as a friendly face on her colour; no number and no picture is her first letter on her colour, as
+before). `team propose` also gives the two traits the fewest teammates hold and a face number in a block of six that none of
+the team's is in. `team add` and `team edit` take `--traits`, `--face` and `--face-image <file>` (`--clear traits|face|face-image`
+in an edit); the voice card below the header is made from the traits: one line saying the voice is for chat lines and
+summaries only, never code, plans or findings, then one sentence per trait, and is replaced whole by the next `--traits`.
+Only a card made this way is changed: a file with card text and no `traits:` line is a card written by hand, and `--traits` and
+`--clear traits` refuse it. A picture is a PNG, square, at most 512 x 512 and 300 KB (judged by its first bytes, never its name;
+no SVG, which can hold script), kept as `team/<handle>/face.png` in her memory folder, so a removal archives it and a re-hire
+brings it back; a refused add leaves nothing behind and a refused edit keeps the old picture. `team list --json` carries each
+teammate's `traits`, `face`, `face_file` (the picture's path, or null), `card_by_hand`, and the `trait_names` there are with
+`max_traits`. In the app, the add and edit dialogs show the traits as boxes (a fourth cannot be ticked while three are, and a card
+written by hand shows none) and the face as six faces from the proposed one with Show others, Upload your own and Use the drawn
+face; nothing is written until Add or Save. The app turns any picture it can read (up to 20 MB) into a centred 256 x 256 PNG
+first, and the Team page, the sidebar and the team chat draw her face (a picture she uploaded wins over her number) and the Team
+page lists her traits.
+<!-- test: test_hw_team_voice.py::ProposalTests.test_two_traits_the_fewest_teammates_hold_and_a_face_nobody_holds; test_hw_team_voice.py::AddWithTraitsTests.test_traits_become_the_header_and_a_card_the_rules_hold; test_hw_team_voice.py::AddWithTraitsTests.test_an_empty_card_keeps_todays_rules_block; test_hw_team_voice.py::TraitCheckTests.test_traits_and_face_are_the_only_new_header_keys; test_hw_team_voice.py::TraitCheckTests.test_a_bad_trait_is_refused_with_the_traits_there_are_and_nothing_changes; test_hw_team_voice.py::EditTraitsTests.test_new_traits_replace_the_header_and_card_whole_and_nothing_else; test_hw_team_voice.py::EditTraitsTests.test_clearing_traits_leaves_no_traits_line_and_an_empty_card; test_hw_team_voice.py::HandWrittenCardTests.test_traits_are_refused_for_a_card_written_by_hand_and_the_file_is_unchanged; test_hw_team_voice.py::FaceNumberTests.test_a_face_number_is_written_changed_listed_and_cleared; test_hw_team_voice.py::FaceNumberTests.test_a_bad_number_is_refused_in_one_sentence_and_nothing_changes; test_hw_team_voice.py::UploadedFaceTests.test_a_picture_is_kept_in_her_memory_folder_and_listed; test_hw_team_voice.py::UploadedFaceRefusalTests.test_each_refusal_is_one_sentence_and_an_add_leaves_nothing_behind; test_hw_team_voice.py::UploadedFaceRefusalTests.test_a_refused_edit_keeps_the_old_picture; test_hw_team_voice.py::UploadedFaceRefusalTests.test_the_picture_goes_with_her_into_the_archive_and_back; test_hw_team_voice.py::ListTests.test_the_list_names_the_traits_to_offer_and_says_whose_card_is_by_hand; test_hw_chat.py::ThreadTests.test_each_message_carries_its_speakers_current_face_and_picture; test_app.py::AppSuite.test_the_apps_own_tests_pass -->
 
 **Removing a teammate archives their memory and a re-hire restores it.** `team remove <handle>` lets a teammate finish the
 step they are on: with a session open, their file's status becomes `leaving` and nothing moves; the last of their sessions

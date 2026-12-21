@@ -1,11 +1,22 @@
 # bin/hw part: team. It runs inside bin/hw's own namespace (see PARTS there), not as a module of its own.
 TEAM_USAGE = (
     "usage: hw team list [--json] | check | pick T<id> <hat> | pin T<id> <hat> <name> | unpin T<id> <hat> | pins [--json] | propose [--json] [--not <name>]… | "
-    "add --name N --colour #rrggbb --seniority S --roles R [--model M] [--effort E] | "
+    "add --name N --colour #rrggbb --seniority S --roles R [--model M] [--effort E] [--traits T] [--face N] [--face-image FILE] | "
     "edit <name> [--name N] [--colour #rrggbb] [--roles R] [--seniority S] [--model M | --clear model] [--effort E | --clear effort] | "
+    "    [--traits T | --clear traits] [--face N | --clear face] [--face-image FILE | --clear face-image] | "
     "remove <name> | rehire <name> | fold <name>"
 )
-EDIT_FLAGS = {"--name": "name", "--colour": "colour", "--roles": "roles", "--seniority": "seniority", "--model": "model", "--effort": "effort"}
+EDIT_FLAGS = {
+    "--name": "name",
+    "--colour": "colour",
+    "--roles": "roles",
+    "--seniority": "seniority",
+    "--model": "model",
+    "--effort": "effort",
+    "--traits": "traits",
+    "--face": "face",
+}
+CLEARABLE = ("model", "effort", "traits", "face", "face-image")
 
 
 def cmd_team(args):
@@ -88,6 +99,9 @@ def team_list(as_json=False):
                 "level_effort": levels[m.slug][1],
                 "skills": list(m.skills),
                 "tokens_this_month": spent.get(m.slug),
+                "traits": list(m.traits),
+                **hwface.faces_of(PROFILE_DIR, m),
+                "card_by_hand": bool(m.voice_card) and not m.traits,
             }
             for m in team
         ]
@@ -97,7 +111,18 @@ def team_list(as_json=False):
             "problems": [{"file": name, "problem": problem} for name, problem in problems],
             "level_problems": level_problems(runtime),
         }
-        return print(json.dumps(listed | {"former": gone, "roles": list(emp.hat_names()), "all_roles_word": hwteam.ALL_ROLES}))
+        return print(
+            json.dumps(
+                listed
+                | {
+                    "former": gone,
+                    "roles": list(emp.hat_names()),
+                    "all_roles_word": hwteam.ALL_ROLES,
+                    "trait_names": list(hwvoice.TRAITS),
+                    "max_traits": hwvoice.MAX_TRAITS,
+                }
+            )
+        )
     if not team and not problems and not former:
         return print("no team: a teammate is one file, profile/team/<name>.md (docs/reference.md has the template)")
     spent = tokens_this_month(db()) if team else {}
@@ -150,31 +175,56 @@ def team_propose(args):
 
 
 def team_add(args):
-    f = team_flags(args, {"--name", "--colour", "--seniority", "--roles", "--model", "--effort"})
+    f = team_flags(args, {"--name", "--colour", "--seniority", "--roles", "--model", "--effort", "--traits", "--face", "--face-image"})
     if {"--name", "--colour", "--seniority", "--roles"} - set(f):
         die(TEAM_USAGE)
     runtime = install_runtime()
     model = model_word(runtime, "model", f["--model"]) if "--model" in f else ""
-    mate = roster_write(lambda: hwroster.hire(PROFILE_DIR, runtime, f["--name"], f["--colour"], f["--seniority"], f["--roles"], model, f.get("--effort", "")))
+    mate = roster_write(
+        lambda: hwroster.hire(
+            PROFILE_DIR,
+            runtime,
+            f["--name"],
+            f["--colour"],
+            f["--seniority"],
+            f["--roles"],
+            model,
+            f.get("--effort", ""),
+            traits=f.get("--traits"),
+            face=f.get("--face"),
+            picture=hwroster.read_picture(f["--face-image"]) if "--face-image" in f else None,
+        )
+    )
     print(f"{mate.name} joined the team ({mate.seniority}); their memory folder is team/{mate.slug}/")
 
 
 def team_edit(slug, args):
-    f = team_flags(args, {*EDIT_FLAGS, "--clear"}, repeated={"--clear"})
-    changes = {EDIT_FLAGS[flag]: value for flag, value in f.items() if flag != "--clear"}
-    for key in f.get("--clear", []):
-        if key not in ("model", "effort"):
-            die(f"--clear takes model or effort, not '{key}'")
-        if key in changes:
+    f = team_flags(args, {*EDIT_FLAGS, "--face-image", "--clear"}, repeated={"--clear"})
+    changes = {EDIT_FLAGS[flag]: value for flag, value in f.items() if flag in EDIT_FLAGS}
+    cleared = f.get("--clear", [])
+    for key in cleared:
+        if key not in CLEARABLE:
+            die(f"--clear takes {', '.join(CLEARABLE)}, not '{key}'")
+        if key in changes or (key == "face-image" and "--face-image" in f):
             die(f"{key} is given twice in one command: say once whether to set it or to clear it")
-        changes[key] = None
-    if not changes:
+    changes |= {key: None for key in cleared if key != "face-image"}
+    if not changes and "--face-image" not in f and "face-image" not in cleared:
         die(TEAM_USAGE)
     runtime = install_runtime()
     if changes.get("model"):
         model_word(runtime, "model", changes["model"])
-    roster_write(lambda: hwroster.amend(PROFILE_DIR, runtime, slug, changes))
-    print(f"{slug} changed: {', '.join(changes)}")
+    roster_write(
+        lambda: hwroster.amend(
+            PROFILE_DIR,
+            runtime,
+            slug,
+            changes,
+            hwroster.read_picture(f["--face-image"]) if "--face-image" in f else None,
+            drop_picture="face-image" in cleared,
+        )
+    )
+    changed = [*changes, *(["face-image"] if "--face-image" in f or "face-image" in cleared else [])]
+    print(f"{slug} changed: {', '.join(changed)}")
 
 
 def team_remove(slug):

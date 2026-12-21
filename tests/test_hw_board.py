@@ -476,11 +476,42 @@ class WorkersTeammateTests(BoardServerCase):
         self.assertEqual(
             self.rows(),
             [
-                {"session": f"S{s1['id']}", "task": f"T{one}", "title": "One", "hat": "build", "state": "running", "teammate": "Maya", "colour": "teal"},
-                {"session": f"S{s2['id']}", "task": f"T{two}", "title": "Two", "hat": "review", "state": "waiting_user", "teammate": "ben", "colour": None},
+                {
+                    "session": f"S{s1['id']}",
+                    "task": f"T{one}",
+                    "title": "One",
+                    "hat": "build",
+                    "state": "running",
+                    "teammate": "Maya",
+                    "colour": "teal",
+                    "face": None,
+                    "face_file": None,
+                },
+                {
+                    "session": f"S{s2['id']}",
+                    "task": f"T{two}",
+                    "title": "Two",
+                    "hat": "review",
+                    "state": "waiting_user",
+                    "teammate": "ben",
+                    "colour": None,
+                    "face": None,
+                    "face_file": None,
+                },
             ],
             "a teammate whose file cannot be read is shown by the slug, with no colour",
         )
+
+    def test_a_row_carries_the_teammates_face_number_and_picture(self):
+        """T505 (D4): the sidebar draws the teammate's face instead of the letter circle."""
+        self.settings({"team_mode": True})
+        self.teammate("maya", "Maya", "teal")
+        (self.root / "team" / "maya.md").write_text((self.root / "team" / "maya.md").read_text().replace("status: active", "status: active\nface: 9"))
+        (self.root / "team" / "maya").mkdir()
+        (self.root / "team" / "maya" / "face.png").write_bytes(b"png")
+        self.named_session(self.task(title="One"), "maya")
+        [row] = self.rows()
+        self.assertEqual((row["face"], row["face_file"]), (9, str(self.root / "team" / "maya" / "face.png")))
 
     def test_a_session_with_no_teammate_has_none(self):
         self.settings({"team_mode": True})

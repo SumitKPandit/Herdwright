@@ -59,7 +59,7 @@ const THREADS = {
   "/chat/T2.json": [post2, chatReply(201, 200, "iris", "Iris", "violet", "Found a problem in the retry.")],
 };
 const openChat = [["press", "#team-chat-rows .row"]];
-const teammateSession = (s, hat, teammate, colour, state = "running") => ({ ...session(s, hat, state), teammate, colour }); // /workers.json in team mode (T501)
+const teammateSession = (s, hat, teammate, colour, state = "running", face = {}) => ({ ...session(s, hat, state), teammate, colour, ...face }); // /workers.json in team mode (T501)
 const opener = [idle, said(1, "Where are we?"), { type: "turn", wake: false }, reply(PROSE), idle];
 const starting = { type: "state", state: "starting" };
 const TAKEN = "NOT THE ACTIVE HERDWRIGHT: the lock is held by another live session.";
@@ -76,7 +76,7 @@ const CHOICES = [ // T455: as the driver gives Claude Code's list
 // T487: what `bin/hw configure --json` and `bin/hw team list --json` hold, as the stub bridge answers the Settings page
 const STEPS = ["plan", "build", "qa", "review", "analyst", "coordinator"];
 const LEVELS = { junior: { model: "claude-haiku-5-5", effort: null }, mid: { model: "claude-opus-5-5", effort: "high" }, senior: { model: null, effort: null } };
-const OWN = { open_steps: [], last_active: false, skills: [], tokens_this_month: null };
+const OWN = { open_steps: [], last_active: false, skills: [], tokens_this_month: null, traits: [], face: null, face_image: null, card_by_hand: false };
 // T510: Maya used 1.2M this month in three tasks; Ben used 700 in seven (the panel shows the newest five)
 const MAYA_MONTH = { input: 4000, output: 500, cache_read: 1200000, cache_write: 0, total: 1204500,
   tasks: [{ task: 510, title: "Team card cost", tokens: 1000500 }, { task: 502, title: "Token count fix", tokens: 200000 }, { task: 497, title: "Roster nits", tokens: 4000 }] };
@@ -92,7 +92,8 @@ const SETTINGS = {
     { slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build", "qa"], status: "active", model: null, effort: null, ...OWN, tokens_this_month: MAYA_MONTH, level_model: null, level_effort: null },
     { slug: "ben", name: "Ben", colour: "orange", seniority: "mid", roles: ["review"], status: "active", model: "claude-opus-5-5", effort: "high", ...OWN, tokens_this_month: BEN_MONTH, level_model: "claude-opus-5-5", level_effort: "high" },
     { slug: "iris", name: "Iris", colour: "notacolour", seniority: "mid", roles: ["plan"], status: "paused", model: null, effort: null, ...OWN, level_model: "claude-opus-5-5", level_effort: "high" }],
-    problems: [], former: [], roles: ["analyst", "build", "plan", "qa", "review"], all_roles_word: "all" },
+    problems: [], former: [], roles: ["analyst", "build", "plan", "qa", "review"], all_roles_word: "all",
+    trait_names: ["warm", "dry", "direct", "concise", "curious", "careful", "encouraging", "playful"], max_traits: 3 },
 };
 // T489: a team with a teammate on a step, one who is leaving, one idle and a former teammate
 const BUSY_TEAM = { ...SETTINGS.team, teammates: [
@@ -109,6 +110,11 @@ const TEAM = {
     SETTINGS.team.teammates[2]] }, // Iris: the colour word "notacolour", which the browser cannot read
 };
 const none = { ...SETTINGS.team, teammates: [] };
+const TINY_FACE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+const FACES = { ...TEAM, team: { ...TEAM.team, teammates: [
+  { ...SETTINGS.team.teammates[0], traits: ["direct", "concise"], face: 17 },
+  { ...SETTINGS.team.teammates[1], face_image: TINY_FACE, face: 3 },
+  SETTINGS.team.teammates[2]] } };
 // T496: the mid level holds an effort the runtime refuses; `configure --json` still answered, with the problem
 const STALE_LEVEL = { ...SETTINGS, state: { ...SETTINGS.state, levels: { ...LEVELS, mid: { model: "claude-opus-5-5", effort: "turbo" } },
   level_problems: [{ level: "mid", key: "effort", value: "turbo", problem: "'turbo' is not an effort of Claude Code: low, medium, high, xhigh, max" }] } };
@@ -243,6 +249,7 @@ const SCENARIOS = {
   workersNone: { events: [idle], probe: "probe.workersToday()" },
   // T501: the sidebar in team mode: Teammates with a letter circle, name, activity and task; the Team chat entry
   teamSidebar: { teamMode: true, workers: [teammateSession("S40", "build", "Maya", "teal"), teammateSession("S41", "review", "Iris", "violet", "waiting_user"), session("S42", "qa")], events: [idle], probe: "probe.workersToday()" },
+  teamSidebarFaces: { teamMode: true, workers: [teammateSession("S40", "build", "Maya", "teal", "running", { face: 17, face_image: null }), teammateSession("S41", "review", "Ben", "orange", "running", { face: null, face_image: TINY_FACE }), teammateSession("S42", "plan", "Iris", "violet")], events: [idle], probe: "probe.workersToday()" },
   teamSidebarNone: { teamMode: true, events: [idle], probe: "probe.workersToday()" },
   teamChatEntry: { teamMode: true, events: [idle], input: [["press", "#team-chat-rows .row"]], probe: "probe.teamChatEntry()" },
   // T501: the channel and a task's thread on its right
@@ -285,6 +292,10 @@ const SCENARIOS = {
     { path: "/Users/me/a.png", name: "a.png", kind: "image", thumbnail: "data:image/png;base64,AA" },
     { path: "/Users/me/b.txt", name: "b.txt", kind: "file" }, { path: "/Users/me/shots", name: "shots", kind: "folder" }] }], probe: "probe.sentChips()" },
   // T487: the Settings entry and page (plan, Story 4)
+  // T505: a teammate with a drawn face and traits, one with her own picture, one with neither (the letter, as before)
+  teamFaces: { assistant: "Aria", settings: FACES, events: [idle], input: [...openTeam, ["press", "#team-roster li:nth-child(2) .pick"]], probe: "probe.team()" },
+  teamFacesOwn: { assistant: "Aria", settings: FACES, events: [idle], input: [...openTeam, ["press", "#team-roster li:nth-child(3) .pick"]], probe: "probe.team()" },
+  teamFacesLetter: { assistant: "Aria", settings: FACES, events: [idle], input: [...openTeam, ["press", "#team-roster li:nth-child(4) .pick"]], probe: "probe.team()" },
   teamOpen: { assistant: "Aria", settings: TEAM, events: [idle], input: openTeam, probe: "probe.team()" },
   teamToConversation: { assistant: "Aria", settings: TEAM, events: opener, input: [...openTeam, ["press", "#conversation-rows .row"]], probe: "probe.teamLeft()" },
   teamToBoard: { assistant: "Aria", settings: TEAM, columns: COLUMNS, events: [idle], input: [...openTeam, ["press", "#board-rows .row"]], probe: "probe.teamLeft()" },
@@ -314,6 +325,10 @@ const SCENARIOS = {
   settingsTeam: { settings: SETTINGS, choices: CHOICES, events: [idle], input: openSettings, probe: "probe.settingsTeam()" },
   settingsNobody: { settings: { ...SETTINGS, team: { ...SETTINGS.team, teammates: [], former: [] }, state: { ...SETTINGS.state, team_mode: false } }, choices: CHOICES, events: [idle], input: openSettings, probe: "probe.settingsTeam()" },
   rosterAdd: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-add]"]], probe: "probe.roster()" },
+  rosterAddFaces: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-add]"], ["press", "[data-show-others]"], ["press", "[data-trait-chip='warm'] input"], ["press", "[data-upload]"]], probe: "probe.roster()" },
+  rosterAddFacesDone: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-add]"], ["press", "[data-upload]"], ["press", "[data-submit]"]], probe: "probe.roster()" },
+  rosterAddFacesRefused: { settings: SETTINGS, choices: CHOICES, pickRefused: "big.png is over 20 MB: pick a smaller picture", events: [idle], input: [...openSettings, ["press", "[data-add]"], ["press", "[data-upload]"]], probe: "probe.roster()" },
+  rosterEditByHand: { settings: { ...SETTINGS, team: { ...SETTINGS.team, teammates: [{ ...SETTINGS.team.teammates[0], card_by_hand: true }] } }, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-edit='maya']"]], probe: "probe.roster()" },
   rosterAdded: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-add]"], ["press", "[data-field='roster-name']"], ["key", "End"], ["key", "Backspace"], ["key", "Backspace"], ["key", "Backspace"], ["type", "Zoe"],
     ["press", "[data-role-chip='build']"], ["press", "[data-role-chip='qa']"], ["press", "[data-seniority-chip='junior']"], ["press", "[data-submit]"]], probe: "probe.roster()" },
   rosterRefused: { settings: SETTINGS, choices: CHOICES, refuseTeam: "Maya is already on the team", events: [idle], input: [...openSettings, ["press", "[data-add]"], ["press", "[data-submit]"]], probe: "probe.roster()" },
@@ -412,14 +427,17 @@ const STUB = `(() => {
     proposeTeammate: async (shown) => {
       window.proposed.push(shown);
       const name = ["Kai", "Noor"].find((n) => !shown.includes(n.toLowerCase())) ?? null;
-      return { name, slug: name?.toLowerCase() ?? null, colour: "#2f9e8f" };
+      return { name, slug: name?.toLowerCase() ?? null, colour: "#2f9e8f", traits: ["direct", "concise"], face: 40 };
     },
+    // T505: the system picker and the main process's 256 x 256 PNG, as a stub: the picture is a one-pixel PNG, its "file" a temp path
+    pickFace: async () => (S.pickRefused ? { problem: S.pickRefused } : { path: "/tmp/herdwright-face-1/face.png", preview: TINY }),
+    releaseFace: (path) => { window.released = [...(window.released || []), path]; },
     changeTeam: async (change) => {
       window.teamChanges.push(change);
       if (S.refuseTeam) return { problem: S.refuseTeam };
       const team = window.SETTINGS_NOW.team, mate = team.teammates.find((m) => m.slug === change.slug);
       if (change.action === "add") team.teammates.push({ slug: change.name.toLowerCase(), name: change.name, colour: change.colour, seniority: change.seniority,
-        roles: change.roles[0] === "all" ? team.roles : change.roles, status: "active", model: change.model ?? null, effort: change.effort ?? null, open_steps: [], last_active: false, level_model: null, level_effort: null });
+        roles: change.roles[0] === "all" ? team.roles : change.roles, status: "active", model: change.model ?? null, effort: change.effort ?? null, open_steps: [], last_active: false, skills: [], tokens_this_month: null, traits: [], face: null, face_image: null, card_by_hand: false, level_model: null, level_effort: null });
       if (change.action === "edit" && change.roles) mate.roles = change.roles;
       if (change.action === "remove") { team.teammates = team.teammates.filter((m) => m.slug !== change.slug); team.former.push({ slug: mate.slug, name: mate.name, colour: mate.colour, seniority: mate.seniority }); }
       if (change.action === "rehire") { const back = team.former.find((f) => f.slug === change.slug); team.former = team.former.filter((f) => f !== back);
@@ -445,6 +463,7 @@ const PROBE = `window.probe = (() => {
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => [...document.querySelectorAll(s)];
   const shown = (el) => Boolean(el && el.getClientRects().length && getComputedStyle(el).visibility !== "hidden");
+  const kindOf = (face) => (face.querySelector("img") ? "picture" : face.querySelector("svg") ? "drawing" : "letter"); // T505: what a face circle holds
   const pen = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   const rgb = (color) => { pen.clearRect(0, 0, 1, 1); pen.fillStyle = "#000"; pen.fillStyle = color; pen.fillRect(0, 0, 1, 1); return [...pen.getImageData(0, 0, 1, 1).data]; };
   const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; })
@@ -827,6 +846,7 @@ const PROBE = `window.probe = (() => {
           usage: profile.querySelector("#team-usage") && { heading: profile.querySelector("#team-usage h4").textContent.trim(), kinds: $$("#team-usage .kinds > div").map((d) => [d.querySelector("dt").textContent.trim(), d.querySelector("dd").textContent.trim()]),
             tasks: $$("#team-usage .tasks li:not(.more)").map((li) => [...li.children].map((c) => c.textContent.trim())), more: profile.querySelector("#team-usage .more")?.textContent.trim() ?? null,
             none: profile.querySelector("#team-usage .no-usage")?.textContent.trim() ?? null } },
+        faceKinds: $$("#team-roster .pick .face").map(kindOf), profileFace: profile && kindOf(profile.querySelector(".face")), traits: $$("#team-traits .chip").map((c) => c.textContent.trim()), traitsLine: Boolean($("#team-traits")),
         banner: shown($("#team-banner")) ? $("#team-banner").textContent.trim() : null, nobody: shown($("#team-nobody")) ? $("#team-nobody").textContent.trim() : null,
         refused: $$("#team-refused li").map((li) => li.textContent.trim()), controls: $$("#team-view input, #team-view select, #team-view textarea").length,
       };
@@ -961,6 +981,9 @@ const PROBE = `window.probe = (() => {
         rows: $$("#settings-detail .roster .mate-row").map((li) => ({ name: li.querySelector(".name").textContent.trim(), facts: [...li.querySelectorAll(".facts span")].map((f) => f.textContent.trim()),
           edit: Boolean(li.querySelector("[data-edit]")), remove: Boolean(li.querySelector("[data-remove]")), leaving: li.querySelector(".leaving")?.textContent.trim() ?? null })),
         former: $$("#settings-detail .former .mate-row").map((li) => [li.querySelector(".name").textContent.trim(), Boolean(li.querySelector("[data-rehire]"))]),
+        voice: dlg && { ticked: [...dlg.querySelectorAll("[data-trait]")].filter((c) => c.checked).map((c) => c.dataset.trait), disabled: [...dlg.querySelectorAll("[data-trait]")].filter((c) => c.disabled).map((c) => c.dataset.trait),
+          boxes: dlg.querySelectorAll("[data-trait]").length, byHand: dlg.querySelector("[data-voice] .note")?.textContent.trim() ?? null,
+          faces: [...dlg.querySelectorAll(".face-pick")].map((b) => [b.dataset.faceNumber, b.getAttribute("aria-pressed")]), own: dlg.querySelector(".own-picture img") ? "picture" : null, released: window.released ?? [] },
         changes: window.teamChanges, proposed: window.proposed, empty: $(".pane[data-group='team'] .note")?.textContent.trim() ?? null, reads: window.reads };
     },
     levels: async () => {
@@ -1002,7 +1025,8 @@ const PROBE = `window.probe = (() => {
       const note = $("#workers-note");
       return { heading: $("#workers-title").textContent, note: shown(note) ? note.textContent : null,
         rows: $$("#worker-rows .row").map((r) => [r.querySelector(".title").textContent.trim(), r.querySelector(".meta").textContent.trim(), Boolean(r.querySelector(".meta .waiting"))]),
-        faces: $$("#worker-rows .row").map((r) => { const f = r.querySelector(".face"); return f && { initial: f.textContent.trim(), swatch: f.style.getPropertyValue("--swatch"), circle: getComputedStyle(f).borderRadius === "50%" }; }) };
+        faces: $$("#worker-rows .row").map((r) => { const f = r.querySelector(".face"); return f && { initial: f.textContent.trim(), swatch: f.style.getPropertyValue("--swatch"), circle: getComputedStyle(f).borderRadius === "50%" }; }),
+        faceKinds: $$("#worker-rows .row").map((r) => { const f = r.querySelector(".face"); return f && kindOf(f); }) };
     },
     channel: async () => {
       await sleep(300); // the page reads /chat.json when it opens
@@ -1053,7 +1077,7 @@ const PROBE = `window.probe = (() => {
   };
 })();`;
 
-const centre = (page, selector) => page.executeJavaScript(`(() => { const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+const centre = (page, selector) => page.executeJavaScript(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (e.closest("dialog")) e.scrollIntoView({ block: "nearest" }); const b = e.getBoundingClientRect(); // a tall dialog scrolls: a user scrolls to the button first
   return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
 
 async function click(page, { x, y }, clickCount) {

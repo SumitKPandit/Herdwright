@@ -15,11 +15,18 @@ export type Member = {
   effort: string;
   skills: string[] | null;
   usage: MonthUsage | null; // this month's tokens; a coordinator has none shown (Q1505)
+  face: number | null; // T505: her face number, her own picture and her traits; a coordinator has none
+  face_image: string | null;
+  traits: string[];
 };
 
 /** A token figure as `bin/hw-history` writes it (`compact`): k, M or G from a thousand, `n / size` to one decimal as Python formats it. */
 export function compactTokens(n: number): string {
-  for (const [size, unit] of [[1e9, "G"], [1e6, "M"], [1e3, "k"]] as const) {
+  for (const [size, unit] of [
+    [1e9, "G"],
+    [1e6, "M"],
+    [1e3, "k"],
+  ] as const) {
     if (n < size) continue;
     const shown = n / size;
     // shortcut: Python's .1f takes an exact tie (x.25 or x.75) to the even digit, JS toFixed up; every other value rounds the same.
@@ -50,6 +57,9 @@ export function teamShown(assistant: string, read: SettingsRead | null): TeamSho
     effort: own?.effort ?? WORDS.notSet,
     skills: null,
     usage: null,
+    face: null,
+    face_image: null,
+    traits: [],
   };
   const teammates = read.team.teammates.map((t): Member => ({
     key: `teammate:${t.slug}`,
@@ -61,6 +71,9 @@ export function teamShown(assistant: string, read: SettingsRead | null): TeamSho
     effort: t.effort ?? WORDS.notSet,
     skills: t.skills,
     usage: t.tokens_this_month,
+    face: t.face,
+    face_image: t.face_image,
+    traits: t.traits,
   }));
   return { state: "ready", members: [coordinator, ...teammates], modeOff: !read.state.team_mode, nobody: !teammates.length, refused: read.team.problems };
 }

@@ -72,7 +72,7 @@ export class TeamView {
     if (member.key === this.chosen) button.setAttribute("aria-current", "true");
     const text = element("span", "pick-text");
     text.append(element("span", "title", member.name), element("span", "meta cap", member.seniority ?? WORDS.coordinator));
-    button.append(face(member.name, member.colour, "small"), text);
+    button.append(face(member, "small"), text);
     if (member.usage) button.append(element("span", "meta usage", compactTokens(member.usage.total)));
     button.addEventListener("click", () => {
       this.chosen = member.key;
@@ -91,7 +91,7 @@ export class TeamView {
     if (member.colour) line.append(member.colour, " · ");
     line.append(element("span", "cap", member.seniority ?? WORDS.coordinator));
     names.append(element("h3", undefined, member.name), line);
-    head.append(face(member.name, member.colour, "big"), names);
+    head.append(face(member, "big"), names);
     const facts = element("dl", "facts");
     for (const [label, value] of [
       [WORDS.facts.seniority, member.seniority],
@@ -104,6 +104,7 @@ export class TeamView {
       facts.append(fact);
     }
     profile.append(head, facts);
+    if (member.role === "teammate" && member.traits.length) profile.append(this.traits(member.traits));
     if (member.skills) profile.append(this.skills(member.skills));
     if (member.role === "teammate") profile.append(this.usage(member.usage));
     return profile;
@@ -120,7 +121,12 @@ export class TeamView {
       return block;
     }
     const kinds = element("dl", "kinds");
-    for (const [label, tokens] of [[words.input, usage.input], [words.output, usage.output], [words.cacheRead, usage.cache_read], [words.cacheWrite, usage.cache_write]] as const) {
+    for (const [label, tokens] of [
+      [words.input, usage.input],
+      [words.output, usage.output],
+      [words.cacheRead, usage.cache_read],
+      [words.cacheWrite, usage.cache_write],
+    ] as const) {
       const kind = element("div");
       kind.append(element("dt", undefined, label), element("dd", undefined, compactTokens(tokens)));
       kinds.append(kind);
@@ -128,12 +134,25 @@ export class TeamView {
     const tasks = element("ul", "tasks");
     for (const row of usage.tasks.slice(0, TASK_ROWS)) {
       const item = element("li");
-      item.append(element("span", "task-number", `T${row.task}`), element("span", "task-title", row.title ?? ""), element("span", "task-tokens", compactTokens(row.tokens)));
+      item.append(
+        element("span", "task-number", `T${row.task}`),
+        element("span", "task-title", row.title ?? ""),
+        element("span", "task-tokens", compactTokens(row.tokens)),
+      );
       tasks.append(item);
     }
     if (usage.tasks.length > TASK_ROWS) tasks.append(element("li", "more", words.more(usage.tasks.length - TASK_ROWS)));
     block.append(kinds, tasks);
     return block;
+  }
+
+  private traits(traits: string[]): HTMLElement {
+    const line = element("div", "line");
+    line.id = "team-traits";
+    const chips = element("div", "chips");
+    chips.append(...traits.map((trait) => element("span", "chip cap", trait)));
+    line.append(element("span", "k", WORDS.facts.voice), chips);
+    return line;
   }
 
   private skills(skills: string[]): HTMLElement {

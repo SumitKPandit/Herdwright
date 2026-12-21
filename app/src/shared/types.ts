@@ -11,7 +11,15 @@ export type NeedsItem = {
 };
 
 /** One row of `/workers.json`; in team mode it also names the teammate (null: a session with none) and their colour. */
-export type Worker = { session: string; task: string; title: string; hat: string; state: string; teammate?: string | null; colour?: string | null };
+export type Worker = {
+  session: string;
+  task: string;
+  title: string;
+  hat: string;
+  state: string;
+  teammate?: string | null;
+  colour?: string | null;
+} & Partial<TeammateFace>;
 
 /** A tool the coordinator asks to use: Allow or Deny, never Later (Q11). */
 export type PermissionRequest = { id: string; tool: string; input: string };
@@ -70,6 +78,9 @@ export type MonthUsage = {
   total: number;
   tasks: { task: number; title: string | null; tokens: number }[]; // title is null when the task's row is gone (`team.py` LEFT JOIN)
 };
+/** T505: a teammate's face as the window draws it: her face number (null: the letter on her colour) and her own picture as a
+ * data URL (null: none), which the main process makes of the `face_file` that `bin/hw` prints (the window may not load a path). */
+export type TeammateFace = { face: number | null; face_image: string | null };
 /** One teammate, as `bin/hw team list --json` prints it. */
 export type Teammate = {
   slug: string;
@@ -86,10 +97,20 @@ export type Teammate = {
   level_effort: string | null;
   skills: string[];
   tokens_this_month: MonthUsage | null; // null: none of this month's sessions has counted tokens
-};
+  traits: string[]; // T505: the ticked voice traits; empty with a card written by hand or none
+  card_by_hand: boolean; // T505: a voice card with no traits line: hers to edit by hand (the dialog shows no boxes)
+} & TeammateFace;
 /** A removed teammate, kept in the archive with their memory until a re-hire (T489). */
 export type FormerTeammate = { slug: string; name: string; colour: string; seniority: string };
-export type TeamList = { teammates: Teammate[]; problems: { file: string; problem: string }[]; former: FormerTeammate[]; roles: string[]; all_roles_word: string };
+export type TeamList = {
+  teammates: Teammate[];
+  problems: { file: string; problem: string }[];
+  former: FormerTeammate[];
+  roles: string[];
+  all_roles_word: string;
+  trait_names: string[]; // T505: the voice traits the dialog offers, and how many a teammate may have
+  max_traits: number;
+};
 export type SettingsRead = { state: SettingsState; team: TeamList } | { problem: string };
 /** The answer to a change: the new state, or the command's own words for why it was refused. */
 export type SettingsChanged = { state: SettingsState } | { problem: string };
@@ -102,12 +123,17 @@ export type SettingChange =
   | { setting: "model" | "effort" | "variant"; level: string; value: string | null }; // T489: what a seniority level sets
 
 /** T489: a name and a colour to start the add dialog with (`bin/hw team propose`); the name is null when the list has none left. */
-export type Proposal = { name: string | null; slug: string | null; colour: string };
+export type Proposal = { name: string | null; slug: string | null; colour: string; traits: string[]; face: number };
+/** T505: voice traits, a face number and the path of a picture the main process prepared (`team:pick-face`), all optional. */
+export type VoiceAndFace = { traits?: string[]; face?: number; faceImage?: string };
 /** One change of the team the page can name; the main process turns it into one `bin/hw team` command. In an edit a
  * missing key is left as it is and a null model or effort is cleared (the teammate follows their level again). */
 export type TeamChange =
-  | { action: "add"; name: string; colour: string; seniority: string; roles: string[]; model?: string; effort?: string }
-  | { action: "edit"; slug: string; name?: string; colour?: string; roles?: string[]; seniority?: string; model?: string | null; effort?: string | null }
+  | ({ action: "add"; name: string; colour: string; seniority: string; roles: string[]; model?: string; effort?: string } & VoiceAndFace)
+  | ({ action: "edit"; slug: string; name?: string; colour?: string; roles?: string[]; seniority?: string; model?: string | null; effort?: string | null } & {
+      [K in keyof VoiceAndFace]?:
+        VoiceAndFace[K] | null; // null clears: no traits, the letter again, no own picture
+    })
   | { action: "remove" | "rehire"; slug: string };
 /** The answer to a team change: the command's sentence, or its own words for why it was refused. */
 export type TeamChanged = { done: string } | { problem: string };
@@ -122,6 +148,14 @@ export type PinChange = { action: "pin"; task: string; hat: string; slug: string
 export type PinChanged = { done: string } | { problem: string };
 
 /** T501: one message of the team chat, as `bin/hw chat show --json` prints it (the coordinator speaks as "coordinator", colour null). */
-export type TeamChatMessage = { id: number; reply_to: number | null; speaker: string; name: string; colour: string | null; text: string; at: string };
+export type TeamChatMessage = {
+  id: number;
+  reply_to: number | null;
+  speaker: string;
+  name: string;
+  colour: string | null;
+  text: string;
+  at: string;
+} & Partial<TeammateFace>; // T505: the speaker's face now (a coordinator has none)
 /** A task's post in the channel, with how many replies it has and when the last came (null for none). */
 export type TeamChatPost = Omit<TeamChatMessage, "reply_to"> & { reply_to?: null; task: string; replies: number; last_reply: string | null }; // /chat.json sends no reply_to

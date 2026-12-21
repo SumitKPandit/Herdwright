@@ -11,7 +11,7 @@ export const WORDS = {
   coordinator: "Coordinator",
   notSet: "default",
   noSkills: "No skills listed",
-  facts: { seniority: "Seniority", model: "Model", effort: "Effort", skills: "Skills" },
+  facts: { seniority: "Seniority", model: "Model", effort: "Effort", skills: "Skills", voice: "Voice" },
   roster: "Teammates",
   usage: {
     heading: "This month",

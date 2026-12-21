@@ -6,6 +6,7 @@ import sys
 from datetime import datetime
 
 import hwlib
+import hwface
 import hwteam
 
 COORDINATOR = "coordinator"  # the speaker of the coordinator's messages; its shown name is the assistant's (hwlib.assistant_name)
@@ -78,7 +79,14 @@ def post(conn, task_id, speaker, text):
 def thread(conn, task_id):
     """The task's post, then its replies, in the order they were posted (by id: the minute is too coarse)."""
     rows = conn.execute(f"SELECT {MESSAGE} FROM team_chat_messages WHERE task_id=? ORDER BY id", (task_id,))
-    return [dict(r) for r in rows]
+    return with_faces([dict(r) for r in rows])
+
+
+def with_faces(messages):
+    """`messages` each with the `face` and `face_file` its speaker has now (T505): a message keeps the name and colour it was
+    said with, but a teammate who has a face is drawn with it everywhere, so the face is read when the chat is read."""
+    team = {m.slug: m for m in hwteam.read_team(hwlib.PROFILE_DIR)}
+    return [m | hwface.faces_of(hwlib.PROFILE_DIR, team.get(m["speaker"])) for m in messages]
 
 
 def channel(conn):
@@ -87,7 +95,8 @@ def channel(conn):
         "SELECT p.task_id, p.id, p.speaker, p.name, p.colour, p.text, p.at, COUNT(r.id) AS replies, MAX(r.at) AS last_reply "
         "FROM team_chat_messages p LEFT JOIN team_chat_messages r ON r.reply_to = p.id WHERE p.reply_to IS NULL GROUP BY p.id ORDER BY p.id"
     )
-    return [{"task": f"T{r['task_id']}", **{k: r[k] for k in r.keys() if k != "task_id"}} for r in rows]
+    posts = [{"task": f"T{r['task_id']}", **{k: r[k] for k in r.keys() if k != "task_id"}} for r in rows]
+    return with_faces(posts)
 
 
 def announce(conn, task_id, key, **fields):

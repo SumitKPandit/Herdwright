@@ -1,8 +1,9 @@
 // T501: the Team chat page without the DOM: one channel with a post per task, and the thread of the post whose replies
 // were clicked, shown on its right. The app keeps no chat rule: the posts, replies and counts come from `bin/hw chat`.
 import type { TeamChatMessage, TeamChatPost } from "../shared/types.ts";
+import type { FaceOf } from "./face-look.ts";
 
-export type MessageShown = { key: string; face: { name: string; colour: string | null }; name: string; text: string; time: string };
+export type MessageShown = { key: string; face: FaceOf; name: string; text: string; time: string };
 export type PostShown = MessageShown & { replies: string | null };
 
 /** The clock ("HH:MM") for a message of today, the date ("YYYY-MM-DD") for an older one; `at` is local "YYYY-MM-DD HH:MM:SS". */
@@ -12,7 +13,13 @@ export function timeText(at: string, now: Date): string {
 }
 
 export function messageShown(m: Omit<TeamChatMessage, "reply_to">, now: Date): MessageShown {
-  return { key: String(m.id), face: { name: m.name, colour: m.colour }, name: m.name, text: m.text, time: timeText(m.at, now) };
+  return {
+    key: String(m.id),
+    face: { name: m.name, colour: m.colour, face: m.face ?? null, face_image: m.face_image ?? null },
+    name: m.name,
+    text: m.text,
+    time: timeText(m.at, now),
+  };
 }
 
 export function postShown(p: TeamChatPost, now: Date): PostShown {

@@ -196,7 +196,7 @@ export class InboxView {
     row.meta.forEach((part, i) => meta.append(element("span", row.waiting && i === row.meta.length - 1 ? "waiting" : undefined, part)));
     if (row.face) {
       button.classList.add("has-face");
-      button.append(face(row.face.name, row.face.colour, "small"));
+      button.append(face(row.face, "small"));
     }
     button.append(element("span", "title", row.title), meta);
     button.addEventListener("click", () => this.select(row.key));

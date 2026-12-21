@@ -14,6 +14,7 @@ import type {
   TeamChanged,
 } from "../shared/types.ts";
 import type { MainView } from "../main/main-view.ts";
+import type { Prepared } from "../main/face-image.ts";
 
 export type ShownEvent = CoordinatorEvent & { html?: string };
 export type BoardAnswer = { ok: true; body: string } | { ok: false; problem: string };
@@ -40,6 +41,8 @@ export type Api = {
   readSettings(): Promise<SettingsRead>; // T487: every setting and the teammates, as `bin/hw` prints them
   changeSetting(change: SettingChange): Promise<SettingsChanged>; // T487: one change, one `bin/hw configure` command
   changeTeam(change: TeamChange): Promise<TeamChanged>; // T489: one change of the team, one `bin/hw team` command
+  pickFace(): Promise<Prepared | null>; // T505: the system picker, and a 256 x 256 PNG made of the pick in a temporary file; null when cancelled
+  releaseFace(path: string): void; // T505: removes a prepared picture the dialog will not use
   proposeTeammate(shown: string[]): Promise<Proposal | { problem: string }>; // T489: a name and a colour to start the add dialog with
   changePin(change: PinChange): Promise<PinChanged>; // T509: pin or unpin one step, one `bin/hw team` command
   readPins(): Promise<PinsRead>; // T509: the pins that hold, from `bin/hw team pins --json`

@@ -3,6 +3,7 @@
 // one TeamChange carrying only what changed. Whether a name is free, a colour valid or an effort taken is the command's
 // to say: a refusal comes back as its sentence and the dialog stays as it was.
 import type { FormerTeammate, ModelChoice, Proposal, SettingsState, TeamChange, TeamChanged, TeamList, Teammate } from "../shared/types.ts";
+import type { Prepared } from "../main/face-image.ts";
 import { effortFor } from "./model-picker.ts";
 import { WORDS } from "./settings-words.ts";
 import type { OptionShown } from "./settings-model.ts";
@@ -10,6 +11,8 @@ import type { OptionShown } from "./settings-model.ts";
 export type RosterBridge = {
   propose(shown: string[]): Promise<Proposal | { problem: string }>;
   change(change: TeamChange): Promise<TeamChanged>;
+  pickFace(): Promise<Prepared | null>; // T505: the system picker and a 256 x 256 PNG made of the pick; null when cancelled
+  release(path: string): void; // T505: removes a prepared picture the dialog will not use
 };
 export type RowShown = {
   slug: string;
@@ -32,6 +35,8 @@ export type FormShown = {
   levelHint: string;
   model: { options: OptionShown[]; value: string | null; sameAs: string };
   effort: { offered: boolean; options: OptionShown[]; value: string | null; sameAs: string };
+  voice: { handWritten: boolean; max: number; options: { id: string; label: string; ticked: boolean; disabled: boolean }[] }; // T505: no boxes for a card written by hand
+  face: { candidates: number[]; chosen: number | null; picture: string | null }; // T505: the six on offer, the one picked, her own picture (a data URL)
   roleNote: string | null;
   suggest: boolean;
   nameHint: string;
@@ -50,17 +55,23 @@ type Draft = {
   seniority: string;
   model: string | null;
   effort: string | null;
+  traits: string[];
+  face: number | null;
+  faceBlock: number; // the first of the six faces on offer
+  picture: { path: string; preview: string } | null; // an own picture picked in this dialog
+  drawn: boolean; // "Use the drawn face": her own picture is taken away
 };
 type OpenForm = { kind: "add" | "edit"; slug: string | null; draft: Draft; shown: string[]; noName: boolean; problem: string | null };
 type OpenRemoval = { kind: "remove"; slug: string; problem: string | null }; // a removal holds no draft
 type Open = OpenForm | OpenRemoval;
 
+const FACES_AT_ONCE = 6; // bin/lib/hwface.py: BLOCK
 const PICKER_COLOUR = /^#[0-9a-f]{6}$/i; // what a colour picker can show; a colour word is kept as it is until the user picks one
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 const steps = (open: Teammate["open_steps"]) => open.map((s) => `the ${s.hat} of T${s.task}`).join(" and ");
 
 export class RosterModel {
-  private team: TeamList = { teammates: [], problems: [], former: [], roles: [], all_roles_word: "" };
+  private team: TeamList = { teammates: [], problems: [], former: [], roles: [], all_roles_word: "", trait_names: [], max_traits: 0 };
   private state!: SettingsState;
   private models: ModelChoice[] = [];
   private open: Open | null = null;
@@ -120,17 +131,29 @@ export class RosterModel {
       seniority: levels[Math.floor(levels.length / 2)] ?? "",
       model: null,
       effort: null,
+      traits: [],
+      face: null,
+      faceBlock: 0,
+      picture: null,
+      drawn: false,
     }; // the middle level, as Mid of junior, mid, senior
     const open: OpenForm = { kind: "add", slug: null, draft, shown: [], noName: false, problem: null };
     this.open = open;
     await this.propose(open);
+    draft.traits = this.proposedTraits;
+    draft.face = draft.faceBlock = this.proposedFace;
   }
+
+  private proposedTraits: string[] = [];
+  private proposedFace = 0;
 
   private async propose(open: OpenForm): Promise<void> {
     const answer = await this.bridge.propose([...open.shown]);
     if ("problem" in answer) return void (open.problem = answer.problem);
     open.draft.name = answer.name ?? "";
     open.draft.colour = answer.colour;
+    this.proposedTraits = answer.traits;
+    this.proposedFace = answer.face;
     open.noName = answer.name === null;
     if (answer.slug) open.shown.push(answer.slug);
   }
@@ -155,6 +178,11 @@ export class RosterModel {
       seniority: m.seniority,
       model: m.model,
       effort: m.effort,
+      traits: [...m.traits],
+      face: m.face,
+      faceBlock: m.face === null ? 0 : m.face - (m.face % FACES_AT_ONCE),
+      picture: null,
+      drawn: false,
     };
     this.open = { kind: "edit", slug, draft, shown: [], noName: false, problem: null };
   }
@@ -165,6 +193,8 @@ export class RosterModel {
   }
 
   close(): void {
+    const draft = this.open && this.open.kind !== "remove" ? this.open.draft : null;
+    if (draft?.picture) this.bridge.release(draft.picture.path);
     this.open = null;
   }
 
@@ -214,6 +244,49 @@ export class RosterModel {
   setEffort(effort: string | null): void {
     this.form().effort = effort;
     this.touched();
+  }
+  toggleTrait(id: string): void {
+    const draft = this.form();
+    if (draft.traits.includes(id)) draft.traits = draft.traits.filter((t) => t !== id);
+    else if (draft.traits.length < this.team.max_traits && this.team.trait_names.includes(id) && !this.handWritten()) draft.traits.push(id);
+    this.touched();
+  }
+  setFace(face: number): void {
+    this.form().face = face;
+    this.touched();
+  }
+  /** "Show others": the next six faces, the first of them chosen. */
+  moreFaces(): void {
+    const draft = this.form();
+    draft.faceBlock += FACES_AT_ONCE;
+    draft.face = draft.faceBlock;
+    this.touched();
+  }
+  /** "Upload your own": true when a picture was prepared; the user cancelling is no change, a refusal is the dialog's sentence. */
+  async uploadFace(): Promise<boolean> {
+    const draft = this.form();
+    const picked = await this.bridge.pickFace();
+    if (picked === null) return false;
+    if ("problem" in picked) {
+      this.open!.problem = picked.problem;
+      return false;
+    }
+    if (draft.picture) this.bridge.release(draft.picture.path);
+    draft.picture = picked;
+    draft.drawn = false;
+    this.touched();
+    return true;
+  }
+  /** "Use the drawn face": her own picture, picked now or kept, is taken away. */
+  useDrawnFace(): void {
+    const draft = this.form();
+    if (draft.picture) this.bridge.release(draft.picture.path);
+    draft.picture = null;
+    draft.drawn = true;
+    this.touched();
+  }
+  private handWritten(): boolean {
+    return this.open?.kind === "edit" && (this.mate(this.open.slug)?.card_by_hand ?? false);
   }
 
   // ------------------------------------------------------------------ what the dialog shows
@@ -265,6 +338,21 @@ export class RosterModel {
         value: draft.effort,
         sameAs: WORDS.roster.sameAs(level, levelChoice[second] ?? WORDS.teammates.notSet),
       },
+      voice: {
+        handWritten: this.handWritten(),
+        max: this.team.max_traits,
+        options: this.team.trait_names.map((id) => ({
+          id,
+          label: capital(id),
+          ticked: draft.traits.includes(id),
+          disabled: !draft.traits.includes(id) && draft.traits.length >= this.team.max_traits,
+        })),
+      },
+      face: {
+        candidates: Array.from({ length: FACES_AT_ONCE }, (_, i) => draft.faceBlock + i),
+        chosen: draft.face,
+        picture: draft.picture?.preview ?? (draft.drawn ? null : (mate?.face_image ?? null)),
+      },
       roleNote: changedRoles ? WORDS.roster.roleNote(mate!.name) : null,
       suggest: open.kind === "add",
       nameHint: open.kind === "edit" ? "" : open.noName ? WORDS.roster.noNameLeft : WORDS.roster.proposedHint,
@@ -315,7 +403,12 @@ export class RosterModel {
       ...(d.model === null ? {} : { model: d.model }),
       ...(d.effort === null || this.state.choice_keys[1] !== "effort" ? {} : { effort: d.effort }),
     };
-    return { action: "add", name: d.name, colour: d.colour, seniority: d.seniority, roles, ...own };
+    const voice = {
+      ...(d.traits.length ? { traits: [...d.traits] } : {}),
+      ...(d.face === null ? {} : { face: d.face }),
+      ...(d.picture ? { faceImage: d.picture.path } : {}),
+    };
+    return { action: "add", name: d.name, colour: d.colour, seniority: d.seniority, roles, ...own, ...voice };
   }
 
   private editChange(open: OpenForm): TeamChange | null {
@@ -328,6 +421,10 @@ export class RosterModel {
     if (d.seniority !== m.seniority) change.seniority = d.seniority;
     if (d.model !== m.model) change.model = d.model;
     if (this.state.choice_keys[1] === "effort" && d.effort !== m.effort) change.effort = d.effort;
+    if (!m.card_by_hand && d.traits.join() !== m.traits.join()) change.traits = d.traits.length ? [...d.traits] : null;
+    if (d.face !== null && d.face !== m.face) change.face = d.face;
+    if (d.picture) change.faceImage = d.picture.path;
+    else if (d.drawn && m.face_image !== null) change.faceImage = null;
     return Object.keys(change).length > 2 ? change : null;
   }
 
@@ -337,7 +434,7 @@ export class RosterModel {
       if (this.open) this.open.problem = answer.problem;
       return false;
     }
-    this.open = null;
+    this.close();
     return true;
   }
 

@@ -30,6 +30,8 @@ contextBridge.exposeInMainWorld("herdwright", {
   changeSetting: (change: unknown) => ipcRenderer.invoke("settings:change", change),
   changeTeam: (change: unknown) => ipcRenderer.invoke("team:change", change),
   proposeTeammate: (shown: string[]) => ipcRenderer.invoke("team:propose", shown),
+  pickFace: () => ipcRenderer.invoke("team:pick-face"),
+  releaseFace: (path: string) => ipcRenderer.send("team:release-face", path),
   changePin: (change: unknown) => ipcRenderer.invoke("pin:change", change),
   readPins: () => ipcRenderer.invoke("pin:read"),
   settingsModels: (runtime: string) => ipcRenderer.invoke("settings:models", runtime),

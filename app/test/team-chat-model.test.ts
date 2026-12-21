@@ -33,7 +33,7 @@ const reply = (id: number, speaker: string, name: string, colour: string | null,
 test("a post is its picture, name, text, time and reply count and carries no label", () => {
   assert.deepEqual(postShown(post(1, 12, "2026-12-21 11:00:00"), NOW), {
     key: "T1",
-    face: { name: "Zed", colour: null },
+    face: { name: "Zed", colour: null, face: null, face_image: null },
     name: "Zed",
     text: "T1 · Task 1",
     time: "09:30",
@@ -56,7 +56,13 @@ test("Zed's replies have the shape of a teammate's", () => {
   const zed = messageShown(reply(1, "coordinator", "Zed", null, "Merged story/x into main."), NOW);
   const maya = messageShown(reply(2, "maya", "Maya", "teal", "Starting on the guard."), NOW);
   assert.deepEqual(Object.keys(zed), Object.keys(maya));
-  assert.deepEqual(maya, { key: "2", face: { name: "Maya", colour: "teal" }, name: "Maya", text: "Starting on the guard.", time: "10:05" });
+  assert.deepEqual(maya, {
+    key: "2",
+    face: { name: "Maya", colour: "teal", face: null, face_image: null },
+    name: "Maya",
+    text: "Starting on the guard.",
+    time: "10:05",
+  });
 });
 
 test("a click on the replies opens that task's thread, another replaces it, closing hides it", () => {

@@ -9,6 +9,7 @@ import _load  # noqa: F401  (puts bin/lib on sys.path)
 
 import hwemployee as emp
 import hwteam
+import hwvoice
 from test_hw_assign import AssignCase
 
 HATS = {"plan", "build", "qa", "review", "analyst"}
@@ -397,6 +398,10 @@ class TeamListAsJson(TeamCase):
                     "level_effort": None,
                     "skills": [],
                     "tokens_this_month": None,
+                    "traits": [],
+                    "face": None,
+                    "face_file": None,
+                    "card_by_hand": True,
                 },
                 {
                     "slug": "maya",
@@ -413,6 +418,10 @@ class TeamListAsJson(TeamCase):
                     "level_effort": None,
                     "skills": [],
                     "tokens_this_month": None,
+                    "traits": [],
+                    "face": None,
+                    "face_file": None,
+                    "card_by_hand": True,
                 },
             ],
         )
@@ -423,6 +432,8 @@ class TeamListAsJson(TeamCase):
         self.teammate("maya", seniority="senior", colour="teal", model="claude-sonnet-5-5", effort="high")
         [maya] = self.listed()["teammates"]
         maya.pop("tokens_this_month", None)  # the key T510 adds
+        for added in ("traits", "face", "face_file", "card_by_hand"):  # the keys T505 adds
+            maya.pop(added)
         self.assertEqual(
             maya,
             {
@@ -506,9 +517,7 @@ class TeamListAsJson(TeamCase):
     def test_uncounted_and_earlier_month_sessions_make_no_row(self):
         """T510 Story 2: a task with only uncounted sessions, or only earlier months, has no row."""
         self.teammate("maya")
-        with self.month_sessions(
-            "maya", (50, False, "05 09:00", None), (51, True, "05 09:00", self.kinds(700)), (52, False, "06 09:00", self.kinds(10))
-        ):
+        with self.month_sessions("maya", (50, False, "05 09:00", None), (51, True, "05 09:00", self.kinds(700)), (52, False, "06 09:00", self.kinds(10))):
             [maya] = self.listed()["teammates"]
         self.assertEqual([row["task"] for row in maya["tokens_this_month"]["tasks"]], [52])
 
@@ -525,7 +534,11 @@ class TeamListAsJson(TeamCase):
         self.assertEqual(self.listed()["all_roles_word"], hwteam.ALL_ROLES)
 
     def test_no_team_folder_is_an_empty_list(self):
-        self.assertEqual(self.listed(), {"teammates": [], "problems": [], "level_problems": [], "former": [], "roles": list(emp.hat_names()), "all_roles_word": hwteam.ALL_ROLES})
+        self.assertEqual(
+            self.listed(),
+            {"teammates": [], "problems": [], "level_problems": [], "former": [], "roles": list(emp.hat_names()), "all_roles_word": hwteam.ALL_ROLES}
+            | {"trait_names": list(hwvoice.TRAITS), "max_traits": hwvoice.MAX_TRAITS},  # T505
+        )
         self.assertFalse((self.profile / "team").exists())
 
     def test_a_level_the_runtime_refuses_is_listed_and_does_not_stop_the_list(self):

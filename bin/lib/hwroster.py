@@ -7,7 +7,9 @@ import colorsys
 import os
 import shutil
 
+import hwface
 import hwteam
+import hwvoice
 from hwteam import ARCHIVE, COLOUR, HEADER_KEYS, team_folder
 
 GOLDEN_ANGLE = 137.508  # degrees of hue between one proposed colour and the next
@@ -49,9 +51,10 @@ def rehire_hint(mate):
 
 
 def propose(profile, shown=()):
-    """{"name", "slug", "colour"} to start the add dialog with: the first name of the built-in list that no teammate (any
+    """{"name", "slug", "colour", "traits", "face"} to start the add dialog with: the first name of the built-in list that no teammate (any
     letter case), no former teammate and none of the slugs `shown` has; the name and slug are None when none is left. The
-    colour is a `#rrggbb` no teammate holds (a colour word counts as none). Writes nothing."""
+    colour is a `#rrggbb` no teammate holds (a colour word counts as none). The traits are the two the fewest hold and the face
+    starts a block of faces none of the team's is in (T505). Writes nothing."""
     team, _ = hwteam.load_team(profile)
     known = [*team, *former_teammates(profile)]
     names, slugs = {m.name.lower() for m in known}, {m.slug for m in known} | set(shown)
@@ -60,7 +63,13 @@ def propose(profile, shown=()):
     step = len(team)
     while (colour := hue_colour(step)) in held:
         step += 1
-    return {"name": name, "slug": hwteam.slug_for(name) if name else None, "colour": colour}
+    return {
+        "name": name,
+        "slug": hwteam.slug_for(name) if name else None,
+        "colour": colour,
+        "traits": hwvoice.propose_traits(team),
+        "face": hwface.propose_face(team),
+    }
 
 
 def hue_colour(step):
@@ -94,6 +103,26 @@ def check_colour(colour):
     return colour.lower()
 
 
+def checked(check, value, *more):
+    """`check(value)` with its ValueError as a RosterError (hwvoice and hwface cannot import this module's error)."""
+    try:
+        return check(value, *more)
+    except ValueError as e:
+        raise RosterError(str(e)) from None
+
+
+def read_picture(path):
+    """The bytes of the picture file `path` if `hwface.check_picture` takes it, else a RosterError."""
+    try:
+        if os.stat(path).st_size > hwface.MAX_BYTES:
+            raise RosterError(f"{os.path.basename(path)} is over {hwface.MAX_BYTES // 1024} KB")
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError as e:
+        raise RosterError(f"could not read {path}: {e.strerror or e}") from None
+    return checked(hwface.check_picture, data, os.path.basename(path))
+
+
 def check_text(text, slug, runtime):
     """The Teammate `text` makes, or a RosterError with the reader's own sentence (and the effort rule `team check` uses)."""
     try:
@@ -123,6 +152,17 @@ def header_text(fields):
     return "---\n" + "".join(f"{key}: {fields[key]}\n" for key in HEADER_KEYS if fields.get(key)) + "---\n"
 
 
+def with_card_text(card):
+    return card + "\n" if card else ""
+
+
+def replace_card(text, card):
+    """`text` with the voice card below its header replaced by `card` (none: removed); the header's bytes stay."""
+    lines = text.splitlines(keepends=True)
+    end = next(i for i, line in enumerate(lines[1:], 1) if line.strip() == "---")
+    return "".join(lines[: end + 1]) + with_card_text(card)
+
+
 def rewrite_header(text, changes):
     """`text` with the header lines of `changes` ({key: value, or None to remove the key}) replaced, removed or added
     before the closing `---`: every other byte stays, so an edit touches only what it names."""
@@ -145,10 +185,10 @@ def rewrite_header(text, changes):
 
 
 def write_whole(path, text):
-    """Write `text` as `path` by a file beside it and a rename: the file is the old one or the new one, never half."""
+    """Write `text` (bytes for a picture) as `path` by a file beside it and a rename: the file is the old one or the new one, never half."""
     tmp = path.with_name(f".{path.name}.tmp")
     try:
-        tmp.write_text(text)
+        tmp.write_bytes(text) if isinstance(text, bytes) else tmp.write_text(text)
         os.replace(tmp, path)
     except OSError as e:
         tmp.unlink(missing_ok=True)
@@ -215,14 +255,18 @@ def start_team(profile, runtime):
 # ---------------------------------------------------------------- the five writes
 
 
-def hire(profile, runtime, name, colour, seniority, roles, model="", effort=""):
-    """Write a new teammate: `team/<slug>.md` (no voice card) and the folder for their memory; the slug comes from the name.
-    A model or effort is written only when given (a teammate without follows their level). Returns the Teammate."""
+def hire(profile, runtime, name, colour, seniority, roles, model="", effort="", traits=None, face=None, picture=None):
+    """Write a new teammate: `team/<slug>.md` and the folder for their memory; the slug comes from the name. The voice card
+    is made from `traits` (ids as written, `direct, concise`) and is empty without; `face` is the number as written and
+    `picture` the bytes of her own picture (read_picture). A model or effort is written only when given (a teammate
+    without follows their level). Returns the Teammate."""
     name = check_name(profile, name, adding=True)
     slug = hwteam.slug_for(name)
     fields = {"name": name, "colour": check_colour(colour), "seniority": seniority, "roles": roles_text(roles), "status": "active"}
     fields |= {"model": model, "effort": effort}
-    text = header_text(fields)
+    ids = checked(hwvoice.check_traits, traits) if traits is not None else []
+    fields |= {"traits": ", ".join(ids), "face": str(checked(hwface.check_face, face)) if face is not None else ""}
+    text = header_text(fields) + with_card_text(hwvoice.voice_card(ids))
     mate = check_text(text, slug, runtime)
     path = teammate_file(profile, slug)
     if path.exists() or (path.parent / slug).exists():
@@ -232,8 +276,11 @@ def hire(profile, runtime, name, colour, seniority, roles, model="", effort=""):
         team_folder(profile).mkdir(parents=True, exist_ok=True)
         write_whole(path, text)
         (path.parent / slug).mkdir()
+        if picture:
+            write_whole(path.parent / slug / hwface.FACE_FILE, picture)
     except (RosterError, OSError) as e:
         path.unlink(missing_ok=True)
+        shutil.rmtree(path.parent / slug, ignore_errors=True)  # `hire` found no such folder above
         if made_team:
             shutil.rmtree(team_folder(profile), ignore_errors=True)
         raise e if isinstance(e, RosterError) else RosterError(f"could not add {name}: {e.strerror or e}") from None
@@ -258,9 +305,10 @@ def usable(profile, slug):
     raise RosterError(f"no teammate {slug} (bin/hw team list)")
 
 
-def amend(profile, runtime, slug, changes):
-    """Change the header lines of teammate `slug` named in `changes` ({key: value, None to remove}) and nothing else.
-    Refused for a teammate who is leaving."""
+def amend(profile, runtime, slug, changes, picture=None, drop_picture=False):
+    """Change the header lines of teammate `slug` named in `changes` ({key: value, None to remove}) and nothing else; new
+    `traits` (or none) replace the voice card too, which is refused for a card written by hand. `picture`: the bytes of her
+    new own picture, `drop_picture`: remove it. Refused for a teammate who is leaving."""
     mate = usable(profile, slug)
     if mate.status == "leaving":
         raise RosterError(f"{mate.name} is leaving: a teammate who has been removed cannot be changed")
@@ -271,10 +319,25 @@ def amend(profile, runtime, slug, changes):
         changes["colour"] = check_colour(changes["colour"])
     if "roles" in changes:
         changes["roles"] = roles_text(changes["roles"])
+    if "traits" in changes and mate.voice_card and not mate.traits:
+        raise RosterError(f"{mate.name}'s voice card is written by hand: edit team/{slug}.md to change it")
+    ids = []
+    if changes.get("traits") is not None:
+        ids = checked(hwvoice.check_traits, changes["traits"])
+        changes["traits"] = ", ".join(ids)
+    if changes.get("face") is not None:
+        changes["face"] = str(checked(hwface.check_face, changes["face"]))
     path = teammate_file(profile, slug)
     text = rewrite_header(path.read_text(), changes)
+    if "traits" in changes:
+        text = replace_card(text, hwvoice.voice_card(ids))
     check_text(text, slug, runtime)
     write_whole(path, text)
+    if picture:
+        ensure_memory_folder(profile, slug)
+        write_whole(team_folder(profile) / slug / hwface.FACE_FILE, picture)
+    elif drop_picture:
+        (team_folder(profile) / slug / hwface.FACE_FILE).unlink(missing_ok=True)
 
 
 def steps_text(open_steps):

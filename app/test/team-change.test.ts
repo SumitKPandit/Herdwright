@@ -108,8 +108,9 @@ test("a change of a shape the page never makes runs nothing", async () => {
 });
 
 test("a proposal is one team propose command and the slugs already shown go with --not", async () => {
-  const run = deps(said(JSON.stringify({ name: "Noor", slug: "noor", colour: "#8c33cc" }) + "\n"));
-  assert.deepEqual(await proposeTeammate(FOLDER, ["kai", "noor"], run.d), { name: "Noor", slug: "noor", colour: "#8c33cc" });
+  const proposal = { name: "Noor", slug: "noor", colour: "#8c33cc", traits: ["dry", "concise"], face: 12 };
+  const run = deps(said(JSON.stringify(proposal) + "\n"));
+  assert.deepEqual(await proposeTeammate(FOLDER, ["kai", "noor"], run.d), proposal);
   assert.deepEqual(run.calls[0].args, ["team", "propose", "--json", "--not", "kai", "--not", "noor"]);
   const none = deps(refused("hw: nothing\n"));
   assert.deepEqual(await proposeTeammate(FOLDER, [], none.d), { problem: "nothing" });
@@ -130,4 +131,66 @@ test("a level's model is one configure --level command", async () => {
   );
   const bad = await changeSetting(FOLDER, { setting: "model", level: "--step", value: "haiku" }, run.d);
   assert.deepEqual(bad, { problem: "That is not a change the Settings page can make." });
+});
+
+// T505
+const PICTURE = "/tmp/herdwright-face-9/face.png";
+const owning = (...paths: string[]) => {
+  const released: string[] = [];
+  return { pictures: { owns: (path: string) => paths.includes(path), release: (path: string) => void released.push(path) }, released };
+};
+
+test("traits and faces become flags", async () => {
+  const run = deps(said("ok\n"));
+  const { pictures, released } = owning(PICTURE);
+  await changeTeam(
+    FOLDER,
+    { action: "add", name: "Kai", colour: "#2f9e8f", seniority: "mid", roles: ["all"], traits: ["direct", "concise"], face: 17, faceImage: PICTURE },
+    run.d,
+    pictures,
+  );
+  await changeTeam(FOLDER, { action: "edit", slug: "kai", traits: ["warm"], face: 18, faceImage: PICTURE }, run.d, pictures);
+  await changeTeam(FOLDER, { action: "edit", slug: "kai", traits: null, face: null, faceImage: null }, run.d, pictures);
+  assert.deepEqual(
+    run.calls.map((c) => c.args),
+    [
+      [
+        ...["team", "add", "--name", "Kai", "--colour", "#2f9e8f", "--seniority", "mid", "--roles", "all"],
+        ...["--traits", "direct,concise", "--face", "17", "--face-image", PICTURE],
+      ],
+      ["team", "edit", "kai", "--traits", "warm", "--face", "18", "--face-image", PICTURE],
+      ["team", "edit", "kai", "--clear", "traits", "--clear", "face", "--clear", "face-image"],
+    ],
+  );
+  assert.deepEqual(released, [PICTURE, PICTURE]); // a picture is removed once its command has been run
+});
+
+test("a picture the app did not prepare, or a trait or face of a shape the page never sends, runs nothing", async () => {
+  const run = deps(said("ok\n"));
+  const { pictures } = owning(PICTURE);
+  const base = { action: "edit", slug: "kai" } as const;
+  const bad = [
+    { ...base, faceImage: "/Users/someone/secret.png" },
+    { ...base, faceImage: "../../etc/passwd" },
+    { ...base, face: -1 },
+    { ...base, face: 1.5 },
+    { ...base, face: "3" },
+    { ...base, traits: ["--face"] },
+    { ...base, traits: [] },
+    { ...base, traits: "warm" },
+  ] as unknown as TeamChange[];
+  for (const change of bad)
+    assert.deepEqual(
+      await changeTeam(FOLDER, change, run.d, pictures),
+      { problem: "That is not a change the Settings page can make." },
+      JSON.stringify(change),
+    );
+  assert.deepEqual(run.calls, []);
+});
+
+test("a refused change keeps its prepared picture so the dialog can try again", async () => {
+  const run = deps(refused("hw: Kai is already on the team\n"));
+  const { pictures, released } = owning(PICTURE);
+  await changeTeam(FOLDER, { action: "add", name: "kai", colour: "#2f9e8f", seniority: "mid", roles: ["all"], faceImage: PICTURE }, run.d, pictures);
+  assert.deepEqual(released, []);
 });

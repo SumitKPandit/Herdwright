@@ -97,10 +97,10 @@ def running_workers():
 
 
 def teammate_shown(team, slug):
-    """The `teammate` and `colour` of a /workers.json row: the name and colour of the teammate's file, the slug alone when
-    the file cannot be read, nothing for a session with no teammate."""
+    """The `teammate`, `colour`, `face` and `face_file` of a /workers.json row: the name and colour of the teammate's file and
+    her face (T505), the slug alone when the file cannot be read, nothing for a session with no teammate."""
     mate = team.get(slug)
-    return {"teammate": mate.name if mate else slug, "colour": (mate.colour or None) if mate else None}
+    return {"teammate": mate.name if mate else slug, "colour": (mate.colour or None) if mate else None} | hwface.faces_of(PROFILE_DIR, mate)
 
 
 def plan_to_approve(task):

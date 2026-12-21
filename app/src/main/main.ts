@@ -15,6 +15,7 @@ import { confirmQuit } from "./quit.ts";
 import { keepRunnerServer } from "./runner-server.ts";
 import { renderCardText, renderReply } from "./reply.ts";
 import { describeFile, removeOldPastes, savePastedImage } from "./attachments.ts";
+import { addFaceImages, Pictures, realDeps, withFaceImages } from "./face-image.ts";
 import {
   checkTools,
   cloneFolder,
@@ -155,7 +156,9 @@ ipcMain.handle("files:paste", (_event, bytes: Uint8Array) => describeFile(savePa
 ipcMain.handle("model:choices", () => started.coordinator?.choices() ?? []);
 ipcMain.handle("model:pick", (_event, choice: ModelChoice, effort?: string) => started.coordinator?.pick(choice, effort));
 ipcMain.handle("permission:answer", (_event, id: string, allow: boolean) => started.coordinator?.answerPermission(id, allow));
-ipcMain.handle("board:get", (_event, path: string) => (folder ? boardGet(join(folder, "profile"), path) : { ok: false, problem: "no Herdwright folder" }));
+ipcMain.handle("board:get", async (_event, path: string) =>
+  folder ? withFaceImages(await boardGet(join(folder, "profile"), path), path) : { ok: false, problem: "no Herdwright folder" },
+);
 ipcMain.handle("open:external", (_event, url: string) => {
   if (isWebLink(url)) void shell.openExternal(url);
 });
@@ -197,9 +200,20 @@ ipcMain.handle(
   (_event, runtime: Runtime) => runtime === "opencode" && !readJson(join(folder!, "profile", "config", "opencode.json")).model,
 );
 ipcMain.handle("setup:models", () => modelChoices(folder!, setupDeps()));
-ipcMain.handle("settings:read", () => readSettings(folder!, setupDeps()));
+// T505: a teammate's own picture is made here from the one the user picks, and reaches the window as a data URL
+const pictures = new Pictures(realDeps((path) => nativeImage.createFromPath(path)));
+ipcMain.handle("settings:read", async () => addFaceImages(await readSettings(folder!, setupDeps())));
 ipcMain.handle("settings:change", (_event, change: SettingChange) => changeSetting(folder!, change, setupDeps()));
-ipcMain.handle("team:change", (_event, change: TeamChange) => changeTeam(folder!, change, setupDeps()));
+ipcMain.handle("team:change", (_event, change: TeamChange) => changeTeam(folder!, change, setupDeps(), pictures));
+ipcMain.handle("team:pick-face", async () => {
+  const chosen = await dialog.showOpenDialog(window!, {
+    properties: ["openFile"],
+    message: "Pick a picture for the face",
+    filters: [{ name: "Pictures", extensions: ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "tif", "tiff"] }],
+  });
+  return chosen.canceled ? null : pictures.prepare(chosen.filePaths[0]);
+});
+ipcMain.on("team:release-face", (_event, path: string) => pictures.release(path));
 ipcMain.handle("team:propose", (_event, shown: string[]) => proposeTeammate(folder!, shown, setupDeps()));
 ipcMain.handle("pin:change", (_event, change: PinChange) => changePin(folder!, change, setupDeps()));
 ipcMain.handle("pin:read", () => readPins(folder!, setupDeps()));
@@ -241,6 +255,7 @@ function addSidebarItem(): void {
   });
 }
 app.on("window-all-closed", () => app.quit());
+app.on("will-quit", () => pictures.releaseAll()); // a picture prepared and never used
 
 let quitting = false;
 app.on("before-quit", (event) => {

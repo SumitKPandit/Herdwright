@@ -50,6 +50,23 @@ class ThreadTests(ChatCase):
         self.assertEqual((reply["name"], reply["colour"], reply["text"]), ("Maya", "teal", "Starting on the thread view."))
         self.assertRegex(reply["at"], SECONDS)
 
+    def test_each_message_carries_its_speakers_current_face_and_picture(self):
+        """T505 (D4): a teammate who has a face shows it in the chat instead of the letter, read when the chat is read."""
+        hwchat.post(self.conn, 20, "maya", "Before.")
+        self.teammate("maya", face="7")
+        picture = self.profile / "team" / "maya" / "face.png"
+        picture.write_bytes(b"png")
+        post, reply = self.shown()
+        self.assertEqual((reply["face"], reply["face_file"]), (7, str(picture)))
+        self.assertEqual((post["face"], post["face_file"]), (None, None))  # the coordinator has none
+        [channel_post] = json.loads(self.request_channel())
+        self.assertEqual((channel_post["face"], channel_post["face_file"]), (None, None))
+        self.teammate("maya")
+        self.assertEqual(self.shown()[1]["face"], None)  # a face taken away is gone from what she said before
+
+    def request_channel(self):
+        return json.dumps(hwchat.channel(self.conn))
+
     def test_a_thread_holds_only_its_tasks_messages_in_the_order_posted(self):
         self.new_task(21)
         for tid, text in ((20, "one"), (21, "two"), (20, "three"), (21, "four"), (21, "five")):

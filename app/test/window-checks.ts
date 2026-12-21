@@ -626,6 +626,7 @@ test("with team mode off the sidebar's Workers heading, note and rows are today'
       ["T12 Widget", "S41qawaits on you", true],
     ],
     faces: [null, null],
+    faceKinds: [null, null],
   });
   assert.deepEqual([seen.workersNone.heading, seen.workersNone.note, seen.workersNone.rows], ["Workers", "No worker is running.", []]);
 });
@@ -848,13 +849,80 @@ test("adding a teammate through the real dialog is one team add", () => {
   );
   assert.deepEqual(open.proposed, [[]], "the name and colour were asked of bin/hw");
   const added = seen.rosterAdded;
-  assert.deepEqual(added.changes, [{ action: "add", name: "Zoe", colour: "#2f9e8f", seniority: "junior", roles: ["build", "qa"] }]);
+  assert.deepEqual(added.changes, [
+    { action: "add", name: "Zoe", colour: "#2f9e8f", seniority: "junior", roles: ["build", "qa"], traits: ["direct", "concise"], face: 40 },
+  ]);
   assert.equal(added.dialog.open, false);
   assert.deepEqual(
     added.rows.map((r: { name: string }) => r.name),
     ["Maya", "Ben", "Iris", "Zoe"],
     "the page read again and lists the new teammate",
   );
+});
+
+// T505 (D2, D4): a drawn face, her own picture or the letter, wherever the circle is drawn; the traits on the Team page; the dialog's voice and face
+test("the Team page draws a teammate's drawn face and lists her traits; one with neither looks as before", () => {
+  assert.deepEqual(seen.teamFaces.faceKinds, ["letter", "drawing", "picture", "letter"]); // Aria (the coordinator), Maya, Ben, Iris
+  assert.deepEqual([seen.teamFaces.profileFace, seen.teamFaces.traits], ["drawing", ["direct", "concise"]]);
+  assert.deepEqual([seen.teamFacesOwn.profileFace, seen.teamFacesOwn.traitsLine], ["picture", false]); // her picture wins over her number
+  assert.deepEqual([seen.teamFacesLetter.profileFace, seen.teamFacesLetter.traitsLine], ["letter", false]);
+  assert.deepEqual(
+    seen.teamOpen.roster.map((p: Pick) => p.initial),
+    ["A", "M", "B", "I"],
+    "no face anywhere: the letters of today",
+  );
+});
+
+test("the sidebar's Teammates rows draw the same face: drawn, her own picture, or the letter", () => {
+  assert.deepEqual(seen.teamSidebarFaces.faceKinds, ["drawing", "picture", "letter"]);
+});
+
+test("the add dialog offers the proposed traits and six faces, and Upload shows her own picture", () => {
+  const r = seen.rosterAddFaces.voice;
+  assert.deepEqual(r.ticked, ["warm", "direct", "concise"]); // two proposed, one ticked (listed in the traits' order)
+  assert.equal(r.boxes, 8);
+  assert.equal(r.disabled.length, 5, "a fourth cannot be ticked while three are");
+  assert.deepEqual(
+    r.faces.map(([n]: string[]) => n),
+    ["46", "47", "48", "49", "50", "51"],
+  ); // Show others: the next six
+  assert.equal(r.own, "picture");
+  assert.ok(
+    r.faces.every(([, pressed]: string[]) => pressed === "false"),
+    "her own picture is in use, so no drawn face is the chosen one",
+  );
+});
+
+test("Add carries the traits, the face and the prepared picture, and the dialog's temporary file is released", () => {
+  const done = seen.rosterAddFacesDone;
+  assert.deepEqual(done.changes, [
+    {
+      action: "add",
+      name: "Kai",
+      colour: "#2f9e8f",
+      seniority: "mid",
+      roles: ["all"],
+      traits: ["direct", "concise"],
+      face: 40,
+      faceImage: "/tmp/herdwright-face-1/face.png",
+    },
+  ]);
+  assert.equal(done.dialog.open, false);
+  assert.deepEqual(done.voice.released, ["/tmp/herdwright-face-1/face.png"]);
+  assert.equal(seen.rosterAdd.voice.faces.length, 6);
+  assert.deepEqual(seen.rosterAdd.voice.faces[0], ["40", "true"], "the proposed face is the chosen one");
+  assert.deepEqual(seen.rosterAdd.voice.ticked, ["direct", "concise"]);
+});
+
+test("a picture the app cannot use is the dialog's sentence", () => {
+  assert.equal(seen.rosterAddFacesRefused.dialog.problem, "big.png is over 20 MB: pick a smaller picture");
+  assert.equal(seen.rosterAddFacesRefused.voice.own, null);
+});
+
+test("a voice card written by hand shows no boxes and says it is hers to edit", () => {
+  const edit = seen.rosterEditByHand.voice;
+  assert.equal(edit.boxes, 0);
+  assert.match(edit.byHand, /Maya's voice card is written by hand/);
 });
 
 test("a refused add keeps the dialog and shows the command's sentence", () => {
@@ -926,7 +994,10 @@ test("setting a level through the real page is one configure --level command", (
 test("a level the runtime refuses opens the page, says why, and can be corrected there (T496)", () => {
   const stale = seen.levelsStale;
   assert.equal(stale.problems.length, 1);
-  assert.match(stale.problems[0], /^Mid sets the effort turbo, which this runtime refuses: 'turbo' is not an effort of Claude Code.*Choose another below, or Not set\.$/);
+  assert.match(
+    stale.problems[0],
+    /^Mid sets the effort turbo, which this runtime refuses: 'turbo' is not an effort of Claude Code.*Choose another below, or Not set\.$/,
+  );
   assert.equal(stale.mid, "turbo", "the stored value stays in the select, so the page shows what is held");
   const fixed = seen.levelsStaleFixed;
   assert.deepEqual([fixed.problems, fixed.mid, fixed.status], [[], "high", "Saved"]);
@@ -1019,17 +1090,35 @@ test("teammates show as cards with no control, the coordinator first, and the fi
 test("teammates' cards show the month's total, their panels the four kinds and the tasks", () => {
   assert.deepEqual(
     seen.teamOpen.roster.map((p: Pick) => [p.name, p.usage]),
-    [["Aria", null], ["Maya", "1.2M"], ["Ben", "700"], ["Iris", null]], // the card has the total only; nothing for none counted
+    [
+      ["Aria", null],
+      ["Maya", "1.2M"],
+      ["Ben", "700"],
+      ["Iris", null],
+    ], // the card has the total only; nothing for none counted
   );
   assert.deepEqual(seen.teamPick.profile.usage, {
     heading: "This month",
-    kinds: [["Input", "4.0k"], ["Output", "500"], ["Cache read", "1.2M"], ["Cache write", "0"]],
-    tasks: [["T510", "Team card cost", "1.0M"], ["T502", "Token count fix", "200.0k"], ["T497", "Roster nits", "4.0k"]],
+    kinds: [
+      ["Input", "4.0k"],
+      ["Output", "500"],
+      ["Cache read", "1.2M"],
+      ["Cache write", "0"],
+    ],
+    tasks: [
+      ["T510", "Team card cost", "1.0M"],
+      ["T502", "Token count fix", "200.0k"],
+      ["T497", "Roster nits", "4.0k"],
+    ],
     more: null,
     none: null,
   });
   const ben = seen.teamBen.profile.usage;
-  assert.deepEqual(ben.tasks.map((row: string[]) => row[0]), ["T107", "T106", "T105", "T104", "T103"], "a short list: the newest five");
+  assert.deepEqual(
+    ben.tasks.map((row: string[]) => row[0]),
+    ["T107", "T106", "T105", "T104", "T103"],
+    "a short list: the newest five",
+  );
   assert.equal(ben.more, "and 2 more");
   assert.deepEqual(seen.teamUnreadable.profile.usage, { heading: "This month", kinds: [], tasks: [], more: null, none: "No tokens counted this month" });
 });

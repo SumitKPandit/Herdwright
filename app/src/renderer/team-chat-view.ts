@@ -87,7 +87,7 @@ export class TeamChatView {
     head.append(element("span", "name", shown.name), element("time", undefined, shown.time));
     const body = element("div", "body");
     body.append(head, element("p", "text", shown.text));
-    item.append(face(shown.face.name, shown.face.colour, "small"), body);
+    item.append(face(shown.face, "small"), body);
     return item;
   }
 

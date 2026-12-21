@@ -479,6 +479,28 @@ Lives in: `bin/lib/hwroster.py` (`has_teammate_files`, `start_team`, `STARTER_SI
 Find all: `grep -rn "start_team\|has_teammate_files" bin tests docs`
 Checked by: `tests/test_hw_team_starter.py`, `tests/test_hw_configure.py: TeamModeTests`
 
+## A teammate's voice (traits) and face (T505)
+Rule: a teammate may hold `traits:` (up to three of the eight in `hwvoice.TRAITS`, ticked in the dialog, never typed) and `face:`
+(a number the window draws; none: her letter on her colour); a picture of her own is `team/<handle>/face.png` in her memory
+folder, so `archive` and `rehire` carry it. The voice card of a teammate with traits is made by `hwvoice.voice_card` and replaced
+whole by the next `--traits`; a file with card text and no `traits:` is written by hand, so `--traits` refuses it
+(`card_by_hand` in the JSON tells the dialog). `bin/hw` judges every picture (first bytes, square, 512 x 512, 300 KB:
+`hwface.check_picture`); the app only makes a centred 256 x 256 PNG of what the user picks and never loads a path (CSP): the main
+process adds `face_image` (a data URL) beside each `face_file` of `team list --json`, `/workers.json` and the chat JSON
+(`face-image.ts: addFaceImages, withFaceImages`). A chat message keeps the name and colour it was said with, but its face is read
+when the chat is read (`hwchat.with_faces`). One module decides what a face is: `face-look.ts: faceLook` (picture, else drawing of
+the number, else letter); `face.ts: face` draws it on all three circles (sidebar, Team page, team chat).
+Lives in: `bin/lib/hwvoice.py` (traits, card, proposal), `bin/lib/hwface.py` (number and picture checks, proposed block of six, `face_file`, `faces_of`; not in hwroster.py, which hwchat could not import without a cycle),
+`bin/lib/hwteam.py` (`traits`, `face` header keys), `bin/lib/hwroster.py` (`hire`, `amend`, `read_picture`,
+`replace_card`, `propose`), `bin/lib/hw/team.py` (the flags, `team_list` keys `traits`, `face`, `face_file`, `card_by_hand`,
+`trait_names`, `max_traits`), `bin/lib/hwchat.py`, `bin/lib/hw/board.py: teammate_shown`; the app: `app/src/main/face-image.ts`
+(`Pictures`, `addFaceImages`), `team-change.ts` (`voiceAndFace`), `main.ts` (`team:pick-face`), `app/src/renderer/face-look.ts`,
+`face.ts`, `roster-model.ts` (`voice`, `face` of the dialog), `roster-view.ts`, `team-model.ts`, `team-view.ts`, `app.css`.
+Find all: `grep -rn "face_image\|face_file\|faceLook\|hwvoice\|hwface\|card_by_hand" bin app/src docs`
+Checked by: `tests/test_hw_team_voice.py`, `tests/test_hw_chat.py: ThreadTests`, `tests/test_hw_board.py: WorkersTeammateTests`,
+`app/test/face.test.ts`, `face-image.test.ts`, `roster-model.test.ts` ("voice and face"), `team-change.test.ts`, `team-model.test.ts`,
+`app/test/window-checks.ts` (the real dialogs, the Team page, the sidebar)
+
 ## Hiring, editing and removing a teammate; the levels (T489)
 Rule: `bin/hw team propose|add|edit|remove|rehire` are the only writers of `profile/team/` (the Settings page runs them and
 copies none of their rules; `spawn` also makes the empty memory folder of a teammate written by hand, `ensure_memory_folder`); a teammate's file is replaced whole or not at all, a removed teammate and their memory move to

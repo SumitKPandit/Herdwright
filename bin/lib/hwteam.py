@@ -9,11 +9,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import hwemployee as emp
+import hwface
 import hwlib
+import hwvoice
 
 SENIORITIES = ("junior", "mid", "senior")
 STATUSES = ("active", "paused", "leaving")  # leaving: finishes the step she is on, takes no new one
-HEADER_KEYS = ("name", "colour", "seniority", "model", "effort", "roles", "skills", "status")
+HEADER_KEYS = ("name", "colour", "seniority", "model", "effort", "roles", "skills", "status", "traits", "face")
 SLUG = re.compile(r"[a-z][a-z0-9]{0,15}")  # the file's name, and the front of her session's handle (`maya-review-t9`)
 SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 ALL_ROLES = "all"
@@ -43,6 +45,8 @@ class Teammate:
     skills: tuple = ()
     status: str = "active"
     voice_card: str = ""
+    traits: tuple = ()  # T505: ticked traits; the card below the header is made from them (hwvoice.py)
+    face: object = None  # T505: an int, the number the app draws as her face, or None for the letter on her colour (`int | None` fails on python 3.9)
 
 
 def team_folder(profile):
@@ -102,6 +106,8 @@ def teammate_from_text(text, slug):
     skills = tuple(w.strip() for w in header.get("skills", "").split(",") if w.strip())
     if bad := [s for s in skills if not SKILL_NAME.fullmatch(s)]:
         raise ValueError(f"skill {bad[0]} is not a skill name")
+    traits = tuple(hwvoice.check_traits(header["traits"])) if "traits" in header else ()
+    face = hwface.check_face(header["face"]) if "face" in header else None
     return Teammate(
         slug=slug,
         name=header["name"],
@@ -113,6 +119,8 @@ def teammate_from_text(text, slug):
         skills=skills,
         status=status,
         voice_card=voice_card,
+        traits=traits,
+        face=face,
     )
 
 

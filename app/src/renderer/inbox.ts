@@ -2,6 +2,7 @@
 // count of what waits on the user (T434: items come in the conversation, the count says how many) and whether the list
 // is hidden. Workers come from /workers.json.
 import type { BoardModel } from "./board.ts";
+import type { FaceOf } from "./face-look.ts";
 import type { NeedsItem, Worker } from "../shared/types.ts";
 import { WORDS as TEAM_CHAT_WORDS } from "./team-chat-words.ts";
 import { ACTIVITY, SIDEBAR } from "./team-words.ts";
@@ -10,7 +11,7 @@ export type Store = { getItem(key: string): string | null; setItem(key: string, 
 
 /** A row's key: "conversation", "board" or "worker:<session>"; or "team", the row under Board, or "settings", the entry in the list's foot. */
 export type RowKey = string;
-export type Row = { key: RowKey; title: string; meta: string[]; waiting?: boolean; new?: boolean; face?: { name: string; colour: string | null } };
+export type Row = { key: RowKey; title: string; meta: string[]; waiting?: boolean; new?: boolean; face?: FaceOf };
 export type Sections = { conversation: Row; board: Row; workers: Row[]; count: string | null };
 
 /** How long a new worker question waits unseen, so the coordinator can answer its own first (T476 D1, Q1430). */
@@ -187,7 +188,7 @@ export class InboxModel {
       key: `worker:${w.session}`,
       title: w.teammate ?? "",
       meta: [`${ACTIVITY[w.hat] ?? w.hat} · ${w.task} ${w.title}`, ...(waiting(w) ? [WORKER_STATES[w.state]] : [])],
-      face: { name: w.teammate ?? "", colour: w.colour ?? null },
+      face: { name: w.teammate ?? "", colour: w.colour ?? null, face: w.face ?? null, face_image: w.face_image ?? null },
       waiting: waiting(w),
     });
     return [...this.workers.filter((w) => w.teammate).map(teammate), ...this.workers.filter((w) => !w.teammate).map(worker)];

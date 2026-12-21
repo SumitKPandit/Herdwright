@@ -82,8 +82,20 @@ test("in team mode the Teammates rows show a letter circle, the name, the activi
   model.workersRead([mate("S1", "T1", "Fix the board", "build", "Maya", "teal"), mate("S2", "T2", "Add retries", "review", "Iris", "violet", "waiting_user")]);
   assert.equal(model.heading, "Teammates");
   assert.deepEqual(model.sections().workers, [
-    { key: "worker:S1", title: "Maya", meta: ["Build · T1 Fix the board"], face: { name: "Maya", colour: "teal" }, waiting: false },
-    { key: "worker:S2", title: "Iris", meta: ["Review · T2 Add retries", "waits on you"], face: { name: "Iris", colour: "violet" }, waiting: true },
+    {
+      key: "worker:S1",
+      title: "Maya",
+      meta: ["Build · T1 Fix the board"],
+      face: { name: "Maya", colour: "teal", face: null, face_image: null },
+      waiting: false,
+    },
+    {
+      key: "worker:S2",
+      title: "Iris",
+      meta: ["Review · T2 Add retries", "waits on you"],
+      face: { name: "Iris", colour: "violet", face: null, face_image: null },
+      waiting: true,
+    },
   ]);
 });
 
@@ -115,7 +127,7 @@ test("a session with no teammate is listed as a worker row below the teammates",
   const { model } = teamInbox();
   model.workersRead([{ ...worker("S2", "T5"), teammate: null, colour: null } as Worker, mate("S3", "T6", "Fix", "qa", "Ben", null)]);
   assert.deepEqual(model.sections().workers, [
-    { key: "worker:S3", title: "Ben", meta: ["QA · T6 Fix"], face: { name: "Ben", colour: null }, waiting: false },
+    { key: "worker:S3", title: "Ben", meta: ["QA · T6 Fix"], face: { name: "Ben", colour: null, face: null, face_image: null }, waiting: false },
     { key: "worker:S2", title: "T5 T5 work", meta: ["S2", "build", "working"], waiting: false },
   ]);
 });
