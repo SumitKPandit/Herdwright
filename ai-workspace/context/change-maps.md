@@ -239,6 +239,12 @@ test_a_long_wait_is_reported_again_every_hour, test_a_long_wait_that_still_write
 test_an_idle_worker_without_a_wait_raises_no_stall, test_a_stall_that_lasts_is_reported_again_every_hour`;
 `tests/test_e2e_loop.py: Watch.test_a_worker_waiting_past_the_stall_limit_wakes_the_coordinator`
 
+## The team chat
+Rule: one task post by the coordinator per team task (the unique index `team_chat_one_post_per_task`), every other message a reply to it; a message is never updated or deleted (the two triggers in `store.py: SCHEMA`) and keeps the speaker's name and colour as said; posting adds no event and changes no count; a non-team task has no chat (`hwchat.is_team_task`).
+Lives in: `bin/lib/hwchat.py` (`post`, `post_task`, `thread`, `channel`), the table in `bin/lib/hw/store.py: SCHEMA`, `bin/lib/hw/chat.py` (`hw chat show|say`), `bin/lib/hw/board.py` (`/chat.json`, `/chat/T<n>.json`), `bin/lib/hw/status.py: board_data` (`team_mode`); `docs/reference.md` "Your team"; `hw help` in `bin/lib/hw/configure.py`.
+Tests: `tests/test_hw_chat.py`, `tests/test_hw_board.py: ChatEndpointTests, BoardTeamModeTests`.
+Find all: `grep -rn "team_chat_messages\|hwchat" bin tests docs ai-workspace`
+
 ## What the README says
 Rule: every block of the README and `docs/reference.md` names what backs it, and some tests hold its exact sentences and commands.
 Lives in: `tests/test_readme_claims.py: ReadmeClaims` — markers, table paths, stated limits; `tests/test_hw_worker_skills.py:

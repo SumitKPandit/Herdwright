@@ -436,6 +436,7 @@ def board_data(conn):
         "updated": now(),
         "needs_input": needs,
         "needs_count": len(one_per_plan(needs)),
+        "team_mode": hwlib.team_mode_on(),  # the desktop app names its Workers heading and shows Team chat by it (T501)
         "columns": [
             {
                 "name": name,

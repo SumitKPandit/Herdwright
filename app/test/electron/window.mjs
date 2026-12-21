@@ -213,6 +213,9 @@ const SCENARIOS = {
   // T434: the count beside the name (D2), a brought plan with its decision and approval (D3), a permission in the chat (D4)
   needsCount: { count: 3, events: [idle], probe: "probe.needsCount()" },
   needsNone: { count: 0, events: [idle], probe: "probe.needsCount()" },
+  // T501: the Workers heading, its note and its rows as they are with team mode off
+  workersToday: { workers: [session("S40", "build"), session("S41", "qa", "waiting_user")], events: [idle], probe: "probe.workersToday()" },
+  workersNone: { events: [idle], probe: "probe.workersToday()" },
   planInChat: { plans: { "/plan/T423": PLAN }, events: [idle, said(1, NEXT), { type: "turn", wake: false }, reply(BROUGHT), idle], probe: "probe.planInChat()" },
   planGone: { events: [idle, said(1, NEXT), { type: "turn", wake: false }, reply(BROUGHT), idle], probe: "probe.planInChat()" },
   broughtNotSent: { events: [idle, said(1, NEXT), { type: "turn", wake: false }, reply(BROUGHT), idle], sends: false, probe: "probe.ownAnswer('my words')" },
@@ -919,6 +922,12 @@ const PROBE = `window.probe = (() => {
       }
       Object.assign(ratios, { title: text($("#content-title")), group: text($("#settings-groups .title")), meta: text($("#settings-groups .meta")), current: text($("#settings-groups [aria-current='true']")) });
       return ratios;
+    },
+    workersToday: async () => {
+      await sleep(200); // /workers.json is read after the board
+      const note = $("#workers-note");
+      return { heading: $("#workers-title").textContent, note: shown(note) ? note.textContent : null,
+        rows: $$("#worker-rows .row").map((r) => [r.querySelector(".title").textContent.trim(), r.querySelector(".meta").textContent.trim(), Boolean(r.querySelector(".meta .waiting"))]) };
     },
     needsCount: async () => {
       const count = $("#needs-count");

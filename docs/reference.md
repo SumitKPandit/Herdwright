@@ -512,6 +512,18 @@ from the token counts Herdwright already keeps.
 While team mode is on, `bin/hw start` adds one line naming the team and how to pin a step.
 <!-- test: test_hw_configure.py::TeamModeTests.test_the_digest_has_one_team_line_only_when_team_mode_is_on -->
 
+**The team chat** keeps what the team says about a task, for a task that began in team mode (a task that began without it has
+none). Each such task has one task post by the coordinator (its id and name) and every other message of the task is a reply
+under it. A message keeps the speaker's name and colour as they were when it was said, with its time to the second, and the
+database refuses to change or delete one: a closed task or a removed teammate leaves the thread as it was. `bin/hw chat show
+T<n> [--json]` prints a task's thread, oldest first, and `bin/hw chat say T<n> "<text>"` has the coordinator say a line.
+<!-- test: test_hw_chat.py::ThreadTests.test_a_reply_is_read_back_with_name_colour_text_and_time_under_the_task_post; test_hw_chat.py::ThreadTests.test_a_thread_holds_only_its_tasks_messages_in_the_order_posted; test_hw_chat.py::TaskPostTests.test_a_first_reply_makes_the_task_post_first_and_only_once; test_hw_chat.py::NeverDeletedTests.test_the_database_refuses_a_delete_or_an_update; test_hw_chat.py::NeverDeletedTests.test_a_closed_task_and_a_removed_teammate_leave_the_thread_as_it_was; test_hw_chat.py::TeamTaskOnlyTests.test_nothing_is_posted_for_a_task_that_is_not_a_team_task; test_hw_chat.py::SayTests.test_the_coordinator_says_a_line_on_a_team_task_and_nothing_on_another -->
+
+A message is silent: it adds no question, alert or event, and changes no count on the board. The board server shows the chat
+read only: `/chat.json` lists each task's post with its reply count and the time of its last reply, and `/chat/T<n>.json`
+lists one task's post and replies. `/board.json` says `team_mode`, true while team mode is on.
+<!-- test: test_hw_chat.py::SilentTests.test_a_message_changes_no_count_alert_or_event; test_hw_chat.py::ChannelTests.test_the_channel_lists_a_post_per_task_with_its_reply_count_and_last_reply; test_hw_board.py::ChatEndpointTests.test_the_channel_and_a_thread_are_served_read_only; test_hw_board.py::BoardTeamModeTests.test_the_board_says_whether_team_mode_is_on -->
+
 Not established: whether herdr refuses two agents with the same name (a teammate's handle never repeats while a session
 of that name is open), and whether a voice card changes how a session works; this only carries it.
 <!-- note: not established, said so; the effect of a voice card is for the user to judge on real tasks -->

@@ -55,6 +55,15 @@ test("the list's sections, in order: Conversation, Board, Workers; no Needs you 
   assert.equal(empty.model.sections().count, null, "no count when nothing waits");
 });
 
+test("with team mode off the heading, notes and rows are today's", () => {
+  const { model } = inbox();
+  model.workersRead([worker("S1", "T1"), worker("S2", "T5", "waiting_user")]);
+  assert.deepEqual(model.sections().workers, [
+    { key: "worker:S1", title: "T1 T1 work", meta: ["S1", "build", "working"], waiting: false },
+    { key: "worker:S2", title: "T5 T5 work", meta: ["S2", "build", "waits on you"], waiting: true },
+  ]); // the heading word and notes are drawn by the window: test/window-checks.ts pins them
+});
+
 test("a message sent while a permission request is open says it waits, and why", () => {
   assert.equal(waitingHeading("Zed", true), "You · waits until you answer Zed’s permission request");
   assert.equal(waitingHeading("Zed", false), "You · waits until Zed finishes this turn");

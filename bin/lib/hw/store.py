@@ -154,6 +154,22 @@ CREATE TABLE IF NOT EXISTS events (
   kind TEXT NOT NULL,
   text TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS team_chat_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL REFERENCES tasks(id),
+  reply_to INTEGER REFERENCES team_chat_messages(id),  -- NULL: the task's post; else the post this message answers
+  speaker TEXT NOT NULL,  -- a teammate's slug, or 'coordinator'
+  name TEXT NOT NULL,  -- the speaker's name and colour as they were when it was said
+  colour TEXT,
+  text TEXT NOT NULL,
+  at TEXT NOT NULL  -- to the second
+);
+CREATE UNIQUE INDEX IF NOT EXISTS team_chat_one_post_per_task ON team_chat_messages(task_id) WHERE reply_to IS NULL;
+CREATE INDEX IF NOT EXISTS team_chat_replies ON team_chat_messages(reply_to);
+CREATE TRIGGER IF NOT EXISTS team_chat_keeps_messages_unchanged BEFORE UPDATE ON team_chat_messages
+BEGIN SELECT RAISE(ABORT, 'a team chat message is never changed'); END;
+CREATE TRIGGER IF NOT EXISTS team_chat_keeps_messages BEFORE DELETE ON team_chat_messages
+BEGIN SELECT RAISE(ABORT, 'a team chat message is never deleted'); END;
 """
 
 

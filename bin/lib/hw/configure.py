@@ -533,6 +533,9 @@ def cmd_help(args):
   team propose | add | edit <name> | remove <name> | rehire <name>
                                      hire: a name and a colour to start from; add, change, remove (the memory is
                                      archived) and bring back a teammate
+  chat show T<id> [--json] | say T<id> "<text>"
+                                     the team chat of a team task: its post and replies, oldest first; the
+                                     coordinator says one line (no chat for a task that began without team mode)
   name [--set <name> | --ask]        what the assistant is called (`assistant_name` in config/settings.json;
                                      "Herdwright" when it is not set); --ask (hw-setup) asks for it in a terminal
   runner start                       start herdr's server unless one runs, detached (the desktop app runs it); exit

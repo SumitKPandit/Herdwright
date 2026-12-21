@@ -13,11 +13,12 @@ _board_tokens = {"at": 0.0, "lock": threading.Lock()}
 
 BOARD_SCREEN_PATH = re.compile(r"/screen/S([0-9]+)")
 BOARD_PLAN_PATH = re.compile(r"/plan/T([0-9]+)")
+BOARD_CHAT_PATH = re.compile(r"/chat/T([0-9]+)\.json")
 
 
 class BoardHandler(BaseHTTPRequestHandler):
     """The board's reads: the page and its data, read from the database on every request, and for the desktop app the
-    running workers and one worker's screen (T417). Nothing else."""
+    running workers and one worker's screen (T417), and the team chat (T501). Nothing else."""
 
     def do_GET(self):
         self.answer(with_body=True)
@@ -40,6 +41,10 @@ class BoardHandler(BaseHTTPRequestHandler):
             body, kind = json.dumps(board_data_now()).encode(), "application/json"
         elif self.path == "/workers.json":
             body, kind = json.dumps(running_workers()).encode(), "application/json"
+        elif self.path == "/chat.json":
+            body, kind = json.dumps(read_chat(hwchat.channel)).encode(), "application/json"
+        elif (chat := BOARD_CHAT_PATH.fullmatch(self.path)) and (messages := read_chat(hwchat.thread, int(chat.group(1)))):
+            body, kind = json.dumps(messages).encode(), "application/json"
         elif (screen := BOARD_SCREEN_PATH.fullmatch(self.path)) and (agent := running_agent(int(screen.group(1)))):
             body, kind = read_screen(agent).encode(), "text/plain; charset=utf-8"
         elif (plan := BOARD_PLAN_PATH.fullmatch(self.path)) and (text := plan_to_approve(int(plan.group(1)))) is not None:
@@ -67,6 +72,12 @@ def board_data_now():
             _board_tokens["at"] = time.time()
     with contextlib.closing(db()) as conn:
         return board_data(conn)
+
+
+def read_chat(read, *args):
+    """What the team chat holds (hwchat.channel or hwchat.thread), from a fresh connection: the desktop app's Team chat page."""
+    with contextlib.closing(db()) as conn:
+        return read(conn, *args)
 
 
 def running_workers():

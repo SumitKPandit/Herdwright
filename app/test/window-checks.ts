@@ -510,6 +510,19 @@ test("a count beside the name replaces the Needs you section", () => {
   assert.deepEqual(seen.needsNone, { count: null, sections: ["Workers"], needsList: false, besideName: false, sent: [] });
 });
 
+// T501 protection: with team mode off the heading, its note and its rows are the Workers list as it is today.
+test("with team mode off the sidebar's Workers heading, note and rows are today's", () => {
+  assert.deepEqual(seen.workersToday, {
+    heading: "Workers",
+    note: null,
+    rows: [
+      ["T12 Widget", "S40buildworking", false],
+      ["T12 Widget", "S41qawaits on you", true],
+    ],
+  });
+  assert.deepEqual([seen.workersNone.heading, seen.workersNone.note, seen.workersNone.rows], ["Workers", "No worker is running.", []]);
+});
+
 // T434 Story 3 (D3, T433): a brought plan reads in full, formatted; its decision and its approval are answered in the chat.
 test("a brought plan is drawn in full, and its decision and approval are clicks", () => {
   const plan = seen.planInChat;

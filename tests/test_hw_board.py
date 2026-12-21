@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 import _load  # noqa: F401  (drops a worker session's HW_* variables; puts bin/lib on sys.path)
 
+import hwchat
 import hwlib
 from test_hw_tokens import ONE, ONE_FIGURE, assistant
 
@@ -106,6 +107,20 @@ class BoardCase(unittest.TestCase):
 
     def needs(self, board=None):
         return (board or self.board())["needs_input"]
+
+
+class BoardShapeTests(BoardCase):
+    def test_the_board_keeps_every_key_it_has(self):
+        self.assertLessEqual({"columns", "needs_count", "needs_input", "updated"}, set(self.board()), "keys may be added, none taken away")
+
+
+class BoardTeamModeTests(BoardCase):
+    def test_the_board_says_whether_team_mode_is_on(self):
+        for on in (False, True):
+            self.settings({"team_mode": on})
+            board = self.board()
+            self.assertIs(board["team_mode"], on)
+            self.assertEqual(set(board) - {"team_mode"}, {"columns", "needs_count", "needs_input", "updated"})
 
 
 class BoardColumnTests(BoardCase):
@@ -410,6 +425,29 @@ class BoardServerTests(BoardServerCase):
         self.assertEqual((status, body), (200, font.read_bytes()))
         for path in ("/fonts/../hw", "/fonts/none.ttf", "/fonts/OFL-RedHat.txt", "/fonts/"):
             self.assertEqual(self.request(path=path)[0], 404, path)
+
+
+class ChatEndpointTests(BoardServerCase):
+    """T501: the channel and a thread are read from the board server, read only."""
+
+    def test_the_channel_and_a_thread_are_served_read_only(self):
+        self.settings({"team_mode": True})
+        one, two, bare = self.task(title="One"), self.task(title="Two"), self.task(title="Bare")
+        hwchat.post(self.conn, one, hwchat.COORDINATOR, "Merged.")
+        hwchat.post(self.conn, one, hwchat.COORDINATOR, "Again.")
+        hwchat.post(self.conn, two, hwchat.COORDINATOR, "Merged.")
+        status, body = self.request(path="/chat.json")
+        self.assertEqual(status, 200)
+        self.assertEqual([(p["task"], p["replies"]) for p in json.loads(body)], [(f"T{one}", 2), (f"T{two}", 1)])
+        status, body = self.request(path=f"/chat/T{two}.json")
+        self.assertEqual(status, 200)
+        self.assertEqual([m["text"] for m in json.loads(body)][1:], ["Merged."])
+        for path in (f"/chat/T{bare}.json", "/chat/T999.json", "/chat/x.json", "/chat/T1"):
+            self.assertEqual(self.request(path=path)[0], 404, path)
+        for path in ("/chat.json", f"/chat/T{two}.json"):
+            for method in ("POST", "PUT", "DELETE", "PATCH"):
+                self.assertEqual(self.request(method, path)[0], 405, (method, path))
+            self.assertEqual(self.request(path=path, host="evil.example")[0], 403, path)
 
 
 class WorkerRouteTests(BoardServerCase):
