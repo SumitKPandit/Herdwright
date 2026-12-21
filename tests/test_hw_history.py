@@ -2,10 +2,12 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
 import unittest
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -32,6 +34,16 @@ def user(ts, text):
     return {"type": "user", "timestamp": ts, "message": {"role": "user", "content": text}}
 
 
+def brief(sid, task):
+    """The first prompt a spawned session gets: its first sentence names the session."""
+    return f"You are the engineering worker for session S{sid} / task T{task}. Read your brief."
+
+
+def project_of(folder):
+    """The Claude Code project folder name for a working folder: every non-alphanumeric character becomes "-"."""
+    return re.sub(r"[^A-Za-z0-9]", "-", str(folder))
+
+
 def write_jsonl(path, records, tail=""):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(json.dumps(r) + "\n" for r in records) + tail)
@@ -49,14 +61,14 @@ class Fixture:
         conn = sqlite3.connect(self.db)
         conn.execute(
             "CREATE TABLE sessions (id INTEGER PRIMARY KEY, task_id INTEGER, agent TEXT, hat TEXT, model TEXT,"
-            " claude_session_id TEXT, created_at TEXT, updated_at TEXT, runtime TEXT NOT NULL DEFAULT 'claude')"
+            " claude_session_id TEXT, created_at TEXT, updated_at TEXT, runtime TEXT NOT NULL DEFAULT 'claude', worktree TEXT, scratch TEXT)"
         )
         conn.commit()
         conn.close()
 
-    def session(self, sid, task, hat, runtime_id, created="2026-11-01 09:00", model=None, runtime="claude"):
+    def session(self, sid, task, hat, runtime_id, created="2026-11-01 09:00", model=None, runtime="claude", worktree=None, scratch=None):
         conn = sqlite3.connect(self.db)
-        conn.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?)", (sid, task, f"{hat}-t{task}", hat, model, runtime_id, created, created, runtime))
+        conn.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?)", (sid, task, f"{hat}-t{task}", hat, model, runtime_id, created, created, runtime, worktree, scratch))
         conn.commit()
         conn.close()
 
@@ -268,6 +280,90 @@ class IndexTests(unittest.TestCase):
         self.fx.claude_transcript("wt-4444", assistant("w1", "2026-11-01T09:00:00Z", tools=[("Read", {})]), project="-home-dev-widget--worktrees-feature")
         self.fx.claude_transcript("other-1", assistant("o1", "2026-11-01T09:00:00Z"), project="-home-dev-other")
         self.assertEqual(self.fx.run_index()["sessions"]["S4"]["calls"], {"Read": 1})
+
+    def test_a_session_whose_transcript_names_itself_is_unchanged(self):
+        # plan and review sessions share a worktree's folder with others: each is counted from its own transcript
+        worktree = "/home/dev/widget/.worktrees/t7"
+        self.fx.session(1, 7, "plan", "own-1", worktree=worktree)
+        own = [user("2026-11-01T09:00:00Z", brief(1, 7))] + assistant("a1", "2026-11-01T09:01:00Z", tools=[("Read", {})])
+        self.fx.claude_transcript("own-1", own, project=project_of(worktree))
+        other = [user("2026-11-01T10:00:00Z", brief(9, 7))] + assistant("b1", "2026-11-01T10:01:00Z", tools=[("Grep", {}), ("Grep", {})])
+        self.fx.claude_transcript("other-9", other, project=project_of(worktree))
+        s = self.fx.run_index()["sessions"]["S1"]
+        self.assertEqual((s["status"], s["calls"]), ("ok", {"Read": 1}))
+
+    def test_an_unnamed_transcript_is_kept_when_no_other_names_the_session(self):
+        # an adopted or older session's first prompt names no session: it is counted from its recorded id as before
+        worktree = "/home/dev/widget/.worktrees/t7"
+        self.fx.session(1, 7, "build", "adopted-1", worktree=worktree)
+        unnamed = [user("2026-11-01T09:00:00Z", "please build it")] + assistant("a1", "2026-11-01T09:01:00Z", tools=[("Read", {})])
+        self.fx.claude_transcript("adopted-1", unnamed, project=project_of(worktree))
+        other = [user("2026-11-01T10:00:00Z", brief(9, 7))] + assistant("b1", "2026-11-01T10:01:00Z", tools=[("Grep", {})])
+        self.fx.claude_transcript("other-9", other, project=project_of(worktree))
+        s = self.fx.run_index()["sessions"]["S1"]
+        self.assertEqual((s["status"], s["calls"]), ("ok", {"Read": 1}))
+
+    # --- a session is counted from the transcript that is its own (T502)
+
+    NESTED = "-private-tmp-hw-app-claude-d-x"  # the project folder of a Claude Code session a test started in a worker's pane
+    WORKTREE = "/home/dev/widget/.worktrees/t7"
+
+    def nested(self, runtime_id):
+        recs = [user("2026-11-01T09:30:00Z", "Opened from the Herdwright app.")]
+        recs += assistant("n1", "2026-11-01T09:31:00Z", model="model-small", usage={"input_tokens": 1, "output_tokens": 1})
+        return self.fx.claude_transcript(runtime_id, recs, project=self.NESTED)
+
+    def named(self, runtime_id, sid, task=7, calls=(), project=None, model="model-a"):
+        recs = [user("2026-11-01T09:00:00Z", brief(sid, task))] + assistant("a1", "2026-11-01T09:10:00Z", model=model, tools=list(calls))
+        return self.fx.claude_transcript(runtime_id, recs, project=project or project_of(self.WORKTREE))
+
+    def test_a_session_is_counted_from_the_transcript_that_names_it(self):
+        self.fx.session(1, 7, "build", "nested-1", worktree=self.WORKTREE)
+        self.nested("nested-1")
+        self.named("real-1", 1, calls=[("Read", {})], model="model-big")
+        s = self.fx.run_index()["sessions"]["S1"]
+        self.assertEqual((s["status"], s["calls"], s["transcript_model"]), ("ok", {"Read": 1}, "model-big"))
+        self.assertEqual(s["tokens"]["input"], 10)  # the named transcript's, not the nested one's 1
+
+    def test_a_transcript_naming_another_session_is_not_counted(self):
+        self.fx.session(2, 7, "build", "other-1", worktree=self.WORKTREE)
+        self.named("other-1", 9, task=3, calls=[("Grep", {})])
+        self.named("real-2", 2, calls=[("Read", {})])
+        s = self.fx.run_index()["sessions"]["S2"]
+        self.assertEqual(s["calls"], {"Read": 1})
+
+    def test_a_nested_session_in_the_worktrees_own_folder_is_replaced_by_the_named_transcript(self):
+        # a test that starts Claude Code with the worktree as its working folder writes its session next to the worker's
+        self.fx.session(1, 7, "plan", "nested-1", worktree=self.WORKTREE)
+        self.fx.claude_transcript("nested-1", [user("2026-11-01T09:30:00Z", "Reply with the single word ALPHA")], project=project_of(self.WORKTREE))
+        self.named("real-1", 1, calls=[("Read", {})])
+        self.assertEqual(self.fx.run_index()["sessions"]["S1"]["calls"], {"Read": 1})
+
+    def test_a_gone_recorded_transcript_is_replaced_by_the_named_one(self):
+        self.fx.session(3, 7, "qa", "gone-3", worktree=self.WORKTREE)
+        self.named("real-3", 3, calls=[("Read", {})])
+        s = self.fx.run_index()["sessions"]["S3"]
+        self.assertEqual(s["status"], "ok", s)
+        self.assertEqual(s["calls"], {"Read": 1})
+
+    def test_sessions_in_one_worktree_each_get_their_own_transcript(self):
+        self.fx.session(4, 7, "review", "nested-4", worktree=self.WORKTREE)
+        self.fx.session(5, 7, "qa", "nested-5", worktree=self.WORKTREE)
+        self.nested("nested-4")
+        self.nested("nested-5")
+        self.named("real-4", 4, calls=[("Read", {})])
+        self.named("real-5", 5, calls=[("Grep", {}), ("Grep", {})])
+        sessions = self.fx.run_index()["sessions"]
+        self.assertEqual((sessions["S4"]["calls"], sessions["S5"]["calls"]), ({"Read": 1}, {"Grep": 2}))
+
+    def test_a_repaired_session_is_reused_when_nothing_changed(self):
+        self.fx.session(1, 7, "build", "nested-1", worktree=self.WORKTREE)
+        self.nested("nested-1")
+        self.named("real-1", 1, calls=[("Read", {})])
+        self.assertEqual(self.fx.run_index()["sessions"]["S1"]["calls"], {"Read": 1})
+        stats = Counter()
+        again = history.build_index(self.fx.db, self.fx.claude, self.fx.opencode, self.fx.index, stats=stats)
+        self.assertEqual((stats["reused"], stats["read"], again["sessions"]["S1"]["calls"]), (1, 0, {"Read": 1}))
 
     def test_usage_breaks_down_unreadable_and_no_id(self):
         standard_claude(self.fx)

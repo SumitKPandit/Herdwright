@@ -54,7 +54,9 @@ ONE = ((1_000_000, 2_000_000, 300_000, 20_000_000), (0, 500_000, 0, 10_000_000))
 ONE_FIGURE = ("1.0M", "2.5M", "300.0k", "30.0M", "33.8M")
 
 
-class TokenTests(unittest.TestCase):
+class ProfileCase(unittest.TestCase):
+    """A throwaway profile with a task DB and a home holding the transcripts; the fixtures the token tests share."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -106,6 +108,8 @@ class TokenTests(unittest.TestCase):
             sub.write_text(json.dumps(assistant(f"{rid}-sub", subagent)) + "\n")
         return folder / f"{rid}.jsonl"
 
+
+class TokenTests(ProfileCase):
     # --- existing behaviour to protect
 
     def test_full_status_session_line_shows_its_tokens(self):
@@ -469,6 +473,70 @@ class TokenTests(unittest.TestCase):
             opened.clear()
             self.status("--full")
         self.assertEqual(opened, [])
+
+
+class SessionIdTests(ProfileCase):
+    """The id the watcher keeps for a session: the one of its own Claude Code session (T502)."""
+
+    def reported(self, s, session_id):
+        """What the watcher records for s when herdr reports session_id for its pane; the row as the database holds it."""
+        noted = self.z.note_session_id(self.conn, s, {"agent_session": {"value": session_id}})
+        return noted, self.conn.execute("SELECT claude_session_id FROM sessions WHERE id=?", (s["id"],)).fetchone()[0]
+
+    def first_prompt(self, folder_of, rid, prompt):
+        """A Claude Code transcript of session rid, in the project folder of folder_of, that opens with prompt."""
+        folder = self.home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(folder_of))
+        folder.mkdir(parents=True, exist_ok=True)
+        record = {"type": "user", "timestamp": "2026-12-11T10:00:00Z", "message": {"role": "user", "content": prompt}}
+        (folder / f"{rid}.jsonl").write_text(json.dumps(record) + "\n")
+
+    def named(self, s, rid):
+        """The transcript of the session s itself: it opens with the brief that names s."""
+        self.first_prompt(s["worktree"], rid, f"You are the engineering worker for session S{s['id']} / task T{s['task_id']}. Read your brief.")
+
+    def nested(self, rid):
+        """A Claude Code session some test started in the worker's pane (herdr reports it for the pane)."""
+        self.first_prompt(self.root / "T" / "hw-app-claude-d_x", rid, "Opened from the Herdwright app.")
+
+    # --- a nested session never replaces a worker's recorded id (T502)
+
+    def test_a_nested_sessions_id_does_not_replace_the_recorded_one(self):
+        s = self.session(self.task(), "real-1", status="running")
+        self.named(s, "real-1")
+        self.nested("nested-1")
+        self.assertEqual(self.reported(s, "nested-1"), ("real-1", "real-1"))
+
+    def test_only_a_transcript_naming_the_session_is_recorded(self):
+        s = self.session(self.task(), None, status="running")
+        self.nested("nested-1")
+        self.assertEqual(self.reported(s, "nested-1"), (None, None))
+        self.named(s, "real-1")
+        self.assertEqual(self.reported(s, "real-1"), ("real-1", "real-1"))
+
+    def test_an_id_is_recorded_once_its_transcript_names_the_session(self):
+        s = self.session(self.task(), None, status="running")
+        self.assertEqual(self.reported(s, "real-1"), (None, None))  # herdr reported it before Claude Code wrote the file
+        self.named(s, "real-1")
+        self.assertEqual(self.reported(s, "real-1"), ("real-1", "real-1"))
+
+    # --- existing behaviour to protect
+
+    def test_an_external_sessions_reported_id_is_recorded_as_today(self):
+        s = self.session(self.task(), "first-1", status="running")
+        self.conn.execute("UPDATE sessions SET external=1 WHERE id=?", (s["id"],))
+        s = self.conn.execute("SELECT * FROM sessions WHERE id=?", (s["id"],)).fetchone()
+        self.assertEqual(self.reported(s, "adopted-2"), ("adopted-2", "adopted-2"))
+
+    def test_the_same_id_is_not_written_again(self):
+        s = self.session(self.task(), "real-1", status="running")
+        before = self.conn.total_changes
+        self.assertEqual(self.reported(s, "real-1"), ("real-1", "real-1"))
+        self.assertEqual(self.conn.total_changes, before)
+
+    def test_an_opencode_session_keeps_its_id(self):
+        s = self.session(self.task(), "ses_abc", status="running")
+        self.assertEqual(self.z.note_session_id(self.conn, s, {}), "ses_abc")
+        self.assertEqual(self.conn.execute("SELECT claude_session_id FROM sessions WHERE id=?", (s["id"],)).fetchone()[0], "ses_abc")
 
 
 if __name__ == "__main__":

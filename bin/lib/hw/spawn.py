@@ -625,7 +625,7 @@ def cmd_spawn(args):
     # either runtime already loaded the rules (hat_kit: Claude's system prompt file, OpenCode's instruction file):
     # naming the file would load them twice
     text = (
-        f"You are the engineering worker, NOT the Herdwright coordinator, for session S{sid} / task T{tid}. "
+        f"You are the engineering worker, NOT the Herdwright coordinator, {history.brief_names_session(sid, tid)}. "
         f"Do not onboard, acquire the coordinator lock, or change the coordinator's task database. "
         f"Herdwright's home is {HW_HOME}; the user's profile is {PROFILE_DIR}. "
         f"Your worker rules are already in your instructions (they begin '# You are a Herdwright worker'). "

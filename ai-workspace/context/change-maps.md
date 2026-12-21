@@ -19,6 +19,21 @@ cmd_tick, main` — lint after a tick; `bin/lib/hw/sessions.py: plan_shown` — 
 Find all: `grep -rn "plan_lint\|plan_check_problems\|is_aidlc_plan" bin`
 Checked by: `tests/test_hw_plan.py`, `tests/test_hw_aidlc.py: PlanShapeTests`
 
+## A session's own transcript
+Rule: a spawned session's tokens are counted from the transcript whose first prompt names it (`for session S<id> / task
+T<n>`, the first words of its brief), never from the id herdr last reported for its pane: a test or tool a worker runs can
+start a nested Claude Code session there (T502). The watcher records a spawned Claude session's id only once that
+transcript names the session (an adopted or OpenCode session's id is taken as reported); the index counts the recorded
+transcript when it names the session, else the one that does in the project folders of the session's worktree and scratch
+folder (the folder name is the working folder with every non-alphanumeric character as `-`), else the recorded one. An index
+entry keeps `named` (the number its counted transcript's first prompt names); an entry without it is read again.
+Lives in: `bin/hw-history: brief_names_session, names_session, ClaudeFiles.named_by, ClaudeFiles.transcript_of,
+index_sessions, transcript_names_session`; `bin/lib/hw/spawn.py: cmd_spawn` — the brief's first sentence uses
+`brief_names_session`; `bin/lib/hw/status.py: note_session_id`.
+Find all: `grep -rn "claude_session_id\|note_session_id\|brief_names_session\|names_session" bin`
+Checked by: `tests/test_hw_history.py: IndexTests`, `tests/test_hw_tokens.py: SessionIdTests`,
+`tests/test_hw_assign.py: SpawnTests.test_the_first_prompt_names_the_session_in_the_words_the_history_reader_matches`
+
 ## Token cap hold
 Rule: a task at its token cap (cap set, caps not lifted, total reached) gets no new session and no prompt.
 Lives in: `bin/lib/hw/tasks.py: token_cap_hold` — the rule; `cmd_spawn`, `send_prompt`, `deliver_answers`, `cmd_relay` — each

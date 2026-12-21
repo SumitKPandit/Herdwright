@@ -223,6 +223,10 @@ class SpawnTests(AssignCase):
         ):
             self.assertIn(part, prompt)
 
+    def test_the_first_prompt_names_the_session_in_the_words_the_history_reader_matches(self):
+        sid = self.spawn("build")
+        self.assertIn(_load.load("hw-history").brief_names_session(sid, 20), self.mock_prompt_worker.call_args.args[1])
+
     def test_a_claude_worker_is_started_in_auto_permission_mode(self):
         """A Claude worker is started in auto permission mode. Nobody watches a worker's pane to approve its
         tool calls; its hat's guard and its questions are what holds it."""

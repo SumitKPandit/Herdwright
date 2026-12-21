@@ -83,6 +83,8 @@ GROUPINGS = ("task", "hat", "model", "day")
 MISSING = "missing"
 COORDINATORS_FILE = "coordinators.json"  # next to the index: written by `bin/hw lock acquire`
 COORDINATOR = "coordinator"
+NAMES_SESSION = re.compile(r"for session S(\d+) / task T\d+")
+PROJECT_FOLDER_UNSAFE = re.compile(r"[^A-Za-z0-9]")  # Claude Code names a working folder's project folder with each of these as "-"
 
 
 class Unreadable(Exception):
@@ -131,7 +133,7 @@ def command_head(command):
 
 
 def empty_counts():
-    return {"calls": Counter(), "commands": Counter(), "messages": {}, "models": Counter(), "start": None, "end": None, "context": None}
+    return {"calls": Counter(), "commands": Counter(), "messages": {}, "models": Counter(), "start": None, "end": None, "context": None, "named": None, "prompted": False}
 
 
 def last_context(counts):
@@ -167,6 +169,9 @@ def count_claude_line(counts, line, line_key):
         counts["start"] = min(counts["start"] or ts, ts)
         counts["end"] = max(counts["end"] or ts, ts)
     message = record.get("message")
+    text = None if counts["prompted"] else prompt_text(record)
+    if text is not None:
+        counts["prompted"], counts["named"] = True, named_in(text)
     if record["type"] != "assistant" or not isinstance(message, dict):
         return 1
     mid = message.get("id") or line_key
@@ -203,13 +208,65 @@ def count_command(counts, tool_input):
         counts["commands"][head] += 1
 
 
+def brief_names_session(session_number, task_number):
+    """The words a spawned session's first prompt names it with (bin/lib/hw/spawn.py writes them, names_session reads them)."""
+    return f"for session S{session_number} / task T{task_number}"
+
+
+def prompt_text(record):
+    """The text of a user prompt record (a plain string, or its text blocks); None for any other record."""
+    if record.get("type") != "user" or record.get("isSidechain") or record.get("isMeta"):
+        return None
+    content = (record.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return content
+    return " ".join(b["text"] for b in content or [] if isinstance(b, dict) and isinstance(b.get("text"), str))
+
+
+def named_in(text):
+    """The session number a prompt names in the words of brief_names_session, or None."""
+    found = NAMES_SESSION.search(text)
+    return int(found.group(1)) if found else None
+
+
+def names_session(path):
+    """The session number the first prompt of a Claude Code transcript names, or None: another session's prompt, a hand-
+    started session or a file that cannot be read name none."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                text = prompt_text(record) if isinstance(record, dict) else None
+                if text is not None:
+                    return named_in(text)
+    except OSError:
+        pass
+    return None
+
+
+def project_folders(claude_dir, row):
+    """The Claude Code project folders a task DB session row writes to: those of its worktree and its scratch folder."""
+    return [Path(claude_dir) / PROJECT_FOLDER_UNSAFE.sub("-", folder) for folder in (row.get("worktree"), row.get("scratch")) if folder]
+
+
+def transcript_names_session(claude_dir, row, session_id):
+    """Whether Claude Code session session_id has written a transcript, in the folders the row writes to, that names the row's session."""
+    return any(names_session(folder / f"{session_id}.jsonl") == row["id"] for folder in project_folders(claude_dir, row))
+
+
 class ClaudeFiles(dict):
     """Session id -> its transcript path, for every project folder under the Claude Code projects folder (a worker in a
     worktree writes to the folder derived from the worktree); oldest_kept: the local time ("YYYY-MM-DD HH:MM", as the
     task DB writes it) of the least recent write among them, or None when there is none."""
 
-    def __init__(self, claude_dir):
+    def __init__(self, claude_dir, indexed=None):
         super().__init__()
+        self.claude_dir = Path(claude_dir)
+        # path -> the session number its first prompt names: what the index counted from it, and what names_session found since
+        self.named = {Path(e["fingerprint"][0][0]): e["named"] for e in (indexed or {}).values() if e.get("fingerprint") and "named" in e}
         oldest = None
         try:
             projects = [p for p in os.scandir(claude_dir) if p.is_dir()]
@@ -226,6 +283,30 @@ class ClaudeFiles(dict):
             except OSError:
                 continue
         self.oldest_kept = datetime.fromtimestamp(oldest).strftime("%Y-%m-%d %H:%M") if oldest else None
+
+    def named_by(self, row, exclude=None):
+        """The transcript whose first prompt names the task DB session row, in the project folder of its worktree or scratch
+        folder (other than exclude), or None."""
+        if row.get("id") is not None:
+            for folder in project_folders(self.claude_dir, row):
+                for path in sorted(folder.glob("*.jsonl")):
+                    if path != exclude and self.names(path) == row["id"]:
+                        return path
+        return None
+
+    def transcript_of(self, row):
+        """The transcript to count for the task DB session row: the recorded id's when its first prompt names the session
+        (or when it names none and nothing else does), else the one that does. The recorded id can be a nested Claude Code
+        session's, started by a test in the worker's pane (T502), in any folder."""
+        recorded = self.get(row.get("claude_session_id"))
+        if recorded and self.names(recorded) == row.get("id"):
+            return recorded
+        return self.named_by(row, recorded) or recorded
+
+    def names(self, path):
+        if path not in self.named:
+            self.named[path] = names_session(path)
+        return self.named[path]
 
     def missing(self, created):
         """Why a session created then has no transcript here: the runtime removes old transcripts, so one created
@@ -268,6 +349,7 @@ def claude_session(path):
             merge(total, part)
             if n == 0:
                 total["context"] = last_context(part)  # the session's own context; a sub-agent's is its own
+                total["named"] = part["named"]
         return total, len(subagents)
 
     return fingerprint(files), read
@@ -424,8 +506,10 @@ def coordinator_rows(index_path, db_path):
 
 def index_sessions(sessions, rows, claude_dir, opencode, stats):
     """Update sessions (key S<id>, a coordinator's C<n>) in place from the rows; a transcript whose fingerprint is
-    unchanged is not read."""
+    unchanged is not read. A Claude Code session whose transcript does not name it (a nested session's, T502) is looked
+    for its own afterwards, once the names of the transcripts counted are known."""
     claude = None
+    unnamed = []  # (key, entry, counted transcript, row) of the sessions to look for an own transcript
     for row in rows:
         key = row.get("key") or f"S{row['id']}"
         rid = row.get("claude_session_id")
@@ -435,23 +519,26 @@ def index_sessions(sessions, rows, claude_dir, opencode, stats):
             stats["no-id"] += 1
             continue
         entry["runtime"] = "opencode" if rid.startswith(OPENCODE_PREFIX) else "claude"
+        cached = sessions.get(key)
         try:
             if entry["runtime"] == "opencode":
                 prints, read = opencode.session(rid)
             else:
-                claude = claude if claude is not None else ClaudeFiles(claude_dir)
-                if rid not in claude:
+                claude = claude if claude is not None else ClaudeFiles(claude_dir, sessions)
+                counted = cached and row.get("id") is not None and cached.get("named") == row["id"] and cached.get("fingerprint")
+                path = Path(cached["fingerprint"][0][0]) if counted else claude.get(rid) or claude.named_by(row)  # counted before: no search
+                if path is None:
                     raise Unreadable(claude.missing(row.get("created_at")))
-                prints, read = claude_session(claude[rid])
-            cached = sessions.get(key)
-            if cached and cached.get("fingerprint") == prints and cached.get("runtime") == entry["runtime"]:
+                prints, read = claude_session(path)
+            if cached and "named" in cached and cached.get("fingerprint") == prints and cached.get("runtime") == entry["runtime"]:
                 cached.pop("transcript", None)  # a transcript once missing that is back, unchanged
                 sessions[key] = {**cached, **entry}
                 stats["reused"] += 1
+                if entry["runtime"] == "claude" and cached["named"] != row.get("id"):
+                    unnamed.append((key, entry, path, row))
                 continue
             counts, subagents = read()
         except Unreadable as e:
-            cached = sessions.get(key)
             if str(e).startswith(MISSING) and cached and cached.get("status") == "ok":
                 sessions[key] = {**cached, **entry, "transcript": "gone"}  # the runtime removed it: keep what was counted
                 stats["gone"] += 1
@@ -461,6 +548,18 @@ def index_sessions(sessions, rows, claude_dir, opencode, stats):
             continue
         sessions[key] = {**entry, **summarize(counts), "subagents": subagents, "status": "ok", "fingerprint": prints}
         stats["read"] += 1
+        if entry["runtime"] == "claude":
+            claude.named[path] = counts["named"]
+            if counts["named"] != row.get("id"):
+                unnamed.append((key, entry, path, row))
+    for key, entry, path, row in unnamed:
+        if own := claude.named_by(row, exclude=path):
+            prints, read = claude_session(own)
+            try:
+                counts, subagents = read()
+            except Unreadable:
+                continue  # it stays counted from the transcript its recorded id names
+            sessions[key] = {**entry, **summarize(counts), "subagents": subagents, "status": "ok", "fingerprint": prints}
 
 
 def summarize(counts):
@@ -479,6 +578,7 @@ def summarize(counts):
         "tokens_by_day": by_day,
         "commands": [[h, n] for h, n in sorted(counts["commands"].items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_COMMANDS]],
         "transcript_model": top_model[0][0] if top_model else None,
+        "named": counts.get("named"),
         **({"context": counts["context"]} if counts.get("context") is not None else {}),
     }
 
@@ -777,9 +877,10 @@ def session_figures(row, claude, opencode):
         raise Unreadable("no runtime session id")
     if rid.startswith(OPENCODE_PREFIX):
         return {"runtime": "opencode", "calls": list(opencode.read(rid)["messages"].values())}
-    if rid not in claude:
+    path = claude.transcript_of(row)
+    if path is None:
         raise Unreadable(claude.missing(row.get("created_at")))
-    return claude_figures(claude[rid])
+    return claude_figures(path)
 
 
 def count_sessions(rows, claude, opencode):
