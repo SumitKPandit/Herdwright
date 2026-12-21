@@ -68,7 +68,7 @@ export type MonthUsage = {
   cache_read: number;
   cache_write: number;
   total: number;
-  tasks: { task: number; title: string; tokens: number }[];
+  tasks: { task: number; title: string | null; tokens: number }[]; // title is null when the task's row is gone (`team.py` LEFT JOIN)
 };
 /** One teammate, as `bin/hw team list --json` prints it. */
 export type Teammate = {

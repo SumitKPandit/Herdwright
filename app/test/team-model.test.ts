@@ -135,7 +135,7 @@ test("a teammate's usage is what bin/hw gave, none counted is null, and the coor
 });
 
 test("a token figure is compact the way hw-history.compact writes it", () => {
-  // the inputs and answers of bin/hw-history compact: a unit from 1,000; one decimal; half to even on an exact tie (Python's rounding)
-  const cases: [number, string][] = [[0, "0"], [999, "999"], [1000, "1.0k"], [1250, "1.2k"], [1350, "1.4k"], [4500, "4.5k"], [999999, "1000.0k"], [1200000, "1.2M"], [2000000000, "2.0G"]];
+  // the inputs and answers of bin/hw-history compact: a unit from 1,000; one decimal of the binary float n / size, as Python formats it (1050 is 1.1k, 1150 is 1.1k; only an exact tie goes to even)
+  const cases: [number, string][] = [[0, "0"], [999, "999"], [1000, "1.0k"], [1250, "1.2k"], [1350, "1.4k"], [4500, "4.5k"], [999999, "1000.0k"], [1050, "1.1k"], [1150, "1.1k"], [1850, "1.9k"], [1750, "1.8k"], [1050000, "1.1M"], [1200000, "1.2M"], [2000000000, "2.0G"]];
   assert.deepEqual(cases.map(([n]) => compactTokens(n)), cases.map(([, shown]) => shown));
 });

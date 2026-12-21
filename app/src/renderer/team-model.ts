@@ -17,14 +17,15 @@ export type Member = {
   usage: MonthUsage | null; // this month's tokens; a coordinator has none shown (Q1505)
 };
 
-/** A token figure as `bin/hw-history` writes it (`compact`): k, M or G from a thousand, one decimal, a tie to the even one. */
+/** A token figure as `bin/hw-history` writes it (`compact`): k, M or G from a thousand, `n / size` to one decimal as Python formats it. */
 export function compactTokens(n: number): string {
   for (const [size, unit] of [[1e9, "G"], [1e6, "M"], [1e3, "k"]] as const) {
     if (n < size) continue;
-    const tenths = Math.floor((n * 10) / size);
-    const twice = 2 * (n * 10 - tenths * size);
-    const rounded = tenths + (twice > size || (twice === size && tenths % 2 === 1) ? 1 : 0);
-    return `${Math.floor(rounded / 10)}.${rounded % 10}${unit}`;
+    const shown = n / size;
+    // shortcut: Python's .1f takes an exact tie (x.25 or x.75) to the even digit, JS toFixed up; every other value rounds the same.
+    const tie = (shown * 4) % 2 === 1;
+    const tenths = Math.floor(shown * 10);
+    return `${tie ? `${Math.floor((tenths + (tenths % 2)) / 10)}.${(tenths + (tenths % 2)) % 10}` : shown.toFixed(1)}${unit}`;
   }
   return String(n);
 }

@@ -128,7 +128,7 @@ export class TeamView {
     const tasks = element("ul", "tasks");
     for (const row of usage.tasks.slice(0, TASK_ROWS)) {
       const item = element("li");
-      item.append(element("span", "task-number", `T${row.task}`), element("span", "task-title", row.title), element("span", "task-tokens", compactTokens(row.tokens)));
+      item.append(element("span", "task-number", `T${row.task}`), element("span", "task-title", row.title ?? ""), element("span", "task-tokens", compactTokens(row.tokens)));
       tasks.append(item);
     }
     if (usage.tasks.length > TASK_ROWS) tasks.append(element("li", "more", words.more(usage.tasks.length - TASK_ROWS)));
