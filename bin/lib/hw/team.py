@@ -64,6 +64,7 @@ def team_list(as_json=False):
     levels = {m.slug: level_choice(runtime, m, tolerant=as_json) for m in team}
     if as_json:
         conn = db() if team else None  # nobody to ask about: read only files, as before
+        spent = tokens_this_month(conn) if conn else {}
         mates = [
             {
                 "slug": m.slug,
@@ -79,6 +80,7 @@ def team_list(as_json=False):
                 "level_model": levels[m.slug][0],
                 "level_effort": levels[m.slug][1],
                 "skills": list(m.skills),
+                "tokens_this_month": spent.get(m.slug),
             }
             for m in team
         ]
@@ -306,12 +308,25 @@ def teammate_model(mate, runtime, model, effort, why):
 
 
 def tokens_this_month(conn):
-    """{teammate: tokens} of the sessions each started this month, from the counts Herdwright already keeps (session_tokens);
-    a teammate with none counted is not in it."""
+    """{teammate: {the four kinds, "total", "tasks"}} of the sessions each started this month, from the counts Herdwright
+    already keeps (session_tokens). "tasks" is a row per task, her sessions of it added up, the task she started last first.
+    A teammate with none counted is not in it."""
     spent = {}
-    for s in conn.execute("SELECT * FROM sessions WHERE teammate IS NOT NULL AND created_at LIKE ?", (now()[:7] + "%",)):
-        if used := session_tokens(s):
-            total = spent.setdefault(s["teammate"], dict.fromkeys(history.TOKEN_KEYS, 0))
-            for key in history.TOKEN_KEYS:
-                total[key] += used.get(key, 0)
+    sessions = conn.execute(
+        "SELECT s.*, t.title AS task_title FROM sessions s LEFT JOIN tasks t ON t.id = s.task_id WHERE s.teammate IS NOT NULL AND s.created_at LIKE ?",
+        (now()[:7] + "%",),
+    )
+    for s in sessions:
+        if not (used := session_tokens(s)):
+            continue
+        month = spent.setdefault(s["teammate"], {**dict.fromkeys(history.TOKEN_KEYS, 0), "total": 0, "tasks": {}})
+        row = month["tasks"].setdefault(s["task_id"], {"task": s["task_id"], "title": s["task_title"], "tokens": 0, "started": ""})
+        for key in history.TOKEN_KEYS:
+            month[key] += used.get(key, 0)
+            month["total"] += used.get(key, 0)
+            row["tokens"] += used.get(key, 0)
+        row["started"] = max(row["started"], s["created_at"])
+    for month in spent.values():
+        newest_first = sorted(month["tasks"].values(), key=lambda row: (row["started"], row["task"]), reverse=True)
+        month["tasks"] = [{key: row[key] for key in ("task", "title", "tokens")} for row in newest_first]
     return spent

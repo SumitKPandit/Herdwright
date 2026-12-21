@@ -310,6 +310,7 @@ class TeamListAsJson(TeamCase):
                     "level_model": None,
                     "level_effort": None,
                     "skills": [],
+                    "tokens_this_month": None,
                 },
                 {
                     "slug": "maya",
@@ -325,10 +326,105 @@ class TeamListAsJson(TeamCase):
                     "level_model": None,
                     "level_effort": None,
                     "skills": [],
+                    "tokens_this_month": None,
                 },
             ],
         )
         self.assertEqual(listed["problems"], [{"file": "noname.md", "problem": "the header has no `name:`"}])
+
+    def test_json_keeps_every_existing_key_unchanged(self):
+        """T510: the month's tokens are one added key; every key `team list --json` had keeps its value."""
+        self.teammate("maya", seniority="senior", colour="teal", model="claude-sonnet-5-5", effort="high")
+        [maya] = self.listed()["teammates"]
+        maya.pop("tokens_this_month", None)  # the key T510 adds
+        self.assertEqual(
+            maya,
+            {
+                "slug": "maya",
+                "name": "Maya",
+                "colour": "teal",
+                "seniority": "senior",
+                "roles": sorted(HATS),
+                "status": "active",
+                "model": "claude-sonnet-5-5",
+                "effort": "high",
+                "open_steps": [],
+                "last_active": True,
+                "level_model": None,
+                "level_effort": None,
+                "skills": [],
+            },
+        )
+
+    def month_sessions(self, slug, *sessions):
+        """One closed session of `slug` per (task, month offset, start time, tokens or None); the tokens `session_tokens` is made to give."""
+        this_month = self.z.now()[:7]
+        figures = {}
+        for tid, last_month, at, used in sessions:
+            sid = self.open_session(slug, tid, "build", "closed")
+            month = "2020-01" if last_month else this_month
+            self.conn.execute("UPDATE sessions SET created_at=? WHERE id=?", (f"{month}-{at}", sid))
+            self.conn.execute("UPDATE tasks SET title=? WHERE id=?", (f"Title of T{tid}", tid))
+            figures[sid] = used
+        self.conn.commit()
+        return patch.object(self.z, "session_tokens", side_effect=lambda s: figures[s["id"]])
+
+    @staticmethod
+    def kinds(input, output=0, cache_read=0, cache_write=0):
+        return {"input": input, "output": output, "cache_read": cache_read, "cache_write": cache_write}
+
+    def test_each_teammates_month_total_is_the_figure_the_text_list_prints(self):
+        """T510 Story 1: the JSON total is the text list's figure, so the app and `hw team list` never disagree."""
+        self.teammate("maya")
+        with self.month_sessions(
+            "maya",
+            (30, False, "05 09:00", self.kinds(1000, 200, 5, 7)),
+            (31, False, "06 09:00", self.kinds(3000, 300, 10, 20)),
+            (32, True, "05 09:00", self.kinds(900000, 9)),
+        ):
+            [maya] = self.listed()["teammates"]
+            line = next(l for l in self.team_command("list").splitlines() if "Maya" in l)
+        month = maya["tokens_this_month"]
+        four = {"input": 4000, "output": 500, "cache_read": 15, "cache_write": 27}
+        self.assertEqual({k: month[k] for k in four}, four)
+        self.assertEqual(month["total"], sum(four.values()))
+        self.assertIn(self.z.fmt_usage(four), line)
+
+    def test_a_teammate_with_no_counted_tokens_has_null(self):
+        """T510 Story 1: nothing counted is null, as the text list says "no tokens counted"."""
+        self.teammate("ben")
+        self.teammate("iris")
+        with self.month_sessions("ben", (30, False, "05 09:00", None)):
+            listed = self.listed()["teammates"]
+            lines = self.team_command("list").splitlines()
+        self.assertEqual({m["slug"]: m["tokens_this_month"] for m in listed}, {"ben": None, "iris": None})
+        self.assertTrue(all(l.endswith("no tokens counted") for l in lines))
+
+    def test_the_tasks_of_the_month_are_rows_newest_first_and_add_up_to_the_total(self):
+        """T510 Story 2: one row per task, her sessions of it summed, the task started latest first."""
+        self.teammate("maya")
+        sessions = [
+            (40, False, "03 09:00", self.kinds(1000, 100)),  # the plan session of T40
+            (41, False, "09 09:00", self.kinds(2000, 50, 4, 6)),
+            (40, False, "04 09:00", self.kinds(500, 10, 1, 2)),  # the build session of T40
+        ]
+        with self.month_sessions("maya", *sessions):
+            [maya] = self.listed()["teammates"]
+        month = maya["tokens_this_month"]
+        self.assertEqual(
+            month["tasks"],
+            [{"task": 41, "title": "Title of T41", "tokens": 2060}, {"task": 40, "title": "Title of T40", "tokens": 1613}],
+        )
+        self.assertEqual(sum(row["tokens"] for row in month["tasks"]), month["total"])
+
+    def test_uncounted_and_earlier_month_sessions_make_no_row(self):
+        """T510 Story 2: a task with only uncounted sessions, or only earlier months, has no row."""
+        self.teammate("maya")
+        with self.month_sessions(
+            "maya", (50, False, "05 09:00", None), (51, True, "05 09:00", self.kinds(700)), (52, False, "06 09:00", self.kinds(10))
+        ):
+            [maya] = self.listed()["teammates"]
+        self.assertEqual([row["task"] for row in maya["tokens_this_month"]["tasks"]], [52])
 
     def test_a_teammates_skills_are_listed_none_is_an_empty_list(self):
         """T488 Story 3: the Team view shows skills, so the app reads them here and keeps no team rule."""
