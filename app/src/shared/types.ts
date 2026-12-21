@@ -79,7 +79,7 @@ export type Teammate = {
 };
 /** A removed teammate, kept in the archive with their memory until a re-hire (T489). */
 export type FormerTeammate = { slug: string; name: string; colour: string; seniority: string };
-export type TeamList = { teammates: Teammate[]; problems: { file: string; problem: string }[]; former: FormerTeammate[]; roles: string[] };
+export type TeamList = { teammates: Teammate[]; problems: { file: string; problem: string }[]; former: FormerTeammate[]; roles: string[]; all_roles_word: string };
 export type SettingsRead = { state: SettingsState; team: TeamList } | { problem: string };
 /** The answer to a change: the new state, or the command's own words for why it was refused. */
 export type SettingsChanged = { state: SettingsState } | { problem: string };

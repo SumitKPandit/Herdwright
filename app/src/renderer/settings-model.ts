@@ -151,7 +151,7 @@ export const GROUPS: GroupDefinition[] = [
 
 export class SettingsModel {
   private state!: SettingsState;
-  private team: TeamList = { teammates: [], problems: [], former: [], roles: [] };
+  private team: TeamList = { teammates: [], problems: [], former: [], roles: [], all_roles_word: "" };
   private models: ModelChoice[] = [];
   private edits = new Map<string, Value>();
   private problems = new Map<string, string>();

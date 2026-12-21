@@ -12,7 +12,7 @@ const HAIKU: ModelChoice = { value: "haiku", name: "Haiku 5.5", description: "",
 const SONNET: ModelChoice = { value: "sonnet", name: "Sonnet 5.5", description: "", efforts: ["low", "medium"] };
 const MODELS = [OPUS, HAIKU, SONNET];
 const NONE = { model: null, effort: null };
-const TEAM: TeamList = { teammates: [], problems: [], former: [], roles: ["plan", "build"] };
+const TEAM: TeamList = { teammates: [], problems: [], former: [], roles: ["plan", "build"], all_roles_word: "all" };
 
 function loaded(levels: SettingsState["levels"] = { junior: NONE, mid: { model: "sonnet", effort: "medium" }, senior: NONE }) {
   const state = {

@@ -27,7 +27,7 @@ const mate = (slug: string, more: Partial<Teammate> = {}): Teammate => ({
   level_effort: "e3",
   ...more,
 });
-const TEAM = (teammates: Teammate[], former: TeamList["former"] = []): TeamList => ({ teammates, problems: [], former, roles: ["r1", "r2", "r3"] });
+const TEAM = (teammates: Teammate[], former: TeamList["former"] = []): TeamList => ({ teammates, problems: [], former, roles: ["r1", "r2", "r3"], all_roles_word: "everyone" });
 
 /** A model with scripted commands: every change and proposal it makes is recorded. */
 function setup(team: TeamList, options: { teamMode?: boolean; answer?: (change: TeamChange) => TeamChanged; models?: ModelChoice[] } = {}) {
@@ -133,7 +133,15 @@ test("an add is one team add command with the dialog's values", async () => {
   again.model.setModel("model-a");
   again.model.setEffort("e1");
   await again.model.submit();
-  assert.deepEqual(again.changes, [{ action: "add", name: "Kai", colour: "#123456", seniority: "second", roles: ["all"], model: "model-a", effort: "e1" }]);
+  assert.deepEqual(again.changes, [{ action: "add", name: "Kai", colour: "#123456", seniority: "second", roles: ["everyone"], model: "model-a", effort: "e1" }]);
+});
+
+test("the app sends the word the command names for All roles, and keeps none of its own", async () => {
+  const { model, changes } = setup(TEAM([mate("ben", { roles: ["r1"] })]));
+  model.openEdit("ben");
+  model.toggleAllRoles();
+  await model.submit();
+  assert.deepEqual(changes, [{ action: "edit", slug: "ben", roles: ["everyone"] }]);
 });
 
 test("a refused add keeps the dialog and shows the sentence", async () => {

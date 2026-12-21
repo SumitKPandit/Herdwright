@@ -320,8 +320,13 @@ class TeamListAsJson(TeamCase):
         skills = {m["slug"]: m["skills"] for m in self.listed()["teammates"]}
         self.assertEqual(skills, {"ben": [], "maya": ["plan-change", "implement-change"]})
 
+    def test_the_list_names_the_word_for_all_roles(self):
+        """T497: the app copies no team word, so the list says which word means every role."""
+        self.teammate("maya")
+        self.assertEqual(self.listed()["all_roles_word"], hwteam.ALL_ROLES)
+
     def test_no_team_folder_is_an_empty_list(self):
-        self.assertEqual(self.listed(), {"teammates": [], "problems": [], "level_problems": [], "former": [], "roles": list(emp.hat_names())})
+        self.assertEqual(self.listed(), {"teammates": [], "problems": [], "level_problems": [], "former": [], "roles": list(emp.hat_names()), "all_roles_word": hwteam.ALL_ROLES})
         self.assertFalse((self.profile / "team").exists())
 
     def test_a_level_the_runtime_refuses_is_listed_and_does_not_stop_the_list(self):

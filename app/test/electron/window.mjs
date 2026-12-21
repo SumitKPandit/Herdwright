@@ -75,7 +75,7 @@ const SETTINGS = {
     { slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build", "qa"], status: "active", model: null, effort: null, ...OWN, level_model: null, level_effort: null },
     { slug: "ben", name: "Ben", colour: "orange", seniority: "mid", roles: ["review"], status: "active", model: "claude-opus-5-5", effort: "high", ...OWN, level_model: "claude-opus-5-5", level_effort: "high" },
     { slug: "iris", name: "Iris", colour: "notacolour", seniority: "mid", roles: ["plan"], status: "paused", model: null, effort: null, ...OWN, level_model: "claude-opus-5-5", level_effort: "high" }],
-    problems: [], former: [], roles: ["analyst", "build", "plan", "qa", "review"] },
+    problems: [], former: [], roles: ["analyst", "build", "plan", "qa", "review"], all_roles_word: "all" },
 };
 // T489: a team with a teammate on a step, one who is leaving, one idle and a former teammate
 const BUSY_TEAM = { ...SETTINGS.team, teammates: [
@@ -269,7 +269,7 @@ const SCENARIOS = {
   settingsModels: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openGroup("models"), ["tabTo", "[data-field='model:qa']"], ["type", "Haiku"]], probe: "probe.settingsModels()" },
   settingsNoModels: { settings: SETTINGS, events: [idle], input: openGroup("models"), probe: "probe.settingsNoModels()" },
   settingsTeam: { settings: SETTINGS, choices: CHOICES, events: [idle], input: openSettings, probe: "probe.settingsTeam()" },
-  settingsNobody: { settings: { ...SETTINGS, team: { teammates: [], problems: [], former: [], roles: SETTINGS.team.roles }, state: { ...SETTINGS.state, team_mode: false } }, choices: CHOICES, events: [idle], input: openSettings, probe: "probe.settingsTeam()" },
+  settingsNobody: { settings: { ...SETTINGS, team: { ...SETTINGS.team, teammates: [], former: [] }, state: { ...SETTINGS.state, team_mode: false } }, choices: CHOICES, events: [idle], input: openSettings, probe: "probe.settingsTeam()" },
   rosterAdd: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-add]"]], probe: "probe.roster()" },
   rosterAdded: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-add]"], ["press", "[data-field='roster-name']"], ["key", "End"], ["key", "Backspace"], ["key", "Backspace"], ["key", "Backspace"], ["type", "Zoe"],
     ["press", "[data-role-chip='build']"], ["press", "[data-role-chip='qa']"], ["press", "[data-seniority-chip='junior']"], ["press", "[data-submit]"]], probe: "probe.roster()" },

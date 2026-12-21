@@ -88,7 +88,7 @@ def team_list(as_json=False):
             "problems": [{"file": name, "problem": problem} for name, problem in problems],
             "level_problems": level_problems(runtime),
         }
-        return print(json.dumps(listed | {"former": gone, "roles": list(emp.hat_names())}))
+        return print(json.dumps(listed | {"former": gone, "roles": list(emp.hat_names()), "all_roles_word": hwteam.ALL_ROLES}))
     if not team and not problems and not former:
         return print("no team: a teammate is one file, profile/team/<name>.md (docs/reference.md has the template)")
     spent = tokens_this_month(db()) if team else {}

@@ -32,6 +32,7 @@ const team: TeamList = {
   problems: [],
   former: [],
   roles: ["plan", "build", "qa", "review", "analyst"],
+  all_roles_word: "all",
 };
 const ok = (value: unknown): RunResult => ({ code: 0, output: JSON.stringify(value) + "\n" });
 

@@ -51,14 +51,16 @@ type Draft = {
   model: string | null;
   effort: string | null;
 };
-type Open = { kind: "add" | "edit" | "remove"; slug: string | null; draft: Draft; shown: string[]; noName: boolean; problem: string | null };
+type OpenForm = { kind: "add" | "edit"; slug: string | null; draft: Draft; shown: string[]; noName: boolean; problem: string | null };
+type OpenRemoval = { kind: "remove"; slug: string; problem: string | null }; // a removal holds no draft
+type Open = OpenForm | OpenRemoval;
 
 const PICKER_COLOUR = /^#[0-9a-f]{6}$/i; // what a colour picker can show; a colour word is kept as it is until the user picks one
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 const steps = (open: Teammate["open_steps"]) => open.map((s) => `the ${s.hat} of T${s.task}`).join(" and ");
 
 export class RosterModel {
-  private team: TeamList = { teammates: [], problems: [], former: [], roles: [] };
+  private team: TeamList = { teammates: [], problems: [], former: [], roles: [], all_roles_word: "" };
   private state!: SettingsState;
   private models: ModelChoice[] = [];
   private open: Open | null = null;
@@ -119,12 +121,12 @@ export class RosterModel {
       model: null,
       effort: null,
     }; // the middle level, as Mid of junior, mid, senior
-    this.open = { kind: "add", slug: null, draft, shown: [], noName: false, problem: null };
-    await this.propose();
+    const open: OpenForm = { kind: "add", slug: null, draft, shown: [], noName: false, problem: null };
+    this.open = open;
+    await this.propose(open);
   }
 
-  private async propose(): Promise<void> {
-    const open = this.open!;
+  private async propose(open: OpenForm): Promise<void> {
     const answer = await this.bridge.propose([...open.shown]);
     if ("problem" in answer) return void (open.problem = answer.problem);
     open.draft.name = answer.name ?? "";
@@ -134,9 +136,10 @@ export class RosterModel {
   }
 
   async suggestAnother(): Promise<void> {
-    if (this.open?.kind !== "add") return;
-    this.open.problem = null;
-    await this.propose();
+    const open = this.open;
+    if (open?.kind !== "add") return;
+    open.problem = null;
+    await this.propose(open);
   }
 
   openEdit(slug: string): void {
@@ -158,7 +161,7 @@ export class RosterModel {
 
   openRemove(slug: string): void {
     const m = this.mate(slug);
-    if (m && m.status !== "leaving") this.open = { kind: "remove", slug, draft: this.open?.draft ?? ({} as Draft), shown: [], noName: false, problem: null };
+    if (m && m.status !== "leaving") this.open = { kind: "remove", slug, problem: null };
   }
 
   close(): void {
@@ -168,7 +171,8 @@ export class RosterModel {
   // ------------------------------------------------------------------ the draft
 
   private form(): Draft {
-    return this.open!.draft;
+    if (this.open?.kind === "remove" || !this.open) throw new Error("no form is open");
+    return this.open.draft;
   }
   private touched(): void {
     this.open!.problem = null; // an edit answers the last refusal
@@ -306,7 +310,7 @@ export class RosterModel {
   }
 
   private addChange(d: Draft): TeamChange {
-    const roles = d.allRoles ? ["all"] : this.chosenRoles(d);
+    const roles = d.allRoles ? [this.team.all_roles_word] : this.chosenRoles(d);
     const own = {
       ...(d.model === null ? {} : { model: d.model }),
       ...(d.effort === null || this.state.choice_keys[1] !== "effort" ? {} : { effort: d.effort }),
@@ -314,13 +318,13 @@ export class RosterModel {
     return { action: "add", name: d.name, colour: d.colour, seniority: d.seniority, roles, ...own };
   }
 
-  private editChange(open: Open): TeamChange | null {
+  private editChange(open: OpenForm): TeamChange | null {
     const d = open.draft;
     const m = this.mate(open.slug)!;
     const change: Extract<TeamChange, { action: "edit" }> = { action: "edit", slug: m.slug };
     if (d.name !== m.name) change.name = d.name;
     if (d.colourUsed && d.colour !== m.colour.toLowerCase()) change.colour = d.colour;
-    if (this.rolesChanged(m, d)) change.roles = d.allRoles ? ["all"] : this.chosenRoles(d);
+    if (this.rolesChanged(m, d)) change.roles = d.allRoles ? [this.team.all_roles_word] : this.chosenRoles(d);
     if (d.seniority !== m.seniority) change.seniority = d.seniority;
     if (d.model !== m.model) change.model = d.model;
     if (this.state.choice_keys[1] === "effort" && d.effort !== m.effort) change.effort = d.effort;

@@ -40,8 +40,9 @@ const TEAM: TeamList = {
   problems: [],
   former: [],
   roles: ["plan", "build", "qa", "review", "analyst"],
+  all_roles_word: "all",
 };
-const NOBODY: TeamList = { teammates: [], problems: [], former: [], roles: TEAM.roles };
+const NOBODY: TeamList = { teammates: [], problems: [], former: [], roles: TEAM.roles, all_roles_word: "all" };
 
 function loaded(state = stateWith(), models: ModelChoice[] = MODELS, team = TEAM, groups = GROUPS) {
   const model = new SettingsModel(groups);
