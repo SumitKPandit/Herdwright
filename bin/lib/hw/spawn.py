@@ -536,6 +536,11 @@ def cmd_spawn(args):
 
     # 2. herdr workspace + agent CLI
     require_lock()
+    if mate:  # her memory has a folder before her session can keep anything in it (the pick is settled: a refused step made none)
+        try:
+            hwroster.ensure_memory_folder(PROFILE_DIR, mate.slug)
+        except hwroster.RosterError as e:
+            die(f"refused: {e}")
     kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch, analyst_paths, plan, mate, hwchat.thread_text(conn, tid) if mate else "")
     label = f"T{tid} {t['ticket'] or ''} {kv['repo']}".strip()
     ws = herdr_json(["workspace", "create", "--cwd", str(worktree), "--label", label, "--no-focus", *[a for e in env for a in ("--env", e)]])["result"]
@@ -633,7 +638,7 @@ def cmd_spawn(args):
         f"{PROFILE_DIR}/knowledge/repos/{kv['repo']}.md if it exists. "
         f"Your status file is {STATUS_DIR}/S{sid}.log (see 'Report status' in your rules). "
     )
-    text += hat_intro(conn, hat, tid, plan, analyst_paths, worktree)
+    text += hat_intro(conn, hat, tid, plan, analyst_paths, worktree, mate)
     if scratch:
         text += (
             f"Your scratch folder is {scratch}: keep every clone, download and temporary file there and nowhere "

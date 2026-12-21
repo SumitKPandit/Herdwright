@@ -435,7 +435,7 @@ Lives in: `bin/lib/hwteam.py` — the files, the rule, pins, memory text; `bin/l
 `team_task`, `require_teammate` (a wait queues as a full house does: `hwconductor.TEAM_WAIT`, which `start_waiting` does not stop at),
 `teammate_model`, `tokens_this_month`; `bin/lib/hw/spawn.py: cmd_spawn, hat_kit` — the pick before `require_capacity`, her name
 (`<handle>-<hat>-t<id>`), model, effort, voice card and memory in the rules, the `sessions.teammate` column
-(`hwlib.SESSION_COLUMNS`); `bin/lib/hwconductor.py: fresh_session_args` — a replacement build is hers; `bin/lib/hw/reports.py:
+(`hwlib.SESSION_COLUMNS`); `bin/lib/hw/sessions.py: hat_intro` — her `skills:` list, told after the hat's own skills sentence (T499; told, not held: nothing refuses a skill outside it, and an empty list adds nothing); `cmd_spawn` makes her memory folder with `hwroster.ensure_memory_folder` after the pick and capacity checks (T499; a file written by hand has none); `bin/lib/hwconductor.py: fresh_session_args` — a replacement build is hers; `bin/lib/hw/reports.py:
 keep_notes` — her Learnings go into `team/<handle>/learnings.md`; `bin/lib/hw/configure.py` — `--team-mode`, the report and
 digest lines.
 Find all: `grep -rn "teammate\|team_mode\|hwteam" bin docs`
@@ -464,7 +464,7 @@ Checked by: `tests/test_hw_team_starter.py`, `tests/test_hw_configure.py: TeamMo
 
 ## Hiring, editing and removing a teammate; the levels (T489)
 Rule: `bin/hw team propose|add|edit|remove|rehire` are the only writers of `profile/team/` (the Settings page runs them and
-copies none of their rules); a teammate's file is replaced whole or not at all, a removed teammate and their memory move to
+copies none of their rules; `spawn` also makes the empty memory folder of a teammate written by hand, `ensure_memory_folder`); a teammate's file is replaced whole or not at all, a removed teammate and their memory move to
 `team/.archive/<handle>/` (at once if idle, else `status: leaving` until their last session closes: `team_sweep`, called by
 `cmd_close` and `team remove`), and a teammate with no `model`/`effort` of their own follows their seniority level, read at
 each step start: for each of model and effort, given to `spawn`, then the file's own, then the level's, then the step's.

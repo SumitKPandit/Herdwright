@@ -4,13 +4,14 @@ with no team a spawn is exactly what it was. herdr and the host load check are s
 import json
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import _load  # noqa: F401  (puts bin/lib on sys.path)
 
 import hwchat
 import hwconductor
 import hwteam
-from test_hw_assign import AssignCase
+from test_hw_assign import AssignCase, FakeOpenCodeServer
 from test_hw_team import TeamCase
 
 WORDS = 7  # words in each memory line the tests write: `entry-NNN` and six more
@@ -35,6 +36,14 @@ class SpawnWithoutATeamTests(AssignCase):
         )
         printed = json.loads(self.output.getvalue().strip().splitlines()[-1])
         self.assertEqual(sorted(printed), ["agent", "effort", "model", "model_choice", "pane", "prompt_ok", "session", "task", "workspace", "worktree"])
+
+    def test_a_spawn_makes_nothing_in_the_team_folder(self):
+        team = self.profile / "team"
+        team.mkdir()
+        (team / "ben.md").write_text("---\nname: Ben\ncolour: amber\nseniority: mid\nroles: all\nskills: \nstatus: active\n---\nYou are brisk.\n")
+        before = sorted(p.relative_to(team) for p in team.rglob("*"))
+        self.spawn("build")
+        self.assertEqual(sorted(p.relative_to(team) for p in team.rglob("*")), before)  # a hand-made file with no folder stays so
 
     def test_the_handle_of_a_worker_is_still_hat_and_task(self):
         first = self.spawn("build")
@@ -136,6 +145,106 @@ class SpawnForATeammateTests(TeamCase):
         self.settings()  # team mode off: a spawn asks the cap again
         self.z.cmd_spawn(["22", "repo=api", "base=main", "branch=story/abc-22-third", f"brief={self.brief}", "hat=build"])
         self.mock_require_capacity.assert_called_once()
+
+
+class TeammateSkillsTests(TeamCase):
+    """T499: the first prompt of a session started for a teammate names the skills in her file's header."""
+
+    def hat_part(self):
+        """The first prompt from its hat sentence on (what `hat_intro` builds)."""
+        prompt = self.mock_prompt_worker.call_args.args[1]
+        return prompt[prompt.index("You wear the build hat.") :]
+
+    SKILLS = "plan-change, implement-change"
+
+    def hat_sentence(self, hat):
+        return f"Skills load when they apply (`hw-employee skill show <name>`): {', '.join(self.z.emp.hat_skills(hat, self.worktree))}. "
+
+    def her_sentence(self, name="Maya"):
+        return f"{name}'s skills: {self.SKILLS} (a skill your hat cannot load is not for this step). "
+
+    def assert_told_after_the_hat_sentence(self, prompt, hat="build"):
+        self.assertEqual(prompt.count(self.her_sentence()), 1, prompt)
+        self.assertEqual(prompt.index(self.her_sentence()), prompt.index(self.hat_sentence(hat)) + len(self.hat_sentence(hat)))  # right after it
+        self.assertEqual(prompt.count(self.hat_sentence(hat)), 1)  # the hat's own sentence is unchanged
+
+    def test_her_skills_are_in_the_first_prompt_on_claude_code(self):
+        self.teammate("maya", skills=self.SKILLS)
+        self.spawn("build")
+        self.assert_told_after_the_hat_sentence(self.mock_prompt_worker.call_args.args[1])
+
+    def test_her_skills_are_in_the_first_prompt_on_opencode(self):
+        self.teammate("maya", skills=self.SKILLS)
+        server = FakeOpenCodeServer(self)
+        with patch.object(self.z, "opencode_api", side_effect=server):
+            self.spawn("build", runtime="opencode")
+        self.assert_told_after_the_hat_sentence(server.prompts()[-1])
+        self.mock_prompt_worker.assert_not_called()
+
+    def test_every_hat_keeps_its_own_skill_sentence_and_adds_hers(self):
+        self.teammate("maya", skills=self.SKILLS)
+        self.brief.write_text(  # the brief every hat is spawned on names an analyst's report and evidence folder too
+            self.brief.read_text() + f"\n## Report\n- Report: `{self.profile / 'briefs' / 'T20-api-report.md'}`\n"
+            f"- Evidence folder: `{self.profile / '.cache' / 'evidence' / 'T20'}`\n"
+        )
+        for hat in ("plan", "review", "qa", "analyst", "build"):  # build last: whoever built a task cannot review or QA it
+            sid = self.spawn(hat)
+            self.assert_told_after_the_hat_sentence(self.mock_prompt_worker.call_args.args[1], hat)
+            self.close(sid)
+
+    def test_an_empty_list_leaves_the_prompt_as_it_is(self):
+        self.teammate("maya")  # skills: (empty)
+        self.close(self.spawn("build"))
+        with_team = self.hat_part()
+        self.settings()  # team mode off: the prompt of a plain worker
+        self.spawn("build")
+        self.assertEqual(with_team, self.hat_part())
+
+
+class TeammateMemoryFolderTests(TeamCase):
+    """T499: a teammate written by hand has no memory folder; a session started for her makes it."""
+
+    def hand_made(self, slug, **header):
+        self.teammate(slug, **header)
+        (self.profile / "team" / slug).rmdir()  # as the user wrote her file: no folder beside it
+
+    def test_a_hand_made_teammate_gets_her_folder_when_a_step_starts(self):
+        self.hand_made("ben")
+        file = self.profile / "team" / "ben.md"
+        before = file.read_bytes()
+        self.spawn("build")
+        self.assertEqual(list((self.profile / "team" / "ben").iterdir()), [])  # made, and holds nothing yet
+        self.assertEqual(file.read_bytes(), before)
+
+    def test_her_learnings_are_kept_after_the_folder_was_made(self):
+        self.hand_made("ben")
+        sid = self.spawn("build")
+        self.z.keep_notes(self.conn, self.session(sid), {"kind": "DONE", "fields": {"Learnings": "the suite needs npm ci first", "Follow-ups": "none"}})
+        lines = (self.profile / "team" / "ben" / "learnings.md").read_text().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn(f"T20 S{sid}: the suite needs npm ci first", lines[0])
+        self.close(sid)
+        self.spawn("build")  # the next spawn loads it in her rules
+        self.assertIn("the suite needs npm ci first", (self.profile / ".cache" / "hats" / "ben-build-t20-rules.md").read_text())
+
+    def test_an_existing_folder_and_its_memory_are_left_alone(self):
+        self.teammate("maya")
+        memory = self.profile / "team" / "maya" / "learnings.md"
+        memory.write_text("- 2026-12-01 T9 S1: a line she kept\n")
+        before = memory.read_bytes()
+        self.spawn("build")
+        self.assertEqual(memory.read_bytes(), before)
+        self.assertEqual([p.name for p in (self.profile / "team" / "maya").iterdir()], ["learnings.md"])
+
+    def test_a_refused_spawn_makes_no_folder(self):
+        self.hand_made("ben", roles="review")
+        self.refused("build", "no active teammate has the build role")  # her role does not fit
+        self.hand_made("cara", roles="build")
+        self.open_session("cara", 21)  # her one session is open: a build waits
+        with self.assertRaises(SystemExit) as e:
+            self.spawn("build")
+        self.assertEqual(e.exception.code, 75)
+        self.assertEqual(sorted(p.name for p in (self.profile / "team").iterdir()), ["ben.md", "cara.md"])
 
 
 class LevelFollowTests(TeamCase):

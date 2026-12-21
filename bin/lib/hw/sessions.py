@@ -6,14 +6,20 @@ ANSWER_BLOCKERS = (
 )
 
 
-def hat_intro(conn, hat, tid, plan=None, analyst_paths=None, worktree=None):
+def hat_intro(conn, hat, tid, plan=None, analyst_paths=None, worktree=None, teammate=None):
     """The hat's paragraph of the first prompt: the hat, its skills, a review's or QA's own plan file, the task's plan
     for a plan session to write and for a build to follow from its first unticked step (never a ticked one again), the
     hand-over note of the build it replaces (T392), and the findings drafts earlier sessions on this task left (a fix or
-    a re-review starts from them, not from anyone's memory of the work), and for a build the blockers it answers, by name."""
+    a re-review starts from them, not from anyone's memory of the work), and for a build the blockers it answers, by name.
+    A teammate's session is told her own skills (T499) after the hat's: the hat's stay, her list adds to them."""
     text = (
         f"You wear the {hat} hat. "
         f"Skills load when they apply (`hw-employee skill show <name>`): {', '.join(emp.hat_skills(hat, worktree))}. "
+        + (
+            f"{teammate.name}'s skills: {', '.join(teammate.skills)} (a skill your hat cannot load is not for this step). "
+            if teammate and teammate.skills
+            else ""
+        )
         + repo_skills_line(worktree)
         + f"Herdwright's scripts (`hw-employee`, `hw-checks`, ...) are in {HW_HOME / 'bin'}: call them by that path when they are "
         f"not on your PATH. "

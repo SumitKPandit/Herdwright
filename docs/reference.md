@@ -436,8 +436,9 @@ them. A running task is not touched.
 <!-- test: test_hw_team_starter.py::StarterTeamTests.test_first_turn_on_makes_three_mid_all_rounders; test_hw_team_starter.py::StarterTeamTests.test_the_turn_on_names_the_team_and_json_stays_json; test_hw_team_starter.py::StarterTeamTests.test_a_second_turn_on_changes_nothing; test_hw_team_starter.py::StarterTeamTests.test_a_roster_with_an_active_teammate_is_left_as_it_is; test_hw_team_starter.py::StarterTeamTests.test_any_teammate_file_means_no_starter_team; test_hw_team_starter.py::StarterTeamTests.test_a_stray_memory_folder_refuses_and_makes_nothing; test_hw_team_starter.py::StarterTeamTests.test_a_failed_write_leaves_no_team_and_no_team_mode; test_hw_team_starter.py::StarterTeamTests.test_turning_off_keeps_the_team; test_hw_team_starter.py::StarterTeamTests.test_off_then_on_changes_nothing -->
 
 **A teammate is one file** you can edit by hand, `profile/team/<name>.md`, with her memory in the folder
-`profile/team/<name>/` beside it. The file's name is her handle: lowercase letters and digits, at most 16. Herdwright
-reads it afresh each time.
+`profile/team/<name>/` beside it (a file you wrote by hand gets the folder when the first session starts for her; one
+that already has it is left as it is). The file's name is her handle: lowercase letters and digits, at most 16.
+Herdwright reads it afresh each time.
 ```
 ---
 name: Maya
@@ -451,7 +452,7 @@ status: active
 ---
 You are warm and precise. You say what you did and what you did not check.
 ```
-<!-- test: test_hw_team.py::TeammateFileTests.test_a_file_is_read_into_a_teammate; test_hw_team.py::TeammateFileTests.test_an_edit_by_hand_is_read_at_once; test_hw_team.py::TeammateFileTests.test_no_team_folder_is_an_empty_team_and_creates_nothing -->
+<!-- test: test_hw_team.py::TeammateFileTests.test_a_file_is_read_into_a_teammate; test_hw_team.py::TeammateFileTests.test_an_edit_by_hand_is_read_at_once; test_hw_team.py::TeammateFileTests.test_no_team_folder_is_an_empty_team_and_creates_nothing; test_hw_team_spawn.py::TeammateMemoryFolderTests.test_a_hand_made_teammate_gets_her_folder_when_a_step_starts; test_hw_team_spawn.py::TeammateMemoryFolderTests.test_her_learnings_are_kept_after_the_folder_was_made; test_hw_team_spawn.py::TeammateMemoryFolderTests.test_an_existing_folder_and_its_memory_are_left_alone; test_hw_team_spawn.py::TeammateMemoryFolderTests.test_a_refused_spawn_makes_no_folder; test_hw_team_spawn.py::SpawnWithoutATeamTests.test_a_spawn_makes_nothing_in_the_team_folder -->
 
 The header's `roles` are hats (`plan`, `build`, `qa`, `review`, `analyst`, comma separated, or `all`); `status` is
 `active`, `paused` or `leaving` (a leaving teammate finishes the step she is on and takes no new one); `seniority`
@@ -459,10 +460,12 @@ The header's `roles` are hats (`plan`, `build`, `qa`, `review`, `analyst`, comma
 empty, she follows her level's (`bin/hw configure --level <level> --model <m> --effort <e>`, read at the start of each
 step, so changing a level moves every teammate who follows it from their next step, never a session already running),
 and a level with nothing set leaves what the step is configured with. `colour` is a colour word or `#rrggbb`. `skills`
-is only written down: nothing yet limits a session to them. The text after the header is her voice card. `bin/hw team
+are told to each session started for her, after the skills of its hat, on both runtimes (one her hat cannot load is not
+for that step); nothing yet stops a session from loading another, and a teammate with no `skills` is told nothing more.
+The text after the header is her voice card. `bin/hw team
 check` exits 1 naming each file that cannot be used and why, and `bin/hw team list` shows the team with each bad file
 marked, nothing skipped silently; a model or effort that comes from the level is marked with it, `(mid)`.
-<!-- test: test_hw_team.py::TeammateFileTests.test_each_bad_file_is_named_with_its_problem; test_hw_team_hiring.py::RosterListTests.test_the_list_says_where_a_models_comes_from; test_hw_team_spawn.py::LevelFollowTests.test_a_changed_level_moves_every_teammate_who_follows_it; test_hw_team_spawn.py::LevelFollowTests.test_a_teammates_own_model_or_effort_overrides_the_level_field_by_field; test_hw_team_spawn.py::LevelFollowTests.test_an_unset_level_leaves_the_steps_own_choice; test_hw_team_spawn.py::LevelFollowTests.test_a_running_session_keeps_the_model_it_started_with; test_hw_configure.py::ConfigureLevelsTests.test_a_level_is_stored_shown_and_cleared_beside_the_rest; test_hw_configure.py::ConfigureLevelsTests.test_each_refused_level_change_says_why_and_stores_nothing -->
+<!-- test: test_hw_team.py::TeammateFileTests.test_each_bad_file_is_named_with_its_problem; test_hw_team_spawn.py::TeammateSkillsTests.test_her_skills_are_in_the_first_prompt_on_claude_code; test_hw_team_spawn.py::TeammateSkillsTests.test_her_skills_are_in_the_first_prompt_on_opencode; test_hw_team_spawn.py::TeammateSkillsTests.test_every_hat_keeps_its_own_skill_sentence_and_adds_hers; test_hw_team_spawn.py::TeammateSkillsTests.test_an_empty_list_leaves_the_prompt_as_it_is; test_hw_team_hiring.py::RosterListTests.test_the_list_says_where_a_models_comes_from; test_hw_team_spawn.py::LevelFollowTests.test_a_changed_level_moves_every_teammate_who_follows_it; test_hw_team_spawn.py::LevelFollowTests.test_a_teammates_own_model_or_effort_overrides_the_level_field_by_field; test_hw_team_spawn.py::LevelFollowTests.test_an_unset_level_leaves_the_steps_own_choice; test_hw_team_spawn.py::LevelFollowTests.test_a_running_session_keeps_the_model_it_started_with; test_hw_configure.py::ConfigureLevelsTests.test_a_level_is_stored_shown_and_cleared_beside_the_rest; test_hw_configure.py::ConfigureLevelsTests.test_each_refused_level_change_says_why_and_stores_nothing -->
 `bin/hw team list --json` and `bin/hw configure --json` print the same facts as one JSON object for a program, the
 colour and skills of each teammate included; the text output stays as it is. The list also carries what a program needs to draw the
 team without copying a rule: the `roles` there are, the word that means all of them (`all_roles_word`), each teammate's `open_steps` (the task and hat of each session not

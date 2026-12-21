@@ -240,6 +240,14 @@ def hire(profile, runtime, name, colour, seniority, roles, model="", effort=""):
     return mate
 
 
+def ensure_memory_folder(profile, slug):
+    """Make `team/<slug>/` for a teammate written by hand (`hire` makes it for a hired one); one that exists is left as it is."""
+    try:
+        (team_folder(profile) / slug).mkdir(exist_ok=True)
+    except OSError as e:
+        raise RosterError(f"could not make the memory folder of {slug}: {e.strerror or e}") from None
+
+
 def usable(profile, slug):
     """The Teammate `slug`, or a RosterError saying why there is none (no such file, or a file that is not valid)."""
     team, problems = hwteam.load_team(profile)
