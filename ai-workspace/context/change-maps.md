@@ -442,6 +442,18 @@ Find all: `grep -rn "teammate\|team_mode\|hwteam" bin docs`
 Checked by: `tests/test_hw_team.py`, `tests/test_hw_team_spawn.py`, `tests/test_hw_configure.py: TeamModeTests`,
 `tests/test_hw_conductor.py: TeamSessionTests`, `tests/test_hw_old_profiles.py: TeamAddedTests`
 
+## Restarting a failed teammate session once, and parking a waiting one (T500)
+Rule: a teammate's `running` session whose agent stayed gone (`watch.py: gone_events`) is closed and restarted once per task and
+hat for the same teammate (`sessions.py: restart_once`, counted from `conductor` events `<hat> restart…`; a refused or queued restart
+counts); a second failure asks the user (`add_question`, task-level). A session waiting on the user or on Herdwright is `parked`
+(`hwteam.PARKED_SESSION`, set by `team.py: team_facts` unless herdr shows the pane working) and does not keep her busy in
+`pick_teammate`; `open_steps` and `team_sweep` still count it (it is still hers). Her answer is held while she has another open
+step that is not parked (`hwconductor.on_other_step`, used by `reports.py: deliver_answers`, `sessions.py: cmd_relay` and
+`hwconductor.held_answers`). Not restarts: a finished session, a waiting one (`replace_gone` on its answer), a usage limit, the
+token cap. Team mode off: a gone worker is only closed and told.
+Find all: `grep -rn "PARKED_SESSION\|on_other_step\|restart_once\|teammate_on_other_step" bin`
+Checked by: `tests/test_hw_team_restart.py`, `tests/test_e2e_team.py`, `tests/test_hw_team.py: PickingRuleTests`
+
 ## The starter team on the first team-mode turn-on (T507)
 Rule: `configure --team-mode on` makes three Mid all-rounders (`hwroster.start_team`, names and colours from `propose`, each by `hire`)
 only when `hwroster.has_teammate_files` is false: no `team/*.md` of any status or validity and no entry in `team/.archive/`; a bare

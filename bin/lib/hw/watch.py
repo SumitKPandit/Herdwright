@@ -301,7 +301,8 @@ def gone_events(conn, s, live, alerts):
     tag = f"S{s['id']} T{s['task_id']} {s['agent']} · GONE: its agent has been gone for {looks} looks"
     if code:
         return [f"{tag}, but the session could not be closed: {(out.strip().splitlines() or [f'exit {code}'])[0]}"]
-    return [f"{tag}; closed the session, worktree kept at {s['worktree']}"]
+    closed = f"{tag}; closed the session, worktree kept at {s['worktree']}"
+    return [closed + "; " + restart_once(conn, s)] if s["teammate"] and s["status"] == "running" else [closed]
 
 
 def health_events(conn, s, a, state, alerts):

@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hwchat  # noqa: E402
 import hwgates  # noqa: E402
 import hwlib  # noqa: E402
+import hwteam  # noqa: E402
 
 FINISH_WAIT = 60  # seconds a DONE session may wait for its `hw-employee finish` before Herdwright is told
 
@@ -232,15 +233,25 @@ def start_waiting(conn, cli, closed):
     return [(f"{', '.join(closed)} closed: " if closed else "") + "a slot is free; " + "; ".join(parts)]
 
 
+def on_other_step(conn, sid, teammate, parked):
+    """Whether `teammate` has a session other than `sid` that is open and not in `parked` (the ids of her sessions waiting
+    on the user or on Herdwright): she is on that step, and an answer to `sid` waits until it closes or parks."""
+    marks = ",".join("?" * len(hwteam.ENDED_SESSION))
+    ids = conn.execute(f"SELECT id FROM sessions WHERE teammate=? AND id!=? AND status NOT IN ({marks})", (teammate, sid, *hwteam.ENDED_SESSION))
+    return bool(teammate) and any(r["id"] not in parked for r in ids)
+
+
 def held_answers(conn, idle, may_prompt):
     """Whether a worker waiting on the user has answers it was not yet given and the watcher can give now (its turn has
-    ended, in `idle`, and `may_prompt` allows its task): they take the next free slot (T456, the user: the answered
-    session goes before a queued spawn). One it cannot give (pane gone or working, task at its token cap) holds no slot."""
+    ended, in `idle`, and `may_prompt` allows its task, and its teammate is not on another step): they take the next free
+    slot (T456, the user: the answered session goes before a queued spawn). One it cannot give (pane gone or working,
+    task at its token cap, teammate busy elsewhere) holds no slot. A session waiting with its turn ended is parked."""
     rows = conn.execute(
-        "SELECT DISTINCT s.id, s.task_id FROM questions q JOIN sessions s ON s.id=q.session_id "
+        "SELECT DISTINCT s.id, s.task_id, s.teammate FROM questions q JOIN sessions s ON s.id=q.session_id "
         "WHERE s.status='waiting_user' AND q.status='answered' AND q.delivered_at IS NULL"
     ).fetchall()
-    return any(sid in idle and may_prompt(tid) for sid, tid in rows)
+    waiting = {r[0] for r in conn.execute("SELECT id FROM sessions WHERE status='waiting_user'")}
+    return any(sid in idle and may_prompt(tid) and not on_other_step(conn, sid, mate, waiting & set(idle)) for sid, tid, mate in rows)
 
 
 def close_failed(mine, s, rc, out, starts_checks):

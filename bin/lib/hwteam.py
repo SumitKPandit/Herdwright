@@ -158,7 +158,8 @@ def effort_problem(effort, runtime):
 # ---------------------------------------------------------------- the picking rule
 
 Pick = namedtuple("Pick", "outcome teammate reason")  # outcome: pick (teammate is her slug), wait, refuse
-ENDED_SESSION = ("closed", "failed")  # a session in any other state keeps its teammate busy (store.py: SESSION_STATES)
+ENDED_SESSION = ("closed", "failed")  # a session in any other state keeps its teammate busy (store.py: SESSION_STATES), unless parked
+PARKED_SESSION = "parked"  # what a session waiting on the user or on Herdwright reports to the rule (hw/team.py: team_facts): she is free for other work
 OWN_BUILD = {"review": "nobody reviews their own build", "qa": "nobody tests their own build"}  # the hats that never go to a task's builder
 AUTHOR_CHECKED_HATS = tuple(OWN_BUILD)
 NO_PIN = "-"
@@ -168,9 +169,10 @@ def pick_teammate(team, history, tid, hat, pins):
     """Who is given the `hat` step of task `tid`: a Pick of "pick" and her slug, "wait" (someone could take it, all are
     busy: it can wait) or "refuse" (nobody ever could: it cannot wait). `history`: every session of a teammate, as
     dicts of teammate, task_id, hat, status and updated_at; `pins`: the task's {hat: slug}. A teammate is free when
-    none of her sessions is open; a builder of the task never takes its review or QA; a pin is kept unless the rule
+    none of her sessions is open (a parked one, waiting on the user or on Herdwright, is not); a builder of the task never takes its review or QA; a pin is kept unless the rule
     forbids it, and then nobody else is picked in her place. Among the free, the longest idle goes first, then the slug."""
-    busy = {h["teammate"] for h in history if h["status"] not in ENDED_SESSION}
+    busy = {h["teammate"] for h in history if h["status"] not in (*ENDED_SESSION, PARKED_SESSION)}
+    parked = {h["teammate"] for h in history if h["status"] == PARKED_SESSION}
     built = {h["teammate"] for h in history if h["task_id"] == tid and h["hat"] == "build"}
     if pinned := pins.get(hat):
         return pinned_pick(team, hat, tid, pinned, busy, built)
@@ -186,7 +188,8 @@ def pick_teammate(team, history, tid, hat, pins):
     for h in history:
         last[h["teammate"]] = max(last.get(h["teammate"], ""), h["updated_at"])
     chosen = min(free, key=lambda m: (last.get(m.slug, ""), m.slug))
-    return Pick("pick", chosen.slug, f"has the {hat} role, free, longest idle" + ("" if chosen.slug in last else " (has not worked yet)"))
+    why = f"has the {hat} role, free, longest idle" + ("" if chosen.slug in last else " (has not worked yet)")
+    return Pick("pick", chosen.slug, why + (", her other step is parked" if chosen.slug in parked else ""))
 
 
 def pinned_pick(team, hat, tid, slug, busy, built):

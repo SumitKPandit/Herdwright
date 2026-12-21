@@ -356,6 +356,18 @@ class LeavingSweepTests(HiringCase):
         self.assertTrue((self.team_dir / ".archive" / "ben" / "ben.md").is_file())
         self.assertEqual([m["slug"] for m in self.listed()["teammates"]], ["maya"])
 
+    def test_a_leaving_teammate_with_a_parked_step_is_not_archived(self):
+        """T500: a step that waits on the user frees its teammate for new work, but it is still hers until it closes."""
+        self.teammate("ben")
+        self.teammate("maya")
+        self.open_session("ben", 21, "build", "waiting_user")
+        other = self.open_session("maya", 23, "plan")
+        self.team_command("remove", "ben")
+        self.z.cmd_close([f"S{other}", "keep-worktree"])  # runs the sweep
+        self.assertTrue((self.team_dir / "ben.md").is_file())
+        ben = next(m for m in self.listed()["teammates"] if m["slug"] == "ben")
+        self.assertEqual(ben["open_steps"], [{"task": 21, "hat": "build"}])
+
     def test_closing_a_worker_session_creates_nothing_in_the_team_folder(self):
         self.settings()
         sid = self.open_session("nobody", 21, "build")

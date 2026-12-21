@@ -165,6 +165,23 @@ class PickingRuleTests(unittest.TestCase):
             self.assertEqual(answer.outcome, "pick")
             self.assertIn(answer.teammate, {"ben", "cara"}, hat)  # maya is the longest idle: the tie-break alone would say her
 
+    def test_a_parked_session_frees_its_teammate(self):
+        """T500: a session that waits on the user or on Herdwright (its teammate's `parked` state: see hw/team.py:
+        team_facts) leaves her free for another step; the reason says so."""
+        team = [mate("maya", "build")]
+        answer = self.pick(team, [work("maya", 30, "build", "parked")], "build", tid=31)
+        self.assertEqual((answer.outcome, answer.teammate), ("pick", "maya"))
+        self.assertIn("parked", answer.reason)
+        for pins in ({}, {"build": "maya"}):
+            self.assertEqual(self.pick(team, [work("maya", 30, "build", "parked")], "build", tid=31, pins=pins).teammate, "maya")
+
+    def test_a_builder_never_takes_the_review_of_her_parked_build(self):
+        team = [mate("maya"), mate("ben")]
+        built = [work("maya", 9, "build", "parked")]
+        for hat in ("review", "qa"):
+            self.assertEqual(self.pick(team, built, hat).teammate, "ben", hat)
+            self.assertEqual(self.pick(team, built, hat, pins={hat: "maya"}).outcome, "refuse", hat)
+
     def test_a_team_of_one_builds_but_cannot_review_her_own_work(self):
         team, built = [mate("maya")], [work("maya", 9, "build", "closed")]
         refused = self.pick(team, built, "review")

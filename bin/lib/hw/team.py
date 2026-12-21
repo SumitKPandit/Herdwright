@@ -203,11 +203,27 @@ def team_digest_line():
     return f"team mode on: {names} · give a step to one: bin/hw team pin T<id> <hat> <name> (unpin to take it back)"
 
 
+def parked_session_ids(conn):
+    """The ids of the sessions waiting on the user or on Herdwright whose teammate is free of them: unless herdr shows the
+    pane working (it asked and carried on: running_count's rule)."""
+    rows = conn.execute("SELECT id, pane_id FROM sessions WHERE teammate IS NOT NULL AND status='waiting_user'").fetchall()
+    live = live_agents() if rows else {}
+    return {r["id"] for r in rows if (live.get(r["pane_id"]) or {}).get("agent_status") != "working"}
+
+
 def team_facts(conn, tid):
-    """(every teammate session, the task's pins): what the picking rule is given."""
-    history = [dict(r) for r in conn.execute("SELECT teammate, task_id, hat, status, updated_at FROM sessions WHERE teammate IS NOT NULL")]
+    """(every teammate session, the task's pins): what the picking rule is given; a parked session reports `parked`."""
+    parked = parked_session_ids(conn)
+    history = [dict(r) for r in conn.execute("SELECT id, teammate, task_id, hat, status, updated_at FROM sessions WHERE teammate IS NOT NULL")]
+    for h in history:
+        h["status"] = hwteam.PARKED_SESSION if h["id"] in parked else h["status"]
     pins = hwteam.current_pins([r["text"] for r in conn.execute("SELECT text FROM events WHERE task_id=? AND kind='pin' ORDER BY id", (tid,))])
     return history, pins
+
+
+def teammate_on_other_step(conn, s):
+    """Whether the teammate of session `s` has another step open that is not parked: an answer to `s` waits for it to close."""
+    return hwconductor.on_other_step(conn, s["id"], s["teammate"], parked_session_ids(conn))
 
 
 def pick_for(conn, tid, hat, pinned=None):

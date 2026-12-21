@@ -497,7 +497,9 @@ memory folder.
 
 **Each step goes to a free teammate who fits, chosen by code with no model call.** When a step is due (a plan, a
 build, a review, a QA, an analysis) it goes to an active teammate whose roles include it and who has no session open
-on any task (running, waiting for you, or finished and not yet closed). Among those, the one idle longest goes first,
+on any task (running, or finished and not yet closed; a step waiting for you or for Herdwright is parked, and a teammate
+whose only open steps are parked is free: the answer then waits until she is back from the other step, unless the session
+asked and carried on, which herdr shows as working). Among those, the one idle longest goes first,
 then the handle. Nothing is reserved ahead: each step is picked when it starts, through the same `bin/hw spawn` that
 starts every session. The builder of a task never reviews or tests it, a hand-over's replacement build counts as hers,
 and a team of one cannot review her own work: that step is refused with its reason, never given to someone else.
@@ -505,6 +507,23 @@ When every teammate who could take the step is busy it waits as a full house doe
 session closes; with team mode on the team's size is the only limit and `max sessions` does not apply. `bin/hw team
 pick T<id> <hat>` shows who would take a step and why, and changes nothing.
 <!-- test: test_hw_team.py::PickingRuleTests.test_a_step_goes_only_to_a_teammate_whose_roles_include_it; test_hw_team.py::PickingRuleTests.test_nobody_free_the_step_waits_and_no_teammate_is_invented; test_hw_team.py::PickingRuleTests.test_nobody_picks_their_own_build_for_review_or_qa; test_hw_team.py::PickingRuleTests.test_a_team_of_one_builds_but_cannot_review_her_own_work; test_hw_team.py::PickingRuleTests.test_no_teammate_with_the_role_is_a_refusal_not_a_wait; test_hw_team.py::PickingRuleTests.test_a_paused_or_leaving_teammate_gets_no_new_step; test_hw_team.py::PickingRuleTests.test_among_equals_the_longest_idle_goes_first; test_hw_team_spawn.py::SpawnForATeammateTests.test_each_step_is_picked_when_it_is_spawned; test_hw_team_spawn.py::SpawnForATeammateTests.test_a_wait_queues_and_a_refusal_starts_nothing; test_hw_team_spawn.py::SpawnForATeammateTests.test_in_team_mode_the_team_size_is_the_only_limit; test_hw_conductor.py::TeamSessionTests.test_a_replacement_build_is_the_same_teammates_and_a_retry_picks_again; test_hw_conductor.py::TeamSessionTests.test_a_step_waiting_for_a_teammate_does_not_hold_back_the_next; test_hw_team.py::TeamCommandTests.test_pick_shows_the_pick_and_changes_nothing -->
+
+**A teammate whose session died is restarted once, then you are asked.** When the watcher closes a teammate's `running`
+session because its agent stayed gone (the pane was closed, or the agent crashed or was killed), it starts a fresh session of
+the same step for the same teammate on the same branch, through `bin/hw spawn` so every gate applies, and records a
+`conductor` event (`build restarted: S4 → S7 (maya); its agent was gone`, or `build restart of S4 not started (maya): <why>`
+when spawn refused it). A step is restarted once per task and hat, a refused or queued restart counts, and a restart is
+never given to someone else: the builder rule still holds. When the restarted session dies too, nothing is started and one
+question for you is put on the task (`bin/hw next`) naming the teammate, the step and the spawn line to run by hand. A session
+that finished, one waiting for you (its answer replaces it, as for a worker), a token-cap stop and a usage limit are not
+restarts, and with team mode off a gone worker is closed and told, as before.
+<!-- test: test_hw_team_restart.py::FailedSessionTests.test_a_gone_session_is_restarted_by_the_same_teammate; test_hw_team_restart.py::FailedSessionTests.test_a_second_failure_asks_instead_of_restarting; test_hw_team_restart.py::FailedSessionTests.test_the_restart_keeps_the_teammate_and_never_gives_a_builder_its_own_review; test_hw_team_restart.py::FailedSessionTests.test_a_role_change_or_a_pin_cannot_give_a_review_to_its_builder_by_a_restart; test_hw_team_restart.py::FailedSessionTests.test_a_finished_or_waiting_session_is_not_restarted; test_hw_team_restart.py::FailedSessionTests.test_a_restart_that_is_refused_is_told_once_and_not_retried; test_hw_team_restart.py::WorkerGoneTests.test_without_a_team_a_gone_worker_is_only_closed_and_told; test_e2e_team.py::TeamRestart.test_a_dead_session_is_restarted_once_then_the_user_is_asked -->
+
+**A step that waits frees its teammate.** A teammate's session waiting for your answer or for Herdwright's is parked: she can
+take another step, as a person on a team would. The answer is recorded when you give it and held while she is on the other
+step (the relay says so; the watcher gives it once her step closes or waits itself), and the session then goes on. A held
+answer does not take a slot ahead of a queued step.
+<!-- test: test_hw_team.py::PickingRuleTests.test_a_parked_session_frees_its_teammate; test_hw_team.py::PickingRuleTests.test_a_builder_never_takes_the_review_of_her_parked_build; test_hw_team_restart.py::ParkingTests.test_a_spawn_takes_a_teammate_whose_task_waits; test_hw_team_restart.py::ParkingTests.test_a_session_that_asked_and_carried_on_keeps_the_teammate_busy; test_hw_team_restart.py::ParkingTests.test_a_queued_step_starts_when_a_teammate_is_parked; test_hw_team_restart.py::ParkingTests.test_an_answer_waits_until_the_teammate_is_free_then_resumes_the_task; test_hw_team_restart.py::ParkingTests.test_relay_holds_an_answer_for_a_teammate_on_another_step; test_hw_team_restart.py::ParkingTests.test_an_answer_is_delivered_at_once_when_she_is_free; test_hw_team_restart.py::ParkingTests.test_a_held_answer_does_not_take_a_slot_ahead_of_a_queued_step; test_hw_team_hiring.py::LeavingSweepTests.test_a_leaving_teammate_with_a_parked_step_is_not_archived; test_e2e_team.py::TeamParking.test_a_teammate_whose_task_waits_takes_the_next_step -->
 
 **Give a step to one teammate** by telling the coordinator ("give the review of T9 to Ben"), which runs `bin/hw team pin
 T<id> <hat> <name>` (`unpin` takes it back). The pin is kept unless it breaks the rule above (she built the task, lacks the

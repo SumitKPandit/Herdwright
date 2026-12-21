@@ -502,8 +502,8 @@ def deliver_answers(conn, s, seq, alerts):
     seen = alerts.setdefault(s["id"], {})
     if seen.get("answers_failed") == seq or token_cap_hold(conn, s["task_id"]):
         return None
-    if s["status"] == "waiting_user" and not slot_free(conn):
-        return None  # held until a slot frees (T456): a waiting session holds none
+    if s["status"] == "waiting_user" and (not slot_free(conn) or teammate_on_other_step(conn, s)):
+        return None  # held until a slot frees (T456: a waiting session holds none) and until her teammate has no other step open
     taken = hwlib.take_answers(conn, s["id"], now())
     if not taken:
         return None

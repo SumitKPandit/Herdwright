@@ -333,7 +333,9 @@ def cmd_relay(args):
         ids = ", ".join(f"Q{q['id']}" for q, _ in pairs)
         gone = bool(s) and states[sid][0] == "gone"
         busy = bool(s) and states[sid][0] == "working" and not redirect
-        held = bool(s) and not busy and not gone and not redirect and s["status"] == "waiting_user" and not slot_free(conn)
+        waits_for_slot = bool(s) and not busy and not gone and not redirect and s["status"] == "waiting_user" and not slot_free(conn)
+        waits_for_teammate = bool(s) and not busy and not gone and not redirect and s["status"] == "waiting_user" and teammate_on_other_step(conn, s)
+        held = waits_for_slot or waits_for_teammate
         if s and not busy and not held and not gone:
             try:
                 send_prompt(conn, s, "\n".join(hwlib.answer_line(q, ans, by) for q, ans in pairs) + "\nContinue.", redirect, f"relay: {ids}")
@@ -357,7 +359,11 @@ def cmd_relay(args):
                 f"S{sid} is working, so it was not prompted with {ids}: it reads them with `hw-employee answers`, or the watcher prompts it once it is idle"
             )
         if held:
-            left.append(f"S{sid}: every slot is taken, so the answers to {ids} are held; the watcher gives them when a slot frees")
+            left.append(
+                f"S{sid}: every slot is taken, so the answers to {ids} are held; the watcher gives them when a slot frees"
+                if waits_for_slot
+                else f"S{sid}: its teammate is on another step, so the answers to {ids} are held; the watcher gives them when she is free"
+            )
         if s:
             hwchat.announce(conn, s["task_id"], "relayed", session=f"S{sid}")
         conn.commit()
@@ -370,21 +376,56 @@ def cmd_relay(args):
     print("\n".join(["recorded " + ", ".join(recorded), *left]))
 
 
+def spawn_fresh(s, hat):
+    """Spawn a fresh `hat` session in closed session `s`'s place (hwconductor.fresh_session_args), through `bin/hw spawn` so
+    every gate applies: (the new session's id or None, why it did not start or None, the spawn arguments)."""
+    args = hwconductor.fresh_session_args(s, hat)
+    rc, out = hw_cli(["spawn", *args])
+    if rc == 0:
+        return next((json.loads(line)["session"] for line in out.splitlines() if line.startswith("{")), "a fresh session"), None, args
+    return None, "it waits for a slot (queued)" if rc == 75 else (out.strip().splitlines() or [f"spawn exited {rc}"])[-1], args
+
+
 def replace_gone(conn, s):
     """Close session `s`, whose agent is gone, keeping its worktree, and spawn a fresh session of its hat in its place
-    (hwconductor.fresh_session_args). Returns what happened, with the exact spawn line when it did not start."""
+    (spawn_fresh). Returns what happened, with the exact spawn line when it did not start."""
     hat, tag = s["hat"] or "build", f"S{s['id']} had no live agent"
-    args = hwconductor.fresh_session_args(s, hat)
     conn.commit()  # its children write the same DB
     rc, out = hw_cli(["close", f"S{s['id']}", "keep-worktree"])
     if rc:
         return f"{tag} and could not be closed ({(out.strip().splitlines() or [rc])[-1]}): no fresh session started"
-    rc, out = hw_cli(["spawn", *args])
-    if rc == 0:
-        new = next((json.loads(line)["session"] for line in out.splitlines() if line.startswith("{")), "a fresh session")
+    new, why, args = spawn_fresh(s, hat)
+    if new:
         return f"{tag}: closed it, keeping its worktree, and started {new} ({hat}) on T{s['task_id']}, which reads the answer with `hw-employee answers --task`"
-    why = "it waits for a slot (queued)" if rc == 75 else (out.strip().splitlines() or [f"spawn exited {rc}"])[-1]
     return f"{tag}: closed it, keeping its worktree; its fresh {hat} session did not start: {why} (bin/hw spawn {shlex.join(args)})"
+
+
+def restart_once(conn, s):
+    """A teammate's session `s` died (its agent stayed gone, and `gone_events` closed it): start a fresh session of its
+    hat for the same teammate, once per task and hat (counted from the `conductor` events that say `<hat> restart…`, also
+    when the restart was refused or queued: it never repeats). A second failure asks the user instead. Returns what to
+    tell Herdwright."""
+    hat, tid, slug = s["hat"] or "build", s["task_id"], s["teammate"]
+    conn.commit()  # the spawn child writes the same DB
+    if conn.execute("SELECT 1 FROM events WHERE task_id=? AND kind='conductor' AND text LIKE ?", (tid, f"{hat} restart%")).fetchone():
+        mate = next((m.name for m in hwteam.read_team(PROFILE_DIR) if m.slug == slug), slug)
+        args = shlex.join(hwconductor.fresh_session_args(s, hat))
+        q = add_question(
+            conn,
+            tid,
+            None,
+            f"{mate}'s {hat} session S{s['id']} of T{tid} died again after its one restart (its agent was gone). Run it again by hand with `bin/hw spawn {args}`, or say what to do.",
+        )
+        conn.commit()
+        return f"restart not started: it already restarted once; asked the user (Q{q})"
+    new, why, args = spawn_fresh(s, hat)
+    if new:
+        log_event(conn, tid, "conductor", f"{hat} restarted: S{s['id']} → {new} ({slug}); its agent was gone")
+        conn.commit()
+        return f"restarted as {new} ({hat}, {slug})"
+    log_event(conn, tid, "conductor", f"{hat} restart of S{s['id']} not started ({slug}): {why}")
+    conn.commit()
+    return f"restart not started: {why} (bin/hw spawn {shlex.join(args)})"
 
 
 def resume_after_cap(conn, q, ans):
