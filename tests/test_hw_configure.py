@@ -129,14 +129,18 @@ class TeamModeTests(ConfigureCase):
             ],
         )
 
-    def test_team_mode_switches_on_and_off_and_touches_nothing_else(self):
+    def test_team_mode_switches_on_and_off_and_changes_no_other_setting(self):
         settings = self.profile / "config" / "settings.json"
-        self.assertTrue(any(line.startswith("team mode on:") for line in self.configure("--team-mode", "on")))
+        said = self.configure("--team-mode", "on")
+        self.assertTrue(any(line.startswith("team mode on:") for line in said))
+        self.assertTrue(any("starter team" in line for line in said))  # T507: the first turn-on makes the team
         self.assertTrue(hwlib.team_mode_on())
         self.assertEqual(json.loads(settings.read_text()), {"runtime": "claude", "team_mode": True})
+        self.assertEqual(len(list((self.profile / "team").glob("*.md"))), 3)
         self.assertFalse(any("team mode" in line for line in self.configure("--team-mode", "off")))
         self.assertFalse(hwlib.team_mode_on())
         self.assertEqual(json.loads(settings.read_text()), {"runtime": "claude"})
+        self.assertEqual(len(list((self.profile / "team").glob("*.md"))), 3)  # turning off keeps them
 
     def test_a_value_other_than_on_or_off_is_refused(self):
         settings = self.profile / "config" / "settings.json"

@@ -178,6 +178,40 @@ class Moves:
         self.done.clear()
 
 
+# ---------------------------------------------------------------- the first turn-on of team mode
+
+
+STARTER_SIZE = 3
+
+
+def has_teammate_files(profile):
+    """True when the system holds a profile of any teammate: a `team/*.md` (valid or not, any status) or an entry in
+    `team/.archive/` (removed teammates are kept for a re-hire). A memory folder with no file beside it is no profile."""
+    home = team_folder(profile)
+    return any(home.glob("*.md")) or (home / ARCHIVE).is_dir() and any((home / ARCHIVE).iterdir())
+
+
+def start_team(profile, runtime):
+    """The first turn-on of team mode (T507): when no teammate file exists, hire three Mid all-rounders with the names and
+    colours `propose` gives, all or none. Returns their Teammates; an empty list when it is not a first turn-on."""
+    if has_teammate_files(profile):
+        return []
+    made_team = not team_folder(profile).exists()
+    mates = []
+    try:
+        for _ in range(STARTER_SIZE):
+            proposal = propose(profile)
+            mates.append(hire(profile, runtime, proposal["name"], proposal["colour"], "mid", "all"))
+    except RosterError:
+        for mate in mates:
+            teammate_file(profile, mate.slug).unlink(missing_ok=True)
+            shutil.rmtree(team_folder(profile) / mate.slug, ignore_errors=True)
+        if made_team:
+            shutil.rmtree(team_folder(profile), ignore_errors=True)
+        raise
+    return mates
+
+
 # ---------------------------------------------------------------- the five writes
 
 

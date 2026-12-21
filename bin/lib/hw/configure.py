@@ -108,8 +108,8 @@ def cmd_configure(args):
     Herdwright's home, which `claude` reads; without one it runs the model you start it with). --plan-approval on
     makes every build wait for the user's approval of its plan (`plan approve`); off, the default, for Herdwright's
     check alone. --team-mode on gives each step of a new task to a free teammate whose roles include it
-    (profile/team/<name>.md, `team list`); off, the default, is Herdwright's workers as always: tasks already running
-    finish the way they started. --token-cap off lifts every task's token cap (`task set T<id> token_cap=`) at once; on, the default,
+    (profile/team/<name>.md, `team list`), and makes three Mid all-rounders first when the profile holds no teammate file at all;
+    off, the default, is Herdwright's workers as always: tasks already running finish the way they started. --token-cap off lifts every task's token cap (`task set T<id> token_cap=`) at once; on, the default,
     holds each task's own cap again. The standing go-aheads, each on by default: --auto-merge off stops the conductor
     merging a task whose review and QA are clean; --auto-plan-approval off makes every plan wait for the user when plan
     approval is on; --core-sync-after-merge off stops it carrying the merged core commits to the local main.
@@ -203,6 +203,7 @@ def cmd_configure(args):
         )
     if values or approval or team or caps or go_aheads:
         require_profile()
+    started = roster_write(lambda: hwroster.start_team(PROFILE_DIR, runtime)) if team == "on" else []  # before any write: a failed team changes nothing
     if go_aheads:
         store_config(PROFILE_DIR / "config" / "settings.json", go_aheads)
     if approval:
@@ -227,7 +228,8 @@ def cmd_configure(args):
         store_config(path, values)
     if as_json:
         return print(json.dumps(configure_state(runtime)))
-    print("\n".join(configure_report(runtime) + ([COORDINATOR_NOTE] if step == COORDINATOR else [])))
+    starter = [f"starter team made: {', '.join(f'{m.name} ({m.seniority})' for m in started)}, all roles"] if started else []
+    print("\n".join(configure_report(runtime) + starter + ([COORDINATOR_NOTE] if step == COORDINATOR else [])))
 
 
 def cmd_name(args):

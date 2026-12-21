@@ -8,6 +8,7 @@
 | picking rule | the code that gives a step to a free teammate whose roles include it, never a task's builder for review or QA | `pick_teammate`, `Pick` | `bin/lib/hwteam.py` |
 | pin | the user's choice of one teammate for one step of a task, kept as a `pin` event unless the picking rule forbids it | `current_pins`, `team pin` | `bin/lib/hwteam.py`, `bin/lib/hw/team.py` |
 | roster | the Team group's list of teammates in the Settings page, with Add, Edit, Remove and the former teammates | `RosterModel`, `RosterView` | `app/src/renderer/roster-model.ts`, `roster-view.ts` |
+| starter team | the three Mid all-rounders made on the first team-mode turn-on, only when no teammate file exists anywhere (removed ones count) | `start_team`, `has_teammate_files` | `bin/lib/hwroster.py`, `bin/lib/hw/configure.py` |
 | former teammate | a teammate who was removed: their file and memory kept in `team/.archive/<handle>/` until a re-hire | `former_teammates`, `team list --json` `former` | `bin/lib/hwroster.py` |
 | rehire | bringing a former teammate back `active` with the memory they had | `rehire`, `team rehire` | `bin/lib/hwroster.py`, `bin/lib/hw/team.py` |
 | leaving | the status of a removed teammate who still has an open session: nothing moves until the last one closes | `status: leaving`, `team_sweep`, `let_go` | `bin/lib/hwroster.py`, `bin/lib/hw/team.py` |

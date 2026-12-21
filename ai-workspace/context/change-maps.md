@@ -420,6 +420,14 @@ Find all: `grep -rn "teammate\|team_mode\|hwteam" bin docs`
 Checked by: `tests/test_hw_team.py`, `tests/test_hw_team_spawn.py`, `tests/test_hw_configure.py: TeamModeTests`,
 `tests/test_hw_conductor.py: TeamSessionTests`, `tests/test_hw_old_profiles.py: TeamAddedTests`
 
+## The starter team on the first team-mode turn-on (T507)
+Rule: `configure --team-mode on` makes three Mid all-rounders (`hwroster.start_team`, names and colours from `propose`, each by `hire`)
+only when `hwroster.has_teammate_files` is false: no `team/*.md` of any status or validity and no entry in `team/.archive/`; a bare
+memory folder is no profile. All or none, made before `team_mode` is stored; the text answer gains one `starter team made:` line, `--json` none.
+Lives in: `bin/lib/hwroster.py` (`has_teammate_files`, `start_team`, `STARTER_SIZE`), `bin/lib/hw/configure.py: cmd_configure`.
+Find all: `grep -rn "start_team\|has_teammate_files" bin tests docs`
+Checked by: `tests/test_hw_team_starter.py`, `tests/test_hw_configure.py: TeamModeTests`
+
 ## Hiring, editing and removing a teammate; the levels (T489)
 Rule: `bin/hw team propose|add|edit|remove|rehire` are the only writers of `profile/team/` (the Settings page runs them and
 copies none of their rules); a teammate's file is replaced whole or not at all, a removed teammate and their memory move to
