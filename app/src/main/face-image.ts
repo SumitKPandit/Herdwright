@@ -81,14 +81,17 @@ export class Pictures {
 
 const dataUrl = (png: Uint8Array) => `data:image/png;base64,${Buffer.from(png).toString("base64")}`;
 
-/** `value` with `face_image` (a data URL, or null) beside every `face_file` in it: what `bin/hw` prints as a path the window
+/** `value` with `face_image` (a data URL, or null) in place of every `face_file` in it: what `bin/hw` prints as a path the window
  * cannot load. Only a file named face.png is read; one that cannot be read is no picture. */
 export function addFaceImages<T>(value: T, read: (path: string) => string | null = readFaceImage): T {
   if (Array.isArray(value)) return value.map((item) => addFaceImages(item, read)) as T;
   if (typeof value !== "object" || value === null) return value;
   const entries = Object.entries(value).map(([key, inner]) => [key, addFaceImages(inner, read)]);
   const out = Object.fromEntries(entries);
-  if ("face_file" in out) out.face_image = typeof out.face_file === "string" && basename(out.face_file) === FACE_FILE ? read(out.face_file) : null;
+  if ("face_file" in out) {
+    out.face_image = typeof out.face_file === "string" && basename(out.face_file) === FACE_FILE ? read(out.face_file) : null;
+    delete out.face_file; // a path on disk the window never needs
+  }
   return out as T;
 }
 

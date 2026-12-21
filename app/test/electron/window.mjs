@@ -983,7 +983,7 @@ const PROBE = `window.probe = (() => {
         former: $$("#settings-detail .former .mate-row").map((li) => [li.querySelector(".name").textContent.trim(), Boolean(li.querySelector("[data-rehire]"))]),
         voice: dlg && { ticked: [...dlg.querySelectorAll("[data-trait]")].filter((c) => c.checked).map((c) => c.dataset.trait), disabled: [...dlg.querySelectorAll("[data-trait]")].filter((c) => c.disabled).map((c) => c.dataset.trait),
           boxes: dlg.querySelectorAll("[data-trait]").length, byHand: dlg.querySelector("[data-voice] .note")?.textContent.trim() ?? null,
-          faces: [...dlg.querySelectorAll(".face-pick")].map((b) => [b.dataset.faceNumber, b.getAttribute("aria-pressed")]), own: dlg.querySelector(".own-picture img") ? "picture" : null, released: window.released ?? [] },
+          faces: [...dlg.querySelectorAll(".face-pick")].map((b) => [b.dataset.faceNumber, b.getAttribute("aria-pressed")]), looks: [...dlg.querySelectorAll(".face-pick")].map((b) => [b.getAttribute("aria-pressed"), getComputedStyle(b).backgroundColor, getComputedStyle(b).borderColor]), own: dlg.querySelector(".own-picture img") ? "picture" : null, released: window.released ?? [] },
         changes: window.teamChanges, proposed: window.proposed, empty: $(".pane[data-group='team'] .note")?.textContent.trim() ?? null, reads: window.reads };
     },
     levels: async () => {

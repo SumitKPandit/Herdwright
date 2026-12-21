@@ -486,7 +486,7 @@ folder, so `archive` and `rehire` carry it. The voice card of a teammate with tr
 whole by the next `--traits`; a file with card text and no `traits:` is written by hand, so `--traits` refuses it
 (`card_by_hand` in the JSON tells the dialog). `bin/hw` judges every picture (first bytes, square, 512 x 512, 300 KB:
 `hwface.check_picture`); the app only makes a centred 256 x 256 PNG of what the user picks and never loads a path (CSP): the main
-process adds `face_image` (a data URL) beside each `face_file` of `team list --json`, `/workers.json` and the chat JSON
+process adds `face_image` (a data URL) in place of each `face_file` of `team list --json`, `/workers.json` and the chat JSON
 (`face-image.ts: addFaceImages, withFaceImages`). A chat message keeps the name and colour it was said with, but its face is read
 when the chat is read (`hwchat.with_faces`). One module decides what a face is: `face-look.ts: faceLook` (picture, else drawing of
 the number, else letter); `face.ts: face` draws it on all three circles (sidebar, Team page, team chat).

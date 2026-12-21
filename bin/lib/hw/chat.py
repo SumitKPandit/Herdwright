@@ -16,7 +16,7 @@ def cmd_chat(args):
 
 def chat_show(tid, as_json):
     conn = db()
-    messages = hwchat.thread(conn, tid)
+    messages = hwchat.with_faces(hwchat.thread(conn, tid))
     if as_json:
         return print(json.dumps(messages, indent=2))
     if not messages:

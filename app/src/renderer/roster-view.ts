@@ -322,7 +322,7 @@ export class RosterView {
     set.dataset.voice = "";
     set.append(element("legend", "label", WORDS.roster.voiceLegend));
     if (shown.voice.handWritten) {
-      set.append(element("span", "note", WORDS.roster.voiceByHand(shown.title.replace(/^Edit /, ""))));
+      set.append(element("span", "note", WORDS.roster.voiceByHand(shown.teammate)));
       return set;
     }
     set.append(element("span", "note", WORDS.roster.voiceHint(shown.voice.max)));

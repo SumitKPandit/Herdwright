@@ -27,6 +27,7 @@ export type RowShown = {
 export type FormShown = {
   kind: "add" | "edit";
   title: string;
+  teammate: string; // the name of the teammate being edited, "" when adding
   name: string;
   colour: string;
   colourText: string; // what to write beside the picker: the hex, or a hand-made colour word the picker cannot show until one is picked
@@ -139,23 +140,21 @@ export class RosterModel {
     }; // the middle level, as Mid of junior, mid, senior
     const open: OpenForm = { kind: "add", slug: null, draft, shown: [], noName: false, problem: null };
     this.open = open;
-    await this.propose(open);
-    draft.traits = this.proposedTraits;
-    draft.face = draft.faceBlock = this.proposedFace;
+    const answer = await this.propose(open);
+    if (!answer) return;
+    draft.traits = answer.traits;
+    draft.face = draft.faceBlock = answer.face;
   }
 
-  private proposedTraits: string[] = [];
-  private proposedFace = 0;
-
-  private async propose(open: OpenForm): Promise<void> {
+  /** The next proposal, its name and colour put in the draft; null (the problem shown in the dialog) when there is none. */
+  private async propose(open: OpenForm): Promise<Proposal | null> {
     const answer = await this.bridge.propose([...open.shown]);
-    if ("problem" in answer) return void (open.problem = answer.problem);
+    if ("problem" in answer) return void (open.problem = answer.problem), null;
     open.draft.name = answer.name ?? "";
     open.draft.colour = answer.colour;
-    this.proposedTraits = answer.traits;
-    this.proposedFace = answer.face;
     open.noName = answer.name === null;
     if (answer.slug) open.shown.push(answer.slug);
+    return answer;
   }
 
   async suggestAnother(): Promise<void> {
@@ -311,6 +310,7 @@ export class RosterModel {
     return {
       kind: open.kind,
       title: open.kind === "add" ? WORDS.roster.add : WORDS.roster.edit(mate?.name ?? ""),
+      teammate: mate?.name ?? "",
       name: draft.name,
       colour: draft.colour,
       colourText: draft.colourUsed || !mate ? draft.colour : mate.colour,

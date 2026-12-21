@@ -65,7 +65,7 @@ class ThreadTests(ChatCase):
         self.assertEqual(self.shown()[1]["face"], None)  # a face taken away is gone from what she said before
 
     def request_channel(self):
-        return json.dumps(hwchat.channel(self.conn))
+        return json.dumps(hwchat.with_faces(hwchat.channel(self.conn)))
 
     def test_a_thread_holds_only_its_tasks_messages_in_the_order_posted(self):
         self.new_task(21)

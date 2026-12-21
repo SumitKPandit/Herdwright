@@ -75,7 +75,7 @@ test("preparing a picture: a prepared picture is removed once released, once, an
   assert.equal(two.removed.length, 2);
 });
 
-test("a face_file gets a face_image beside it, read as a data URL, null when it is not a picture the app may read", () => {
+test("a face_file is replaced by a face_image, read as a data URL, null when it is not a picture the app may read", () => {
   const read = (path: string) => (path.endsWith("kai/face.png") ? "data:image/png;base64,QQ==" : null);
   const listed = {
     teammates: [
@@ -91,8 +91,9 @@ test("a face_file gets a face_image beside it, read as a data URL, null when it 
     out.teammates.map((t) => (t as { face_image?: string | null }).face_image),
     ["data:image/png;base64,QQ==", null, null, null],
   );
+  assert.ok(out.teammates.every((t) => !("face_file" in t)), "the path on disk is not passed on");
   assert.deepEqual(addFaceImages([{ speaker: "maya", face_file: "/p/team/kai/face.png" }, { speaker: "coordinator" }], read), [
-    { speaker: "maya", face_file: "/p/team/kai/face.png", face_image: "data:image/png;base64,QQ==" },
+    { speaker: "maya", face_image: "data:image/png;base64,QQ==" },
     { speaker: "coordinator" },
   ]);
 });

@@ -77,7 +77,7 @@ def board_data_now():
 def read_chat(read, *args):
     """What the team chat holds (hwchat.channel or hwchat.thread), from a fresh connection: the desktop app's Team chat page."""
     with contextlib.closing(db()) as conn:
-        return read(conn, *args)
+        return hwchat.with_faces(read(conn, *args))
 
 
 def running_workers():

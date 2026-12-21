@@ -79,12 +79,13 @@ def post(conn, task_id, speaker, text):
 def thread(conn, task_id):
     """The task's post, then its replies, in the order they were posted (by id: the minute is too coarse)."""
     rows = conn.execute(f"SELECT {MESSAGE} FROM team_chat_messages WHERE task_id=? ORDER BY id", (task_id,))
-    return with_faces([dict(r) for r in rows])
+    return [dict(r) for r in rows]
 
 
 def with_faces(messages):
     """`messages` each with the `face` and `face_file` its speaker has now (T505): a message keeps the name and colour it was
-    said with, but a teammate who has a face is drawn with it everywhere, so the face is read when the chat is read."""
+    said with, but a teammate who has a face is drawn with it everywhere, so the face is read when the chat is shown (`thread_text`,
+    read at every spawn, needs none)."""
     team = {m.slug: m for m in hwteam.read_team(hwlib.PROFILE_DIR)}
     return [m | hwface.faces_of(hwlib.PROFILE_DIR, team.get(m["speaker"])) for m in messages]
 
@@ -96,7 +97,7 @@ def channel(conn):
         "FROM team_chat_messages p LEFT JOIN team_chat_messages r ON r.reply_to = p.id WHERE p.reply_to IS NULL GROUP BY p.id ORDER BY p.id"
     )
     posts = [{"task": f"T{r['task_id']}", **{k: r[k] for k in r.keys() if k != "task_id"}} for r in rows]
-    return with_faces(posts)
+    return posts
 
 
 def announce(conn, task_id, key, **fields):

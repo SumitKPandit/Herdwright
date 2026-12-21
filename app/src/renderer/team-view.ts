@@ -121,12 +121,7 @@ export class TeamView {
       return block;
     }
     const kinds = element("dl", "kinds");
-    for (const [label, tokens] of [
-      [words.input, usage.input],
-      [words.output, usage.output],
-      [words.cacheRead, usage.cache_read],
-      [words.cacheWrite, usage.cache_write],
-    ] as const) {
+    for (const [label, tokens] of [[words.input, usage.input], [words.output, usage.output], [words.cacheRead, usage.cache_read], [words.cacheWrite, usage.cache_write]] as const) {
       const kind = element("div");
       kind.append(element("dt", undefined, label), element("dd", undefined, compactTokens(tokens)));
       kinds.append(kind);
@@ -134,11 +129,7 @@ export class TeamView {
     const tasks = element("ul", "tasks");
     for (const row of usage.tasks.slice(0, TASK_ROWS)) {
       const item = element("li");
-      item.append(
-        element("span", "task-number", `T${row.task}`),
-        element("span", "task-title", row.title ?? ""),
-        element("span", "task-tokens", compactTokens(row.tokens)),
-      );
+      item.append(element("span", "task-number", `T${row.task}`), element("span", "task-title", row.title ?? ""), element("span", "task-tokens", compactTokens(row.tokens)));
       tasks.append(item);
     }
     if (usage.tasks.length > TASK_ROWS) tasks.append(element("li", "more", words.more(usage.tasks.length - TASK_ROWS)));

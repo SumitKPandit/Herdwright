@@ -914,6 +914,12 @@ test("Add carries the traits, the face and the prepared picture, and the dialog'
   assert.deepEqual(seen.rosterAdd.voice.ticked, ["direct", "concise"]);
 });
 
+test("the chosen face looks chosen: its button differs from the other five, as a ticked trait box does", () => {
+  const [chosen, ...others] = seen.rosterAdd.voice.looks.filter(([pressed]: string[]) => pressed === "true").concat(seen.rosterAdd.voice.looks.filter(([pressed]: string[]) => pressed === "false"));
+  assert.equal(seen.rosterAdd.voice.looks.filter(([pressed]: string[]) => pressed === "true").length, 1);
+  assert.ok(others.length === 5 && others.every((o: string[]) => o[1] !== chosen[1] && o[2] !== chosen[2]), "the chosen face has its own background and border");
+});
+
 test("a picture the app cannot use is the dialog's sentence", () => {
   assert.equal(seen.rosterAddFacesRefused.dialog.problem, "big.png is over 20 MB: pick a smaller picture");
   assert.equal(seen.rosterAddFacesRefused.voice.own, null);

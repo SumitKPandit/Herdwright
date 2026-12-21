@@ -22,11 +22,7 @@ export type Member = {
 
 /** A token figure as `bin/hw-history` writes it (`compact`): k, M or G from a thousand, `n / size` to one decimal as Python formats it. */
 export function compactTokens(n: number): string {
-  for (const [size, unit] of [
-    [1e9, "G"],
-    [1e6, "M"],
-    [1e3, "k"],
-  ] as const) {
+  for (const [size, unit] of [[1e9, "G"], [1e6, "M"], [1e3, "k"]] as const) {
     if (n < size) continue;
     const shown = n / size;
     // shortcut: Python's .1f takes an exact tie (x.25 or x.75) to the even digit, JS toFixed up; every other value rounds the same.
