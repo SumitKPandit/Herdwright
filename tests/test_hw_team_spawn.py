@@ -7,6 +7,7 @@ from pathlib import Path
 
 import _load  # noqa: F401  (puts bin/lib on sys.path)
 
+import hwchat
 import hwconductor
 import hwteam
 from test_hw_assign import AssignCase
@@ -267,3 +268,40 @@ class TeammateMemoryTests(TeamCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TeammateChatRulesTests(TeamCase):
+    """T501: the rules of a teammate's session tell her when to speak in the team chat and give her the thread of her task."""
+
+    def rules(self, agent="maya-build-t20"):
+        return (self.profile / ".cache" / "hats" / f"{agent}-rules.md").read_text()
+
+    def test_the_rules_name_the_four_moments_and_say_waiting_for_zed(self):
+        self.settings(team_mode=True, assistant_name="Zed")
+        self.teammate("maya")
+        self.spawn("build")
+        rules = self.rules()
+        for moment in hwchat.MOMENTS:
+            self.assertIn(moment, rules)
+        self.assertIn("hw-employee say", rules)
+        self.assertIn("waiting for Zed", rules)
+        self.assertNotIn("waiting for you", rules)
+        self.assertIn(hwchat.VOICE_LIMIT, rules)
+
+    def test_a_worker_without_a_team_gets_no_chat_rules(self):
+        self.settings()  # team mode off
+        self.spawn("build")
+        rules = self.rules("build-t20")
+        self.assertNotIn("hw-employee say", rules)
+        self.assertEqual(rules, self.z.worker_rules_text("build") + "\n\n" + self.z.emp.hat_charter("build"))
+
+    def test_a_session_holds_only_its_own_tasks_thread(self):
+        self.teammate("maya")
+        self.conn.execute("INSERT INTO tasks(id,title,status,created_at,updated_at) VALUES (21,'Other','active','x','x')")
+        self.conn.commit()
+        hwchat.post(self.conn, 20, "maya", "the guard is half done")
+        hwchat.post(self.conn, 21, "maya", "somebody else's chatter")
+        self.spawn("build")
+        rules = self.rules()
+        self.assertIn("the guard is half done", rules)
+        self.assertNotIn("somebody else's chatter", rules)

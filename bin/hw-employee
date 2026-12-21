@@ -21,6 +21,10 @@ Usage
       a build whose context reached the hand-over level (the watcher says so) records its hand-over: its note
       (profile/briefs/T<task>-handover-S<session>.md, written first) gains the list of uncommitted files and a fresh
       build is started on the worktree once this turn ends with HW:WAITING. Refused without a note or for another hat
+  hw-employee say "<line>" | chat
+      a teammate's session speaks in its task's team chat: one short line (no line break, at most 200 characters) at
+      the moments its rules name; `chat` prints the thread of its own task, the newest within a word limit. Refused for
+      a session with no teammate
   hw-employee stop-guard
       the worker's Stop hook (spawn renders it into the session's settings): blocks the end of a turn that reported `done:` in
       its status file without having run `finish`; reads the hook JSON on stdin; prints {"decision":"block",...}
@@ -80,6 +84,18 @@ def cmd_handover(args):
     print("\n".join(emp.handover(session)))
 
 
+def cmd_say(args):
+    with emp.database() as conn:
+        session = emp.target_session(conn)
+    print(emp.say(session, args.line))
+
+
+def cmd_chat(args):
+    with emp.database() as conn:
+        session = emp.target_session(conn)
+    print("\n".join(emp.chat(session)))
+
+
 def cmd_stop_guard(args):
     """Block the end of a turn that reported done without `finish`. A second Stop in a row (stop_hook_active) is let
     through, so a worker that cannot finish is never stuck: the done path still flags it to Herdwright."""
@@ -111,6 +127,9 @@ def build_parser():
     add("hats", cmd_hats)
     add("stop-guard", cmd_stop_guard)
     add("handover", cmd_handover)
+    add("chat", cmd_chat)
+    s = add("say", cmd_say)
+    s.add_argument("line")
     s = add("answers", cmd_answers)
     s.add_argument("--task", action="store_true")
     s = add("finish", cmd_finish)

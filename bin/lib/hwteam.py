@@ -224,10 +224,10 @@ def is_team_task(sessions, team_mode):
     return bool(own[0]["teammate"]) if own else team_mode
 
 
-def rules_block(mate, memory=""):
+def rules_block(mate, memory="", chat=""):
     """What a session for `mate` is told about who she is, after the worker rules and the hat's charter: her voice card
-    and, when she has one, her memory (memory_text)."""
-    return f"# You are {mate.name}\n\n{mate.voice_card}" + (f"\n\n## Your memory\n\n{memory}" if memory else "")
+    and, when she has one, her memory (memory_text) and what she is told of the team chat (hwchat.rules_text)."""
+    return f"# You are {mate.name}\n\n{mate.voice_card}" + (f"\n\n## Your memory\n\n{memory}" if memory else "") + (f"\n\n{chat}" if chat else "")
 
 
 # ---------------------------------------------------------------- her memory

@@ -609,6 +609,21 @@ class FourStepTests(AssignCase):
         self.assertIn("approved by rule: no product, design or business decision open", self.approvals()[0])
         self.assertEqual(self.session(self.spawn("build"))["hat"], "build")
 
+    def test_a_plan_approval_posts_zeds_line_and_a_failed_post_never_stops_it(self):
+        import hwchat
+
+        (self.profile / "team").mkdir()
+        (self.profile / "team" / "maya.md").write_text("---\nname: Maya\ncolour: teal\nseniority: mid\nroles: all\nskills:\nstatus: active\n---\nVoice.\n")
+        (self.profile / "config" / "settings.json").write_text(
+            json.dumps({"runtime": "claude", "team_mode": True, "plan_approval": True, "auto_plan_approval": False})
+        )
+        self.planned()
+        self.hw(self.z.cmd_plan, "approve", "T20", "go")
+        self.assertEqual([(m["speaker"], m["text"]) for m in hwchat.thread(self.conn, 20)][1:], [(hwchat.COORDINATOR, hwchat.WORDS["approved"])])
+        with patch.object(hwchat, "post", side_effect=sqlite3.OperationalError("database is locked")):
+            self.hw(self.z.cmd_plan, "approve", "T20", "go again")
+        self.assertEqual(len(self.approvals()), 2)  # recorded, whatever the chat did
+
     def test_a_plan_with_an_open_decision_still_waits_for_the_user(self):
         self.planned()
         self.approval_by_hand(rule=True)

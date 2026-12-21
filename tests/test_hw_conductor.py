@@ -10,10 +10,12 @@ import unittest
 
 import _load  # noqa: F401  (puts bin/lib on sys.path)
 
+import hwchat
 import hwconductor
 import hwlib
 from _stamp import stamp_suite
 from test_hw_assign import AssignCase
+from test_hw_team import TeamCase
 
 CLEAN = (0, "ok")
 
@@ -830,3 +832,18 @@ class AutomaticMergeTests(ConductorCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChatLineTests(TeamCase, ConductorCase):
+    """T501: the coordinator says in the team chat what the conductor does on its own."""
+
+    def test_a_hand_over_posts_zeds_line(self):
+        self.teammate("maya")
+        sid = self.spawn("build")
+        self.conn.execute(
+            "INSERT INTO events(task_id, ts, kind, text) VALUES (20,'x','handover',?)", (f"S{sid} handed over: note {hwlib.handover_note(20, sid)}",)
+        )
+        self.conn.commit()
+        self.assertEqual(hwconductor.tick(self.conn, self.alerts, self.cli(), clock=lambda: self.clock[0], idle={sid}), [])
+        thread = hwchat.thread(self.conn, 20)
+        self.assertEqual([(m["speaker"], m["text"]) for m in thread][1:], [(hwchat.COORDINATOR, hwchat.WORDS["handover"].format(session=f"S{sid}"))])

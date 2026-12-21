@@ -9,9 +9,11 @@ from unittest.mock import patch
 
 import _load
 
+import hwchat
 import hwemployee as emp
 import hwlib
 import test_hw_assign as assign
+from test_hw_team import TeamCase
 
 cli = _load.load("hw-employee")
 
@@ -283,3 +285,46 @@ class HandoverTests(assign.AssignCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SayTests(TeamCase):
+    """T501: a teammate speaks in her task's thread from her own session, one short line at a time."""
+
+    def setUp(self):
+        super().setUp()
+        self.teammate("maya")
+        self.sid = self.spawn("build")
+
+    def said(self, tid=20):
+        return [m["text"] for m in hwchat.thread(self.conn, tid)][1:]
+
+    def test_a_teammate_posts_one_short_line_and_a_bad_line_is_refused(self):
+        emp.say(self.sid, "Starting on the guard.")
+        self.assertEqual(self.said(), ["Starting on the guard."])
+        self.assertEqual(hwchat.thread(self.conn, 20)[1]["name"], "Maya")
+        for bad in ("", "   ", "two\nlines", "x" * (hwchat.LINE_LIMIT + 1)):
+            with self.subTest(line=bad[:10]), self.assertRaises(emp.HatError):
+                emp.say(self.sid, bad)
+        self.assertEqual(self.said(), ["Starting on the guard."])
+
+    def test_a_session_with_no_teammate_cannot_post(self):
+        self.conn.execute(
+            "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,teammate,created_at,updated_at) "
+            "VALUES (20,'api','main','b','/w','build-t20-x','running','build',NULL,'x','x')"
+        )
+        self.conn.commit()
+        worker = self.conn.execute("SELECT MAX(id) FROM sessions").fetchone()[0]
+        with self.assertRaisesRegex(emp.HatError, "no teammate"):
+            emp.say(worker, "hi")
+        with self.assertRaisesRegex(emp.HatError, "no teammate"):
+            emp.chat(worker)
+        self.assertEqual(self.said(), [])
+
+    def test_chat_prints_only_the_sessions_own_thread(self):
+        self.conn.execute("INSERT INTO tasks(id,title,status,created_at,updated_at) VALUES (21,'Other','active','x','x')")
+        self.conn.commit()
+        hwchat.post(self.conn, 20, "maya", "mine")
+        hwchat.post(self.conn, 21, "maya", "somebody else's")
+        text = "\n".join(emp.chat(self.sid))
+        self.assertIn("mine", text)
+        self.assertNotIn("somebody else's", text)

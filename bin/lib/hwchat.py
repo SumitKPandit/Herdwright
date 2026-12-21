@@ -2,6 +2,7 @@
 a reply to it. Pure functions over a database connection, like hwteam.py. A message is never changed or deleted: the
 table's triggers (store.py: SCHEMA) refuse it, and it keeps the speaker's name and colour as they were when it was said."""
 
+import sys
 from datetime import datetime
 
 import hwlib
@@ -9,6 +10,20 @@ import hwteam
 
 COORDINATOR = "coordinator"  # the speaker of the coordinator's messages; its shown name is the assistant's (hwlib.assistant_name)
 MESSAGE = "id, reply_to, speaker, name, colour, text, at"
+LINE_LIMIT = 200  # characters in a teammate's line: one short line (a stand-in until Design says, plan D3)
+THREAD_WORDS = hwteam.TEAMMATE_MEMORY_WORDS  # how much of its task's thread a session starts with, newest first: what her memory gets
+
+# The coordinator's own words, in one place so a voice card can replace them later (plan, Zed's voice, P3): until then fixed sentences.
+WORDS = {
+    "task": "T{task} · {title}",
+    "merged": "Merged {branch} into {into}.",
+    "handover": "{session}'s build is handed over to a fresh one.",
+    "approved": "The plan is approved. The build can start.",
+    "relayed": "Passed the user's answer on to {session}.",
+}
+
+MOMENTS = ("when you start", "when you finish", "when you are blocked", "when you find a problem")
+VOICE_LIMIT = "Your voice is for these chat lines and for summaries only: never for code, plans or findings."
 
 
 def now():
@@ -40,7 +55,7 @@ def post_task(conn, task_id):
     name, colour = shown_as(COORDINATOR)
     conn.execute(
         "INSERT OR IGNORE INTO team_chat_messages(task_id, reply_to, speaker, name, colour, text, at) VALUES (?, NULL, ?, ?, ?, ?, ?)",
-        (task_id, COORDINATOR, name, colour, f"T{task_id} · {task['title']}", now()),
+        (task_id, COORDINATOR, name, colour, WORDS["task"].format(task=task_id, title=task["title"]), now()),
     )
     conn.commit()
     return conn.execute("SELECT id FROM team_chat_messages WHERE task_id=? AND reply_to IS NULL", (task_id,)).fetchone()["id"]
@@ -74,3 +89,46 @@ def channel(conn):
         "FROM team_chat_messages p LEFT JOIN team_chat_messages r ON r.reply_to = p.id WHERE p.reply_to IS NULL GROUP BY p.id ORDER BY p.id"
     )
     return [{"task": f"T{r['task_id']}", **{k: r[k] for k in r.keys() if k != "task_id"}} for r in rows]
+
+
+def announce(conn, task_id, key, **fields):
+    """The coordinator says one of WORDS on the task. A failure is said on stderr and never raised: a chat line must not
+    stop a merge, a hand-over, an approval or a relay."""
+    try:
+        return post(conn, task_id, COORDINATOR, WORDS[key].format(**fields))
+    except Exception as e:  # noqa: BLE001 - whatever the chat does, the event it is told about has happened
+        print(f"hw: the team chat line for T{task_id} was not posted: {e}", file=sys.stderr)
+
+
+def announce_task(conn, task_id):
+    """The coordinator posts the task's post, guarded like `announce`."""
+    try:
+        return post_task(conn, task_id)
+    except Exception as e:  # noqa: BLE001
+        print(f"hw: the team chat post for T{task_id} was not made: {e}", file=sys.stderr)
+
+
+def thread_text(conn, task_id, words=THREAD_WORDS):
+    """The task's thread as lines `Name: text`, the newest within `words` words, oldest first: what a session reads."""
+    lines, used = [], 0
+    for m in reversed(thread(conn, task_id)):
+        line = f"{m['name']}: {m['text']}"
+        used += len(line.split())
+        if used > words:
+            break
+        lines.append(line)
+    return "\n".join(reversed(lines))
+
+
+def rules_text(assistant, messages=""):
+    """What a teammate's rules say of the team chat, after her voice card: when to speak and how, whom she waits for, where
+    her voice stops and, when there is one, her task's thread."""
+    return (
+        "## The team chat\n\n"
+        "Every task has a thread the whole team reads. Say one short line in it, in your own voice, with "
+        f'`hw-employee say "<line>"` (one line, at most {LINE_LIMIT} characters), {", ".join(MOMENTS)}. '
+        "Your report in the HW: block is separate and stays as it is. "
+        f"When you wait for an answer, say you are waiting for {assistant}, who passes your question on; never address the user. "
+        f"{VOICE_LIMIT} `hw-employee chat` prints the thread again.\n\n"
+        "### This task's thread\n\n" + (messages or "Nothing has been said yet.")
+    )

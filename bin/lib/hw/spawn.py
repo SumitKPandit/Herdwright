@@ -49,12 +49,13 @@ def worker_connectors_off(hat):
     return [name for name, hats in connectors.items() if isinstance(hats, list) and hat not in hats]
 
 
-def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None, plan=None, teammate=None):
+def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None, plan=None, teammate=None, chat=""):
     """What a hat session starts with, written under profile/.cache/hats/: the rules (worker rules and the hat's
     charter) and the hat's deny policy (bin/hw-deny as a Claude hook, or as an OpenCode plugin when `runtime` is
     opencode). Returns the kit for claude_launch or start_opencode, plus the env that identifies the session to its
     hooks and scripts.
-    `teammate`: the Teammate the session is for (team mode): her voice card is the rules' last block.
+    `teammate`: the Teammate the session is for (team mode): her voice card is the rules' last block, then her memory and
+    the team chat's rules with `chat`, the thread of her task (T501).
     OpenCode: the kit's directory is the OPENCODE_CONFIG_DIR of the worker's own server. Its AGENTS.md (the rules) is
     loaded as OpenCode's global instruction file, next to the repository's own AGENTS.md, which is never touched."""
     out = PROFILE_DIR / ".cache" / "hats"
@@ -64,7 +65,7 @@ def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_p
     if hat in emp.AIDLC_HAT_SKILLS and hwlib.aidlc_skills(worktree):  # the lifecycle skills, held to Herdwright's contract
         rules += "\n" + (HW_HOME / "templates" / "aidlc-layer.md").read_text()
     if teammate:  # who she is: her voice card, after the rules every worker has
-        rules += "\n\n" + hwteam.rules_block(teammate, hwteam.memory_text(PROFILE_DIR, teammate.slug))
+        rules += "\n\n" + hwteam.rules_block(teammate, hwteam.memory_text(PROFILE_DIR, teammate.slug), hwchat.rules_text(hwlib.assistant_name(), chat))
     kit["rules"].write_text(rules)
     identity = {
         "HW_HAT": hat,
@@ -535,7 +536,7 @@ def cmd_spawn(args):
 
     # 2. herdr workspace + agent CLI
     require_lock()
-    kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch, analyst_paths, plan, mate)
+    kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch, analyst_paths, plan, mate, hwchat.thread_text(conn, tid) if mate else "")
     label = f"T{tid} {t['ticket'] or ''} {kv['repo']}".strip()
     ws = herdr_json(["workspace", "create", "--cwd", str(worktree), "--label", label, "--no-focus", *[a for e in env for a in ("--env", e)]])["result"]
     ws_id, pane_id = ws["workspace"]["workspace_id"], ws["root_pane"]["pane_id"]

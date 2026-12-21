@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 import _load  # noqa: F401  (puts bin/lib on sys.path)
 
@@ -79,6 +80,28 @@ class SayTests(ChatCase):
 
 
 class TaskPostTests(ChatCase):
+    def add_task(self, title="Fix the board"):
+        self.output.seek(0)
+        self.output.truncate(0)
+        self.z.cmd_task(["add", f"title={title}"])
+        return int(self.output.getvalue().strip().splitlines()[-1].removeprefix("T"))  # stderr shares the stream
+
+    def test_adding_a_team_task_posts_its_id_and_title_as_the_coordinators_message(self):
+        tid = self.add_task()
+        (post,) = self.messages(tid)
+        self.assertEqual((post["speaker"], post["reply_to"]), (hwchat.COORDINATOR, None))
+        self.assertEqual(post["text"], hwchat.WORDS["task"].format(task=tid, title="Fix the board"))
+
+    def test_a_failed_post_never_stops_the_task_being_added(self):
+        with patch.object(hwchat, "post_task", side_effect=sqlite3.OperationalError("database is locked")):
+            tid = self.add_task()
+        self.assertEqual(self.conn.execute("SELECT title FROM tasks WHERE id=?", (tid,)).fetchone()["title"], "Fix the board")
+        self.assertEqual(self.messages(tid), [])
+
+    def test_a_task_added_with_team_mode_off_has_no_post(self):
+        self.settings(team_mode=False)
+        self.assertEqual(self.messages(self.add_task()), [])
+
     def test_a_first_reply_makes_the_task_post_first_and_only_once(self):
         self.assertEqual(self.messages(), [])
         hwchat.post(self.conn, 20, "maya", "first")
@@ -90,6 +113,15 @@ class TaskPostTests(ChatCase):
             self.conn.execute(
                 "INSERT INTO team_chat_messages(task_id,reply_to,speaker,name,colour,text,at) VALUES (20,NULL,'coordinator','Zed',NULL,'again','x')"
             )
+
+
+class SystemLineTests(ChatCase):
+    def test_a_failed_post_never_stops_the_event(self):
+        with patch.object(hwchat, "post", side_effect=sqlite3.OperationalError("database is locked")):
+            self.assertIsNone(hwchat.announce(self.conn, 20, "approved"))  # said on stderr, never raised
+        self.assertIn("not posted", self.output.getvalue())
+        hwchat.announce(self.conn, 20, "approved")
+        self.assertEqual([m["text"] for m in self.shown()][1:], [hwchat.WORDS["approved"]])
 
 
 class ChannelTests(ChatCase):

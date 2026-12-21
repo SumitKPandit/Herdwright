@@ -524,6 +524,19 @@ database refuses to change or delete one: a closed task or a removed teammate le
 T<n> [--json]` prints a task's thread, oldest first, and `bin/hw chat say T<n> "<text>"` has the coordinator say a line.
 <!-- test: test_hw_chat.py::ThreadTests.test_a_reply_is_read_back_with_name_colour_text_and_time_under_the_task_post; test_hw_chat.py::ThreadTests.test_a_thread_holds_only_its_tasks_messages_in_the_order_posted; test_hw_chat.py::TaskPostTests.test_a_first_reply_makes_the_task_post_first_and_only_once; test_hw_chat.py::NeverDeletedTests.test_the_database_refuses_a_delete_or_an_update; test_hw_chat.py::NeverDeletedTests.test_a_closed_task_and_a_removed_teammate_leave_the_thread_as_it_was; test_hw_chat.py::TeamTaskOnlyTests.test_nothing_is_posted_for_a_task_that_is_not_a_team_task; test_hw_chat.py::SayTests.test_the_coordinator_says_a_line_on_a_team_task_and_nothing_on_another -->
 
+When a task is added in team mode the coordinator posts it (its id and name), and says one line, in fixed words, when its
+branch is merged, a build is handed over to a fresh one, its plan is approved and an answer of yours is passed on to a
+worker (the worker still gets your words exactly as you wrote them; the line only says it was passed on). A line that cannot
+be posted never stops the task, the merge, the hand-over, the approval or the relay.
+<!-- test: test_hw_chat.py::TaskPostTests.test_adding_a_team_task_posts_its_id_and_title_as_the_coordinators_message; test_hw_chat.py::TaskPostTests.test_a_failed_post_never_stops_the_task_being_added; test_hw_chat.py::TaskPostTests.test_a_task_added_with_team_mode_off_has_no_post; test_hw_gates.py::ChatLineTests.test_a_merge_posts_zeds_line; test_hw_conductor.py::ChatLineTests.test_a_hand_over_posts_zeds_line; test_hw_assign.py::FourStepTests.test_a_plan_approval_posts_zeds_line_and_a_failed_post_never_stops_it; test_hw_coordinator.py::RelayTests.test_a_relay_closes_the_loop_in_the_thread_and_sends_the_users_words_verbatim; test_hw_chat.py::SystemLineTests.test_a_failed_post_never_stops_the_event -->
+
+A teammate's rules tell her to say one short line in her own voice with `hw-employee say "<line>"` when she starts, finishes,
+is blocked and finds a problem (a line is one line of at most 200 characters), to say she is waiting for the assistant, by name,
+never for you, and that her voice is for the chat and summaries only, never for code, plans or findings; they hold her task's
+thread, the newest within 1,000 words, and `hw-employee chat` prints it again. A session with no teammate cannot speak. Her
+report to the coordinator is not posted.
+<!-- test: test_hw_employee.py::SayTests.test_a_teammate_posts_one_short_line_and_a_bad_line_is_refused; test_hw_employee.py::SayTests.test_a_session_with_no_teammate_cannot_post; test_hw_employee.py::SayTests.test_chat_prints_only_the_sessions_own_thread; test_hw_team_spawn.py::TeammateChatRulesTests.test_the_rules_name_the_four_moments_and_say_waiting_for_zed; test_hw_team_spawn.py::TeammateChatRulesTests.test_a_worker_without_a_team_gets_no_chat_rules; test_hw_team_spawn.py::TeammateChatRulesTests.test_a_session_holds_only_its_own_tasks_thread -->
+
 A message is silent: it adds no question, alert or event, and changes no count on the board. The board server shows the chat
 read only: `/chat.json` lists each task's post with its reply count and the time of its last reply, and `/chat/T<n>.json`
 lists one task's post and replies. `/board.json` says `team_mode`, true while team mode is on.

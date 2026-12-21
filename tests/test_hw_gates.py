@@ -11,10 +11,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 import _load
+import hwchat
 import hwgates
 import hwlib
 from _stamp import stamp_suite
 from test_hw_assign import AssignCase
+from test_hw_team import TeamCase
 
 HOME = Path(__file__).resolve().parents[1]
 
@@ -1276,3 +1278,21 @@ class SessionRefTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChatLineTests(TeamCase, GateCase):
+    """T501: a merge is said in the team chat of its task, by the coordinator."""
+
+    def test_a_merge_posts_zeds_line(self):
+        self.teammate("maya")
+        build = self.row("build")
+        self.conn.execute("UPDATE sessions SET teammate='maya' WHERE id=?", (build,))
+        self.row("review", "clean", self.tree)
+        self.row("qa", "clean", self.tree)
+        with self.assertRaises(SystemExit) as e:
+            self.z.cmd_merge([self.branch, str(self.repo)])
+        self.assertEqual(e.exception.code, 0)
+        thread = hwchat.thread(self.conn, 20)
+        self.assertEqual(
+            [(m["speaker"], m["text"]) for m in thread][1:], [(hwchat.COORDINATOR, hwchat.WORDS["merged"].format(branch=self.branch, into="main"))]
+        )

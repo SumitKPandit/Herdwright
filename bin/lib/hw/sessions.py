@@ -127,6 +127,8 @@ def plan_recorded(conn, tid, plan, kind, said, quiet=False):
     """Record Herdwright's check or the user's approval of `plan` and say what its build still waits for (unless quiet)."""
     require_lock()
     log_event(conn, tid, kind, hwlib.plan_event_text(plan, said))
+    if kind == "plan-approve":
+        hwchat.announce(conn, tid, "approved")
     conn.commit()
     if not quiet:
         print(hwlib.build_wait_problem(conn, tid, plan) or f"recorded; a build may start on T{tid}")
@@ -356,6 +358,8 @@ def cmd_relay(args):
             )
         if held:
             left.append(f"S{sid}: every slot is taken, so the answers to {ids} are held; the watcher gives them when a slot frees")
+        if s:
+            hwchat.announce(conn, s["task_id"], "relayed", session=f"S{sid}")
         conn.commit()
         write_status(conn)
         if gone:
@@ -534,6 +538,8 @@ def cmd_merge(args):
             "merge",
             f"{args[0]} {sha[:10]} into {into}" + (f"; gate overridden: {override}" if problems else "; gate passed"),
         )
+        if row:
+            hwchat.announce(conn, row["task_id"], "merged", branch=args[0], into=into)
         conn.commit()
     sys.exit(r.returncode)
 

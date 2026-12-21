@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hwchat  # noqa: E402
 import hwgates  # noqa: E402
 import hwlib  # noqa: E402
 
@@ -68,6 +69,7 @@ def replace_handed_over(conn, cli, s, mine):
     if rc == 0:
         new = conn.execute("SELECT text FROM events WHERE task_id=? AND kind='spawn' ORDER BY id DESC", (s["task_id"],)).fetchone()
         _event(conn, s["task_id"], f"S{s['id']} handed over: closed; started {new[0].split()[0] if new else 'a fresh build'} on its worktree")
+        hwchat.announce(conn, s["task_id"], "handover", session=f"S{s['id']}")
         return None
     why = "it waits for a slot (queued)" if rc == 75 else (out.strip().splitlines() or [f"spawn exited {rc}"])[-1]
     _event(conn, s["task_id"], f"S{s['id']} handed over: closed; fresh build not started: {why}")
