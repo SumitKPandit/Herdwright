@@ -24,7 +24,8 @@ STALL_MINUTES = 30  # running with no plan progress for this long → watch even
 def note_session_id(conn, s, a):
     """Remember the agent CLI's own session id (needed to find its transcript after it closes). herdr reports the last
     Claude Code session started in the pane, which a test or a tool run by the worker can start too (T502): a spawned
-    Claude session takes the id only once that session's transcript names it; an adopted or OpenCode session takes it as is."""
+    Claude session takes the id only once that session's transcript names it; an adopted or OpenCode session takes it as is.
+    A spawned session with neither a worktree nor a scratch folder has no project folder to look in: it records no id."""
     sid = (a or {}).get("agent_session", {}).get("value")
     if sid and s["claude_session_id"] != sid:
         if not (s["external"] or sid.startswith(history.OPENCODE_PREFIX)) and not history.transcript_names_session(history_paths()["claude_dir"], dict(s), sid):

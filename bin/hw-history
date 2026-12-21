@@ -527,7 +527,7 @@ def index_sessions(sessions, rows, claude_dir, opencode, stats):
                 claude = claude if claude is not None else ClaudeFiles(claude_dir, sessions)
                 counted = cached and row.get("id") is not None and cached.get("named") == row["id"] and cached.get("fingerprint")
                 path = Path(cached["fingerprint"][0][0]) if counted else claude.get(rid) or claude.named_by(row)  # counted before: no search
-                if path is None:
+                if path is None or not path.exists():  # a counted path may have been removed since
                     raise Unreadable(claude.missing(row.get("created_at")))
                 prints, read = claude_session(path)
             if cached and "named" in cached and cached.get("fingerprint") == prints and cached.get("runtime") == entry["runtime"]:

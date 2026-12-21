@@ -325,6 +325,16 @@ class IndexTests(unittest.TestCase):
         self.assertEqual((s["status"], s["calls"], s["transcript_model"]), ("ok", {"Read": 1}, "model-big"))
         self.assertEqual(s["tokens"]["input"], 10)  # the named transcript's, not the nested one's 1
 
+    def test_a_deleted_named_transcript_keeps_counts(self):
+        self.fx.session(1, 7, "build", "real-1", worktree=self.WORKTREE)
+        path = self.named("real-1", 1, calls=[("Read", {})])
+        first = self.fx.run_index()["sessions"]["S1"]
+        path.unlink()  # the runtime removes old transcripts
+        for _ in range(2):  # on this run and the next
+            s = self.fx.run_index()["sessions"]["S1"]
+            self.assertEqual((s["status"], s["transcript"]), ("ok", "gone"))
+            self.assertEqual((s["calls"], s["tokens"]), (first["calls"], first["tokens"]))
+
     def test_a_transcript_naming_another_session_is_not_counted(self):
         self.fx.session(2, 7, "build", "other-1", worktree=self.WORKTREE)
         self.named("other-1", 9, task=3, calls=[("Grep", {})])
