@@ -138,7 +138,7 @@ class World:
         self.repo = self.root / "repos" / REPO
         self.worktrees = self.root / "worktrees"
         self.script_path = self.root / "agent-script.json"
-        self.coordinators, self.servers, self.daemon = {}, {}, False
+        self.coordinators, self.servers, self.daemon, self.path = {}, {}, False, None  # path: set by `without`
         self.watch_seconds = None  # the long-lived watcher's interval when not the fake world's 0.1 s (run_hw.py)
         case.addCleanup(self.stop_watcher)
         for d in (self.profile / "config", self.herdr, self.root / "home"):
@@ -168,7 +168,20 @@ class World:
             FAKE_AGENT_SCRIPT=str(self.script_path),
             **({} if self.daemon else {"FAKE_NO_WATCHER": "1"}),
             **({"FAKE_WATCH_SECONDS": str(self.watch_seconds)} if self.watch_seconds else {}),
+            **({"PATH": self.path} if self.path else {}),
         ) | (coordinator or getattr(self, "me", {}))
+
+    def without(self, tool):
+        """From now on the commands of this world find no `tool`: not the fake, not the real one. Its PATH is a folder of
+        links to every other program the real PATH offers, so only the one program is missing."""
+        folder_of_links = tempfile.TemporaryDirectory()  # not in the world's folder: a thousand links slow its removal
+        self.case.addCleanup(folder_of_links.cleanup)
+        links = Path(folder_of_links.name)
+        for folder in [FAKES / "bin", *os.environ["PATH"].split(os.pathsep)]:
+            for entry in Path(folder).glob("*") if Path(folder).is_dir() else []:
+                if entry.name != tool and not (links / entry.name).exists():
+                    (links / entry.name).symlink_to(entry)
+        self.path = str(links)
 
     def git(self, *args, cwd=None, check=True):
         r = subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env(), capture_output=True, text=True)
@@ -355,10 +368,10 @@ class World:
             out = self.stop(p)
         return out
 
-    def watcher(self, coordinator=None):
+    def watcher(self, coordinator=None, options=()):
         """A watcher that looks every 0.05 s, until `stop`. It leads a process group of its own (see `stop`)."""
         return subprocess.Popen(
-            [*RUN_HW, "watch", "0.05"],
+            [*RUN_HW, "watch", *options, "0.05"],
             env=self.env(coordinator),
             cwd=self.root,
             stdout=subprocess.PIPE,

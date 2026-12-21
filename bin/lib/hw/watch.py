@@ -35,6 +35,7 @@ def cmd_watch(args):
     alerts = {int(k) if k.isdigit() else k: v for k, v in saved_alerts.items()}  # health alerts already reported, kept across runs
     cut = [line for line in (cut_state, cut_alerts) if line]  # told in the first look's events
     token_refreshed = -TOKEN_REFRESH_SECONDS
+    awake = hwawake.Awake()
     while True:
         if not holds_lock():
             h = read_lock()
@@ -63,6 +64,10 @@ def cmd_watch(args):
             sessions = conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user')").fetchall()
             open_prs = conn.execute(OPEN_PRS).fetchall()
             tracked = bool(sessions or open_prs)
+            # only a running session holds the computer awake: one waiting for the user does no work, an open PR none
+            if (why_not := awake.keep(any(s["status"] == "running" for s in sessions))) and not alerts.get("keep_awake"):
+                alerts["keep_awake"] = True  # told once, kept across runs
+                events.append(f"KEEP AWAKE: the computer cannot be held awake here ({why_not}), so it may sleep while workers run")
             live = live_agents()
             idle = set()  # sessions whose turn has ended at this look: the conductor may replace a handed-over build
             if time.monotonic() - token_refreshed >= TOKEN_REFRESH_SECONDS and tokens_wanted(conn, sessions):

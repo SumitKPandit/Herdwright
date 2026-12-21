@@ -111,6 +111,12 @@ assistant, not a team server: one profile, one coordinator.
   <!-- test: test_hw_deny.py::DecideTests.test_outward_commands_are_denied_by_prefix_whatever_the_program_path_or_env; test_hw_assign.py::RenderedPolicyTests.test_claude_settings_deny_the_tools_the_profile_names; test_hw_release.py::TemplateDenyTests.test_a_session_built_from_the_template_denies_the_tracker_and_wiki_write_tools -->
 - **One coordinator per profile**: a second session cannot take the profile's lock silently.
   <!-- test: test_e2e_loop.py::Lock.test_a_second_coordinator_cannot_take_the_lock_silently -->
+- **The computer is held awake while a worker session runs, and let go when none does.** The watcher keeps `caffeinate -i`
+  going for as long as a session is running (a session waiting for you, or an open PR alone, does not count) and ends it
+  with the last running session. It ends with the watcher however that ends, `kill -9` included. Only macOS is covered;
+  with no `caffeinate` everything else runs and you are told once. It stops idle sleep only: closing the lid on battery,
+  a manual Sleep, a flat battery, or no watcher alive still pause the work, so after a wake run `check-workers`.
+  <!-- test: test_e2e_awake.py::Hold.test_a_running_session_starts_one_hold_bound_to_the_watcher; test_e2e_awake.py::Hold.test_the_hold_ends_when_the_last_running_session_ends; test_e2e_awake.py::Hold.test_a_session_waiting_for_the_user_and_an_open_pr_do_not_hold; test_e2e_awake.py::Hold.test_a_killed_watcher_leaves_no_hold_behind; test_e2e_awake.py::Hold.test_no_hold_tool_runs_everything_else_and_says_so_once -->
 
 The coordinator's manual (`manual.md`) also tells the model to ask instead of assuming, to show you the exact text
 before anything goes to a tracker, wiki, chat or PR comment, and to write down what you teach it. Those are instructions

@@ -13,8 +13,10 @@ for _name in [k for k in os.environ if k.startswith(("HW_", "ZED_"))]:  # ZED_: 
 HOME = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HOME / "bin" / "lib"))
 
+import hwawake  # noqa: E402
 import hwlib  # noqa: E402
 
+hwawake.Awake.keep = lambda self, wanted: None  # a unit test holds nothing (a real hold would outlive it) and says nothing
 hwlib.USER_SKILLS = HOME / "tests" / "no-user-skills"  # the developer's own installed skills must not make a test repo AI-DLC
 
 

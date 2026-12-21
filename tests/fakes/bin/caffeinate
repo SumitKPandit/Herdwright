@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""A fake `caffeinate`, so no test ever holds the real computer awake. It appends one line per start to
+`$FAKE_HERDR_DIR/awake.log` (`start <epoch seconds> <arguments>`) and `ended` when it stops. As the real tool does, it
+stays until the process named by `-w` is gone, or until it is killed (SIGTERM; SIGKILL leaves no `ended`).
+A file `caffeinate-exits` in the world's folder makes it end at once with status 1, as a tool that cannot start."""
+
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+args = sys.argv[1:]
+world = Path(os.environ.get("FAKE_HERDR_DIR", "."))
+
+
+def log(line):
+    with open(world / "awake.log", "a") as out:
+        out.write(line + "\n")
+
+
+log(f"start {time.time():.3f} {' '.join(args)}")
+if (world / "caffeinate-exits").exists():
+    log("ended")
+    sys.exit(1)
+signal.signal(signal.SIGTERM, lambda *_: (log("ended"), os._exit(0)))
+watched = int(args[args.index("-w") + 1]) if "-w" in args else None
+while True:
+    if watched:
+        try:
+            os.kill(watched, 0)
+        except OSError:
+            log("ended")
+            sys.exit(0)
+    time.sleep(0.2)  # slower than a look: a hold the watcher did not end itself is told from one that ended with it
