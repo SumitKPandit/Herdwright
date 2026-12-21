@@ -105,4 +105,4 @@ export type TeamChanged = { done: string } | { problem: string };
 /** T501: one message of the team chat, as `bin/hw chat show --json` prints it (the coordinator speaks as "coordinator", colour null). */
 export type TeamChatMessage = { id: number; reply_to: number | null; speaker: string; name: string; colour: string | null; text: string; at: string };
 /** A task's post in the channel, with how many replies it has and when the last came (null for none). */
-export type TeamChatPost = TeamChatMessage & { task: string; replies: number; last_reply: string | null };
+export type TeamChatPost = Omit<TeamChatMessage, "reply_to"> & { reply_to?: null; task: string; replies: number; last_reply: string | null }; // /chat.json sends no reply_to

@@ -11,7 +11,7 @@ export function timeText(at: string, now: Date): string {
   return at.slice(0, 10) === today ? at.slice(11, 16) : at.slice(0, 10);
 }
 
-export function messageShown(m: TeamChatMessage, now: Date): MessageShown {
+export function messageShown(m: Omit<TeamChatMessage, "reply_to">, now: Date): MessageShown {
   return { key: String(m.id), face: { name: m.name, colour: m.colour }, name: m.name, text: m.text, time: timeText(m.at, now) };
 }
 

@@ -12,6 +12,7 @@ const POLL_MS = 5000;
 export class TeamChatView {
   private readonly model = new TeamChatModel();
   private drawn = "";
+  private toNewest = false; // the channel opens scrolled to its newest post (a stand-in, plan D1)
 
   constructor() {
     byId("thread-close").addEventListener("click", () => {
@@ -27,6 +28,10 @@ export class TeamChatView {
   shown(visible: boolean): void {
     const opened = visible && !this.model.reads().length;
     this.model.shown(visible);
+    if (opened) {
+      this.drawn = ""; // draw again, scrolled to the newest post
+      this.toNewest = true;
+    }
     if (visible) this.draw();
     if (opened) void this.read();
   }
@@ -61,6 +66,10 @@ export class TeamChatView {
     if (state !== "ready") return;
     const now = new Date();
     byId("team-chat-posts").replaceChildren(...posts!.map((p) => this.post(postShown(p, now))));
+    if (this.toNewest) {
+      byId("team-chat-page").scrollTop = byId("team-chat-page").scrollHeight;
+      this.toNewest = false;
+    }
     const open = posts!.find((p) => p.task === openTask);
     byId("team-chat-thread").hidden = !open;
     if (!open) return;

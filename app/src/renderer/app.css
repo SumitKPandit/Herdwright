@@ -462,8 +462,9 @@ dialog#roster-dialog::backdrop { background: var(--color-scrim); }
 @media (max-width: 60rem) { .roster { grid-template-columns: minmax(0, 1fr); } .picks { grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); } }
 
 /* T501 the Team chat page: a post per task, a task's thread on its right (look stand-ins, plan D1) */
+.team-chat-view { display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; } /* the note or the page, never both */
 .team-chat-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-lg); padding: var(--space-lg); overflow-y: auto; min-height: 0; align-content: start; }
-.team-chat-page:has(.thread:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(12rem, 22rem); }
+.team-chat-page:has(.thread:not([hidden])) { grid-template-columns: minmax(0, 1fr) clamp(12rem, 40%, 22rem); }
 .chat-list { display: grid; gap: var(--space-md); margin: 0; padding: 0; list-style: none; min-width: 0; }
 .chat-list > li { display: flex; gap: var(--space-sm); min-width: 0; }
 .chat-list .body { display: grid; gap: var(--space-2xs); justify-items: start; min-width: 0; }
