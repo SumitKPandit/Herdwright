@@ -11,7 +11,6 @@ import hwteam
 COORDINATOR = "coordinator"  # the speaker of the coordinator's messages; its shown name is the assistant's (hwlib.assistant_name)
 MESSAGE = "id, reply_to, speaker, name, colour, text, at"
 LINE_LIMIT = 200  # characters in a teammate's line: one short line (a stand-in until Design says, plan D3)
-THREAD_WORDS = hwteam.TEAMMATE_MEMORY_WORDS  # how much of its task's thread a session starts with, newest first: what her memory gets
 
 # The coordinator's own words, in one place so a voice card can replace them later (plan, Zed's voice, P3): until then fixed sentences.
 WORDS = {
@@ -108,8 +107,10 @@ def announce_task(conn, task_id):
         print(f"hw: the team chat post for T{task_id} was not made: {e}", file=sys.stderr)
 
 
-def thread_text(conn, task_id, words=THREAD_WORDS):
-    """The task's thread as lines `Name: text`, the newest within `words` words, oldest first: what a session reads."""
+def thread_text(conn, task_id, words=None):
+    """The task's thread as lines `Name: text`, the newest within `words` words (default: what her memory gets,
+    hwteam.TEAMMATE_MEMORY_WORDS, read here and not at import: hwteam imports this module's importer), oldest first."""
+    words = hwteam.TEAMMATE_MEMORY_WORDS if words is None else words
     lines, used = [], 0
     for m in reversed(thread(conn, task_id)):
         line = f"{m['name']}: {m['text']}"

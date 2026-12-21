@@ -239,7 +239,7 @@ def say(session, line):
 
 
 def chat(session):
-    """The lines of the session's own task thread, the newest within hwchat.THREAD_WORDS (`hw-employee chat`)."""
+    """The lines of the session's own task thread, the newest within hwteam.TEAMMATE_MEMORY_WORDS (`hw-employee chat`)."""
     with database() as conn:
         task, _ = teammate_of(conn, session)
         return hwchat.thread_text(conn, task).splitlines() or ["nothing has been said on this task yet"]
