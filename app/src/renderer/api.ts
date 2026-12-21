@@ -3,6 +3,9 @@ import type {
   Attachment,
   CoordinatorEvent,
   ModelChoice,
+  PinChange,
+  PinChanged,
+  PinsRead,
   Proposal,
   SettingChange,
   SettingsChanged,
@@ -38,6 +41,8 @@ export type Api = {
   changeSetting(change: SettingChange): Promise<SettingsChanged>; // T487: one change, one `bin/hw configure` command
   changeTeam(change: TeamChange): Promise<TeamChanged>; // T489: one change of the team, one `bin/hw team` command
   proposeTeammate(shown: string[]): Promise<Proposal | { problem: string }>; // T489: a name and a colour to start the add dialog with
+  changePin(change: PinChange): Promise<PinChanged>; // T509: pin or unpin one step, one `bin/hw team` command
+  readPins(): Promise<PinsRead>; // T509: the pins that hold, from `bin/hw team pins --json`
   settingsModels(runtime: "claude" | "opencode"): Promise<ModelChoice[]>; // T487: the models the page may offer; none when unread
   needsYou(count: number): void; // T453: this many new items need the user; the main process chimes and bounces the Dock
   waiting(count: number): void; // T453: how many items wait on the user, for the Dock badge

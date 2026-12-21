@@ -30,9 +30,10 @@ import {
   type SetupReport,
 } from "./setup.ts";
 import { changeSetting, listModels, readSettings } from "./settings.ts";
+import { changePin, readPins } from "./pin-change.ts";
 import { changeTeam, proposeTeammate } from "./team-change.ts";
 import { useLoginShellPath } from "./shell-path.ts";
-import type { Attachment, CoordinatorEvent, ModelChoice, SettingChange, TeamChange } from "../shared/types.ts";
+import type { Attachment, CoordinatorEvent, ModelChoice, PinChange, SettingChange, TeamChange } from "../shared/types.ts";
 
 dropLauncherSession(process.env); // before anything runs bin/hw or the coordinator
 const run = promisify(execFile);
@@ -200,6 +201,8 @@ ipcMain.handle("settings:read", () => readSettings(folder!, setupDeps()));
 ipcMain.handle("settings:change", (_event, change: SettingChange) => changeSetting(folder!, change, setupDeps()));
 ipcMain.handle("team:change", (_event, change: TeamChange) => changeTeam(folder!, change, setupDeps()));
 ipcMain.handle("team:propose", (_event, shown: string[]) => proposeTeammate(folder!, shown, setupDeps()));
+ipcMain.handle("pin:change", (_event, change: PinChange) => changePin(folder!, change, setupDeps()));
+ipcMain.handle("pin:read", () => readPins(folder!, setupDeps()));
 ipcMain.handle("settings:models", (_event, runtime: Runtime) =>
   listModels(runtime, folder!, setupDeps(), async () => (await started.coordinator?.choices()) ?? []),
 );

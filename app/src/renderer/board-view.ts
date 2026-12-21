@@ -4,10 +4,17 @@ import { byId, element } from "./api.ts";
 import type { BoardCard, BoardColumn } from "./activity.ts";
 import { questionWords, type BoardModel, type TaskDetail } from "./board.ts";
 import { firstLine, WORKER_STATES } from "./inbox.ts";
+import type { PinChange } from "../shared/types.ts";
+import type { PinRow, PinsShown } from "./pin-model.ts";
+import { PIN_WORDS } from "./pin-words.ts";
+import { ACTIVITY } from "./team-words.ts";
 
 export type BoardEvents = {
   changed(): void; // a list was opened, a task or a session chosen, or Back: redraw
+  pin(change: PinChange): void; // T509: a step was pinned or unpinned in the open task's detail
 };
+
+const PIN_STATE: Record<"pick" | "wait" | "refuse", string> = { pick: PIN_WORDS.ready, wait: PIN_WORDS.waiting, refuse: PIN_WORDS.stale };
 
 const NO_WORKER = "No worker is running on this task.";
 
@@ -21,12 +28,12 @@ export class BoardView {
   }
 
   /** Draws the stages, or the open task's detail; a control focused before is focused again. */
-  show(detail: TaskDetail | null): void {
+  show(detail: TaskDetail | null, pins: PinsShown = null, pinSaid: string | null = null): void {
     const focused = (document.activeElement as HTMLElement | null)?.dataset.key;
     byId("stages").hidden = detail !== null;
     byId("task-detail").hidden = detail === null;
     byId("board-screen").hidden = !detail?.shown;
-    if (detail) this.detail(detail);
+    if (detail) this.detail(detail, pins, pinSaid);
     else byId("stages").replaceChildren(...this.model.stages.map((s, i) => this.stage(s, i)));
     if (focused)
       byId("board-view")
@@ -93,7 +100,7 @@ export class BoardView {
     return item;
   }
 
-  private detail(detail: TaskDetail): void {
+  private detail(detail: TaskDetail, pins: PinsShown, pinSaid: string | null): void {
     const parts: HTMLElement[] = [
       this.button(
         ["quiet", "back"],
@@ -136,7 +143,52 @@ export class BoardView {
         ),
       );
     }
+    if (pins) parts.push(this.pins(detail.task, pins, pinSaid));
     byId("task-detail").replaceChildren(...parts);
+  }
+
+  /** The Pins section (T509): one row per step, the teammates to give it to, Pin, and when pinned its state and Unpin. */
+  private pins(task: string, shown: NonNullable<PinsShown>, said: string | null): HTMLElement {
+    const section = element("section");
+    const title = element("h3", undefined, PIN_WORDS.heading);
+    title.id = "detail-pins";
+    section.setAttribute("aria-labelledby", title.id);
+    section.append(title);
+    if ("problem" in shown) {
+      section.append(element("p", "problem", `${PIN_WORDS.cannotRead} ${shown.problem}`));
+      return section;
+    }
+    const list = element("ul", "pins");
+    list.append(...shown.rows.map((row) => this.pinRow(task, row)));
+    section.append(list);
+    if (said) {
+      const problem = element("p", "problem", said);
+      problem.setAttribute("role", "alert");
+      section.append(problem);
+    }
+    return section;
+  }
+
+  private pinRow(task: string, row: PinRow): HTMLElement {
+    const item = element("li", "pin-row");
+    item.dataset.hat = row.hat;
+    const choice = element("select");
+    choice.dataset.key = `pin-choice:${row.hat}`;
+    choice.setAttribute("aria-label", `${PIN_WORDS.choose} ${ACTIVITY[row.hat] ?? row.hat}`);
+    choice.append(new Option(PIN_WORDS.choose, ""), ...row.offered.map((m) => new Option(m.name, m.slug)));
+    const pin = this.button(["quiet"], PIN_WORDS.pin, `pin:${row.hat}`, () => choice.value && this.events.pin({ action: "pin", task, hat: row.hat, slug: choice.value }));
+    item.append(element("span", "hat", ACTIVITY[row.hat] ?? row.hat), choice, pin);
+    if (row.pinned && row.outcome) {
+      const name = row.offered.find((m) => m.slug === row.pinned)?.name ?? row.pinned;
+      const state = element("span", "state", `${name}: ${PIN_STATE[row.outcome]}`);
+      state.dataset.outcome = row.outcome; // not a class: `.pick` and the like are the model picker's
+      item.append(
+        state,
+        this.button(["quiet"], PIN_WORDS.unpin, `unpin:${row.hat}`, () => this.events.pin({ action: "unpin", task, hat: row.hat })),
+      );
+      if (row.outcome !== "pick") item.append(element("span", "why", row.why ?? ""));
+    }
+    return item;
   }
 
   private list(heading: string, className: string, buttons: HTMLElement[]): HTMLElement {

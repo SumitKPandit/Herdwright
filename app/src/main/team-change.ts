@@ -7,7 +7,7 @@ import type { Proposal, TeamChange, TeamChanged } from "../shared/types.ts";
 
 const NOT_A_CHANGE = "That is not a change the Settings page can make.";
 /** A word the command may take as a value: not empty, not a flag, no space. */
-const word = (value: unknown): value is string => typeof value === "string" && /^[^\s-]\S*$/.test(value);
+export const word = (value: unknown): value is string => typeof value === "string" && /^[^\s-]\S*$/.test(value);
 /** Free text (a name, a colour): not empty and not a flag; the command says whether it is a name or a colour. */
 const text = (value: unknown): value is string => typeof value === "string" && /^[^\s-]/.test(value) && value.length <= 200;
 const roles = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every(word);

@@ -533,8 +533,13 @@ answer does not take a slot ahead of a queued step.
 **Give a step to one teammate** by telling the coordinator ("give the review of T9 to Ben"), which runs `bin/hw team pin
 T<id> <hat> <name>` (`unpin` takes it back). The pin is kept unless it breaks the rule above (she built the task, lacks the
 role, is paused or leaving, or is not on the team): then it is refused with the reason and nobody else is picked in her place. A
-pinned teammate who is busy is waited for.
-<!-- test: test_hw_team.py::PinTests.test_a_pin_is_honoured_and_the_latest_wins; test_hw_team.py::PinTests.test_a_pin_that_breaks_the_rule_is_refused_with_its_reason; test_hw_team.py::PinTests.test_a_pin_and_an_unpin_are_kept_as_events; test_hw_team.py::PinTests.test_a_pinned_teammate_who_is_busy_is_waited_for -->
+pinned teammate who is busy is waited for. A pin holds for every later session of that step until it is taken back. In the
+app, a task's detail on the Board has a Pins section: each step offers the team, Pin and Unpin run the same two commands
+(the command's own sentence is shown when it refuses), and a pin shows while it holds, with whether it is ready, waiting
+on her or can no longer hold, and why. `bin/hw team pins [--json]` is what it reads: the pins on open tasks while team
+mode is on, each with what the picking rule does with it now; it writes nothing. `pin` and `unpin` need no coordinator lock,
+so the app can make them.
+<!-- test: test_hw_team.py::PinReadTests.test_the_pins_of_open_tasks_the_latest_wins_and_a_dash_removes; test_hw_team.py::PinReadTests.test_each_pin_says_what_it_is_doing_now_in_the_rules_words; test_hw_team.py::PinReadTests.test_a_task_that_is_over_shows_none; test_hw_team.py::PinReadTests.test_no_pin_no_team_or_team_mode_off_is_an_empty_list_and_nothing_is_written; test_hw_team.py::PinTests.test_a_session_that_is_not_the_coordinator_can_pin_and_unpin; test_hw_team.py::PinTests.test_pin_and_unpin_say_what_they_did_and_unpin_returns_to_ordinary_picking; test_hw_team.py::PinTests.test_a_pin_is_honoured_and_the_latest_wins; test_hw_team.py::PinTests.test_a_pin_that_breaks_the_rule_is_refused_with_its_reason; test_hw_team.py::PinTests.test_a_pin_and_an_unpin_are_kept_as_events; test_hw_team.py::PinTests.test_a_pinned_teammate_who_is_busy_is_waited_for -->
 
 **A session started for a teammate is hers.** Its handle is `<handle>-<hat>-t<id>` (`maya-review-t9`), it runs on her
 model and effort, her own or her level's (what is given to `spawn` still wins), her voice card is the last block of its rules file on both

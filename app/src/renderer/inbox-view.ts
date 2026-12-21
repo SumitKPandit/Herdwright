@@ -8,6 +8,7 @@ import { BoardView } from "./board-view.ts";
 import { ChatView } from "./chat.ts";
 import { face } from "./face.ts";
 import { BOARD, CONVERSATION, InboxModel, SETTINGS, TEAM, TEAM_CHAT, type Row, type Store } from "./inbox.ts";
+import { pinsShown } from "./pin-model.ts";
 import { SettingsView } from "./settings-view.ts";
 import { WORDS } from "./settings-words.ts";
 import { WORDS as TEAM_CHAT_WORDS } from "./team-chat-words.ts";
@@ -17,7 +18,7 @@ import { TeamView } from "./team-view.ts";
 import { WorkerScreen } from "./workers-view.ts";
 import { WorkersModel } from "./workers.ts";
 import { NEXT_ITEM } from "../shared/messages.ts";
-import type { NeedsItem, Worker } from "../shared/types.ts";
+import type { NeedsItem, PinChange, PinsRead, SettingsRead, Worker } from "../shared/types.ts";
 
 const POLL_MS = 5000;
 
@@ -27,6 +28,11 @@ export class InboxView {
   private readonly chat: ChatView;
   private needs: NeedsItem[] = []; // the board's items, for a task's open questions (T427)
   private readonly board = new BoardModel();
+  private teamModeOn = false; // `/board.json` `team_mode`: the Pins section of a task's detail is read only then (T509)
+  private teamRead: SettingsRead | null = null; // who the open task's steps can be given to
+  private pins: PinsRead | null = null;
+  private pinsFor: string | null = null; // the task whose pins were last asked for
+  private pinSaid: string | null = null; // the last pin change's refusal, in the command's words
   private readonly boardView: BoardView;
   private readonly settings = new SettingsView();
   private readonly team: TeamView;
@@ -56,7 +62,7 @@ export class InboxView {
     });
     this.team = new TeamView(assistant);
     this.teamChat = new TeamChatView();
-    this.boardView = new BoardView(this.board, { changed: () => this.draw() });
+    this.boardView = new BoardView(this.board, { changed: () => this.draw(), pin: (change) => void this.changePin(change) });
     for (const id of ["assistant", "strip-assistant"]) byId(id).textContent = assistant;
     byId("hide-list").addEventListener("click", () => this.toggleList());
     byId("show-list").addEventListener("click", () => this.toggleList());
@@ -92,14 +98,29 @@ export class InboxView {
     this.problems.board = answer.ok ? null : answer.problem;
     if (!answer.ok) return this.draw();
     const board = JSON.parse(answer.body) as { updated?: string; needs_input: NeedsItem[]; needs_count: number; team_mode?: boolean; columns?: BoardColumn[] };
-    this.model.teamModeRead(board.team_mode === true);
+    this.teamModeOn = board.team_mode === true;
+    this.model.teamModeRead(this.teamModeOn);
     const arrivals = this.model.boardRead(board.needs_count, board.needs_input);
     this.needs = this.model.shown; // held questions stay out of a task's detail (T476 D2)
     if (arrivals) api.needsYou(arrivals);
     api.waiting(this.model.waiting);
     this.board.update(board.columns ?? [], board.updated);
     this.chat.boardRead(board.columns ?? []);
+    if (this.board.task && this.teamModeOn) void this.readPins(false);
     this.draw();
+  }
+
+  /** The open task's pins (T509), and with `team` the teammates they are chosen from; each answer redraws the detail. */
+  private async readPins(team: boolean): Promise<void> {
+    const [teamRead, pins] = await Promise.all([team || !this.teamRead ? api.readSettings() : this.teamRead, api.readPins()]);
+    [this.teamRead, this.pins] = [teamRead, pins];
+    this.draw();
+  }
+
+  private async changePin(change: PinChange): Promise<void> {
+    const answer = await api.changePin(change);
+    this.pinSaid = "problem" in answer ? answer.problem : null;
+    await this.readPins(false);
   }
 
   private async pollWorkers(): Promise<void> {
@@ -250,9 +271,15 @@ export class InboxView {
     byId("content-meta").textContent = !detail && this.board.updated ? `Updated ${this.board.updated}` : "";
     this.note("board-note", this.problems.board, this.board.stages.length ? null : "Reading the board…");
     this.screen.show(detail?.shown ?? null, byId("board-screen"));
-    const shown = JSON.stringify([BOARD, detail ?? this.board.stages.map((s) => this.board.stage(s))]);
+    if (!detail) this.pinsFor = null;
+    else if (this.teamModeOn && detail.task !== this.pinsFor) {
+      [this.pinsFor, this.pins, this.pinSaid] = [detail.task, null, null];
+      void this.readPins(true);
+    }
+    const pins = detail ? pinsShown(detail.task, this.teamRead, this.pins) : null;
+    const shown = JSON.stringify([BOARD, detail ?? this.board.stages.map((s) => this.board.stage(s)), pins, this.pinSaid]);
     if (shown === this.drawnContent) return;
     this.drawnContent = shown;
-    this.boardView.show(detail);
+    this.boardView.show(detail, pins, this.pinSaid);
   }
 }

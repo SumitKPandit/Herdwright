@@ -251,10 +251,93 @@ class PinTests(TeamCase):
         self.team_command("unpin", "T20", "review")
         self.assertEqual([r["text"] for r in self.conn.execute("SELECT text FROM events WHERE kind='pin' ORDER BY id")], ["review: ben", "review: -"])
 
+    def test_pin_and_unpin_say_what_they_did_and_unpin_returns_to_ordinary_picking(self):
+        self.teammate("maya")
+        self.teammate("ben")
+        ordinary = self.team_command("pick", "T20", "review")
+        self.assertEqual(self.team_command("pin", "T20", "review", "ben").strip(), "T20 review: pinned to ben")
+        self.assertEqual(self.team_command("unpin", "T20", "review").strip(), "T20 review: no longer pinned")
+        self.assertEqual(self.team_command("pick", "T20", "review"), ordinary)
+
+    def test_reading_a_pick_or_the_pins_asks_for_no_lock(self):
+        self.teammate("ben")
+        self.team_command("pick", "T20", "review")
+        self.team_command("pins", "--json")
+        self.mock_require_lock.assert_not_called()
+
+    def test_a_session_that_is_not_the_coordinator_can_pin_and_unpin(self):  # scenario 2.5 (T509): the app's click is such a session
+        self.teammate("maya")
+        self.teammate("ben", roles="review")
+        self.open_session("maya", 9, "build", "closed")
+        self.mock_require_lock.side_effect = SystemExit(1)  # another session holds the coordinator lock
+        self.team_command("pin", "T20", "review", "ben")
+        self.team_command("unpin", "T20", "review")
+        self.assertEqual([r["text"] for r in self.conn.execute("SELECT text FROM events WHERE kind='pin' ORDER BY id")], ["review: ben", "review: -"])
+        self.assertIn("built", self.team_command("pin", "T9", "review", "maya", code=1))  # the rule still refuses, and writes nothing
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind='pin'").fetchone()[0], 2)
+
     def test_a_pinned_teammate_who_is_busy_is_waited_for(self):
         team = [mate("ben", "review"), mate("cara")]
         answer = hwteam.pick_teammate(team, [work("ben", 30, "build")], 9, "review", {"review": "ben"})  # cara is free and fits
         self.assertEqual((answer.outcome, answer.teammate), ("wait", None))
+
+
+class PinReadTests(TeamCase):
+    """T509: the Board's task detail reads each open task's pins through `team pins --json`; the words of why are the rule's own."""
+
+    def task(self, tid, status="active"):
+        self.conn.execute("INSERT INTO tasks(id,title,status,created_at,updated_at) VALUES (?,?,?,'x','x')", (tid, f"T{tid}", status))
+        self.conn.commit()
+
+    def pin_events(self, tid, *texts):
+        for text in texts:
+            self.z.log_event(self.conn, tid, "pin", text)
+        self.conn.commit()
+
+    def pins(self):
+        return json.loads(self.team_command("pins", "--json"))["pins"]
+
+    def test_the_pins_of_open_tasks_the_latest_wins_and_a_dash_removes(self):  # scenario 1.1
+        for slug in ("maya", "ben", "cara"):
+            self.teammate(slug)
+        self.task(9)
+        self.pin_events(9, "review: ben", "build: maya", "review: cara")
+        self.pin_events(20, "review: ben", "review: -")
+        self.assertEqual(
+            [(p["task"], p["hat"], p["teammate"]) for p in self.pins()],
+            [("T9", "build", "maya"), ("T9", "review", "cara")],
+        )
+
+    def test_each_pin_says_what_it_is_doing_now_in_the_rules_words(self):  # scenario 1.2
+        self.teammate("maya")
+        self.teammate("ben")
+        self.teammate("cara", roles="qa")
+        self.task(9)
+        self.open_session("ben", 21, "build")  # ben is busy on another task
+        self.pin_events(9, "review: ben", "build: maya", "qa: zoe", "plan: cara")
+        shown = {p["hat"]: p for p in self.pins()}
+        self.assertEqual((shown["review"]["outcome"], shown["review"]["reason"]), ("wait", "pinned to Ben, who is busy"))
+        self.assertEqual(shown["build"]["outcome"], "pick")
+        self.assertEqual(shown["qa"]["outcome"], "refuse")  # zoe left: the rule's reason
+        self.assertEqual(shown["qa"]["reason"], self.team_command("pick", "T9", "qa").strip().split("refused: ", 1)[1])
+        self.assertEqual((shown["plan"]["outcome"], shown["plan"]["reason"]), ("refuse", "Cara has no plan role"))
+
+    def test_a_task_that_is_over_shows_none(self):  # scenario 1.3
+        self.teammate("ben")
+        for tid, status in ((9, "done"), (10, "cancelled"), (11, "active")):
+            self.task(tid, status)
+            self.pin_events(tid, "review: ben")
+        self.assertEqual([p["task"] for p in self.pins()], ["T11"])
+
+    def test_no_pin_no_team_or_team_mode_off_is_an_empty_list_and_nothing_is_written(self):  # scenario 1.4
+        self.assertEqual(self.team_command("pins", "--json"), json.dumps({"pins": []}) + "\n")  # no teammate, no pin
+        self.teammate("ben")
+        self.pin_events(20, "review: ben")
+        self.settings()  # team mode off
+        before = [tuple(r) for r in self.conn.execute("SELECT * FROM events")], tuple(self.conn.execute("SELECT updated_at FROM tasks").fetchone())
+        self.assertEqual(self.pins(), [])
+        after = [tuple(r) for r in self.conn.execute("SELECT * FROM events")], tuple(self.conn.execute("SELECT updated_at FROM tasks").fetchone())
+        self.assertEqual(before, after)
 
 
 class TaskModeTests(TeamCase):

@@ -378,6 +378,44 @@ test("a task with no running session says so, with no screen", () => {
   assert.equal(d.noWorker, "No worker is running on this task.");
 });
 
+// T509: a step is given to one teammate in the Board's task detail (the user, 2026-12-21: "In the Board task detail").
+const PIN_ROWS = (build: string | null, review: string | null, reviewWhy: string | null = null) => [
+  { hat: "Analysis", state: null, why: null, unpin: false },
+  { hat: "Build", state: build, why: null, unpin: build !== null },
+  { hat: "Plan", state: null, why: null, unpin: false },
+  { hat: "QA", state: null, why: null, unpin: false },
+  { hat: "Review", state: review, why: reviewWhy, unpin: review !== null },
+];
+
+test("a task's detail lists the steps and gives one to a teammate, shows the pin and takes it back", () => {
+  const p = seen.taskPins;
+  assert.deepEqual([p.heading, p.offered], ["Pins", ["Give it to…", "Maya", "Ben", "Iris"]]); // every teammate, paused or not: the command refuses
+  assert.deepEqual(p.rows, PIN_ROWS("Maya: Ready to start", null));
+  assert.deepEqual(p.changes, [
+    { action: "pin", task: "T12", hat: "review", slug: "ben" },
+    { action: "unpin", task: "T12", hat: "review" },
+  ]);
+  assert.deepEqual(p.pinned.rows, PIN_ROWS("Maya: Ready to start", "Ben: Waiting", "pinned to ben, who is busy")); // the reason is the command's
+  assert.equal(p.pinned.said, null);
+  assert.deepEqual(p.unpinned, PIN_ROWS("Maya: Ready to start", null));
+});
+
+test("a refused pin shows the command's sentence and keeps the pin it had", () => {
+  const p = seen.taskPinRefused;
+  assert.equal(p.pinned.said, "refused: Ben built T12: nobody reviews their own build");
+  assert.deepEqual(p.pinned.rows, PIN_ROWS(null, null));
+});
+
+test("a pin that cannot hold shows the command's reason and can be taken back", () => {
+  const rows = seen.taskPinsHeld.pinned.rows;
+  assert.deepEqual(rows[3], { hat: "QA", state: "zoe: Cannot hold", why: "no teammate zoe (hw team list)", unpin: true });
+  assert.deepEqual(rows[4], { hat: "Review", state: "Ben: Waiting", why: "pinned to ben, who is busy", unpin: true });
+});
+
+test("with team mode off a task's detail has no Pins section", () => {
+  assert.deepEqual([seen.taskPinsOff.heading, seen.taskPinsOff.rows], [null, []]);
+});
+
 // T427 review: keyboard focus is not lost: the detail's heading takes it on open, the task's card on Back.
 test("focus goes to the detail's heading on open and back to the task's card on Back", () => {
   assert.deepEqual(seen.taskFocus, { opened: "content-title", back: "task:T12" });

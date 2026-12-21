@@ -485,3 +485,12 @@ dialog#roster-dialog::backdrop { background: var(--color-scrim); }
 .thread { display: grid; align-content: start; gap: var(--space-md); min-width: 0; padding: var(--space-md); background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); }
 .thread header { display: flex; align-items: start; justify-content: space-between; gap: var(--space-sm); }
 .thread h3 { margin: 0; font-size: var(--text-md); overflow-wrap: anywhere; }
+
+/* T509: the Pins section of a task's detail: a row per step with the teammate choice and Pin, and a pin's state with Unpin */
+.task-detail ul.pins { display: grid; gap: var(--space-xs); }
+.pin-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
+.pin-row .hat { min-width: 5rem; font-weight: 500; }
+.pin-row select { width: auto; min-width: 10rem; }
+.pin-row .state { font-weight: 500; }
+.pin-row .state[data-outcome="refuse"] { color: var(--color-error); }
+.pin-row .why { flex-basis: 100%; padding-left: 5rem; font-size: var(--text-sm); color: var(--color-muted); }

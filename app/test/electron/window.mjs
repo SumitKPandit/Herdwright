@@ -186,6 +186,14 @@ const SCENARIOS = {
   taskDetail: { columns: COLUMNS, board: [T12_QUESTION], workers: [session("S40", "build")], events: [idle], probe: "probe.taskDetail('T12')" },
   taskTwoSessions: { columns: COLUMNS, workers: [session("S40", "review"), session("S41", "qa", "waiting_user")], events: [idle], probe: "probe.taskDetail('T12', 'S41')" },
   taskNoSession: { columns: COLUMNS, workers: [session("S40", "build")], events: [idle], probe: "probe.taskDetail('T9')" },
+  // T509: the Pins section of a task's detail, in team mode; a pin is applied to a copy the next read shows, as the commands would
+  taskPins: { columns: COLUMNS, workers: [session("S40", "build")], teamMode: true, settings: SETTINGS, pins: [{ task: "T12", hat: "build", teammate: "maya", outcome: "pick", reason: "pinned: build of T12 was given to Maya" }],
+    events: [idle], probe: "probe.pins('T12')" },
+  taskPinsHeld: { columns: COLUMNS, workers: [session("S40", "build")], teamMode: true, settings: SETTINGS, probe: "probe.pins('T12', 'keep')", events: [idle],
+    pins: [{ task: "T12", hat: "build", teammate: "maya", outcome: "pick", reason: "pinned: build of T12 was given to Maya" },
+      { task: "T12", hat: "qa", teammate: "zoe", outcome: "refuse", reason: "no teammate zoe (hw team list)" }] },
+  taskPinRefused: { columns: COLUMNS, workers: [session("S40", "build")], teamMode: true, settings: SETTINGS, refusePin: "refused: Ben built T12: nobody reviews their own build", events: [idle], probe: "probe.pins('T12', 'refuse')" },
+  taskPinsOff: { columns: COLUMNS, workers: [session("S40", "build")], teamMode: false, settings: SETTINGS, events: [idle], probe: "probe.pins('T12', 'none')" },
   taskFocus: { columns: COLUMNS, workers: [session("S40", "build")], events: [idle], probe: "probe.taskFocus('T12')" },
   noBoardLink: { events: [idle], probe: "probe.noBoardLink()" },
   // T430: the status line under the sent message (plan, D1 A, D3 1, D4)
@@ -352,6 +360,8 @@ const STUB = `(() => {
   window.chatReads = []; // every chat path the window asked the board for
   window.changes = [];
   window.teamChanges = [];
+  window.pinChanges = [];
+  window.PINS = structuredClone(S.pins || []);
   window.proposed = [];
   window.waits = [];
   window.herdwright = {
@@ -415,6 +425,14 @@ const STUB = `(() => {
       if (change.action === "rehire") { const back = team.former.find((f) => f.slug === change.slug); team.former = team.former.filter((f) => f !== back);
         team.teammates.push({ ...back, roles: team.roles, status: "active", model: null, effort: null, open_steps: [], last_active: false, level_model: null, level_effort: null }); }
       return { done: "done" };
+    },
+    readPins: async () => ({ pins: structuredClone(window.PINS) }),
+    changePin: async (change) => {
+      window.pinChanges.push(change);
+      if (S.refusePin) return { problem: S.refusePin };
+      window.PINS = window.PINS.filter((p) => !(p.task === change.task && p.hat === change.hat));
+      if (change.action === "pin") window.PINS.push({ task: change.task, hat: change.hat, teammate: change.slug, outcome: "wait", reason: "pinned to " + change.slug + ", who is busy" });
+      return { done: change.action };
     },
     settingsModels: async () => S.choices || [],
     onSetupLine() {}, onToggleList() {}, listShown() {},
@@ -527,6 +545,24 @@ const PROBE = `window.probe = (() => {
         doneTitle: text(first("#board-view .stage.finished .title")), stageName: text(first("#board-view .stage h3")), count: text(first("#board-view .stage .count")),
         mark: text(first("#board-view .mark")), none: text(first("#board-view .none")), older: text(first("#board-view .more")), expand: text(first("#board-view .expand")),
         live: ratio(getComputedStyle(live).backgroundColor, bg(live.parentElement)) };
+    },
+    // T509: the Pins section: what it offers, a pin made through the choice and Pin, then taken back with Unpin
+    pins: async (task, mode = "unpin") => {
+      await showBoard();
+      $$("#board-view .task-card").find((c) => c.querySelector(".task").textContent === task).click();
+      await sleep(400);
+      const rows = () => $$("#board-view .pins .pin-row").map((li) => ({ hat: li.querySelector(".hat").textContent, state: li.querySelector(".state")?.textContent ?? null,
+        why: li.querySelector(".why")?.textContent ?? null, unpin: Boolean(li.querySelector("[data-key^='unpin:']")) }));
+      const seen = { heading: $("#detail-pins")?.textContent ?? null, offered: $$("#board-view .pins .pin-row:first-child select option").map((o) => o.textContent), rows: rows() };
+      if (mode === "none") return seen;
+      const press = async (key) => { $(\`#board-view [data-key='\${key}']\`).click(); await sleep(400); };
+      const choose = async (hat, value) => { const s = $(\`#board-view [data-key='pin-choice:\${hat}']\`); s.value = value; s.dispatchEvent(new Event("change", { bubbles: true })); };
+      await choose("review", "ben");
+      await press("pin:review");
+      const pinned = { rows: rows(), said: $("#board-view .pins ~ .problem")?.textContent ?? null };
+      if (mode !== "unpin") return { ...seen, pinned, changes: window.pinChanges };
+      await press("unpin:review");
+      return { ...seen, pinned, unpinned: rows(), changes: window.pinChanges };
     },
     taskDetail: async (task, then) => {
       await showBoard();

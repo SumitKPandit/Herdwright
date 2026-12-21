@@ -1,6 +1,6 @@
 # bin/hw part: team. It runs inside bin/hw's own namespace (see PARTS there), not as a module of its own.
 TEAM_USAGE = (
-    "usage: hw team list [--json] | check | pick T<id> <hat> | pin T<id> <hat> <name> | unpin T<id> <hat> | propose [--json] [--not <name>]… | "
+    "usage: hw team list [--json] | check | pick T<id> <hat> | pin T<id> <hat> <name> | unpin T<id> <hat> | pins [--json] | propose [--json] [--not <name>]… | "
     "add --name N --colour #rrggbb --seniority S --roles R [--model M] [--effort E] | "
     "edit <name> [--name N] [--colour #rrggbb] [--roles R] [--seniority S] [--model M | --clear model] [--effort E | --clear effort] | "
     "remove <name> | rehire <name> | fold <name>"
@@ -14,6 +14,7 @@ def cmd_team(args):
     team check — exit 1 naming each file that cannot be used and why.
     team pick T<id> <hat> — who would be given that step now, and why; starts nothing, writes nothing.
     team pin T<id> <hat> <name> | unpin T<id> <hat> — give a step to one teammate (kept unless the rule forbids it).
+    team pins [--json] — the pins that hold on open tasks while team mode is on, each with what it does now (ready, waits or refused, and why); writes nothing.
     team propose [--json] [--not <name>]… — a name of the built-in list and a colour for the next teammate; writes nothing.
     team add | edit <name> | remove <name> | rehire <name> — write the team: a teammate with no model or effort of their own
     follows their seniority level (`configure --level`); remove lets a teammate finish the step they are on, then archives
@@ -31,6 +32,8 @@ def cmd_team(args):
         return team_pin(task_number(args[1]), args[2], args[3])
     if args[:1] == ["unpin"] and len(args) == 3:
         return team_pin(task_number(args[1]), args[2], hwteam.NO_PIN)
+    if args[:1] == ["pins"] and args[1:] in ([], ["--json"]):
+        return team_pins(as_json=bool(args[1:]))
     if args[:1] == ["propose"]:
         return team_propose(args[1:])
     if args[:1] == ["add"]:
@@ -247,14 +250,30 @@ def team_pin(tid, hat, slug):
     """Keep `slug` as the teammate of the `hat` step of T<tid> (or, with `-`, take the pin back), unless the rule forbids her."""
     require_hat(hat)
     conn = db()
-    require_lock()
-    get_task(conn, tid)
+    get_task(conn, tid)  # no coordinator lock: the app's Board pins from its own process (T509), as the roster commands write the team
     if slug != hwteam.NO_PIN and (pick := pick_for(conn, tid, hat, slug)).outcome == "refuse":
         die(f"refused: {pick.reason}")
     log_event(conn, tid, "pin", f"{hat}: {slug}")
     touch_task(conn, tid)
     conn.commit()
     print(f"T{tid} {hat}: " + ("no longer pinned" if slug == hwteam.NO_PIN else f"pinned to {slug}"))
+
+
+def team_pins(as_json=False):
+    pins = []
+    if hwlib.team_mode_on():
+        conn = db()
+        pinned = conn.execute("SELECT DISTINCT task_id FROM events e JOIN tasks t ON t.id=e.task_id WHERE e.kind='pin' AND t.status NOT IN ('done','cancelled') ORDER BY task_id")
+        for tid in [r["task_id"] for r in pinned]:
+            for hat, slug in sorted(team_facts(conn, tid)[1].items()):
+                pick = pick_for(conn, tid, hat)
+                pins.append({"task": f"T{tid}", "hat": hat, "teammate": slug, "outcome": pick.outcome, "reason": pick.reason})
+    if as_json:
+        return print(json.dumps({"pins": pins}))
+    for p in pins:
+        print(f"{p['task']} {p['hat']}: {p['teammate']} ({p['outcome']}: {p['reason']})")
+    if not pins:
+        print("no pin holds")
 
 
 def team_pick(tid, hat):

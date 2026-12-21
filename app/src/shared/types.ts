@@ -112,6 +112,15 @@ export type TeamChange =
 /** The answer to a team change: the command's sentence, or its own words for why it was refused. */
 export type TeamChanged = { done: string } | { problem: string };
 
+/** T509: a pin on one step of a task, as `bin/hw team pins --json` prints it: `outcome` is what the picking rule does with it now
+ * (pick: the step can start, wait: she is busy, refuse: she cannot take it) and `reason` its own words. `task` is as the board names it (`T9`). */
+export type Pin = { task: string; hat: string; teammate: string; outcome: "pick" | "wait" | "refuse"; reason: string };
+export type PinsRead = { pins: Pin[] } | { problem: string };
+/** One change the Board's task detail can name; the main process turns it into one `bin/hw team pin` or `unpin` command. */
+export type PinChange = { action: "pin"; task: string; hat: string; slug: string } | { action: "unpin"; task: string; hat: string };
+/** The answer to a pin change: the command's sentence, or its own words for why it was refused. */
+export type PinChanged = { done: string } | { problem: string };
+
 /** T501: one message of the team chat, as `bin/hw chat show --json` prints it (the coordinator speaks as "coordinator", colour null). */
 export type TeamChatMessage = { id: number; reply_to: number | null; speaker: string; name: string; colour: string | null; text: string; at: string };
 /** A task's post in the channel, with how many replies it has and when the last came (null for none). */

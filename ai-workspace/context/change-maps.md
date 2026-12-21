@@ -448,15 +448,15 @@ model call; the builder of a task never takes its review or QA, a pin is kept un
 replaces `max_running`. A task keeps the mode it started in (`is_team_task`). Off: no teammate, no pick, `require_capacity` as
 before. The builder rule is the per-person twin of the author's-verdict refusals (`hwemployee.finish`, `hwgates.independent`),
 which are by hat and stay.
-Lives in: `bin/lib/hwteam.py` — the files, the rule, pins, memory text; `bin/lib/hw/team.py` — `team list|check|pick|pin|unpin`,
+Lives in: `bin/lib/hwteam.py` — the files, the rule, pins, memory text; `bin/lib/hw/team.py` — `team list|check|pick|pin|unpin|pins` (`pin` and `unpin` hold no coordinator lock: the app's Board writes them, T509; `pins --json` is the app's read, with `pick_for`'s outcome and reason per pin),
 `team_task`, `require_teammate` (a wait queues as a full house does: `hwconductor.TEAM_WAIT`, which `start_waiting` does not stop at),
 `teammate_model`, `tokens_this_month` (the text list's figure and `team list --json`'s `tokens_this_month`, with a row per task; the Team page's `compactTokens`, `usage()` in `team-view.ts` read it, T510); `bin/lib/hw/spawn.py: cmd_spawn, hat_kit` — the pick before `require_capacity`, her name
 (`<handle>-<hat>-t<id>`), model, effort, voice card and memory in the rules, the `sessions.teammate` column
 (`hwlib.SESSION_COLUMNS`); `bin/lib/hw/sessions.py: hat_intro` — her `skills:` list, told after the hat's own skills sentence (T499; told, not held: nothing refuses a skill outside it, and an empty list adds nothing); `cmd_spawn` makes her memory folder with `hwroster.ensure_memory_folder` after the pick and capacity checks (T499; a file written by hand has none); `bin/lib/hwconductor.py: fresh_session_args` — a replacement build is hers; `bin/lib/hw/reports.py:
 keep_notes` — her Learnings go into `team/<handle>/learnings.md`; `bin/lib/hw/configure.py` — `--team-mode`, the report and
-digest lines.
+digest lines. The app gives a step to one teammate in the Board's task detail (T509): `app/src/main/pin-change.ts` (`changePin`: one `team pin|unpin` command, `readPins`: `team pins --json`; IPC `pin:change`, `pin:read`), `app/src/renderer/pin-model.ts` (`pinsShown`: a row per hat of `team list --json`'s `roles`, every teammate offered, the command's reason kept), `pin-words.ts`, the "Pins" section of `board-view.ts: detail`, read and redrawn by `inbox-view.ts`. Like the Team page it holds no team rule.
 Find all: `grep -rn "teammate\|team_mode\|hwteam" bin docs`
-Checked by: `tests/test_hw_team.py`, `tests/test_hw_team_spawn.py`, `tests/test_hw_configure.py: TeamModeTests`,
+Checked by: `tests/test_hw_team.py` (`PinTests`, `PinReadTests`), `app/test/pin-change.test.ts`, `pin-model.test.ts`, `window-checks.ts` (Pins), `tests/test_hw_team_spawn.py`, `tests/test_hw_configure.py: TeamModeTests`,
 `tests/test_hw_conductor.py: TeamSessionTests`, `tests/test_hw_old_profiles.py: TeamAddedTests`
 
 ## Restarting a failed teammate session once, and parking a waiting one (T500)
