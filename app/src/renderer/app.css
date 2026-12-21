@@ -436,6 +436,7 @@ dialog#roster-dialog::backdrop { background: var(--color-scrim); }
 .pick-text { display: grid; min-width: 0; }
 .pick .title { color: var(--color-ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick .meta { font-size: var(--text-xs); color: var(--color-muted); }
+.pick .usage { margin-left: auto; font-variant-numeric: tabular-nums; } /* T510: the month's total, at the card's right */
 .pick[aria-current="true"], .pick[aria-current="true"]:hover { background: var(--color-ink); }
 .pick[aria-current="true"] .title { color: var(--color-paper-2); font-weight: 600; }
 .pick[aria-current="true"] .meta { color: var(--color-rule); }
@@ -450,13 +451,20 @@ dialog#roster-dialog::backdrop { background: var(--color-scrim); }
 .face[style*="--swatch"] { color: var(--color-paper-2); color: oklch(from var(--swatch) clamp(0, (0.68 - l) * 1000, 1) 0 0); }
 .face.small { width: 28px; height: 28px; font-size: var(--text-sm); }
 .face.big { width: 56px; height: 56px; font-size: var(--text-xl); }
-.facts { display: flex; flex-wrap: wrap; gap: var(--space-lg); margin: 0; }
-.facts dt, .profile .k { font-size: var(--text-xs); color: var(--color-muted); }
-.facts dd { margin: 0; color: var(--color-ink); font-weight: 600; font-size: var(--text-sm); overflow-wrap: anywhere; }
+:is(.facts, .kinds) { display: flex; flex-wrap: wrap; gap: var(--space-lg); margin: 0; }
+:is(.facts, .kinds) dt, .profile .k { font-size: var(--text-xs); color: var(--color-muted); }
+:is(.facts, .kinds) dd { margin: 0; color: var(--color-ink); font-weight: 600; font-size: var(--text-sm); overflow-wrap: anywhere; }
 .profile .line { display: grid; gap: var(--space-2xs); }
 .profile .chips { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: center; }
 .profile .chip { min-height: 0; max-width: none; animation: none; font-size: var(--text-xs); color: var(--color-ink-2); background: var(--color-paper-3); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-pill); padding: 0 var(--space-sm); }
-.profile .none { font-size: var(--text-xs); color: var(--color-muted); }
+.profile :is(.none, .no-usage) { font-size: var(--text-xs); color: var(--color-muted); }
+.usage-block { display: grid; gap: var(--space-sm); }
+.usage-block h4 { margin: 0; font-size: var(--text-sm); }
+.usage-block .tasks { display: grid; gap: var(--space-2xs); margin: 0; padding: 0; list-style: none; font-size: var(--text-sm); }
+.usage-block .tasks li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-sm); }
+.usage-block .task-number, .usage-block .task-tokens { color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.usage-block .task-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-block .tasks .more { display: block; font-size: var(--text-xs); color: var(--color-muted); }
 #team-nobody, #team-refused-box { max-width: 54rem; margin-top: var(--space-md); }
 #team-refused { margin: 0; padding-left: var(--space-md); font-size: var(--text-sm); color: var(--color-error); }
 @media (max-width: 60rem) { .roster { grid-template-columns: minmax(0, 1fr); } .picks { grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); } }

@@ -34,7 +34,7 @@ const TEAM: TeamList = {
   teammates: [
     {
       ...{ slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build"], status: "active", model: null, effort: null },
-      ...{ open_steps: [], last_active: true, level_model: null, level_effort: null, skills: [] },
+      ...{ open_steps: [], last_active: true, level_model: null, level_effort: null, skills: [], tokens_this_month: null },
     },
   ],
   problems: [],

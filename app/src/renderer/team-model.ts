@@ -2,7 +2,7 @@
 // under the name the assistant has; the teammates follow in the order `bin/hw team list --json` gave. The app keeps no
 // team rule: nothing is filtered, sorted or labelled by a teammate's status or roles.
 import { WORDS } from "./team-words.ts";
-import type { SettingsRead } from "../shared/types.ts";
+import type { MonthUsage, SettingsRead } from "../shared/types.ts";
 
 /** One person on the team. A coordinator has no colour, seniority or skills: `bin/hw` holds none for it (null). */
 export type Member = {
@@ -14,7 +14,20 @@ export type Member = {
   model: string;
   effort: string;
   skills: string[] | null;
+  usage: MonthUsage | null; // this month's tokens; a coordinator has none shown (Q1505)
 };
+
+/** A token figure as `bin/hw-history` writes it (`compact`): k, M or G from a thousand, one decimal, a tie to the even one. */
+export function compactTokens(n: number): string {
+  for (const [size, unit] of [[1e9, "G"], [1e6, "M"], [1e3, "k"]] as const) {
+    if (n < size) continue;
+    const tenths = Math.floor((n * 10) / size);
+    const twice = 2 * (n * 10 - tenths * size);
+    const rounded = tenths + (twice > size || (twice === size && tenths % 2 === 1) ? 1 : 0);
+    return `${Math.floor(rounded / 10)}.${rounded % 10}${unit}`;
+  }
+  return String(n);
+}
 
 export type TeamShown =
   | { state: "reading" }
@@ -35,6 +48,7 @@ export function teamShown(assistant: string, read: SettingsRead | null): TeamSho
     model: own?.model ?? WORDS.notSet,
     effort: own?.effort ?? WORDS.notSet,
     skills: null,
+    usage: null,
   };
   const teammates = read.team.teammates.map((t): Member => ({
     key: `teammate:${t.slug}`,
@@ -45,6 +59,7 @@ export function teamShown(assistant: string, read: SettingsRead | null): TeamSho
     model: t.model ?? WORDS.notSet,
     effort: t.effort ?? WORDS.notSet,
     skills: t.skills,
+    usage: t.tokens_this_month,
   }));
   return { state: "ready", members: [coordinator, ...teammates], modeOff: !read.state.team_mode, nobody: !teammates.length, refused: read.team.problems };
 }

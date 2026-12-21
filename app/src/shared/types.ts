@@ -61,6 +61,15 @@ export type SettingsState = {
   go_aheads: { auto_merge: boolean; auto_plan_approval: boolean; core_sync_after_merge: boolean };
   notes: { coordinator: string; team_mode: string };
 };
+/** What a teammate used this month (T510): the four kinds of token, their total, and a row per task, the newest first. */
+export type MonthUsage = {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  total: number;
+  tasks: { task: number; title: string; tokens: number }[];
+};
 /** One teammate, as `bin/hw team list --json` prints it. */
 export type Teammate = {
   slug: string;
@@ -76,6 +85,7 @@ export type Teammate = {
   level_model: string | null; // what their level sets, null when it sets none
   level_effort: string | null;
   skills: string[];
+  tokens_this_month: MonthUsage | null; // null: none of this month's sessions has counted tokens
 };
 /** A removed teammate, kept in the archive with their memory until a re-hire (T489). */
 export type FormerTeammate = { slug: string; name: string; colour: string; seniority: string };

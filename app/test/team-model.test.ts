@@ -4,8 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { teamShown } from "../src/renderer/team-model.ts";
-import type { SettingsRead, SettingsState, TeamList, Teammate } from "../src/shared/types.ts";
+import { compactTokens, teamShown } from "../src/renderer/team-model.ts";
+import type { MonthUsage, SettingsRead, SettingsState, TeamList, Teammate } from "../src/shared/types.ts";
 
 const mate = (slug: string, changes: Partial<Teammate> = {}): Teammate => ({
   slug,
@@ -17,6 +17,7 @@ const mate = (slug: string, changes: Partial<Teammate> = {}): Teammate => ({
   model: null,
   effort: null,
   skills: [],
+  tokens_this_month: null,
   ...changes,
 });
 const state = (team_mode = true, coordinator: { model: string | null; effort: string | null } = { model: "sonnet", effort: "high" }) =>
@@ -97,7 +98,7 @@ test("the coordinator is first, under the assistant's name, with its own model a
   const [first] = ready(teamShown("Aria", read(TEAM))).members;
   assert.deepEqual(
     { ...first },
-    { key: "coordinator", role: "coordinator", name: "Aria", colour: null, seniority: null, model: "sonnet", effort: "high", skills: null },
+    { key: "coordinator", role: "coordinator", name: "Aria", colour: null, seniority: null, model: "sonnet", effort: "high", skills: null, usage: null },
   );
   assert.equal(ready(teamShown("Rhea", read(TEAM))).members[0].name, "Rhea");
 });
@@ -120,4 +121,21 @@ test("no file of the app writes the user's own name for the coordinator", () => 
   const own = String.fromCharCode(90, 101, 100); // spelled so this file does not hold it either
   const found = files(join(import.meta.dirname, "..", "src")).filter((file) => new RegExp(`\\b${own}\\b`).test(readFileSync(file, "utf8")));
   assert.deepEqual(found, []);
+});
+
+// T510
+const MONTH: MonthUsage = { input: 4000, output: 500, cache_read: 0, cache_write: 0, total: 4500, tasks: [{ task: 41, title: "A task", tokens: 4500 }] };
+
+test("a teammate's usage is what bin/hw gave, none counted is null, and the coordinator has no usage", () => {
+  const { members } = ready(teamShown("Aria", read({ teammates: [mate("maya", { tokens_this_month: MONTH }), mate("ben")], problems: [] })));
+  assert.deepEqual(
+    members.map((m) => m.usage),
+    [null, MONTH, null],
+  );
+});
+
+test("a token figure is compact the way hw-history.compact writes it", () => {
+  // the inputs and answers of bin/hw-history compact: a unit from 1,000; one decimal; half to even on an exact tie (Python's rounding)
+  const cases: [number, string][] = [[0, "0"], [999, "999"], [1000, "1.0k"], [1250, "1.2k"], [1350, "1.4k"], [4500, "4.5k"], [999999, "1000.0k"], [1200000, "1.2M"], [2000000000, "2.0G"]];
+  assert.deepEqual(cases.map(([n]) => compactTokens(n)), cases.map(([, shown]) => shown));
 });

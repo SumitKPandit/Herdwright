@@ -13,6 +13,15 @@ export const WORDS = {
   noSkills: "No skills listed",
   facts: { seniority: "Seniority", model: "Model", effort: "Effort", skills: "Skills" },
   roster: "Teammates",
+  usage: {
+    heading: "This month",
+    input: "Input",
+    output: "Output",
+    cacheRead: "Cache read",
+    cacheWrite: "Cache write",
+    none: "No tokens counted this month",
+    more: (n: number) => `and ${n} more`,
+  },
 };
 
 /** What a session's hat is called under Teammates: the user's words, "analysis, plan, build, review, QA" (T501, 2026-12-21). */

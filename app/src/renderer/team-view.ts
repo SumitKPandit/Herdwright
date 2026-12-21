@@ -3,9 +3,11 @@
 // keeps no second reader and no team rule.
 import { api, byId, element } from "./api.ts";
 import { face } from "./face.ts";
-import { teamShown, type Member } from "./team-model.ts";
+import { compactTokens, teamShown, type Member } from "./team-model.ts";
 import { WORDS } from "./team-words.ts";
-import type { SettingsRead } from "../shared/types.ts";
+import type { MonthUsage, SettingsRead } from "../shared/types.ts";
+
+const TASK_ROWS = 5; // a short list (Q1502): the newest tasks of the month, then "and N more"
 
 export class TeamView {
   private readonly assistant: string;
@@ -71,6 +73,7 @@ export class TeamView {
     const text = element("span", "pick-text");
     text.append(element("span", "title", member.name), element("span", "meta cap", member.seniority ?? WORDS.coordinator));
     button.append(face(member.name, member.colour, "small"), text);
+    if (member.usage) button.append(element("span", "meta usage", compactTokens(member.usage.total)));
     button.addEventListener("click", () => {
       this.chosen = member.key;
       this.draw();
@@ -102,7 +105,35 @@ export class TeamView {
     }
     profile.append(head, facts);
     if (member.skills) profile.append(this.skills(member.skills));
+    if (member.role === "teammate") profile.append(this.usage(member.usage));
     return profile;
+  }
+
+  /** "This month": the four kinds apart (Q1504) and the newest tasks with their tokens (Q1502). */
+  private usage(usage: MonthUsage | null): HTMLElement {
+    const words = WORDS.usage;
+    const block = element("section", "usage-block");
+    block.id = "team-usage";
+    block.append(element("h4", undefined, words.heading));
+    if (!usage) {
+      block.append(element("p", "no-usage", words.none));
+      return block;
+    }
+    const kinds = element("dl", "kinds");
+    for (const [label, tokens] of [[words.input, usage.input], [words.output, usage.output], [words.cacheRead, usage.cache_read], [words.cacheWrite, usage.cache_write]] as const) {
+      const kind = element("div");
+      kind.append(element("dt", undefined, label), element("dd", undefined, compactTokens(tokens)));
+      kinds.append(kind);
+    }
+    const tasks = element("ul", "tasks");
+    for (const row of usage.tasks.slice(0, TASK_ROWS)) {
+      const item = element("li");
+      item.append(element("span", "task-number", `T${row.task}`), element("span", "task-title", row.title), element("span", "task-tokens", compactTokens(row.tokens)));
+      tasks.append(item);
+    }
+    if (usage.tasks.length > TASK_ROWS) tasks.append(element("li", "more", words.more(usage.tasks.length - TASK_ROWS)));
+    block.append(kinds, tasks);
+    return block;
   }
 
   private skills(skills: string[]): HTMLElement {

@@ -76,7 +76,12 @@ const CHOICES = [ // T455: as the driver gives Claude Code's list
 // T487: what `bin/hw configure --json` and `bin/hw team list --json` hold, as the stub bridge answers the Settings page
 const STEPS = ["plan", "build", "qa", "review", "analyst", "coordinator"];
 const LEVELS = { junior: { model: "claude-haiku-5-5", effort: null }, mid: { model: "claude-opus-5-5", effort: "high" }, senior: { model: null, effort: null } };
-const OWN = { open_steps: [], last_active: false, skills: [] };
+const OWN = { open_steps: [], last_active: false, skills: [], tokens_this_month: null };
+// T510: Maya used 1.2M this month in three tasks; Ben used 700 in seven (the panel shows the newest five)
+const MAYA_MONTH = { input: 4000, output: 500, cache_read: 1200000, cache_write: 0, total: 1204500,
+  tasks: [{ task: 510, title: "Team card cost", tokens: 1000500 }, { task: 502, title: "Token count fix", tokens: 200000 }, { task: 497, title: "Roster nits", tokens: 4000 }] };
+const BEN_MONTH = { input: 700, output: 0, cache_read: 0, cache_write: 0, total: 700,
+  tasks: [107, 106, 105, 104, 103, 102, 101].map((task) => ({ task, title: `Task ${task}`, tokens: 100 })) };
 const SETTINGS = {
   state: { runtime: "claude", choice_keys: ["model", "effort"], efforts: ["low", "medium", "high", "xhigh", "max"],
     every_session: { model: "claude-fable-5-2", effort: "xhigh" }, steps: Object.fromEntries(STEPS.map((name) => [name, { model: null, effort: null }])),
@@ -84,8 +89,8 @@ const SETTINGS = {
     max_sessions: 12, plan_approval: true, team_mode: true, go_aheads: { auto_merge: true, auto_plan_approval: true, core_sync_after_merge: true },
     notes: { coordinator: "The coordinator's choice holds from its next start.", team_mode: "team mode on" } },
   team: { teammates: [
-    { slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build", "qa"], status: "active", model: null, effort: null, ...OWN, level_model: null, level_effort: null },
-    { slug: "ben", name: "Ben", colour: "orange", seniority: "mid", roles: ["review"], status: "active", model: "claude-opus-5-5", effort: "high", ...OWN, level_model: "claude-opus-5-5", level_effort: "high" },
+    { slug: "maya", name: "Maya", colour: "teal", seniority: "senior", roles: ["build", "qa"], status: "active", model: null, effort: null, ...OWN, tokens_this_month: MAYA_MONTH, level_model: null, level_effort: null },
+    { slug: "ben", name: "Ben", colour: "orange", seniority: "mid", roles: ["review"], status: "active", model: "claude-opus-5-5", effort: "high", ...OWN, tokens_this_month: BEN_MONTH, level_model: "claude-opus-5-5", level_effort: "high" },
     { slug: "iris", name: "Iris", colour: "notacolour", seniority: "mid", roles: ["plan"], status: "paused", model: null, effort: null, ...OWN, level_model: "claude-opus-5-5", level_effort: "high" }],
     problems: [], former: [], roles: ["analyst", "build", "plan", "qa", "review"], all_roles_word: "all" },
 };
@@ -778,11 +783,14 @@ const PROBE = `window.probe = (() => {
       return {
         title: $("#content-title").textContent, meta: $("#content-meta").textContent, page: shown($("#team-view")), chat: shown($("#conversation")), board: shown($("#board-view")), settings: shown($("#settings-view")),
         selected: $$(".row[aria-current='true'], #settings-open[aria-current='true']").map((el) => el.id || el.closest("ul").id), reads: window.reads,
-        roster: $$("#team-roster .pick").map((b) => ({ name: b.querySelector(".title").textContent.trim(), meta: b.querySelector(".meta").textContent.trim(), current: b.getAttribute("aria-current") === "true",
+        roster: $$("#team-roster .pick").map((b) => ({ name: b.querySelector(".title").textContent.trim(), meta: b.querySelector(".meta").textContent.trim(), usage: b.querySelector(".usage")?.textContent.trim() ?? null, current: b.getAttribute("aria-current") === "true",
           swatch: b.querySelector(".face").style.getPropertyValue("--swatch"), initial: b.querySelector(".face").textContent.trim() })),
         profile: profile && { name: profile.querySelector("h3").textContent.trim(), line: profile.querySelector(".colour-word").textContent.trim(), swatch: profile.querySelector(".face").style.getPropertyValue("--swatch"),
           facts: $$("#team-profile .facts > div").map((d) => [d.querySelector("dt").textContent.trim(), d.querySelector("dd").textContent.trim()]),
-          skills: $$("#team-profile .chip").map((c) => c.textContent.trim()), noSkills: profile.querySelector(".none")?.textContent.trim() ?? null, skillsLine: Boolean(profile.querySelector(".line")) },
+          skills: $$("#team-profile .chip").map((c) => c.textContent.trim()), noSkills: profile.querySelector(".none")?.textContent.trim() ?? null, skillsLine: Boolean(profile.querySelector(".line")),
+          usage: profile.querySelector("#team-usage") && { heading: profile.querySelector("#team-usage h4").textContent.trim(), kinds: $$("#team-usage .kinds > div").map((d) => [d.querySelector("dt").textContent.trim(), d.querySelector("dd").textContent.trim()]),
+            tasks: $$("#team-usage .tasks li:not(.more)").map((li) => [...li.children].map((c) => c.textContent.trim())), more: profile.querySelector("#team-usage .more")?.textContent.trim() ?? null,
+            none: profile.querySelector("#team-usage .no-usage")?.textContent.trim() ?? null } },
         banner: shown($("#team-banner")) ? $("#team-banner").textContent.trim() : null, nobody: shown($("#team-nobody")) ? $("#team-nobody").textContent.trim() : null,
         refused: $$("#team-refused li").map((li) => li.textContent.trim()), controls: $$("#team-view input, #team-view select, #team-view textarea").length,
       };

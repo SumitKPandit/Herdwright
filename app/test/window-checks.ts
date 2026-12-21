@@ -960,7 +960,7 @@ test("the Team entry opens the page and the other rows bring theirs back", () =>
 });
 
 // T488 Story 2 and 5: the roster, and the profile of the selected one.
-type Pick = { name: string; meta: string; current: boolean; swatch: string; initial: string };
+type Pick = { name: string; meta: string; usage: string | null; current: boolean; swatch: string; initial: string };
 test("teammates show as cards with no control, the coordinator first, and the first one is selected", () => {
   const t = seen.teamOpen;
   assert.deepEqual(
@@ -977,6 +977,30 @@ test("teammates show as cards with no control, the coordinator first, and the fi
   assert.deepEqual([t.banner, t.nobody, t.refused], [null, null, []]);
 });
 
+// T510 Stories 3 and 4 (Q1504, Q1505)
+test("teammates' cards show the month's total, their panels the four kinds and the tasks", () => {
+  assert.deepEqual(
+    seen.teamOpen.roster.map((p: Pick) => [p.name, p.usage]),
+    [["Aria", null], ["Maya", "1.2M"], ["Ben", "700"], ["Iris", null]], // the card has the total only; nothing for none counted
+  );
+  assert.deepEqual(seen.teamPick.profile.usage, {
+    heading: "This month",
+    kinds: [["Input", "4.0k"], ["Output", "500"], ["Cache read", "1.2M"], ["Cache write", "0"]],
+    tasks: [["T510", "Team card cost", "1.0M"], ["T502", "Token count fix", "200.0k"], ["T497", "Roster nits", "4.0k"]],
+    more: null,
+    none: null,
+  });
+  const ben = seen.teamBen.profile.usage;
+  assert.deepEqual(ben.tasks.map((row: string[]) => row[0]), ["T107", "T106", "T105", "T104", "T103"], "a short list: the newest five");
+  assert.equal(ben.more, "and 2 more");
+  assert.deepEqual(seen.teamUnreadable.profile.usage, { heading: "This month", kinds: [], tasks: [], more: null, none: "No tokens counted this month" });
+});
+
+test("the coordinator shows no figure: no total on its card and no 'This month' block in its panel", () => {
+  assert.equal(seen.teamOpen.roster[0].usage, null);
+  assert.equal(seen.teamOpen.profile.usage, null);
+});
+
 test("the coordinator is on the team: its own model and effort, no seniority, skills or colour", () => {
   assert.deepEqual(seen.teamOpen.profile, {
     name: "Aria",
@@ -989,11 +1013,13 @@ test("the coordinator is on the team: its own model and effort, no seniority, sk
     skills: [],
     noSkills: null,
     skillsLine: false,
+    usage: null,
   });
 });
 
 test("choosing a teammate shows her profile: colour, seniority, model, effort and skills as chips", () => {
-  assert.deepEqual(seen.teamPick.profile, {
+  const { usage: _usage, ...profile } = seen.teamPick.profile; // the month's usage has its own test
+  assert.deepEqual(profile, {
     name: "Maya",
     line: "teal · senior",
     swatch: "teal",

@@ -433,7 +433,7 @@ before. The builder rule is the per-person twin of the author's-verdict refusals
 which are by hat and stay.
 Lives in: `bin/lib/hwteam.py` — the files, the rule, pins, memory text; `bin/lib/hw/team.py` — `team list|check|pick|pin|unpin`,
 `team_task`, `require_teammate` (a wait queues as a full house does: `hwconductor.TEAM_WAIT`, which `start_waiting` does not stop at),
-`teammate_model`, `tokens_this_month`; `bin/lib/hw/spawn.py: cmd_spawn, hat_kit` — the pick before `require_capacity`, her name
+`teammate_model`, `tokens_this_month` (the text list's figure and `team list --json`'s `tokens_this_month`, with a row per task; the Team page's `compactTokens`, `usage()` in `team-view.ts` read it, T510); `bin/lib/hw/spawn.py: cmd_spawn, hat_kit` — the pick before `require_capacity`, her name
 (`<handle>-<hat>-t<id>`), model, effort, voice card and memory in the rules, the `sessions.teammate` column
 (`hwlib.SESSION_COLUMNS`); `bin/lib/hw/sessions.py: hat_intro` — her `skills:` list, told after the hat's own skills sentence (T499; told, not held: nothing refuses a skill outside it, and an empty list adds nothing); `cmd_spawn` makes her memory folder with `hwroster.ensure_memory_folder` after the pick and capacity checks (T499; a file written by hand has none); `bin/lib/hwconductor.py: fresh_session_args` — a replacement build is hers; `bin/lib/hw/reports.py:
 keep_notes` — her Learnings go into `team/<handle>/learnings.md`; `bin/lib/hw/configure.py` — `--team-mode`, the report and
