@@ -3011,7 +3011,8 @@ class HwTests(unittest.TestCase):
         conn.commit()
         alerts, out = {}, []
         for snap in snaps:
-            with patch.object(self.z, "PR_POLL_SECONDS", 0), patch.object(self.z, "pr_snapshot", return_value=snap):
+            hint = patch.object(self.z.hwpr, "setup_hint", return_value=". HINT")
+            with patch.object(self.z, "PR_POLL_SECONDS", 0), patch.object(self.z, "pr_snapshot", return_value=snap), hint:
                 out.append(self.z.pr_events(conn, conn.execute("SELECT * FROM sessions").fetchone(), alerts))
         return out
 
@@ -3021,6 +3022,7 @@ class HwTests(unittest.TestCase):
         looks = self.pr_looks(self.OPEN, None, None, None, None)
         self.assertEqual([len(l) for l in looks], [0, 0, 0, 1, 0])
         self.assertIn("PR https://github.com/o/r/pull/1 cannot be read", looks[3][0])
+        self.assertTrue(looks[3][0].endswith(". HINT"), looks[3][0])
 
     def test_a_pr_read_again_after_the_failure_event_is_reported_once(self):
         looks = self.pr_looks(None, None, None, self.OPEN, self.OPEN)

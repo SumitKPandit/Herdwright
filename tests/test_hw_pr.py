@@ -258,6 +258,29 @@ class StateThroughFakeGhTests(unittest.TestCase):
         self.assertIn("review required · mergeable yes (clean)", out)
 
 
+class GitHubNotSetUpTests(unittest.TestCase):
+    """gh waits for the first pull request: a gh call that fails names what sets it up (T529)."""
+
+    def run_with_gh(self, gh):
+        """bin/hw-pr state with a PATH that holds no `gh`, or a fake one with the given script."""
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "python3").symlink_to(sys.executable)
+            if gh:
+                (Path(tmp) / "gh").write_text(gh)
+                (Path(tmp) / "gh").chmod(0o755)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("HW_")} | {"PATH": tmp, "HW_PROFILE_DIR": tmp}
+            r = subprocess.run([sys.executable, str(_load.HOME / "bin" / "hw-pr"), "state", "https://github.com/o/r/pull/1"], capture_output=True, text=True, env=env)
+            return r.stdout + r.stderr
+
+    def test_without_gh_or_its_login_the_failure_names_the_line_that_sets_it_up(self):
+        for gh in (None, "#!/bin/sh\nexit 1\n"):
+            with self.subTest(gh=gh):
+                self.assertIn("run `bin/hw-setup --github` in ", self.run_with_gh(gh))
+
+    def test_a_failure_of_a_gh_that_is_logged_in_names_nothing(self):
+        self.assertNotIn("--github", self.run_with_gh('#!/bin/sh\n[ "$1 $2" = "auth status" ]\n'))
+
+
 class CreateTests(unittest.TestCase):
     """`hw-pr create --head <ref> --base <ref> -- <gh pr create arguments>`: opens the PR (the fake `gh` records it) only when
     the core PR gate is clean: the suite stamp for the head's code, and each task in `base..head` reviewed and qa'd."""

@@ -15,6 +15,7 @@ import unittest
 from datetime import datetime
 from unittest.mock import patch
 
+from _e2e import World, store
 from test_hw import throwaway_checkout
 from test_hw_assign import HOME, AssignCase, FakeOpenCodeServer
 from test_terminal_only import APP_VARIABLE
@@ -326,6 +327,13 @@ class CommandTests(CoordinatorCase):
         self.assertTrue(self.processes[0].stopped)
         self.assertFalse(self.record.exists())
 
+    def test_greet_sends_the_first_message_before_the_tui_opens(self):
+        sent = []
+        self.z.subprocess.call.side_effect = lambda *a, **k: sent.extend(self.server.prompts()) or 0
+        with self.installed("opencode"), self.assertRaises(SystemExit):
+            self.z.cmd_coordinator(["--greet"])
+        self.assertEqual(sent[-1], "Hello")
+
     def test_a_live_coordinator_of_the_code_before_the_rename_stops_it_before_anything_is_renamed_or_started(self):
         cache = self.profile / ".cache"
         cache.mkdir(exist_ok=True)
@@ -393,6 +401,70 @@ class CommandTests(CoordinatorCase):
         with self.installed():
             self.dies(lambda: self.z.cmd_coordinator([]), "`opencode` is not installed")
         self.assertEqual((self.processes, self.tui), ([], []))
+
+
+class OpenHerdwrightTests(unittest.TestCase):
+    """`bin/hw open` (what `bin/hw-setup --start` ends with): the coordinator, with a first message, in a herdr workspace for
+    Herdwright's folder, or in this pane when already inside herdr (T529)."""
+
+    def world(self, runtime="claude"):
+        """A set-up checkout with no profile, and a `claude` that only writes down how it was started."""
+        w = World(self, runtime)
+        (w.profile / "profile.md").unlink()
+        stub = w.root / "stub"
+        stub.mkdir()
+        self.started = w.root / "started.log"
+        (stub / "claude").write_text(f'#!/bin/sh\necho "$PWD: $*" >> {self.started}\n')
+        (stub / "claude").chmod(0o755)
+        return w, {"PATH": f"{stub}{os.pathsep}{w.env()['PATH']}"}
+
+    def open(self, w, path, inside=False):
+        return w.hw("open", coordinator=(w.me | path) if inside else path, check=False)
+
+    def calls(self, w):
+        return store.read(w.herdr)["calls"]
+
+    def test_with_the_server_stopped_or_running_it_opens_a_workspace_types_the_coordinator_in_and_attaches(self):
+        for stopped in (True, False):
+            with self.subTest(stopped=stopped):
+                w, path = self.world()
+                if stopped:
+                    (w.herdr / "herdr-stopped").write_text("")
+                r = self.open(w, path)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.calls(w).count(["server"]), int(stopped))
+                state = store.read(w.herdr)
+                ((workspace, record),) = state["workspaces"].items()
+                self.assertEqual((record["label"], state["panes"][record["pane"]]["cwd"]), ("herdwright", str(HOME)))
+                self.assertEqual(self.started.read_text(), f"{HOME}: Hello\n")
+                self.assertEqual(self.calls(w)[-1], [])  # `herdr`
+
+    def test_from_inside_a_herdr_pane_the_coordinator_runs_in_that_pane(self):
+        w, path = self.world()
+        r = self.open(w, path, inside=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.started.read_text(), f"{HOME}: Hello\n")
+        self.assertEqual([c for c in self.calls(w) if c[:2] != ["pane", "list"] and c[:2] != ["pane", "get"]], [])
+
+    def test_with_one_already_open_no_second_coordinator_starts(self):
+        w, path = self.world()
+        with store.locked(w.herdr) as state:
+            _, pane = store.new_pane(state, HOME)
+            state["panes"][pane]["agent"] = store.new_agent("hw", "claude", [])
+        for inside in (False, True):
+            r = self.open(w, path, inside=inside)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("already open", r.stdout)
+        self.assertNotIn(["workspace", "create"], [c[:2] for c in self.calls(w)])
+        self.assertEqual(self.calls(w).count([]), 1)  # attached, from outside only
+        self.assertFalse(self.started.exists())
+
+    def test_on_opencode_the_pane_runs_the_coordinator_with_a_first_message(self):
+        w, path = self.world("opencode")
+        (w.herdr / "herdr-refuses").write_text("pane run\n")  # what it types is the point: not run here
+        r = self.open(w, path)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(next(c for c in self.calls(w) if c[:2] == ["pane", "run"])[3], f"{HOME}/bin/hw coordinator --greet")
 
 
 class StartTests(CoordinatorCase):

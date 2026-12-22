@@ -3,7 +3,6 @@
 The script works on the checkout it lives in, so the throwaway checkout links to this one's bin/: nothing here touches
 this checkout's own git config."""
 
-import atexit
 import json
 import os
 import pty
@@ -17,11 +16,12 @@ from pathlib import Path
 from _e2e import FAKES, clean_env
 
 HOME = Path(__file__).resolve().parents[1]
-REQUIRED = ("herdr", "git", "gh", "python3")
+REQUIRED = ("herdr", "git", "gh", "python3")  # gh: only pull requests need it (--github installs it)
+USAGE = "usage: hw-setup [--runtime claude|opencode] [--start] | --github\n"
 RUNTIMES = ("claude", "opencode")  # one of them is enough: an install runs on one
-SHELL_TOOLS = ("dirname", "head", "env", "sh", "bash")  # what the script and the install lines run besides the tools it checks
+SHELL_TOOLS = ("dirname", "head", "env", "sh", "bash", "grep", "tail")  # what the script and the install lines run besides the tools it checks
 
-# Fakes of what setup installs with and asks, linked into the test's PATH folder: each logs its call to $FAKE_LOG, so a
+# Fakes of what setup installs with and asks, written into the test's PATH folder: each logs its call to $FAKE_LOG, so a
 # test reads what was run; an installer "installs" a tool by linking its fake from $FAKE_STATE/fakes into $FAKE_TOOLS (on
 # PATH), or $FAKE_ELSEWHERE for a tool named in $FAKE_OFF_PATH; one named in $FAKE_FAIL fails with the output "boom".
 # There is no real curl, brew or xcode-select on that PATH, so no test can install anything real.
@@ -43,10 +43,22 @@ case " $FAKE_FAIL " in *" $tool "*) echo boom; exit 1;; esac
 {DESTINATION}
 /bin/ln -s "$FAKE_STATE/fakes/$tool" "$dest/$tool"
 """
+# Apple's installer runs in a window of its own: `--install` opens it, `pgrep` sees it, and the first `sleep` of the wait
+# ends it, with the tools installed unless $FAKE_APPLE_CANCELLED (the person closed it).
 FAKE_XCODE_SELECT = """#!/bin/sh
 echo "xcode-select $*" >> "$FAKE_LOG"
-[ "$1" = -p ] && [ -n "$FAKE_NO_APPLE_TOOLS" ] && exit 2
+[ "$1" = -p ] && [ -n "$FAKE_NO_APPLE_TOOLS" ] && [ ! -f "$FAKE_STATE/apple-installed" ] && exit 2
+[ "$1" = --install ] && : > "$FAKE_STATE/apple-installing"
 exit 0
+"""
+FAKE_PGREP = """#!/bin/sh
+[ -f "$FAKE_STATE/apple-installing" ]
+"""
+FAKE_SLEEP = """#!/bin/sh
+if [ -f "$FAKE_STATE/apple-installing" ]; then
+  [ -z "$FAKE_APPLE_CANCELLED" ] && : > "$FAKE_STATE/apple-installed"
+  /bin/rm "$FAKE_STATE/apple-installing"
+fi
 """
 FAKE_GH = """#!/bin/sh
 case "$1 $2" in
@@ -55,25 +67,15 @@ case "$1 $2" in
   *) exit 1;;
 esac
 """
-FAKE_OPENCODE = "#!/bin/sh\necho 'opencode v9.9.9 (fake)'\n"
-FAKE_UNAME = '#!/bin/sh\necho "$FAKE_PLATFORM"\n'
-SCRIPTS = {"uname": FAKE_UNAME, "curl": FAKE_CURL, "xcode-select": FAKE_XCODE_SELECT, "gh": FAKE_GH, "brew": FAKE_BREW, "opencode": FAKE_OPENCODE}
+FAKE_OPENCODE = """#!/bin/sh
+case "$1 $2" in
+  "auth login") echo "opencode $*" >> "$FAKE_LOG"; [ -z "$FAKE_LOGIN_FAILS" ];;
+  *) echo 'opencode v9.9.9 (fake)';;
+esac
+"""
 
-_scripts = None
 
-
-def scripts():
-    """One folder of the fake scripts for the whole run: macOS checks a newly written program on its first run (about
-    0.3 s), so no test writes its own."""
-    global _scripts
-    if _scripts is None:
-        _scripts = tempfile.TemporaryDirectory()
-        atexit.register(_scripts.cleanup)
-        for name, text in SCRIPTS.items():
-            path = Path(_scripts.name) / name
-            path.write_text(text)
-            path.chmod(0o755)
-    return Path(_scripts.name)
+IDENTITY = "[user]\n\tname = Ada\n\temail = ada@example.invalid\n"
 
 
 class SetupCase(unittest.TestCase):
@@ -84,7 +86,9 @@ class SetupCase(unittest.TestCase):
         self.repo = self.root / "hw"
         self.repo.mkdir()
         (self.repo / "bin").symlink_to(HOME / "bin")
-        self.env = clean_env(self.root / "home")
+        self.gitconfig = self.root / "gitconfig"
+        self.gitconfig.write_text(IDENTITY)  # as a set-up Mac has one: without it setup asks
+        self.env = clean_env(self.root / "home") | {"GIT_CONFIG_GLOBAL": str(self.gitconfig)}
         self.git("init", "-q", "-b", "main")
 
     def git(self, *args):
@@ -107,6 +111,8 @@ class SetupCase(unittest.TestCase):
         logged_in=True,
         failing=(),
         off_path=(),
+        elsewhere_dir=None,
+        extra_path=(),
     ):
         """Run hw-setup with every required tool on PATH except `missing` (herdr, gh and claude are fakes) and with
         `runtimes` installed, on `platform` (what uname says); `homebrew`: brew on PATH; `apple_tools`: what
@@ -120,24 +126,32 @@ class SetupCase(unittest.TestCase):
         for tool in (*REQUIRED, *SHELL_TOOLS, *runtimes, *(["brew"] if homebrew else [])):
             if tool not in missing:
                 (tools / tool).symlink_to(fakes / tool if (fakes / tool).exists() else shutil.which(tool))
-        for name in ("uname", "curl", "xcode-select"):
-            (tools / name).symlink_to(scripts() / name)
-        (self.root / "gh-logged-in").unlink(missing_ok=True)
+        for name, text in (
+            ("uname", f"#!/bin/sh\necho {platform}\n"),
+            ("curl", FAKE_CURL),
+            ("xcode-select", FAKE_XCODE_SELECT),
+            ("pgrep", FAKE_PGREP),
+            ("sleep", FAKE_SLEEP),
+        ):
+            (tools / name).write_text(text)
+            (tools / name).chmod(0o755)
+        for name in ("gh-logged-in", "apple-installed", "apple-installing"):
+            (self.root / name).unlink(missing_ok=True)
         if logged_in:
             (self.root / "gh-logged-in").touch()
         env = self.env | {
-            "PATH": str(tools),
+            "PATH": os.pathsep.join([str(tools), *map(str, extra_path)]),
             "FAKE_LOG": str(self.log),
-            "FAKE_PLATFORM": platform,
             "FAKE_STATE": str(self.root),
             "FAKE_TOOLS": str(tools),
-            "FAKE_ELSEWHERE": str(elsewhere),
+            "FAKE_ELSEWHERE": str(elsewhere_dir or elsewhere),
             "HW_HOMEBREW_BINS": str(homebrew_bin),
             "FAKE_FAIL": " ".join(failing),
             "FAKE_OFF_PATH": " ".join(off_path),
             "FAKE_NO_APPLE_TOOLS": "" if apple_tools else "1",
         }
-        return subprocess.run([str(self.repo / "bin" / "hw-setup"), *args], cwd=cwd or self.root, env=env, capture_output=True, text=True, stdin=stdin)
+        command = [str(self.repo / "bin" / "hw-setup"), *args]  # the limit: a question nothing answers must fail, not hang
+        return subprocess.run(command, cwd=cwd or self.root, env=env, capture_output=True, text=True, stdin=stdin, timeout=60)
 
     def fakes(self):
         """The folder of the fakes an installer links into place (and setup() links for a tool already there)."""
@@ -147,8 +161,9 @@ class SetupCase(unittest.TestCase):
             for tool in ("herdr", "claude"):
                 (fakes / tool).symlink_to(FAKES / "bin" / tool)
             (fakes / "python3").symlink_to(shutil.which("python3"))
-            for tool in ("gh", "brew", "opencode"):
-                (fakes / tool).symlink_to(scripts() / tool)
+            for tool, text in (("gh", FAKE_GH), ("brew", FAKE_BREW), ("opencode", FAKE_OPENCODE)):
+                (fakes / tool).write_text(text)
+                (fakes / tool).chmod(0o755)
         return fakes
 
     @property
@@ -179,7 +194,7 @@ class SetupCase(unittest.TestCase):
 
     def test_each_missing_tool_is_named_with_its_install_line_and_fails_the_run(self):
         reference = (HOME / "docs" / "reference.md").read_text()
-        for tool in REQUIRED:
+        for tool in ("herdr", "git", "python3"):
             with self.subTest(tool=tool):
                 r = self.setup(missing=[tool])
                 self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -216,11 +231,11 @@ class SetupCase(unittest.TestCase):
         )
 
     def test_elsewhere_a_missing_tool_points_to_its_site(self):
-        r = self.setup(missing=["gh"], platform="Linux")
+        r = self.setup(missing=["gh"], platform="Linux", args=("--github",))
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertRegex(r.stdout, r"(?m)^MISSING +gh\n +install: see https://cli\.github\.com$")
         self.assertEqual(self.log.exists(), False)  # nothing installed, and xcode-select is not asked
-        r = self.in_a_terminal("y\n", missing=["herdr", "gh"], platform="Linux")
+        r = self.in_a_terminal("y\n", missing=["herdr"], platform="Linux")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertRegex(r.stdout, r"(?m)^MISSING +herdr\n +install: see https://herdr\.dev$")
         self.assertEqual(self.log.exists(), False)
@@ -273,10 +288,10 @@ class SetupCase(unittest.TestCase):
         r = self.setup(runtimes=RUNTIMES, args=("--runtime", "pi"))
         self.assertEqual((r.returncode, r.stderr), (1, "hw: 'pi' is not a runtime: claude or opencode\n"))
         r = self.setup(args=("--model", "opus"))  # models are not setup's business
-        self.assertEqual((r.returncode, r.stderr), (2, "usage: hw-setup [--runtime claude|opencode]\n"))
+        self.assertEqual((r.returncode, r.stderr), (2, USAGE))
         for args in (("--yes",), ("--runtime",), ("--runtime", ""), ("--runtime", "claude", "extra")):  # one value, nothing else
             r = self.setup(runtimes=RUNTIMES, args=args)
-            self.assertEqual((r.returncode, r.stderr), (2, "usage: hw-setup [--runtime claude|opencode]\n"), args)
+            self.assertEqual((r.returncode, r.stderr), (2, USAGE), args)
 
     def test_it_asks_nothing_about_models_and_writes_none(self):
         self.profile_settings({"runtime": "claude", "assistant_name": "Ada"})
@@ -293,26 +308,26 @@ class SetupCase(unittest.TestCase):
         return self.setup(stdin=terminal, **kwargs)
 
     QUESTION = "Install what is missing now, with the lines above? [y/N] "
-    HERDR = "curl -fsSL https://releases.herdr.dev/app/install.sh"
+    HERDR = "curl -fsSL https://herdr.dev/install.sh"
     HOMEBREW = "/bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""
 
     def test_in_a_terminal_one_yes_installs_every_missing_tool(self):
-        r = self.in_a_terminal("y\n", missing=["herdr", "gh", "python3"])
+        r = self.in_a_terminal("y\n", missing=["herdr", "python3"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        for tool in ("herdr", "gh", "python3"):
+        for tool in ("herdr", "python3"):
             self.assertRegex(r.stdout, rf"(?m)^MISSING +{tool}\n +install: `")
             self.assertRegex(r.stdout, rf"(?m)^ok +{tool}$")
         self.assertEqual(r.stderr, self.QUESTION)
-        self.assertEqual(self.installs(), ["brew install gh", "brew install python@3.14", self.HERDR])
+        self.assertEqual(self.installs(), ["brew install python@3.14", self.HERDR])
         self.assertRegex(r.stdout, rf"(?m)^install +herdr: {re.escape(self.HERDR)} \| sh$")
 
     def test_a_no_installs_nothing_and_names_each_install_line(self):
         for typed in ("n\n", "\n"):
             with self.subTest(typed=typed):
-                r = self.in_a_terminal(typed, missing=["herdr", "gh", "python3"])
+                r = self.in_a_terminal(typed, missing=["herdr", "python3"])
                 self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
                 self.assertEqual(r.stderr, self.QUESTION)
-                for tool in ("herdr", "gh", "python3"):
+                for tool in ("herdr", "python3"):
                     self.assertRegex(r.stdout, rf"(?m)^MISSING +{tool}\n +install: `")
                 self.assertEqual(self.installs(), [])
 
@@ -323,16 +338,45 @@ class SetupCase(unittest.TestCase):
         self.assertEqual(again.stdout, first.stdout)
         self.assertEqual(self.installs(), [])
 
+    def test_a_first_run_without_gh_installs_neither_it_nor_homebrew_and_logs_in_to_nothing(self):
+        for kwargs in ({"missing": ["gh"], "homebrew": False}, {"logged_in": False}):
+            with self.subTest(kwargs):
+                r = self.in_a_terminal("y\n", **kwargs)
+                self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+                self.assertRegex(r.stdout, r"(?m)^later +(gh|GitHub login) \(only pull requests need it\): bin/hw-setup --github$")
+                self.assertNotIn("MISSING", r.stdout)
+                self.assertEqual(self.installs(), [])
+
+    def test_github_installs_gh_and_homebrew_under_one_yes_then_logs_in(self):
+        brew_bin = self.root / "homebrew" / "bin"
+        r = self.in_a_terminal("y\n", missing=["gh"], homebrew=False, logged_in=False, off_path=["gh"], elsewhere_dir=brew_bin, args=("--github",))
+        self.assertEqual((r.returncode, r.stderr), (0, self.QUESTION), r.stdout)
+        self.assertRegex(r.stdout, rf"(?m)^MISSING +Homebrew \(it installs gh\)\n +install: `{re.escape(self.HOMEBREW)}`$")
+        self.assertIn(f"`{self.HOMEBREW}`", (HOME / "docs" / "reference.md").read_text())  # word for word
+        self.assertEqual(
+            self.installs(), ["curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh", "brew install gh", "gh auth login"]
+        )  # the brew it just installed, off PATH at its prefix
+        self.assertRegex(r.stdout, r"(?m)^ok +Homebrew$")
+        self.assertRegex(r.stdout, r"(?m)^ok +GitHub login$")
+        self.assertNotIn("herdr", r.stdout)  # only what a pull request needs
+        self.assertEqual(self.hooks_path(), "")
+
+    def test_github_that_cannot_log_in_leaves_the_step_to_the_person(self):
+        self.env |= {"FAKE_LOGIN_FAILS": "1"}
+        for r in (self.in_a_terminal("", logged_in=False, args=("--github",)), self.setup(logged_in=False, args=("--github",))):
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertRegex(r.stdout, r"(?m)^MISSING +GitHub login\n +left for you: gh auth login$")
+
     def test_a_failed_install_is_reported_with_its_output_and_the_others_still_run(self):
-        r = self.in_a_terminal("y\n", missing=["herdr", "gh"], failing=["herdr"])
+        r = self.in_a_terminal("y\n", missing=["herdr", "python3"], failing=["herdr"])
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertRegex(r.stdout, rf"(?m)^FAILED +herdr \(exit 22\): {re.escape(self.HERDR)} \| sh$")
         self.assertIn("boom", r.stdout + r.stderr)
-        self.assertEqual(self.installs(), ["brew install gh", self.HERDR])
-        self.assertRegex(r.stdout, r"(?m)^ok +gh$")
+        self.assertEqual(self.installs(), ["brew install python@3.14", self.HERDR])
+        self.assertRegex(r.stdout, r"(?m)^ok +python3$")
 
     def test_a_failed_homebrew_download_is_reported_as_failed_and_its_tools_are_not_installed(self):
-        r = self.in_a_terminal("y\n", missing=["gh"], homebrew=False, failing=["brew"])
+        r = self.in_a_terminal("y\n", missing=["gh"], homebrew=False, failing=["brew"], args=("--github",))
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertRegex(r.stdout, rf"(?m)^FAILED +Homebrew \(exit 22\): {re.escape(self.HOMEBREW)}$")
         self.assertIn("boom", r.stdout + r.stderr)
@@ -356,52 +400,105 @@ class SetupCase(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertRegex(r.stdout, r"(?m)^MISSING +herdr: installed, but not on PATH: open a new terminal and run bin/hw-setup again$")
 
-    def test_without_homebrew_it_is_installed_first_under_the_same_yes(self):
-        r = self.in_a_terminal("y\n", missing=["gh"], homebrew=False)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertRegex(r.stdout, rf"(?m)^MISSING +Homebrew \(it installs gh\)\n +install: `{re.escape(self.HOMEBREW)}`$")
-        self.assertIn(f"`{self.HOMEBREW}`", (HOME / "docs" / "reference.md").read_text())  # word for word
-        self.assertEqual(
-            self.installs(), ["curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh", "brew install gh"]
-        )  # the brew it just installed, off PATH at its prefix
-        self.assertRegex(r.stdout, r"(?m)^ok +Homebrew$")
-        self.assertRegex(r.stdout, r"(?m)^ok +gh$")
+    def test_a_tool_in_its_own_folder_is_found_without_a_new_terminal(self):
+        home = self.root / "home"
+        for runtime, folder in (("claude", ".local/bin"), ("opencode", ".opencode/bin")):
+            with self.subTest(runtime):
+                shutil.rmtree(home, ignore_errors=True)
+                (home / folder).mkdir(parents=True)
+                r = self.in_a_terminal(f"{runtime}\ny\n", runtimes=(), off_path=[runtime], elsewhere_dir=home / folder)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertRegex(r.stdout, rf"(?m)^ok +{runtime}$")
+                self.assertNotIn("new terminal", r.stdout)
 
-    def test_without_apples_command_line_tools_git_counts_as_missing_and_the_dialog_starts(self):
+    def test_herdr_and_claude_are_found_in_later_terminals_through_one_line_in_zprofile(self):
+        home, line = self.root / "home", 'export PATH="$HOME/.local/bin:$PATH"\n'
+        local = home / ".local" / "bin"
+        local.mkdir(parents=True)
+        zprofile = home / ".zprofile"
+        for before in (None, "alias x=y\n", "alias x=y"):  # none; a file; one without a last newline
+            with self.subTest(before=before):
+                zprofile.unlink(missing_ok=True)
+                (local / "herdr").unlink(missing_ok=True)
+                if before is not None:
+                    zprofile.write_text(before)
+                r = self.in_a_terminal("y\n", missing=["herdr"], off_path=["herdr"], elsewhere_dir=local)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                kept = "" if before is None else before.removesuffix("\n") + "\n"
+                self.assertEqual(zprofile.read_text(), kept + line)
+                self.assertRegex(r.stdout, r"(?m)^added +.*~/\.zprofile")
+                again = self.in_a_terminal("y\n", missing=["herdr"])  # the same terminal: its PATH still lacks the folder
+                self.assertNotIn("added", again.stdout)
+                self.assertEqual(zprofile.read_text(), kept + line)
+        zprofile.write_text("x\n")
+        (local / "herdr").unlink()
+        r = self.in_a_terminal("y\n", missing=["herdr"], off_path=["herdr"], elsewhere_dir=local, extra_path=[local])
+        self.assertEqual((r.returncode, zprofile.read_text()), (0, "x\n"), r.stdout)
+
+    def test_without_apples_command_line_tools_it_waits_for_them_and_installs_the_rest(self):
+        r = self.in_a_terminal("y\n", missing=["herdr"], apple_tools=False, homebrew=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"(?m)^MISSING +git\n +install: `xcode-select --install`$")
+        self.assertRegex(r.stdout, r"(?m)^MISSING +python3\n +install: `xcode-select --install`$")
+        self.assertNotIn("Homebrew", r.stdout)
+        self.assertEqual([c for c in self.installs()], ["xcode-select --install", self.HERDR])
+        self.assertRegex(r.stdout, r"(?m)^ok +git$")
+        self.assertEqual(self.hooks_path(), "hooks")
+
+    def test_apples_dialog_closed_without_installing_says_to_run_it_again(self):
+        self.env |= {"FAKE_APPLE_CANCELLED": "1"}
         r = self.in_a_terminal("y\n", missing=["herdr"], apple_tools=False)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertRegex(r.stdout, r"(?m)^MISSING +git\n +install: `xcode-select --install`$")
-        self.assertRegex(r.stdout, r"(?m)^MISSING +python3\n")
-        self.assertEqual(self.installs(), ["xcode-select --install", self.HERDR])  # no brew install this run
-        self.assertRegex(r.stdout, r"(?m)^ +left for you: finish Apple's dialog, then run bin/hw-setup again$")
+        self.assertRegex(r.stdout, r"(?m)^MISSING +git: Apple's tools were not installed: run bin/hw-setup again$")
+        self.assertEqual(self.hooks_path(), "")
 
-    def test_in_a_terminal_a_missing_github_login_runs_gh_auth_login(self):
-        r = self.in_a_terminal("", logged_in=False)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.installs(), ["gh auth login"])
-        self.assertRegex(r.stdout, r"(?m)^ok +GitHub login$")
-        self.env |= {"FAKE_LOGIN_FAILS": "1"}
-        r = self.in_a_terminal("", logged_in=False)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertRegex(r.stdout, r"(?m)^MISSING +GitHub login\n +left for you: gh auth login$")
-
-    def test_without_a_terminal_a_missing_github_login_is_a_step_left_for_you(self):
-        r = self.setup(logged_in=False)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertRegex(r.stdout, r"(?m)^MISSING +GitHub login\n +left for you: gh auth login$")
-        self.assertEqual(self.installs(), [])
-
-    def test_with_no_runtime_it_asks_which_to_install_and_installs_it(self):
+    def test_with_no_runtime_it_asks_which_to_install_installs_it_and_logs_opencode_in(self):
         r = self.in_a_terminal("opencode\ny\n", runtimes=())
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(r.stderr, "Which runtime should setup install (claude or opencode)? " + self.QUESTION)
-        self.assertEqual(self.installs(), ["curl -fsSL https://opencode.ai/v2/install"])
+        self.assertEqual(self.installs(), ["curl -fsSL https://opencode.ai/v2/install", "opencode auth login"])
         self.assertRegex(r.stdout, r"(?m)^ok +opencode$")
         self.assertRegex(r.stdout, r"(?m)^runtime +opencode \(the only one installed\)$")
         r = self.in_a_terminal("claude\ny\n", runtimes=())
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)  # Claude Code asks for its login when it starts
         self.assertEqual(self.installs()[-1], "curl -fsSL https://claude.ai/install.sh")
-        self.assertRegex(r.stdout, r"(?m)^ +left for you: run claude once to log in$")
+        self.assertNotIn("left for you", r.stdout)
+        self.env |= {"FAKE_LOGIN_FAILS": "1"}
+        r = self.in_a_terminal("opencode\ny\n", runtimes=())
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"(?m)^MISSING +OpenCode login\n +left for you: opencode auth login$")
+
+    def test_start_opens_herdwright_only_after_a_clean_run(self):
+        calls = lambda: json.loads((self.root / "state.json").read_text())["calls"] if (self.root / "state.json").exists() else []
+        self.env |= {"FAKE_HERDR_DIR": str(self.root), "HW_PROFILE_DIR": str(self.root / "profile")}
+        r = self.setup(missing=["herdr"], args=("--start",))
+        self.assertEqual((r.returncode, calls()), (1, []), r.stdout + r.stderr)
+        r = self.setup(args=("--start",))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(calls()[-1], [])  # `herdr`: attached
+        self.assertIn(["workspace", "create"], [c[:2] for c in calls()])
+        self.assertNotIn("no profile yet", r.stdout)
+
+    NAME, EMAIL = "What name should git put on your commits? ", "What email should git put on your commits? "
+
+    def test_git_name_and_email_are_asked_for_only_when_git_has_none(self):
+        identity = lambda: [self.git("config", "--global", "--default", "", "--get", f"user.{key}") for key in ("name", "email")]
+        for before, typed, asked, after in (
+            ("", "Grace\ngrace@example.invalid\n", self.NAME + self.EMAIL, ["Grace", "grace@example.invalid"]),
+            ("[user]\n\tname = Ada\n", "grace@example.invalid\n", self.EMAIL, ["Ada", "grace@example.invalid"]),
+            (IDENTITY, "", "", ["Ada", "ada@example.invalid"]),
+            ("", "\nGrace\n\ng@example.invalid\n", self.NAME * 2 + self.EMAIL * 2, ["Grace", "g@example.invalid"]),  # empty: again
+        ):
+            with self.subTest(before=before, typed=typed):
+                self.gitconfig.write_text(before)
+                r = self.in_a_terminal(typed)
+                self.assertEqual((r.returncode, r.stderr), (0, asked), r.stdout)
+                self.assertEqual(identity(), after)
+                if before == IDENTITY:
+                    self.assertEqual(self.gitconfig.read_text(), IDENTITY)  # byte for byte
+        self.gitconfig.write_text("")
+        r = self.setup()  # no terminal: nobody to ask
+        self.assertEqual((r.returncode, r.stderr, self.gitconfig.read_text()), (0, "", ""), r.stdout)
 
     def test_in_a_terminal_it_asks_once_what_to_call_the_assistant_and_stores_the_answer(self):
         path = self.profile_settings({"runtime": "claude"})
@@ -431,6 +528,7 @@ class SetupCase(unittest.TestCase):
         for flag in ("--help", "-h"):
             r = subprocess.run([str(self.repo / "bin" / "hw-setup"), flag], cwd=self.repo, env=self.env, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0)
+            self.assertIn("--github", r.stdout)
             self.assertIn("hw-setup: check Herdwright's prerequisites", r.stdout)
             self.assertIn("on macOS, in a terminal, it asks once and installs what is missing", r.stdout)
             self.assertNotIn("installs nothing", r.stdout)

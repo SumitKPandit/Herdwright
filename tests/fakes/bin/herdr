@@ -7,7 +7,12 @@ shapes and error words (`pane_not_found`, `workspace_not_found`, `agent_not_read
   pane get <pane>  |  pane list  |  pane process-info --pane <pane>  |  pane run <pane> <command line>
   agent list | get <a> | read <a> [--source S] [--lines N] | start <a> --kind K --pane P [--timeout MS] -- <cli args>
         | prompt <a> <text> [--wait ..] | send-keys <a> <key..> | wait <a> --until <state> [--timeout MS]
-  notification show <title> [--body B] [--sound S]
+
+  status --json  |  server  |  (nothing: attach, recorded)
+
+The server runs unless the world's folder holds a file `herdr-stopped`: then every workspace, pane and agent command
+fails with `server_not_running`, as real herdr's do. `server` removes the file and returns at once (real herdr's stays
+in the foreground).
 
 `agent start` launches the executable named by --kind (found on PATH, as herdr types it into the pane's shell); later
 events reach the same executable (see agent.py). Nothing here waits: an agent is whatever its script made it.
@@ -125,8 +130,6 @@ def agent(args):
             screen = screen[-store.VISIBLE_LINES :]
         if lines := option(args, "--lines"):
             screen = screen[-int(lines) :]
-        if option(args, "--format") == "ansi":  # the input box under the screen: empty, or what a test put there
-            screen = found["agent"]["screen"][-store.VISIBLE_LINES :] + found["agent"].get("box", ["─" * 40, "❯\xa0", "─" * 40])
         print("\n".join(screen))
         return 0
     if sub == "prompt":
@@ -151,6 +154,10 @@ def ready(name, *states):
     return fail("agent_not_ready", f"{name} is {found['agent']['status'] if found else 'gone'}, not {' or '.join(states)}")
 
 
+def server_running():
+    return not (store.home() / "herdr-stopped").exists()
+
+
 def main(argv):
     slow = store.home() / "herdr-slow"
     if slow.exists():
@@ -160,11 +167,19 @@ def main(argv):
     refuses = store.home() / "herdr-refuses"
     if refuses.exists() and any(line and argv[: len(line.split())] == line.split() for line in refuses.read_text().splitlines()):
         return fail("refused", "herdr refuses this command")
-    if argv[:2] == ["notification", "show"]:
-        return ok({"type": "notification_show", "shown": True})
+    if not argv:  # `herdr`: attach
+        return 0
+    if argv == ["status", "--json"]:
+        print(json.dumps({"server": {"running": server_running()}}))
+        return 0
+    if argv == ["server"]:
+        (store.home() / "herdr-stopped").unlink(missing_ok=True)
+        return 0
     groups = {"workspace": workspace, "pane": pane, "agent": agent}
     if len(argv) < 2 or argv[0] not in groups:
         return fail("unknown_command", " ".join(argv))
+    if not server_running():
+        return fail("server_not_running", "herdr server is not running")
     return groups[argv[0]](argv[1:])
 
 

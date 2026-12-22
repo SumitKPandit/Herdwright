@@ -224,6 +224,9 @@ class FirstRunRulesTests(KitCase):
 
 
 class ReachTests(KitCase):
+    def test_a_worker_that_finds_gh_not_set_up_is_told_what_the_user_runs(self):
+        self.assertIn("bin/hw-setup --github", self.kit_text("build"))
+
     def test_every_core_rule_reaches_each_hat_that_needs_it(self):
         for where in self.worktrees():
             for hat in HATS:

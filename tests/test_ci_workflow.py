@@ -11,7 +11,7 @@ from pathlib import Path
 
 HOME = Path(__file__).resolve().parents[1]
 WORKFLOW = HOME / ".github" / "workflows" / "checks.yml"
-JOBS = ("format", "lint", "tests", "secrets")
+JOBS = ("format", "lint", "tests", "secrets", "python39")
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 EXACT_VERSION = re.compile(r"(==|@)\d+\.\d+\.\d+")
 
@@ -92,6 +92,7 @@ class ChecksWorkflow(unittest.TestCase):
             "lint": ("ruff check", "compileall", "shellcheck", "actionlint", "git diff --check"),
             "tests": ("cd tests && python3 -B run_parallel.py",),
             "secrets": ("gitleaks",),
+            "python39": ('sys.version_info[:2] == (3, 9)', "python3 -B run_parallel.py"),
         }.items():
             for command in expected:
                 self.assertIn(command, commands[name], f"job {name} does not run `{command}`")
