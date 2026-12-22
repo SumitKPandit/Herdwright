@@ -335,6 +335,18 @@ class Waits(FakeCase):
         self.addCleanup(over.set)
         self.w.watch_state_changes(10, timeout=1.5)  # 3 s for all ten, never 1.5 s without one
 
+    def test_the_end_of_a_test_leaves_no_process_of_its_world_running(self):
+        """A detached process (the watcher's daily closed-work check, a keeper still starting) wrote the fake herdr's
+        state into the world while the test removed it: `Directory not empty` at cleanup (T549)."""
+        stray = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], env=self.w.env(), start_new_session=True)
+        try:
+            self.w.wait_for("the process to carry the world's folder", self.w.processes)
+            self.doCleanups()  # what the end of a test does
+            self.assertEqual(self.w.processes(), [])
+        finally:
+            stray.kill()
+            stray.wait()
+
     def test_no_end_to_end_wait_sets_a_limit_of_its_own(self):
         limit_from = {"wait_for": 3, "watch_state_changes": 3, "watch_once": 1, "communicate": 2}  # positional arguments
         own = []
@@ -371,10 +383,6 @@ class Watcher(LoopCase):
         self.w.hw = lambda *args, **kw: real(*args, **kw | {"timeout": 1})  # the limit, short for this test
         with self.assertRaisesRegex(AssertionError, "the watcher reported nothing"):
             self.w.watch_once()  # no worker: it has nothing to say and never returns
-        # the limit kills `bin/hw` alone: a herdr call and the caffeinate it started still write into the world's herdr
-        # folder, which the cleanup then fails to remove (`Directory not empty`)
-        for program in ("fakes/bin/herdr", "fakes/bin/caffeinate"):
-            self.w.wait_for(f"the killed watcher's {program} to end", lambda: not self.w.processes(program))
 
     def test_a_watcher_the_test_stops_leaves_no_herdr_call_of_its_own_running(self):
         """`watch_ticks` stopped its watcher mid-tick on a busy machine and the watcher's `herdr pane get` ran on,

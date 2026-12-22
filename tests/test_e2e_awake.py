@@ -199,9 +199,6 @@ class Hold(LoopCase):
         watcher.kill()  # nothing runs in it: only `-w` can end the hold
         self.w.output(watcher)
         self.w.wait_for("the hold to end by itself", lambda: not self.holds())
-        # the kill reaches the watcher alone: a herdr call it was making runs on and writes into the world's folder,
-        # which the cleanup then fails to remove (`Directory not empty`)
-        self.w.wait_for("what the killed watcher started to end", lambda: not self.w.group_alive(watcher.pid))
 
     def test_no_hold_tool_runs_everything_else_and_says_so_once(self):
         self.w.without("caffeinate")

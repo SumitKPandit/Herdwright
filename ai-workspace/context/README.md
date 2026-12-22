@@ -73,8 +73,9 @@ Every end-to-end wait has one limit, `_e2e.HANG_SECONDS`, which only catches a h
 the last look); no test passes a limit of its own (`tests/test_e2e_fakes.py: Waits`).
 `tests/test_real_claude.py` runs the real `claude` (SessionStart hook, the saved model, an `asyncRewake` Stop hook) in a
 scratch folder and is skipped when `claude` is not logged in.
-For the same reason a watcher a test stops (`World.stop`, `stop_watcher`) is ended with its whole process group, and `World.end_servers` ends each worker pane's fake OpenCode server (a session of its own) and waits
-until it is gone before the world's folder is removed (`World.processes` lists what of a world still runs).
+For the same reason a watcher a test stops (`World.stop`, `stop_watcher`) is ended with its whole process group, and `World.end_processes`,
+before the world's folder is removed, kills every process still carrying that folder in its environment and waits until
+it is gone, so a test needs no wait of its own for cleanup (`World.processes` lists what of a world still runs).
 
 ## Pull-request checks (T480)
 `.github/workflows/checks.yml` runs on every pull request to `main` as five jobs whose names the maintainer makes required in the

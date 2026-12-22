@@ -133,7 +133,7 @@ class World:
         self.case, self.runtime = case, runtime
         tmp = tempfile.TemporaryDirectory()
         case.addCleanup(tmp.cleanup)
-        case.addCleanup(self.end_servers)  # runs just before the folder is removed, after every other cleanup
+        case.addCleanup(self.end_processes)  # runs just before the folder is removed, after every other cleanup
         self.root = Path(tmp.name).resolve()
         self.profile = self.root / "profile"
         self.herdr = self.root / "herdr"
@@ -245,23 +245,30 @@ class World:
             self.case.assertLess(time.time(), deadline, "the watcher's processes did not stop")
             time.sleep(0.02)
 
-    def end_servers(self):
-        """End the fake OpenCode server of each worker's pane, and what it started, and wait until all of it is gone.
-        `herdr pane run` leaves it in a session of its own, and it ended itself only up to 0.2 s after its world was
-        removed: a request it was still handling (and the agent turn that started) wrote the fake herdr's state back
-        into the folder the test was removing, `Directory not empty` at cleanup on a busy machine (T394). A
-        coordinator's server is a job of the test itself and has cleanups of its own."""
-        jobs = {job.pid for job in self.servers.values()}
+    def end_processes(self):
+        """End everything the world started that still runs, and wait until it is gone: what is left writes into the
+        world's folder while the test removes it, `Directory not empty` at cleanup (T394, T409, T549). A pane's server,
+        a detached watcher or check and a herdr call orphaned by a kill all carry the world's folder in their
+        environment (`processes`). Each one's group goes with it, for what hides its environment (`sh`), except the
+        test's own group."""
         groups = set()
-        for pane in store.read(self.herdr)["panes"].values():
-            pid = pane.get("server", {}).get("pid")
-            with contextlib.suppress(ProcessLookupError):  # already gone
-                if pid and pid not in jobs:
-                    groups.add(os.getpgid(pid))
-        for group in groups:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(group, signal.SIGTERM)
-        self.wait_for("the servers of the world to end", lambda: not any(map(self.group_alive, groups)))
+
+        def ended():
+            left = self.processes()
+            for line in left:
+                pid = int(line.split()[0])
+                with contextlib.suppress(ProcessLookupError):
+                    group = os.getpgid(pid)
+                    if group == os.getpgrp():
+                        os.kill(pid, signal.SIGKILL)
+                    else:
+                        groups.add(group)
+            for group in groups:
+                with contextlib.suppress(OSError):  # none of it left; EPERM: only zombies (`group_alive`)
+                    os.killpg(group, signal.SIGKILL)
+            return not left and not any(map(self.group_alive, groups))
+
+        self.wait_for("the processes of the world to end", ended)
 
     def coordinator(self, name):
         """A coordinator session in its own pane of the fake herdr, mid-turn (it is the one running the commands).
@@ -421,7 +428,7 @@ class World:
         """The processes still running that this world started (they carry its folder in their environment) and whose
         command line holds `program`, as `pid command`: none may be left when the test ends."""
         ps = subprocess.run(["ps", "-E", "-ww", "-axo", "pid,stat,command"], capture_output=True, text=True).stdout
-        return [line[:200] for line in ps.splitlines() if program in line and f"FAKE_HERDR_DIR={self.herdr} " in line and " Z" not in line[:12]]
+        return [line[:200] for line in ps.splitlines() if program in line and f"FAKE_HERDR_DIR={self.herdr} " in f"{line} " and " Z" not in line[:12]]
 
     @staticmethod
     def group_alive(group):
