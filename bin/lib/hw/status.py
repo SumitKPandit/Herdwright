@@ -500,8 +500,8 @@ QUESTION_HOLD_MINUTES = 2  # a worker's new question is not listed yet: Herdwrig
 
 def needs_input(conn):
     """The one list of what waits on the user, oldest first: open questions, tasks waiting on them with no question,
-    plans awaiting their approval and PRs ready for their review (user, Q1094: "ready for review is also kind of needs
-    input"). `status`, `start`, `next`, the board and the notification all read it."""
+    plans awaiting their approval, PRs ready for their review (user, Q1094: "ready for review is also kind of needs
+    input") and an expired login. `status`, `start`, `next`, the board and the notification all read it."""
     qs = conn.execute(
         "SELECT q.* FROM questions q LEFT JOIN tasks t ON t.id=q.task_id WHERE q.status='open' AND t.status IS NOT 'cancelled' ORDER BY q.id"
     ).fetchall()  # cancelled work is hidden (Q1109)
@@ -517,7 +517,18 @@ def needs_input(conn):
         if t["status"] == "pr_open":
             pr = conn.execute("SELECT pr_url FROM sessions WHERE task_id=? AND pr_url IS NOT NULL ORDER BY id DESC LIMIT 1", (t["id"],)).fetchone()
             items.append(needs_item(t, "ready for review", pr and pr["pr_url"]))
-    return sorted(items, key=lambda item: item["since"])
+    return sorted(items + login_expired_items(conn), key=lambda item: item["since"])
+
+
+LOGIN_EXPIRED_ITEM = "Claude login expired: run /login"
+
+
+def login_expired_items(conn):
+    """The one item for an expired login, while the watcher's memory of an open session holds it (watch.py login_check)."""
+    open_sessions = "SELECT m.value FROM sessions s JOIN watch_memory m ON m.key=CAST(s.id AS TEXT) WHERE s.status IN ('running','waiting_user')"
+    shown = [json.loads(value).get("login_expired") for (value,) in conn.execute(open_sessions)]
+    since = sorted(at if isinstance(at, str) else now() for at in shown if at)  # an older mark is `true`, with no time
+    return [{"task": None, "kind": "waiting on you", "text": LOGIN_EXPIRED_ITEM, "url": None, "since": since[0]}] if since else []
 
 
 def needs_lines(items):
@@ -618,6 +629,8 @@ def notify_new(conn):
     second writer nor a restarted watcher tells it again, and one herdr did not show is not retried (T541)."""
     listed = {}
     for i in needs_input(conn):
+        if i["text"] == LOGIN_EXPIRED_ITEM:
+            continue  # listed, never notified (user, T542)
         if i["kind"] == "question":
             key, body = i["text"].split(" ", 1)  # the id is the key and stays out of the notification
         else:

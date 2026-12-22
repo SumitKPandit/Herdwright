@@ -385,7 +385,7 @@ def cmd_next(args):
         blocks = [question_block(question(conn, i["text"].split()[0])) for i in listed if i["kind"] == "question" and i["task"] == item["task"]]
         print(f"1 of {len(items)} · {item['task']} · plan to approve: {item['text']}\n\n{about}" + "\n".join(blocks), end="")
     else:
-        print(f"1 of {len(items)} · {item['task']} · {item['kind']}: {item['text']}" + (f"\n\n{item['url']}" if item["url"] else ""))
+        print(f"1 of {len(items)} · {item['task'] or 'no task'} · {item['kind']}: {item['text']}" + (f"\n\n{item['url']}" if item["url"] else ""))
 
 
 def cmd_q(args):

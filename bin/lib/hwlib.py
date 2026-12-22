@@ -155,6 +155,11 @@ def database_failure(error, database):
     """The one plain line for a database a command cannot use (T400): the cause and what to do, never a traceback."""
     if "locked" in str(error):
         return f"the task database {database} is locked by another process: wait for it to finish, then run the command again."
+    if isinstance(error, sqlite3.IntegrityError):
+        return (
+            f"a write broke a constraint of the task database {database} ({error}) and was not made: the database is intact. "
+            "Run the command again; if it fails again, report it as a bug in Herdwright."
+        )
     copy = latest_copy(database)
     fix = (
         f"restore the latest daily copy: `cp {shlex.quote(str(copy))} {shlex.quote(str(database))}`"
@@ -1056,6 +1061,13 @@ def flock_held(path):
         except BlockingIOError:
             return True
     return False
+
+
+def spawn_lock_path(conn, task_id, hat):
+    """Flocked by `bin/hw spawn` until task `task_id`'s `hat` session is recorded, so that nothing starts a second one
+    meanwhile; beside the database `conn` is open on."""
+    database = Path(conn.execute("PRAGMA database_list").fetchone()[2])
+    return database.parent.parent / ".cache" / f"spawn-T{task_id}-{hat}.lock"
 
 
 def lock_holder(profile):

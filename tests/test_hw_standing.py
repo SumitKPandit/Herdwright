@@ -3,10 +3,11 @@ that runs these: test_e2e_watcher.py.
 
 | Claim                                                        | Test                                                          |
 |--------------------------------------------------------------|---------------------------------------------------------------|
-| An expired login is told once per expiry                     | test_an_expired_login_is_told_once_per_expiry                 |
+| The login item goes when a session works again or is closed  | test_the_login_item_goes_when_a_session_works_again           |
+| A login mark stored before it kept the time still lists      | test_a_login_mark_stored_as_true_still_lists                  |
 | Only an empty input box may be typed into                    | test_only_an_empty_input_box_may_be_typed_into                |
 | A box held for 15 minutes notifies once                      | test_a_box_held_for_15_minutes_notifies_once                  |
-| Standing work wakes once, then notifies once                 | test_standing_work_wakes_once_then_notifies_once              |
+| Standing work wakes once and notifies nobody                 | test_standing_work_wakes_once_and_notifies_nobody             |
 | A background run past 30 minutes is no longer work           | test_a_background_run_past_30_minutes_is_no_longer_work       |
 | A move restarts the clock                                    | test_a_move_restarts_the_clock                                |
 | A long run or a wait on the user raises nothing              | test_a_long_run_or_a_wait_on_the_user_raises_nothing          |
@@ -67,25 +68,19 @@ class StandingTests(AssignCase):
     def woken(self, *times):
         return [t for t in times if self.at(t)]
 
-    def test_standing_work_wakes_once_then_notifies_once(self):
+    def test_standing_work_wakes_once_and_notifies_nobody(self):
         self.worker("idle")
         self.assertEqual(self.at(0), [])
         self.assertEqual(self.at(899), [])
         (line,) = self.at(900)
         self.assertIn("T20", line)
-        self.assertEqual((self.woken(901, 1799), self.told), ([], []))
-        self.assertEqual(self.at(1800), [])
-        ((title, body),) = self.told
-        self.assertIn("T20", title + body)
-        self.assertEqual((self.woken(2700, 9000), len(self.told)), ([], 1))
+        self.assertEqual((self.woken(901, 1799, 1800, 2700, 9000), self.told), ([], []))
 
     def test_a_background_run_past_30_minutes_is_no_longer_work(self):
         self.worker("idle", waiting="the test suite")
         self.assertEqual(self.woken(0, 900, 1799, 1800, 2698), [])
         self.assertEqual(self.woken(2700), [2700])
-        self.assertEqual(self.told, [])
-        self.at(3600)
-        self.assertEqual(len(self.told), 1)
+        self.assertEqual((self.woken(3600), self.told), ([], []))
 
     def test_a_move_restarts_the_clock(self):
         self.worker("idle")
@@ -124,9 +119,7 @@ class StandingTests(AssignCase):
         self.worker("idle")
         self.assertEqual(self.woken(0, 900), [900])
         self.alerts = {int(k) if k.isdigit() else k: v for k, v in json.loads(json.dumps(self.alerts)).items()}  # as cmd_watch reads it
-        self.assertEqual((self.woken(901, 1500), self.told), ([], []))
-        self.at(1800)
-        self.assertEqual(len(self.told), 1)
+        self.assertEqual((self.woken(901, 1500, 1800), self.told), ([], []))
 
     def test_a_notification_herdr_did_not_show_is_asked_again(self):
         def asked(look, *shown):
@@ -138,34 +131,58 @@ class StandingTests(AssignCase):
                 counts.append(len(self.told) - before)
             return counts
 
-        self.worker("idle")
-        self.woken(0, 900)
-        self.assertEqual(asked(lambda: self.at(1800), False, True, True), [1, 1, 0])
-        sessions = [{"id": 1, "task_id": 20, "agent": "build-t1"}]
-        expired = "  ⎿  Login reached its time limit · Please run /login"
-        self.assertEqual(asked(lambda: self.z.login_check(expired, sessions[0], sessions, self.alerts), False, True, True), [1, 1, 0])
         live = {PANE: {"agent_status": "blocked"}}
         self.queued("S1 asks")
         self.z.deliver_to_pane(PANE, live, True, self.alerts, 1_000_000)
         self.assertEqual(asked(lambda: self.z.deliver_to_pane(PANE, live, True, self.alerts, 1_000_900), False, True, True), [1, 1, 0])
 
-    def test_an_expired_login_is_told_once_per_expiry(self):
+    def looking(self):
+        """The connection of one look, as cmd_watch opens it: its memory is stored by its commit."""
+        conn = self.z.db(self.z.Look)
+        self.addCleanup(conn.close)
+        conn.read_memory()
+        return conn
+
+    def logins(self, conn):
+        return [i for i in self.z.needs_input(conn) if "login" in i["text"]]
+
+    def test_the_login_item_goes_when_a_session_works_again(self):
         expired = "⏺ working on it\n  ⎿  Login reached its time limit · Please run /login\n\n❯ "
         quoted = "⏺ The screen said: Login reached its time limit · Please run /login\n❯ "
+        self.worker("idle", sid=1)
+        self.worker("idle", sid=2)
         sessions = [{"id": n, "task_id": 20, "agent": f"build-t{n}"} for n in (1, 2)]
+        conn = self.looking()
 
         def look(n, shown):
-            self.z.login_check(shown, sessions[n - 1], sessions, self.alerts)
+            self.z.login_check(shown, sessions[n - 1], sessions, conn.memory)
+            conn.commit()
 
         look(1, quoted)
-        self.assertEqual(self.told, [])
+        self.assertEqual(self.logins(conn), [])
         look(1, expired)
         look(2, expired)
-        look(1, expired)  # a nudge ran into it again
-        self.assertEqual([title for title, _ in self.told], ["Claude login expired: run /login"])
+        (item,) = self.logins(conn)
+        self.assertEqual((item["task"], item["kind"], item["text"]), (None, "waiting on you", "Claude login expired: run /login"))
+        self.assertIn(item, self.z.board_data(conn)["needs_input"])
+        with patch.object(self.z, "needs_input", return_value=[item]):
+            self.z.cmd_next([])
+        self.assertIn("no task · waiting on you: Claude login expired", self.output.getvalue())
         look(1, "⏺ done\n❯ ")  # a turn that ran: the login was renewed
+        self.assertEqual(self.logins(conn), [])
         look(2, expired)
-        self.assertEqual(len(self.told), 2)
+        conn.execute("UPDATE sessions SET status='closed' WHERE id=2")
+        conn.commit()
+        self.assertEqual(self.logins(conn), [])
+        self.assertEqual(self.told, [])
+
+    def test_a_login_mark_stored_as_true_still_lists(self):
+        self.worker("idle")
+        self.conn.execute("INSERT INTO watch_memory VALUES ('1', ?)", (json.dumps({"login_expired": True}),))
+        self.conn.execute("INSERT INTO questions(id,task_id,question,asked_at) VALUES (1,20,'Red or blue?','2026-12-22 13:00')")
+        self.conn.commit()
+        self.assertEqual(len(self.z.needs_input(self.conn)), 2)
+        self.assertEqual(len(self.logins(self.conn)), 1)
 
     def test_only_an_empty_input_box_may_be_typed_into(self):
         empty = {

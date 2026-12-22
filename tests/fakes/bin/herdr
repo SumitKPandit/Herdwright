@@ -21,6 +21,8 @@ events reach the same executable (see agent.py). Nothing here waits: an agent is
 `pane run` types a command line into the pane's shell: it runs in the pane's folder and environment, and a server it
 leaves in the background (`opencode serve .. &`) is up when the command returns.
 A file `herdr-refuses` in the world's folder makes every command that starts with one of its lines fail (`refused`).
+A file `herdr-holds-once` holding the start of a command makes the next such command wait: it is renamed `herdr-holding`
+and the command goes on once the test removes that.
 A file `herdr-busy` holding a number N makes each new pane's shell busy for its first N `agent start` calls (`forever`:
 every call), as real herdr refuses an agent while the shell still runs its startup files: it answers `agent_pane_busy`
 and types nothing.
@@ -179,6 +181,12 @@ def main(argv):
         time.sleep(float(slow.read_text()))
     with store.locked() as state:
         state["calls"].append(argv)
+    holds = store.home() / "herdr-holds-once"
+    if holds.exists() and argv[: len(holds.read_text().split())] == holds.read_text().split():
+        holding = holds.with_name("herdr-holding")
+        holds.rename(holding)
+        while holding.exists():
+            time.sleep(0.02)
     refuses = store.home() / "herdr-refuses"
     if refuses.exists() and any(line and argv[: len(line.split())] == line.split() for line in refuses.read_text().splitlines()):
         return fail("refused", "herdr refuses this command")

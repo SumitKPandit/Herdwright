@@ -21,12 +21,22 @@ watcher and the keeper, against the fake herdr, agent CLI and `caffeinate` (test
 | A compaction keeps the lock and the watcher                          | ClaudeWatcher.test_a_compaction_keeps_the_lock_and_the_watcher        |
 | A changed program restarts the watcher                               | ClaudeWatcher.test_a_changed_program_restarts_the_watcher             |
 | An idle Herdwright is left alone                                     | ClaudeWatcher.test_an_idle_herdwright_is_left_alone                   |
-| An expired login is the user's to know at once                       | ClaudeWatcher.test_an_expired_login_notifies_the_user_at_once         |
+| An expired login waits on the user, listed once, with no notification | ClaudeWatcher.test_an_expired_login_waits_on_the_user_without_a_      |
+|                                                                      | notification                                                          |
 | The computer stays held through a wake of the coordinator            | ClaudeWatcher.test_the_hold_survives_a_wake_of_the_coordinator        |
 | A watcher restart leaves no gap in the hold                          | ClaudeWatcher.test_a_watcher_restart_leaves_no_gap_in_the_hold        |
 | A coordinator's turn with no worker holds the computer               | ClaudeWatcher.test_a_coordinator_turn_with_no_worker_holds_it         |
 | An idle Herdwright releases the hold                                 | ClaudeWatcher.test_an_idle_herdwright_releases_the_hold               |
 | A computer that cannot be held is told once                          | ClaudeWatcher.test_a_computer_that_cannot_be_held_is_told_once        |
+| An answer claimed by a killed watcher and never typed is sent once   | KilledWatcher.test_an_answer_claimed_but_never_typed_is_sent_once     |
+| One left unsent in the input box is submitted once                   | KilledWatcher.test_an_answer_left_in_the_box_is_submitted_once        |
+| One already submitted is not typed again, and the coordinator is told| KilledWatcher.test_a_submitted_answer_is_not_typed_again              |
+| A build closed before a kill still gets its review and QA            | KilledWatcher.test_review_and_qa_start_after_a_kill_that_followed_the_|
+|                                                                      | close                                                                 |
+| Only the one that had not started is started                         | KilledWatcher.test_only_the_missing_qa_is_started                     |
+| A spawn that outlived its watcher is not started twice               | KilledWatcher.test_a_review_still_starting_is_not_started_twice       |
+| A gone session closed before a kill is told once                     | KilledWatcher.test_a_gone_session_closed_before_a_kill_wakes_once     |
+| Two spawns at once take different session numbers                    | KilledWatcher.test_two_spawns_at_once_take_different_session_numbers  |
 """
 
 import contextlib
@@ -37,7 +47,8 @@ import subprocess
 import time
 import unittest
 
-from _e2e import HANG_SECONDS, HW, RUN_HW, LoopCase, ask, store
+from _e2e import HANG_SECONDS, HW, REPO, RUN_HW, LoopCase, ask, done, store
+from test_e2e_loop import FINISH, PLANNED, WAIT
 
 BRANCH = "task/demo"
 BUSY = [[{"pause": True}]]  # a worker whose turn does not end: its session stays `running`
@@ -248,18 +259,19 @@ class ClaudeWatcher(LoopCase):
         self.turn_end_hook()  # the turn the typing started ends: it had the event, which is retired
         self.w.wait_for("the event to be retired", lambda: self.w.wakes()[0]["acked"])
 
-    def test_an_expired_login_notifies_the_user_at_once(self):
-        """Every worker and the coordinator are on one login: no turn of a model can tell the user."""
+    def test_an_expired_login_waits_on_the_user_without_a_notification(self):
+        """Every worker and the coordinator are on one login: no turn of a model can tell the user, the list does."""
         expired = [[{"say": "Login reached its time limit · Please run /login"}]]
-        self.status("working")  # nothing is typed: the notification needs no coordinator
+        self.status("working")
         self.w.start()
+        listed = lambda: [line for line in self.w.hw("status").stdout.splitlines() if "login expired" in line]  # noqa: E731
         self.w.started(f"{BRANCH}-0", turns=expired)
-        said = lambda: self.w.herdr_calls("notification", "show")  # noqa: E731
-        self.w.wait_for("the user to be told", said)
-        self.assertEqual(said()[0][2], "Claude login expired: run /login")
+        self.w.wait_for("the login to be listed", listed)
         self.w.started(f"{BRANCH}-1", turns=expired)
         self.w.watch_state_changes(10)
-        self.assertEqual(len(said()), 1)
+        self.assertEqual(len(listed()), 1)
+        self.assertIn("waiting on you", listed()[0])
+        self.assertEqual([c for c in self.w.herdr_calls("notification", "show") if "login" in c[2]], [])
 
     # ------------------------------------------------------------ staying up
 
@@ -409,6 +421,145 @@ class ClaudeWatcher(LoopCase):
         self.w.wait_for("the user to be told", told)
         self.w.watch_state_changes(10)
         self.assertEqual(len(told()), 1)
+
+
+ANSWERED = "Answer from the user to your question Q1 (Red or blue?): Blue.\nContinue."
+
+
+class KilledWatcher(LoopCase):
+    """A watcher killed for real (SIGKILL, at a call: fakes/run_hw.py) while it did something, and the next one."""
+
+    def watcher(self, kill_at=None):
+        env = self.w.env() | ({"FAKE_KILL": kill_at} if kill_at else {})
+        p = subprocess.Popen(
+            [*RUN_HW, "watch", "0.05"], env=env, cwd=self.w.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True
+        )
+        self.addCleanup(lambda: p.poll() is None and self.w.stop(p))
+        return p
+
+    def killed_at(self, point):
+        p = self.watcher(point)
+        out = self.w.output(p)
+        self.assertEqual(p.returncode, -signal.SIGKILL, out)
+
+    def wakes_with(self, words):
+        return [e["text"] for e in self.w.wakes() if words in e["text"]]
+
+    # ------------------------------------------------------------ an answer
+
+    def answered(self, *later, **script):
+        """A worker that asked Q1 and ended its turn, and the user's answer, recorded and not yet sent."""
+        s = self.w.started(BRANCH, turns=[ask("Red or blue?"), *later], **script)
+        self.w.watch_once()
+        self.w.ack_all()
+        self.w.hw("q", "answer", "Q1", "Blue.")
+        return s
+
+    def sent(self, s):
+        return self.w.agent(s["agent"])["prompts"][1:]
+
+    def test_an_answer_claimed_but_never_typed_is_sent_once(self):
+        s = self.answered()
+        self.killed_at("before:prompt_worker")
+        self.assertEqual(self.sent(s), [])
+        self.w.watch_ticks(3)
+        self.w.watch_ticks(3)
+        self.assertEqual(self.sent(s), [ANSWERED])
+
+    def test_an_answer_left_in_the_box_is_submitted_once(self):
+        s = self.answered(swallow=[2])
+        self.killed_at("after:hwrunner.prompt")
+        self.assertEqual(self.w.agent(s["agent"])["unsent"], ANSWERED)
+        self.w.watch_ticks(3)
+        self.w.watch_ticks(3)
+        self.assertEqual((self.sent(s), self.w.agent(s["agent"])["unsent"]), ([ANSWERED], None))
+
+    def test_a_submitted_answer_is_not_typed_again(self):
+        s = self.answered()
+        self.killed_at("after:prompt_worker")
+        self.assertEqual(self.sent(s), [ANSWERED])
+        self.w.watch_ticks(3)
+        self.w.watch_ticks(3)
+        self.assertEqual(self.sent(s), [ANSWERED])
+        (line,) = self.wakes_with("answers to Q1")
+        self.assertIn("check they arrived", line)
+
+    # ------------------------------------------------------------ review and QA
+
+    def finished_build(self):
+        tid = self.w.task()
+        self.w.brief(tid, BRANCH)
+        work = [{"write": "greeting.txt", "text": "hello\n"}, {"git": ["add", "-A"]}, {"git": ["commit", "-q", "-m", "Add the greeting"]}]
+        build = [*PLANNED, *work, FINISH, *done("Added the greeting", qa="ran it")]
+        self.w.script(**{f"build_t{tid}": {"turns": [build]}}, default={"turns": [[WAIT]]})
+        self.w.spawn(tid, BRANCH)
+
+    def checks(self):
+        return [r["hat"] for r in self.w.rows("SELECT hat FROM sessions WHERE hat IN ('review','qa') ORDER BY hat")]
+
+    def one_of_each_check(self):
+        self.w.watch_ticks(3)
+        self.w.watch_ticks(3)
+        self.assertEqual(self.checks(), ["qa", "review"])
+
+    def test_review_and_qa_start_after_a_kill_that_followed_the_close(self):
+        self.finished_build()
+        self.killed_at("after:hw_cli:close")
+        self.assertEqual(self.checks(), [])
+        self.one_of_each_check()
+
+    def test_only_the_missing_qa_is_started(self):
+        self.finished_build()
+        self.killed_at("after:hw_cli:spawn")
+        self.assertEqual(self.checks(), ["review"])
+        self.one_of_each_check()
+
+    def test_a_review_still_starting_is_not_started_twice(self):
+        self.finished_build()
+        (self.w.herdr / "herdr-holds-once").write_text("workspace create")
+        holding = self.w.herdr / "herdr-holding"
+        self.addCleanup(holding.unlink, missing_ok=True)
+        first = self.watcher()
+        self.w.wait_for("the review to be starting", holding.exists)
+        first.kill()  # the watcher alone: its `spawn` runs on
+        first.wait(HANG_SECONDS)
+        second = self.watcher()
+        self.w.watch_state_changes(5, running=second)
+        self.assertEqual(self.checks(), ["qa"])
+        holding.unlink()
+        self.w.wait_for("the first watcher's review", lambda: "review" in self.checks())
+        self.w.watch_state_changes(5, running=second)
+        self.w.stop(second)
+        self.assertEqual(self.checks(), ["qa", "review"])
+
+    # ------------------------------------------------------------ a gone session
+
+    def test_a_gone_session_closed_before_a_kill_wakes_once(self):
+        s = self.w.started(BRANCH, turns=[[WAIT]])
+        self.w.kill_pane(s["agent"])
+        self.killed_at("after:hw_cli:close")
+        self.assertEqual(self.w.session(s["session"])["status"], "closed")
+        self.w.watch_ticks(3)
+        self.w.watch_ticks(3)
+        (line,) = self.wakes_with("GONE")
+        self.assertIn("closed the session, worktree kept at", line)
+
+    # ------------------------------------------------------------ two spawns
+
+    def test_two_spawns_at_once_take_different_session_numbers(self):
+        projects = self.w.profile / "config" / "projects.json"
+        config = json.loads(projects.read_text())
+        config["repos"][REPO]["setup"] = "sleep 3"  # both have read their number before either records a session
+        projects.write_text(json.dumps(config))
+        spawns = []
+        for branch in ("task/one", "task/two"):
+            tid = self.w.task()
+            brief = self.w.brief(tid, branch)
+            args = ["spawn", f"T{tid}", f"repo={REPO}", "base=main", f"branch={branch}", f"brief={brief}"]
+            spawns.append(subprocess.Popen([*RUN_HW, *args], env=self.w.env(), cwd=self.w.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
+        said = [p.communicate(timeout=HANG_SECONDS)[0] for p in spawns]
+        self.assertEqual([p.returncode for p in spawns], [0, 0], said)
+        self.assertEqual(len({r["id"] for r in self.w.rows("SELECT id FROM sessions")}), 2)
 
 
 if __name__ == "__main__":

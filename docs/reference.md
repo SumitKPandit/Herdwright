@@ -20,8 +20,9 @@ assistant, not a team server: one profile, one coordinator.
   words (case, spacing and the last mark aside) is the same question: while it is open nothing new reaches you, and
   once answered it gets the recorded answer, so you are not asked twice. Asked again in other words it is a new
   question, because only a reader can tell that two wordings mean the same; a waiting worker is told to repeat its
-  question word for word.
-  <!-- test: test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged; test_e2e_loop.py::Relay.test_an_answer_is_relayed_verbatim_and_recorded_and_a_working_worker_is_not_interrupted; test_e2e_loop.py::Answers.test_a_worker_that_asked_and_kept_working_reads_its_answer_without_being_interrupted; test_e2e_loop.py::Answers.test_an_answer_a_busy_worker_did_not_read_is_prompted_once_when_it_is_idle; test_e2e_loop.py::Answers.test_a_question_asked_again_is_answered_from_the_record_and_not_put_to_the_user_again; test_hw.py::HwTests.test_a_question_that_is_still_open_and_asked_again_in_the_same_words_is_no_new_question; test_hw_repo_instructions.py::ToolInsideItselfTests.test_a_worker_that_still_waits_is_told_to_end_its_turn_with_the_same_question_word_for_word -->
+  question word for word. A watcher killed while it sends an answer sends it once when it runs again; when the worker
+  has run since, the answer is not typed again and the coordinator is told to check that it arrived.
+  <!-- test: test_e2e_watcher.py::KilledWatcher.test_an_answer_claimed_but_never_typed_is_sent_once; test_e2e_watcher.py::KilledWatcher.test_an_answer_left_in_the_box_is_submitted_once; test_e2e_watcher.py::KilledWatcher.test_a_submitted_answer_is_not_typed_again; test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged; test_e2e_loop.py::Relay.test_an_answer_is_relayed_verbatim_and_recorded_and_a_working_worker_is_not_interrupted; test_e2e_loop.py::Answers.test_a_worker_that_asked_and_kept_working_reads_its_answer_without_being_interrupted; test_e2e_loop.py::Answers.test_an_answer_a_busy_worker_did_not_read_is_prompted_once_when_it_is_idle; test_e2e_loop.py::Answers.test_a_question_asked_again_is_answered_from_the_record_and_not_put_to_the_user_again; test_hw.py::HwTests.test_a_question_that_is_still_open_and_asked_again_in_the_same_words_is_no_new_question; test_hw_repo_instructions.py::ToolInsideItselfTests.test_a_worker_that_still_waits_is_told_to_end_its_turn_with_the_same_question_word_for_word -->
 - **Workers wear a hat: plan, build, review, qa or analyst.** Only a build session may change the code; one build session writes a
   worktree at a time; a review or QA that changed the code gives no verdict.
   <!-- test: test_hw_employee.py::TemplateTests.test_every_manifest_validates; test_hw_deny.py::DecideTests.test_only_build_edits_the_worktree_and_the_profile_config; test_hw_assign.py::SpawnTests.test_a_build_is_refused_while_a_reader_is_open_and_readers_may_share; test_hw_finish.py::FinishTests.test_a_review_that_changed_the_code_is_its_author_and_gives_no_verdict; test_e2e_loop.py::Merge.test_a_reviewer_that_changed_the_code_gives_no_verdict -->
@@ -35,8 +36,9 @@ assistant, not a team server: one profile, one coordinator.
   not woken for it. It is woken, once, when a review or QA could not be started, with the reason and the command, and
   as before for a build whose done report needs judgment (`finish` not run, a PR with no real QA) and for the done
   report of every other step. A done report's Follow-ups and Learnings are kept on the task's record either way, and
-  the coordinator reads the Learnings from there when it wraps the task up.
-  <!-- test: test_hw_conductor.py::ReviewAndQaAfterBuildTests.test_a_finished_build_starts_its_review_and_its_qa; test_hw_conductor.py::ReviewAndQaAfterBuildTests.test_a_review_or_qa_that_waits_for_a_slot_wakes_nobody; test_hw_conductor.py::ReviewAndQaAfterBuildTests.test_a_review_or_qa_that_cannot_start_wakes_the_coordinator_once; test_hw_conductor.py::FreedSlotTests.test_a_finished_builds_own_review_and_qa_start_after_the_waiting_spawns; test_e2e_wake.py::WhoIsWoken.test_a_finished_builds_done_wakes_nobody_once_review_and_qa_started; test_e2e_wake.py::WhoIsWoken.test_a_plan_review_qa_or_analyst_done_wakes_as_before; test_e2e_wake.py::Judgment.test_a_builds_done_that_needs_judgment_still_wakes; test_hw.py::HwTests.test_record_block_done_keeps_learnings_as_an_event -->
+  the coordinator reads the Learnings from there when it wraps the task up. A watcher killed between the close and
+  the two starts starts the missing ones, once, when it runs again.
+  <!-- test: test_e2e_watcher.py::KilledWatcher.test_review_and_qa_start_after_a_kill_that_followed_the_close; test_e2e_watcher.py::KilledWatcher.test_only_the_missing_qa_is_started; test_e2e_watcher.py::KilledWatcher.test_a_review_still_starting_is_not_started_twice; test_hw_conductor.py::ReviewAndQaAfterBuildTests.test_a_finished_build_starts_its_review_and_its_qa; test_hw_conductor.py::ReviewAndQaAfterBuildTests.test_a_review_or_qa_that_waits_for_a_slot_wakes_nobody; test_hw_conductor.py::ReviewAndQaAfterBuildTests.test_a_review_or_qa_that_cannot_start_wakes_the_coordinator_once; test_hw_conductor.py::FreedSlotTests.test_a_finished_builds_own_review_and_qa_start_after_the_waiting_spawns; test_e2e_wake.py::WhoIsWoken.test_a_finished_builds_done_wakes_nobody_once_review_and_qa_started; test_e2e_wake.py::WhoIsWoken.test_a_plan_review_qa_or_analyst_done_wakes_as_before; test_e2e_wake.py::Judgment.test_a_builds_done_that_needs_judgment_still_wakes; test_hw.py::HwTests.test_record_block_done_keeps_learnings_as_an_event -->
 - **A question to answer, not code to change, is one analyst session.** `bin/hw brief <T> … hat=analyst` writes a
   brief with a report file and an evidence folder in the profile and no PR or QA lines; `spawn hat=analyst` refuses
   one without them, starts without a plan session, and its guard lets it write only its plan, that report and that
@@ -125,11 +127,12 @@ assistant, not a team server: one profile, one coordinator.
   <!-- test: test_e2e_loop.py::Lock.test_a_second_coordinator_cannot_take_the_lock_silently -->
 - **Work that stands still is noticed.** Nothing moved for 15 minutes (no new event or question, no task or session
   changed state), no worker is working or has been on a background run for under 30 minutes, and an active task has
-  nothing waiting on you: the watcher wakes the coordinator with those tasks. 15 minutes later you get one
-  notification. An expired Claude login, seen on a worker's screen, is notified at once. Notifications go through
-  herdr (`[ui.toast] delivery` in its config); one of these two that herdr does not show, as with no client attached,
-  is not counted as told.
-  <!-- test: test_hw_standing.py::StandingTests.test_standing_work_wakes_once_then_notifies_once; test_hw_standing.py::StandingTests.test_a_background_run_past_30_minutes_is_no_longer_work; test_hw_standing.py::StandingTests.test_a_move_restarts_the_clock; test_hw_standing.py::StandingTests.test_a_long_run_or_a_wait_on_the_user_raises_nothing; test_hw_standing.py::StandingTests.test_a_restarted_watcher_does_not_wake_twice; test_hw_standing.py::StandingTests.test_an_expired_login_is_told_once_per_expiry; test_hw_standing.py::StandingTests.test_a_notification_herdr_did_not_show_is_asked_again; test_e2e_watcher.py::ClaudeWatcher.test_an_expired_login_notifies_the_user_at_once -->
+  nothing waiting on you: the watcher wakes the coordinator with those tasks, once, and sends you no notification.
+  <!-- test: test_hw_standing.py::StandingTests.test_standing_work_wakes_once_and_notifies_nobody; test_hw_standing.py::StandingTests.test_a_background_run_past_30_minutes_is_no_longer_work; test_hw_standing.py::StandingTests.test_a_move_restarts_the_clock; test_hw_standing.py::StandingTests.test_a_long_run_or_a_wait_on_the_user_raises_nothing; test_hw_standing.py::StandingTests.test_a_restarted_watcher_does_not_wake_twice -->
+- **An expired Claude login waits on you.** A worker's screen that shows it puts one item on the list of what waits on
+  you, "Claude login expired: run /login", however many workers show it, and sends no notification. The item goes when
+  a worker that showed it ends a turn without it, or when the last such session is closed.
+  <!-- test: test_e2e_watcher.py::ClaudeWatcher.test_an_expired_login_waits_on_the_user_without_a_notification; test_hw_standing.py::StandingTests.test_the_login_item_goes_when_a_session_works_again; test_hw_standing.py::StandingTests.test_a_login_mark_stored_as_true_still_lists -->
 - **The computer is held awake while there is work, and let go when there is none.** Work is a running worker session
   or a coordinator in a turn in its herdr pane; a session waiting for you, or an open PR alone, is none. The watcher's
   keeper holds `caffeinate -i` and lets go 60 seconds after the last work, so a watcher that exits, is killed or starts
@@ -172,6 +175,10 @@ to a model. The tests show the manual says them; no test can promise a model fol
   SQLite's check, and then deletes all but the newest seven. A file that fails the check is not copied, and `start` says
   so. Work recorded since the copy was made is lost.
   <!-- test: test_hw.py::WatcherStateTests.test_a_missing_database_with_a_daily_copy_is_not_replaced_by_an_empty_one; test_hw.py::WatcherStateTests.test_hw_employee_makes_no_empty_database_where_one_is_missing; test_e2e_loop.py::DatabaseFailure.test_a_corrupt_database_gives_one_plain_line; test_e2e_loop.py::DatabaseFailure.test_the_daily_copy_restores_the_tasks; test_hw_coordinator.py::StartTests.test_start_makes_one_copy_a_day; test_hw_coordinator.py::StartTests.test_only_the_newest_copies_are_kept; test_hw_coordinator.py::StartTests.test_a_damaged_database_is_not_copied; test_hw_coordinator.py::StartTests.test_a_non_interactive_start_makes_no_copy -->
+
+- A command says "a write broke a constraint of the task database": that write was not made and the database is
+  intact. Run the command again; if it fails again, it is a bug in Herdwright.
+  <!-- test: test_hw.py::HwTests.test_a_constraint_error_never_suggests_a_restore -->
 
 ## What you need
 
@@ -323,7 +330,7 @@ the database again every 3 s, so it shows each change without a reload. A second
   has its tokens on record; a week with none says "no finished task".
   <!-- test: test_hw_board.py::WeeklyFigureTests.test_each_week_shows_the_median_weighted_tokens_of_its_finished_tasks_and_their_count; test_hw_board.py::WeeklyFigureTests.test_a_week_with_no_finished_task_says_so; test_hw_board.py::BoardPageTests.test_the_header_draws_the_weekly_figure -->
 - **Needs input**, pinned across the top: open questions, tasks waiting on you, plans awaiting your approval (when
-  plan approval is on) and tasks ready for your review, with the PR's link. `bin/hw status`, `bin/hw start` and
+  plan approval is on), tasks ready for your review, with the PR's link, and an expired Claude login. `bin/hw status`, `bin/hw start` and
   `bin/hw next` show the same items: there is one list. `start` lists every question first; when the other items
   are many it shows the oldest and counts the rest.
   <!-- test: test_hw_board.py::OneListTests.test_status_start_next_and_board_name_the_same_items; test_hw_board.py::OneListTests.test_start_never_drops_a_question; test_hw_board.py::OneListTests.test_every_list_says_nothing_waits -->
@@ -331,11 +338,11 @@ the database again every 3 s, so it shows each change without a reload. A second
 - **A new question from a worker is held for two minutes** (2 to 3, as the time is kept to the minute), so that one
   the coordinator answers itself never reaches you. Everything else is listed at once.
   <!-- test: test_hw_board.py::HoldTests.test_a_new_worker_question_is_left_out_of_every_list_for_two_minutes; test_hw_board.py::HoldTests.test_a_question_answered_within_two_minutes_never_shows; test_hw_board.py::HoldTests.test_everything_but_a_new_worker_question_shows_at_once -->
-- **Each new item on that list notifies you once**, with sound, through herdr, when a command writes it or the watcher
+- **Each new item on that list, the expired login aside, notifies you once**, with sound, through herdr, when a command writes it or the watcher
   next looks. It says `<assistant name> needs you` with the question, or the task's title, and no ids. A restarted
   watcher does not repeat it. To see it, set `[ui.toast] delivery = "system"` in herdr's config and let your system show
   herdr's notifications. One herdr does not show is not tried again; the item stays on the list.
-  <!-- test: test_hw_board.py::NotifyTests.test_each_new_item_notifies_once; test_hw_board.py::NotifyTests.test_an_item_that_left_and_came_back_notifies_again; test_hw_board.py::NotifyTests.test_a_command_survives_a_missing_herdr; test_hw_board.py::HoldTests.test_a_new_worker_question_notifies_only_after_two_minutes; test_hw_assign.py::FourStepTests.test_plan_check_notifies_of_a_plan_to_approve; test_e2e_wake.py::Wake.test_a_question_notifies_once_across_a_watcher_restart; test_e2e_loop.py::Watch.test_a_workers_question_notifies_once -->
+  <!-- test: test_hw_board.py::NotifyTests.test_each_new_item_notifies_once; test_hw_board.py::NotifyTests.test_an_item_that_left_and_came_back_notifies_again; test_hw_board.py::NotifyTests.test_a_command_survives_a_missing_herdr; test_hw_board.py::HoldTests.test_a_new_worker_question_notifies_only_after_two_minutes; test_hw_assign.py::FourStepTests.test_plan_check_notifies_of_a_plan_to_approve; test_e2e_wake.py::Wake.test_a_question_notifies_once_across_a_watcher_restart; test_e2e_loop.py::Watch.test_a_workers_question_notifies_once; test_e2e_watcher.py::ClaudeWatcher.test_an_expired_login_waits_on_the_user_without_a_notification -->
 - **An idle task says so.** While no worker of it runs, its card and its line in `status` say "waiting", with why
   where that is known: your approval, your answer, your review or a free slot. A done task shows the first sentence of
   its saved result.
@@ -567,11 +574,12 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
 - **With no hook waiting, the wake is typed into the coordinator's pane.** A turn that died (the computer slept, an API
   error) runs no hook. The watcher then types the event into the coordinator's herdr pane, only once it has been idle
   30 seconds with an empty input box; unsent text or an open dialog is never typed over, and after 15 minutes of that
-  you are notified. A wake that was delivered is typed once more, under the same rules, when 5 minutes later no turn
+  you are notified, once; a notification herdr does not show, as with no client attached, is asked for again. A wake
+  that was delivered is typed once more, under the same rules, when 5 minutes later no turn
   has ended since: the turn it woke died. A coordinator outside herdr is not typed into. This, and the restarts above against the installed
   `claude`, is checked by `tests/smoke_watcher.py`, which is not part of the default test run because it needs a live
   herdr and starts model turns: `cd tests && python3 -B -m unittest -v smoke_watcher`.
-  <!-- test: test_e2e_watcher.py::ClaudeWatcher.test_with_no_hook_waiting_the_wake_is_typed_into_the_pane; test_e2e_watcher.py::ClaudeWatcher.test_unsent_text_or_a_dialog_is_never_typed_over; test_e2e_watcher.py::ClaudeWatcher.test_nothing_is_typed_into_a_working_coordinator; test_hw_standing.py::StandingTests.test_only_an_empty_input_box_may_be_typed_into; test_hw_standing.py::StandingTests.test_a_box_held_for_15_minutes_notifies_once; test_e2e_watcher.py::ClaudeWatcher.test_a_wake_to_a_turn_that_died_is_typed_again_once; test_hw_standing.py::StandingTests.test_a_wake_no_turn_has_ended_after_is_typed_again_once -->
+  <!-- test: test_e2e_watcher.py::ClaudeWatcher.test_with_no_hook_waiting_the_wake_is_typed_into_the_pane; test_e2e_watcher.py::ClaudeWatcher.test_unsent_text_or_a_dialog_is_never_typed_over; test_e2e_watcher.py::ClaudeWatcher.test_nothing_is_typed_into_a_working_coordinator; test_hw_standing.py::StandingTests.test_only_an_empty_input_box_may_be_typed_into; test_hw_standing.py::StandingTests.test_a_box_held_for_15_minutes_notifies_once; test_hw_standing.py::StandingTests.test_a_notification_herdr_did_not_show_is_asked_again; test_e2e_watcher.py::ClaudeWatcher.test_a_wake_to_a_turn_that_died_is_typed_again_once; test_hw_standing.py::StandingTests.test_a_wake_no_turn_has_ended_after_is_typed_again_once -->
   <!-- smoke: smoke_watcher.py::WatcherSmoke.test_the_watcher_of_a_real_coordinator -->
 - **A database the hooks cannot read stops the turn once.** The second hook then refuses the end of the turn with the
   database's plain line (once per stop, so it never loops), so the coordinator tells you; the end-of-turn hook reports

@@ -119,8 +119,10 @@ def cmd_watch(args):
             conn = db(Look)
             conn.read_memory()  # what the last look stored; a session's entry goes once it is closed or failed
             alerts, events = conn.memory, conn.found
-            for (sid,) in conn.execute("SELECT id FROM sessions WHERE status IN ('closed','failed')").fetchall():
-                alerts.pop(sid, None)
+            for s in conn.execute("SELECT * FROM sessions WHERE status IN ('closed','failed')").fetchall():
+                seen = alerts.pop(s["id"], None) or {}
+                if seen.get("gone_looks", 0) >= GONE_LOOKS and not seen.get("gone_told"):  # a watcher killed as it closed it
+                    events.append(gone_line(s, seen["gone_looks"]))
             first = not alerts.get("watching")  # this profile's first watcher
             # before anything looks at a session: a restarted worker runs with its kit again, or is not looked at
             restored, held = restore_sessions(conn)
@@ -326,16 +328,15 @@ def deliver_to_pane(pane, live, active, alerts, now=None):
         )
 
 
-STANDING_SECONDS = 15 * 60  # work that stands still this long wakes Herdwright, and as long again after, the user
+STANDING_SECONDS = 15 * 60  # work that stands still this long wakes Herdwright
 BACKGROUND_WORK_SECONDS = 30 * 60  # a background run (HW:WAITING) counts as work this long: one can hang for ever
-STANDING_NAMED = 5  # the most tasks a standing-work line names, so it stays readable as a notification
+STANDING_NAMED = 5  # the most tasks a standing-work line names
 
 
 def standing_check(conn, live, alerts, now=None):
     """Work that stands still: no worker is working, or on a background run under BACKGROUND_WORK_SECONDS, and an active
     task has nothing waiting on the user. After STANDING_SECONDS in which nothing moved (no new event or question, no
-    change of a task's or a session's state) Herdwright is woken with the returned line; after as long again the user is
-    notified. Once each, until something moves."""
+    change of a task's or a session's state) Herdwright is woken with the returned line, once, until something moves."""
     now = time.time() if now is None else now
     state = alerts.setdefault("standing", {})
     tasks = conn.execute("SELECT * FROM tasks ORDER BY id").fetchall()
@@ -366,15 +367,11 @@ def standing_check(conn, live, alerts, now=None):
         state.update(mark=mark, since=now, runs=runs)
         return []
     state["runs"] = runs
+    if "woken" in state or now - state["since"] < STANDING_SECONDS:
+        return []
+    state["woken"] = now
     names = ", ".join(f"T{t['id']} {t['title']}" for t in standing[:STANDING_NAMED])
-    if "woken" not in state:
-        if now - state["since"] < STANDING_SECONDS:
-            return []
-        state["woken"] = now
-        return [f"STANDING: nothing has moved for {STANDING_SECONDS // 60} min and no worker is at work: {names}. Take each one's next step, or park it."]
-    if "told" not in state and now - state["woken"] >= STANDING_SECONDS and hwrunner.notify("Herdwright: work stands still", names):
-        state["told"] = True
-    return []
+    return [f"STANDING: nothing has moved for {STANDING_SECONDS // 60} min and no worker is at work: {names}. Take each one's next step, or park it."]
 
 
 def wait_for_events():
@@ -409,13 +406,11 @@ LOGIN_TAIL_LINES = 12  # where the line stands while it is why the session stopp
 
 
 def login_check(screen, s, sessions, alerts):
-    """Notify the user when a worker's screen shows the login has expired: the coordinator, on the same login, cannot
-    act. Once per expiry: not again until a session that showed it has ended a turn without it."""
+    """Remember from when a worker's screen shows the login has expired, until a session that showed it ends a turn
+    without it: needs_input lists it, as the coordinator, on the same login, cannot act."""
     seen = alerts.setdefault(s["id"], {})
     if LOGIN_EXPIRED.search("\n".join(screen.strip().splitlines()[-LOGIN_TAIL_LINES:])):
-        told = any((alerts.get(o["id"]) or {}).get("login_expired") for o in sessions)
-        if told or hwrunner.notify("Claude login expired: run /login", f"S{s['id']} T{s['task_id']} {s['agent']} stopped on it"):
-            seen["login_expired"] = True
+        seen.setdefault("login_expired", now())
     elif seen.get("login_expired"):
         for o in sessions:
             (alerts.get(o["id"]) or {}).pop("login_expired", None)
@@ -549,11 +544,13 @@ def gone_events(conn, s, live, alerts):
     conn.commit()  # cmd_close writes through a connection of its own
     code, out = hw_cli(["close", f"S{s['id']}", "keep-worktree", "keep-scratch"])
     seen["gone_told"] = True  # with the line that tells it, at the caller's commit
-    tag = f"S{s['id']} T{s['task_id']} {s['agent']} · GONE: its agent has been gone for {looks} looks"
-    if code:
-        return [f"{tag}, but the session could not be closed: {(out.strip().splitlines() or [f'exit {code}'])[0]}"]
-    closed = f"{tag}; closed the session, worktree kept at {s['worktree']}"
-    return [closed]
+    return [gone_line(s, looks, (out.strip().splitlines() or [f"exit {code}"])[0] if code else None)]
+
+
+def gone_line(s, looks, not_closed=None):
+    """What the coordinator is told of a session whose agent is gone: it was closed, or why it could not be."""
+    outcome = f", but the session could not be closed: {not_closed}" if not_closed else f"; closed the session, worktree kept at {s['worktree']}"
+    return f"S{s['id']} T{s['task_id']} {s['agent']} · GONE: its agent has been gone for {looks} looks{outcome}"
 
 
 def health_events(conn, s, a, state, alerts):

@@ -73,19 +73,28 @@ def takes_done(conn, alerts, s, needs_judgment):
     return False
 
 
-def start_review_and_qa(conn, cli, s):
-    """Start the review and the QA of a finished build that was closed, each through `bin/hw spawn` with the build's
-    task, repo, base, branch and brief, so every gate applies. One that waits for a slot (exit 75) was queued by
-    `spawn` itself. Returns a wake line naming each one that did not start, or None."""
-    said = []
-    for hat in ("review", "qa"):
+def start_review_and_qa(conn, cli, s, hats):
+    """Start what closed build `s` is still due (`hats`: review, qa), each through `bin/hw spawn` with the build's task,
+    repo, base, branch and brief, so every gate applies. One that waits for a slot (exit 75) was queued by `spawn`
+    itself. One already started or queued (by a watcher killed before it saved that, or by hand) is left alone. Returns a
+    wake line naming each one that did not start (or None), and the hats to look at again: a `spawn` of theirs still runs."""
+    said, again = [], []
+    queued = {hat for tid, hat, _ in waiting_for_slot(conn) if tid == s["task_id"]}
+    for hat in hats:
+        started = "SELECT 1 FROM sessions WHERE task_id=? AND hat=? AND id>? AND status!='failed'"
+        if hat in queued or conn.execute(started, (s["task_id"], hat, s["id"])).fetchone():
+            continue
+        if hwlib.flock_held(hwlib.spawn_lock_path(conn, s["task_id"], hat)):
+            again.append(hat)
+            continue
         args = [str(s["task_id"]), f"repo={s['repo']}", f"base={s['base']}", f"branch={s['branch']}", f"brief={s['brief']}", f"hat={hat}"]
         rc, out = _run(conn, cli, ["spawn", *args])
         why = (out.strip().splitlines() or [f"spawn exited {rc}"])[-1]
         said.append(f"{hat} started" if rc == 0 else f"{hat} waits for a slot" if rc == 75 else f"{hat} not started: {why} (bin/hw spawn {shlex.join(args)})")
-    _event(conn, s["task_id"], f"S{s['id']} build finished: " + "; ".join(said))
+    if said:
+        _event(conn, s["task_id"], f"S{s['id']} build finished: " + "; ".join(said))
     failed = [line for line in said if " not started: " in line]
-    return f"S{s['id']} T{s['task_id']} build finished and was closed; " + "; ".join(failed) if failed else None
+    return f"S{s['id']} T{s['task_id']} build finished and was closed; " + "; ".join(failed) if failed else None, again
 
 
 QUEUED_AS = "; queued as: spawn "
@@ -314,33 +323,46 @@ def tick(conn, alerts, cli, clock=time.time, idle=frozenset(), at_work=frozenset
     a worker started waiting on the user), unless a held answer the watcher can give now waits for it (idle: the ids of
     sessions idle or done at this look). Then each
     closed build's review and QA are started (start_review_and_qa), unless its DONE went to the coordinator
-    (takes_done). A task whose review or QA closed is merged when clean (merge_clean;
+    (takes_done); what a stopped watcher left unstarted is started by the next one (`review_and_qa_due`). A task whose review or QA closed is merged when clean (merge_clean;
     sync: runs `hw-core-sync`, by default in `home`). Returns the lines that need Herdwright; with `wakes`, adds each to
     that list as it arises instead, so the watcher's commits save it with what `alerts` remembers of it."""
     mine = alerts.setdefault("conductor", {})
     waiting_since = mine.setdefault("finishing", {})
     told = mine.setdefault("told", {})  # builds whose DONE the coordinator has: it starts their review and QA
-    said, closed, builds, checked = [] if wakes is None else wakes, [], [], []
+    due = mine.setdefault("review_and_qa_due", {})  # builds, and the hats not yet started: saved before the close
+    said, closed, checked = [] if wakes is None else wakes, [], []
     done, waiting = finished_sessions(conn)
     for s in done:
         waiting_since.pop(str(s["id"]), None)
         if s["id"] in at_work:
             continue
-        rc, out = _run(conn, cli, ["close", f"S{s['id']}", "keep-worktree"])
         starts_checks = s["hat"] == "build" and str(s["id"]) not in told
+        if starts_checks:
+            due[str(s["id"])] = ["review", "qa"]
+        rc, out = _run(conn, cli, ["close", f"S{s['id']}", "keep-worktree"])
         if rc != 0:
+            due.pop(str(s["id"]), None)
             said += close_failed(mine, s, rc, out, starts_checks)
             continue
         _event(conn, s["task_id"], f"S{s['id']} {s['hat']} finished: closed")
         closed.append(f"S{s['id']}")
         told.pop(str(s["id"]), None)
-        builds += [s] if starts_checks else []
         checked += [s["task_id"]] if s["hat"] in hwgates.GATE_HATS and s["task_id"] not in checked else []
     if (closed or waiting_for_slot(conn) and free()) and not held_answers(conn, idle):
         said += start_waiting(conn, cli, closed)
-    for s in builds:  # one at a time: the next build's spawns commit, and save the lines appended so far
-        if line := start_review_and_qa(conn, cli, s):
+    for sid in list(due):  # one at a time: the next build's spawns commit, and save the lines appended so far
+        s = conn.execute("SELECT s.*, t.status AS task_status FROM sessions s JOIN tasks t ON t.id=s.task_id WHERE s.id=?", (sid,)).fetchone()
+        if s["status"] == "finished":
+            continue  # not closed yet: a watcher was killed before its close, which is tried above
+        line, again = None, []
+        if s["status"] == "closed" and s["task_status"] not in ("done", "cancelled"):
+            line, again = start_review_and_qa(conn, cli, s, due[sid])
+        if line:
             said.append(line)
+        if again:
+            due[sid] = again
+        else:
+            del due[sid]
     later, passed = passed_since(conn, mine)
     for tid in checked + [t for t in later if t not in checked]:
         said += merge_clean(conn, cli, sync or core_sync_in(home), home, tid, mine)

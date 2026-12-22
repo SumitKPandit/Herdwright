@@ -133,6 +133,21 @@ and its `Result:`).
 Find all: `grep -rn "blockers_to_answer\|findings_blockers\|ANSWER_BLOCKERS" bin`
 Checked by: `tests/test_hw_finish.py: FinishTests` (the blocker tests), `tests/test_hw_employee.py: FindingsInTheFirstPromptTests`
 
+## Session numbers
+Rule (T542): `spawn` and `adopt` take a session's number from `reserve_session_number` (one write into
+`reserved_session_numbers`: above every session and every reserved number), so two at once never take the same one.
+A number whose spawn then failed is not used again. `cmd_spawn` also holds a flock per repo
+(`worktree-<repo>.lock`) while it writes the worktree, branch and hooks, since git locks the repo's config for those; it
+drops it before the repo's setup recipe. A `sqlite3.IntegrityError` is worded as a broken constraint of an
+intact database, never as a restore (`database_failure`).
+Lives in: `bin/lib/hw/store.py: SCHEMA, reserve_session_number`; `bin/lib/hw/spawn.py: cmd_spawn`;
+`bin/lib/hw/sessions.py: cmd_adopt`; `bin/lib/hwlib.py: database_failure`.
+Find all: `grep -rn "reserve_session_number\|INSERT INTO sessions" bin`
+Checked by: `tests/test_e2e_watcher.py: KilledWatcher.test_two_spawns_at_once_take_different_session_numbers`,
+`KilledWatcher.test_two_spawns_of_one_task_at_once_do_not_share_its_worktree`,
+`tests/test_hw.py: HwTests.test_an_adopted_session_takes_no_reserved_number,
+test_a_constraint_error_never_suggests_a_restore`
+
 ## Queue order
 Rule: queued spawns start moved first (latest move first), then tasks with a ticket (`tasks.ticket` not blank), then
 the rest, queue order within each; a move or drop is a `conductor` event and lasts until the wait ends.
@@ -151,9 +166,15 @@ its next DONE is read, never on `finish` alone. A failed
 close of a build the conductor has says who starts its review and QA (`close_failed`). Follow-ups and Learnings are
 logged as events (`keep_notes`), also from a screen block its `done` report already recorded; wrap-up reads
 `learnings` from `bin/hw task show`.
-Lives in: `bin/lib/hwconductor.py: takes_done, start_review_and_qa, close_failed, tick`; `bin/lib/hw/reports.py: report_block, record_block, keep_notes, send_prompt`
+A killed watcher (T542): before the close, `tick` marks what the build is due (`review_and_qa_due` in the conductor's
+memory); each look starts what is still due for a `closed` build of an open task. `start_review_and_qa` skips a hat
+that has a queued wait or a later session for the build's repo and branch, and waits a look while a `spawn` of the task
+still runs: `cmd_spawn` holds a flock per task (`spawn_lock_path`; not for analyst) from before its gates to its
+session's commit, so a second spawn of the task waits and is then judged against that session.
+Lives in: `bin/lib/hwconductor.py: takes_done, start_review_and_qa, close_failed, tick`; `bin/lib/hw/reports.py: report_block, record_block, keep_notes, send_prompt`; `bin/lib/hwlib.py: spawn_lock_path`; `bin/lib/hw/spawn.py: cmd_spawn`
 Tell: `.claude/skills/check-workers/SKILL.md`, `.claude/skills/wrap-up/SKILL.md`, `docs/reference.md`
-Checked by: `tests/test_hw_conductor.py: ReviewAndQaAfterBuildTests`, `tests/test_e2e_wake.py: WhoIsWoken, Judgment, SentBack`,
+Checked by: `tests/test_hw_conductor.py: ReviewAndQaAfterBuildTests`, `tests/test_e2e_watcher.py: KilledWatcher`,
+`tests/test_e2e_wake.py: WhoIsWoken, Judgment, SentBack`,
 `tests/test_hw_gates.py: PromptTests`,
 `tests/test_e2e_loop.py: Merge, FourSteps` (they drive the conductor-started sessions)
 
@@ -210,24 +231,33 @@ JSON files of an older profile are imported once, at the first `db()` that finds
 `import_once`), after a watcher and a waiting turn-end hook of the old code are ended (`stop_old_watcher`,
 `stop_old_waiter`: they would go on reading those files). The record files of an older profile (status logs, spend
 ledger, suite passes, accepted leftovers) are imported once too, after those, and `PRAGMA user_version` keeps them from
-being read again (`import_record_files`; `tests/test_hw.py: OldRecordFilesTests`). Each session's look has its own `try`: a failure is told once
+being read again (`import_record_files`; `tests/test_hw.py: OldRecordFilesTests`).
+`db()` holds a flock on `db/setup.lock` over the schema
+setup, so processes that create the database at once do not collide (T542). A call out of the process that must not
+run twice is marked before it and checked after a kill (T542): `deliver_answers` saves `answers_sending` (the state
+number, question ids and text) with its claim; a mark found later, with the number unchanged, means Enter only when the
+worker's box holds that text (`hwlib.input_box_text`, whitespace aside), the prompt again only into an empty box, and
+otherwise a line to the coordinator (the answers are given back when the box holds other text alone); with the number
+changed, only the line. Each session's look has its own `try`: a failure is told once
 (`look_error` in its alerts) when the same error comes on two looks in a row; the other sessions are still reported.
 The PR read runs `gh` with a time limit (`PR_READ_SECONDS`); a timeout reads as "could not be read".
 Lives in: `bin/lib/hw/watch.py: Look, deliver, cmd_watch`; `bin/lib/hw/reports.py: queue_write, queue_due, queue_delivered, queue_lost,
 store_events`; `bin/lib/hw/store.py: import_once, import_watcher_files`; `bin/lib/hwconductor.py: tick`; `pr_snapshot`.
 Checked by: `tests/test_hw.py: WatcherStateTests, HwTests.test_one_failing_session_does_not_hide_the_others,
-test_pr_snapshot_gives_up_on_a_hanging_gh`
+test_pr_snapshot_gives_up_on_a_hanging_gh, test_processes_that_create_the_database_at_once_all_succeed`,
+`tests/test_e2e_watcher.py: KilledWatcher`
 
 ## The watcher tells a fault
 Rule (T401, from the T398 fault drill): a session whose agent is missing from `GONE_LOOKS` looks in a row in which
 herdr answered (`live_agents()` is `HERDR_UNREACHABLE` when it failed; an empty list counts) is closed as `hw close S<n> keep-worktree keep-scratch` (through `hw_cli`), with one GONE event;
-external sessions keep their `→ gone` line and are never closed. A PR gh cannot read on `PR_UNREAD_LOOKS` polls in a
+external sessions keep their `→ gone` line and are never closed. A watcher killed between that close and its line:
+the next look raises the line before it drops the closed session's memory (`gone_looks` reached, no `gone_told`). A PR gh cannot read on `PR_UNREAD_LOOKS` polls in a
 row is told once, and again when it can be read; a PR turning CONFLICTING (on the first look too; UNKNOWN keeps the
 last known value) is told once per change. A lock file that cannot be parsed reads as `CORRUPT_LOCK`: held by an
 unknown session, so acquiring needs `--take-over` and every message says corrupt. `lock` waits at most
 `LOCK_GUARD_WAIT` for the guard and names the pid written in it (`LockGuardHeld`, which `start` reports as such, not as another
 session's lock, and calls itself read-only only when it does not hold the lock).
-Lives in: `bin/lib/hw/watch.py: gone_events, cmd_watch, pr_events, read_lock, describe, require_lock, take_lock_guard, cmd_lock,
+Lives in: `bin/lib/hw/watch.py: gone_events, gone_line, cmd_watch, pr_events, read_lock, describe, require_lock, take_lock_guard, cmd_lock,
 cmd_start, live_agents`.
 Checked by: `tests/test_hw.py: HwTests.test_a_session_whose_agent_stays_gone_is_closed_with_one_event,
 test_no_session_is_closed_while_herdr_cannot_be_reached, test_a_pr_unread_three_times_in_a_row_raises_one_event,
@@ -288,14 +318,16 @@ Checked by: `tests/test_hw_coordinator.py: StartTests`, `tests/test_hw.py: First
 
 ## What waits on the user
 Rule: one list. An open question, a task in `waiting_user` with no open question, a plan awaiting the user's approval
-(not while a plan session writes that plan again) and a task in `pr_open` wait on the user. A worker's question (one
+(not while a plan session writes that plan again) and a task in `pr_open` wait on the user, and so does an expired
+login: one item with no task while the watcher's memory of an open session holds `login_expired` (`login_check`); it is
+the one item never notified. A worker's question (one
 with a session) is left off for `QUESTION_HOLD_MINUTES`, so whatever must not quote it early reads the list, never the
 `questions` table. An open task with no running session says "waiting", with the reason taken from the list or the slot
 queue or a held answer (`waiting_for_a_slot`, read once per render: the queue's query scans the event history, so
 never call it per task; `waiting_note`). `start` caps every kind but questions (`render_brief`). Each item new to the list is notified once (`notify_new`, on every `write_status` and watcher
 look): the `notified` table holds it while it stays listed, keyed `Q<n>` or `T<n> <kind>`, and it is committed before
 herdr is called, so one herdr does not show is not retried. A command that changes the list calls `write_status`.
-Lives in: `bin/lib/hw/status.py: needs_input, notify_new`; `bin/lib/hwrunner.py: notify`. The list is read by `render_digest`, `render_status`,
+Lives in: `bin/lib/hw/status.py: needs_input, login_expired_items, notify_new`; `bin/lib/hw/watch.py: login_check`; `bin/lib/hwrunner.py: notify`. The list is read by `render_digest`, `render_status`,
 `board_data`, `bin/lib/hw/doctor.py: render_brief` and `bin/lib/hw/tasks.py: cmd_next`; `plan_awaits_approval`; `waiting_note`;
 `bin/lib/hwlib.py: plan_recorded` — a plan's check or approval since it was written, shared with `build_wait_problem`.
 Find all: `grep -rn "needs_input\|waiting_user\|plan_recorded\|plan_awaits_approval" bin`
@@ -318,15 +350,6 @@ Lives in: `bin/lib/hw/status.py: BOARD_COLUMNS, HAT_COLUMNS, NOT_STARTED, DONE_C
 — names no column. A new hat (`bin/lib/hwemployee.py: hat_names`) needs a `HAT_COLUMNS` entry.
 Find all: `grep -n "HAT_COLUMNS\|BOARD_COLUMNS" bin/hw bin/lib/hw/*.py`
 Checked by: `tests/test_hw_board.py: BoardColumnTests`
-
-## Board weekly figure
-Rule: the header shows the median price-weighted tokens (`input + 2×cache_write + 0.05×cache_read + 5×output`) per done
-task, this ISO week and last by `tasks.updated_at`, with the count; a task with no session, or a session without tokens
-in its `spend` record, is left out. The server composes the whole line; the page only draws it.
-Lives in: `bin/lib/hw/status.py: TOKEN_WEIGHTS, weekly_line` — the rule; `board/index.html: draw` — the line and its
-hover title; `bin/lib/hw/board.py: board_code` — a running board is replaced when `bin/hw`, `hwlib.py` or a part
-changes (in a part `__file__` is `bin/hw`); `docs/reference.md`, "The board".
-Checked by: `tests/test_hw_board.py: WeeklyFigureTests, BoardPageTests, BoardStartTests`
 
 ## Worktree setup recipe
 A repo's `"setup"` in `projects.json` (a shell command, or `{"cmd", "timeout"}`; `""` = asked, none needed) runs once in

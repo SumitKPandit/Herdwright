@@ -253,6 +253,14 @@ class ReviewAndQaAfterBuildTests(ConductorCase):
         self.assertIn(f"S{sid} T20 finished but close failed: hw: herdr is not running", wake[0])
         self.assertIn("its review and QA start once the close succeeds; after a close by hand, spawn them", wake[0])
 
+    def test_a_build_closed_by_hand_gets_no_checks(self):
+        sid = self.finished_build()
+        self.conn.execute("UPDATE sessions SET status='closed' WHERE id=?", (sid,))
+        self.conn.commit()
+        cli = self.cli()
+        self.assertEqual(self.tick(cli), [])
+        self.assertEqual(cli.calls, [])
+
     def test_the_done_of_any_other_session_is_never_the_conductors(self):
         for hat, external in (("review", 0), ("qa", 0), ("plan", 0), ("analyst", 0), (None, 0), ("build", 1)):
             cur = self.conn.execute(

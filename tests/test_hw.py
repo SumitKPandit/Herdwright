@@ -27,6 +27,41 @@ import _load  # (drops a worker session's HW_* variables: `start` refuses a work
 HOME = Path(__file__).resolve().parents[1]
 
 
+# Processes that find no database and call `db()` at the same moment, for a number of rounds: each round forks four
+# from one that has loaded bin/hw, holds them at a pipe until all are there, and prints what any of them raised.
+CREATE_AT_ONCE = r"""
+import os, sys, traceback, types
+from pathlib import Path
+
+program, root, rounds = sys.argv[1], Path(sys.argv[2]), int(sys.argv[3])
+hw = types.ModuleType("hw")
+hw.__file__ = program
+exec(compile(Path(program).read_text(), program, "exec"), hw.__dict__)
+for n in range(rounds):
+    profile = root / f"round-{n}"
+    profile.mkdir()
+    (profile / "profile.md").write_text("# Throwaway test profile\n")
+    hw.PROFILE_DIR, hw.DB_PATH = profile, profile / "db" / "hw.db"
+    start, go = os.pipe()
+    children = []
+    for _ in range(4):
+        if pid := os.fork():
+            children.append(pid)
+            continue
+        os.close(go)
+        os.read(start, 1)
+        try:
+            hw.db().close()
+        except BaseException as e:
+            print(f"round {n}: {type(e).__name__}: {e}", flush=True)
+        os._exit(0)
+    os.close(start)
+    os.close(go)
+    for pid in children:
+        os.waitpid(pid, 0)
+"""
+
+
 class HwTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -2122,7 +2157,6 @@ class HwTests(unittest.TestCase):
             "        hw.cmd_ack([line.split()[0].strip('[]')])\n"
         )
         env = os.environ | {"HW_PROFILE_DIR": str(self.root)}
-        self.z.db().close()  # there already, as in a real profile: processes that create it at once race on its migrations (T542)
         running = [
             subprocess.Popen(
                 [sys.executable, "-B", "-c", writer, str(HOME / "bin" / "hw"), name], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
@@ -2136,6 +2170,35 @@ class HwTests(unittest.TestCase):
             said += re.findall(r"^\[E(\d+)\] (\S+)$", out, re.M)
         self.assertEqual(sorted(int(i) for i, _ in said), list(range(1, 61)))
         self.assertEqual(sorted(e["text"] for e in self.z.queue_pending()), sorted(f"{n}-{i}" for n in "abcd" for i in range(0, 15, 2)))
+
+    def test_processes_that_create_the_database_at_once_all_succeed(self):
+        r = subprocess.run(
+            [sys.executable, "-B", "-c", CREATE_AT_ONCE, str(HOME / "bin" / "hw"), str(self.root), "100"],
+            env=os.environ | {"HW_PROFILE_DIR": str(self.root)},
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr[-3000:])
+
+    def test_a_constraint_error_never_suggests_a_restore(self):
+        conn = self.session()
+        with self.assertRaises(sqlite3.IntegrityError) as broken:
+            conn.execute("INSERT INTO sessions SELECT * FROM sessions")
+        with patch.object(self.z.hwlib, "latest_copy", return_value=self.root / "copy.db"):
+            line = self.z.hwlib.database_failure(broken.exception, self.z.DB_PATH)
+        self.assertIn("UNIQUE constraint failed: sessions.id", line)
+        self.assertIn("the database is intact", line)
+        for never in ("restore", "cp ", "cannot be read"):
+            self.assertNotIn(never, line)
+
+    def test_an_adopted_session_takes_no_reserved_number(self):
+        conn = self.session()
+        reserved = self.z.reserve_session_number(conn)
+        agent = {"workspace_id": "w9", "cwd": str(self.root)}
+        with patch.object(self.z, "require_lock"), patch.object(self.z, "live_agents", return_value={"w9:p1": agent}):
+            self.z.cmd_adopt(["w9:p1", "1"])
+        self.assertEqual(conn.execute("SELECT id FROM sessions WHERE external=1").fetchone()[0], reserved + 1)
 
     def end_turns(self, n):
         """`n` turns of Herdwright begin (the user's prompt) and end (Stop)."""
@@ -3799,6 +3862,19 @@ class WatcherStateTests(unittest.TestCase):
             stack.enter_context(patch.object(self.z.time, "sleep", sleep))
             with contextlib.suppress(Ended):
                 self.z.cmd_watch([*args, "0.01"])
+
+    def test_a_session_closed_by_hand_raises_no_gone_wake(self):
+        conn = self.session()
+        conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
+        conn.commit()
+
+        def close_by_hand(look):
+            if look == 3:  # its agent has been gone for one look less than the watcher closes it at
+                conn.execute("UPDATE sessions SET status='closed'")
+                conn.commit()
+
+        self.watch(looks=6, on_look=close_by_hand, GONE_LOOKS=4)
+        self.assertEqual([e["text"] for e in self.z.queue_pending() if "GONE" in e["text"]], [])
 
     def kill_setup(self):
         conn = self.session()

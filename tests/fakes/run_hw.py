@@ -19,6 +19,9 @@ FAKE_LOOKS names a file that gets one byte for every look a watcher finishes (`W
 
 FAKE_HW_PROGRAM runs another checkout's `bin/hw` the same way (a test's throwaway copy of this one).
 
+FAKE_KILL ends the program with SIGKILL at a call, to stand in for one killed there: `before:<name>` or `after:<name>` of a
+function `bin/hw` calls by that name, `after:<name>:<word>` only of a call whose first argument starts with that word.
+
 With FAKE_NO_WATCHER set, `start`, `spawn` and the hooks start no long-lived watcher: a test that is not about that
 watcher looks through one of its own, and a profile has one watcher at a time. Starting it and stopping it again
 would let it look first, and be stopped half-way through reporting what it saw.
@@ -27,6 +30,7 @@ would let it look first, and be stopped half-way through reporting what it saw.
 import importlib.machinery
 import importlib.util
 import os
+import signal
 import sys
 import time
 from pathlib import Path
@@ -65,4 +69,22 @@ hw.board_line = lambda: "board: (not started in the fake world)"  # a real one w
 if os.environ.get("FAKE_NO_WATCHER"):
     hw.arm_watcher = lambda: None
     hw.hwlib.ensure_keeper = lambda *a, **k: False
+if point := os.environ.pop("FAKE_KILL", None):  # the commands this one runs live on
+    when, name, *word = point.split(":")
+    *modules, name = name.split(".")
+    owner = hw
+    for module in modules:
+        owner = getattr(owner, module)
+    real = getattr(owner, name)
+
+    def killing(*args, **kwargs):
+        here = not word or args[0][0] == word[0]
+        if here and when == "before":
+            os.kill(os.getpid(), signal.SIGKILL)
+        result = real(*args, **kwargs)
+        if here and when == "after":
+            os.kill(os.getpid(), signal.SIGKILL)
+        return result
+
+    setattr(owner, name, killing)
 hw.main(sys.argv[1:])

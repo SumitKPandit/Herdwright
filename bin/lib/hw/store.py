@@ -145,6 +145,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS reserved_session_numbers (id INTEGER PRIMARY KEY);  -- reserve_session_number
 CREATE TABLE IF NOT EXISTS questions (
   id INTEGER PRIMARY KEY,
   task_id INTEGER REFERENCES tasks(id),
@@ -414,31 +415,44 @@ def db(factory=sqlite3.Connection):
     if not (ignore := DB_PATH.parent / ".gitignore").exists():  # git keeps none of what a program writes here (T536)
         ignore.write_text("*\n")
     hwlib.refuse_missing_database(DB_PATH)
-    conn = sqlite3.connect(DB_PATH, timeout=DB_WAIT_SECONDS, factory=factory)
-    conn.row_factory = sqlite3.Row
-    conn.executescript(SCHEMA)
-    task_cols = [r["name"] for r in conn.execute("PRAGMA table_info(tasks)")]
-    if "jira" in task_cols and "ticket" not in task_cols:  # the ticket id was once stored under one tracker's name
-        conn.execute("ALTER TABLE tasks RENAME COLUMN jira TO ticket")
-    cols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)")]
-    # migrate DBs created before these columns existed
-    for col, decl in [
-        ("external", "INTEGER NOT NULL DEFAULT 0"),
-        ("model", "TEXT"),
-        ("effort", "TEXT"),
-        ("brief", "TEXT"),
-        ("pr_state", "TEXT"),
-        ("scratch", "TEXT"),
-        ("pr_seen", "TEXT"),
-        ("summary", "TEXT"),
-    ]:
-        if col not in cols:
-            conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {decl}")
-    hwlib.ensure_session_schema(conn)
-    conn.commit()  # what a migration wrote: the caller starts with no write open
+    with open(DB_PATH.with_name("setup.lock"), "a") as setup:
+        fcntl.flock(setup, fcntl.LOCK_EX)  # one process at a time creates and migrates: a column is looked for, then added
+        conn = sqlite3.connect(DB_PATH, timeout=DB_WAIT_SECONDS, factory=factory)
+        conn.row_factory = sqlite3.Row
+        conn.executescript(SCHEMA)
+        task_cols = [r["name"] for r in conn.execute("PRAGMA table_info(tasks)")]
+        if "jira" in task_cols and "ticket" not in task_cols:  # the ticket id was once stored under one tracker's name
+            conn.execute("ALTER TABLE tasks RENAME COLUMN jira TO ticket")
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)")]
+        # migrate DBs created before these columns existed
+        for col, decl in [
+            ("external", "INTEGER NOT NULL DEFAULT 0"),
+            ("model", "TEXT"),
+            ("effort", "TEXT"),
+            ("brief", "TEXT"),
+            ("pr_state", "TEXT"),
+            ("scratch", "TEXT"),
+            ("pr_seen", "TEXT"),
+            ("summary", "TEXT"),
+        ]:
+            if col not in cols:
+                conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {decl}")
+        hwlib.ensure_session_schema(conn)
+        conn.commit()  # what a migration wrote: the caller starts with no write open
     import_watcher_files(conn)
     import_record_files(conn)  # after: it needs how far the old watcher had read
     return conn
+
+
+def reserve_session_number(conn):
+    """The next session number, taken for good: one write reads it and records it, so two spawns at once get two. A spawn
+    writes its session's row only once the agent is up, and one that fails leaves its number unused."""
+    sid = conn.execute(
+        "INSERT INTO reserved_session_numbers(id) SELECT MAX(COALESCE((SELECT MAX(id) FROM sessions), 0), "
+        "COALESCE((SELECT MAX(id) FROM reserved_session_numbers), 0)) + 1"
+    ).lastrowid
+    conn.commit()
+    return sid
 
 
 def import_once(conn, paths, insert):

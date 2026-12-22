@@ -465,9 +465,15 @@ def cmd_spawn(args):
         die(f"runtime={runtime} is not supported: {' or '.join(RUNTIMES)}")
     if runtime == "opencode" and "effort" in kv:
         die("runtime=opencode takes no effort=: set \"variant\" in the profile's config/opencode.json")
+    spawning = None
+    if hat != "analyst":  # two analysts of a task may run; the conductor starts none
+        lock_path = hwlib.spawn_lock_path(conn, tid, hat)
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        spawning = open(lock_path, "a")  # held until the session is recorded, or this command ends
+        fcntl.flock(spawning, fcntl.LOCK_EX)
     try:
         hat_kind = emp.load_manifest(hat)["kind"]
-        sid = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM sessions").fetchone()[0]  # the session's env names it
+        sid = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM sessions").fetchone()[0]  # for the checks; reserved below
         place = repo_path if p.get("worktrees") is False else worktree_path(kv["repo"], kv["branch"])
         plan = session_plan_path(hat, tid, sid, kv["repo"], brief, place)
         if problem := plan_place_problem(hat, plan, place, place if place.exists() else repo_path):
@@ -503,6 +509,8 @@ def cmd_spawn(args):
     if runtime == "opencode" and not model:
         die(NO_OPENCODE_MODEL)
 
+    sid = reserve_session_number(conn)  # the session's env names it; taken only by a spawn that goes ahead
+    plan = session_plan_path(hat, tid, sid, kv["repo"], brief, place)
     agent = kv.get("name") or f"{hat}-t{tid}"
     if "name" not in kv and conn.execute("SELECT 1 FROM sessions WHERE agent=? AND status!='closed'", (agent,)).fetchone():
         agent = f"{agent}-{sid}"  # an earlier session of the same name is still open (finished, not yet closed)
@@ -628,6 +636,8 @@ def cmd_spawn(args):
     )
     touch_task(conn, tid)
     conn.commit()
+    if spawning:
+        spawning.close()
     write_status(conn)
     if failure:
         die(

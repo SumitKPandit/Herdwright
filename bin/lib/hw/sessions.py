@@ -785,10 +785,12 @@ def cmd_adopt(args):
     cwd = a.get("cwd") or ""
     branch = run(["git", "-C", cwd, "branch", "--show-current"], check=False).stdout.strip() or "-"
     ts = now()
-    cur = conn.execute(
-        "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,claude_session_id,status,external,"
-        "created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?)",
+    sid = reserve_session_number(conn)
+    conn.execute(
+        "INSERT INTO sessions(id,task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,claude_session_id,status,external,"
+        "created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?,?)",
         (
+            sid,
             tid,
             kv.get("repo", Path(cwd).name),
             "-",
@@ -803,12 +805,12 @@ def cmd_adopt(args):
             ts,
         ),
     )
-    log_event(conn, tid, "adopt", f"S{cur.lastrowid} adopted external session in {pane_id} ({cwd})")
+    log_event(conn, tid, "adopt", f"S{sid} adopted external session in {pane_id} ({cwd})")
     conn.execute("UPDATE tasks SET status='active' WHERE id=? AND status='intake'", (tid,))
     touch_task(conn, tid)
     conn.commit()
     write_status(conn)
-    print(f"S{cur.lastrowid}")
+    print(f"S{sid}")
 
 
 def read_screen(agent, source="visible", lines=None):
