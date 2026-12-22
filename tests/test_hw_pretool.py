@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 import re
@@ -403,6 +404,15 @@ STAYS_ALLOWED = [
     "sed -n '1,2p' {repo}/a.py | sed -e 's/wip/done/' -e '/warn/!d' > {home}/o.txt",
     "sed -n p {repo}/a.py > {home}/o.txt && ln -s afile {home}/l2 && nice -n 5 env -i ls {repo}",
 ]
+
+
+def no_keeper(test, profile):
+    """Hold the keeper's lock of `profile`: `hw-pretool`, run for real as the lock holder, then starts no keeper, which
+    would outlive the test and write into the profile as it is removed."""
+    (profile / ".cache").mkdir(parents=True, exist_ok=True)
+    lock = open(profile / ".cache" / "keeper.lock", "a")
+    test.addCleanup(lock.close)
+    fcntl.flock(lock, fcntl.LOCK_EX)
 
 
 class PretoolTests(unittest.TestCase):
@@ -1403,7 +1413,7 @@ class PretoolTests(unittest.TestCase):
                 [str(_load.HOME / "bin" / "hw-pretool")], input=payload, capture_output=True, text=True, env={"HW_PROFILE_DIR": d, "PATH": "/usr/bin:/bin"}
             )
             self.assertEqual((r.returncode, r.stdout), (0, ""))
-            (Path(d) / ".cache").mkdir()
+            no_keeper(self, Path(d))
             (Path(d) / ".cache" / "hw.lock").write_text(json.dumps({"agent_session": "s"}))
             r = subprocess.run(
                 [str(_load.HOME / "bin" / "hw-pretool")], input=payload, capture_output=True, text=True, env={"HW_PROFILE_DIR": d, "PATH": "/usr/bin:/bin"}
@@ -1411,6 +1421,7 @@ class PretoolTests(unittest.TestCase):
             out = json.loads(r.stdout)["hookSpecificOutput"]
             self.assertEqual((r.returncode, out["permissionDecision"]), (0, "deny"))
             self.assertIn("hw-pretool:", out["permissionDecisionReason"])
+            self.assertFalse((Path(d) / ".cache" / "watch.log").exists(), "a keeper was started, and outlives the test")
             bad = subprocess.run([str(_load.HOME / "bin" / "hw-pretool")], input="not json", capture_output=True, text=True)
             self.assertEqual((bad.returncode, bad.stdout), (0, ""))
 
@@ -1424,7 +1435,7 @@ class CoordinatorPluginTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
         self.profile = self.root / "profile"
-        (self.profile / ".cache").mkdir(parents=True)
+        no_keeper(self, self.profile)
         (self.profile / ".cache" / "hw.lock").write_text(json.dumps({"agent_session": "ses_coord"}))
         stub = self.root / "cfg" / "node_modules" / "@opencode" / "plugin"  # OpenCode supplies this package itself
         stub.mkdir(parents=True)
@@ -1453,6 +1464,7 @@ class CoordinatorPluginTests(unittest.TestCase):
         self.assertIn("blocked: hw-pretool: `git push`", self.before("shell", {"command": "git -C /code/proj push"}))
         self.assertEqual(self.before("shell", {"command": "bin/hw status"}), "hw.pretool allowed")
         self.assertEqual(self.before("write", {"path": str(self.profile / "briefs" / "T1.md"), "content": "x"}), "hw.pretool allowed")
+        self.assertFalse((self.profile / ".cache" / "watch.log").exists(), "a keeper was started, and outlives the test")
 
     def test_another_session_passes_and_the_canary_is_denied_to_any(self):
         self.assertEqual(self.before("write", {"path": "/code/proj/a.py", "content": "x"}, session="ses_worker"), "hw.pretool allowed")
