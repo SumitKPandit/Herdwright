@@ -116,7 +116,50 @@ SCREEN = {
     "input_box": "❯",
     "message_start": "[⏺●]",  # each message and tool call starts with a bullet
     "input_footer": "shift+tab to cycle",  # under the input box, which is not drawn while a dialog is up
+    "login_expired": r"^\W*(?:API Error: )?Login reached its time limit · Please run /login",
 }
+
+_STYLE = re.compile(r"\x1b\[([0-9;]*)m")
+
+
+def _without_dim(line):
+    """The text of a terminal line that is not drawn dim."""
+    kept, dim, at = [], False, 0
+    for style in _STYLE.finditer(line):
+        if not dim:
+            kept.append(line[at : style.start()])
+        at = style.end()
+        codes = [int(c) for c in style[1].split(";") if c] or [0]
+        while codes:
+            code = codes.pop(0)
+            if code in (38, 48):  # a colour, and the numbers that are part of it
+                del codes[: 4 if codes[:1] == [2] else 2]
+            elif code in (0, 2, 22):
+                dim = code == 2
+    if not dim:
+        kept.append(line[at:])
+    return hwlib.ANSI.sub("", "".join(kept))
+
+
+def _box(screen):
+    """The lines of its input box (between its two rules), dim suggestion text taken out; [] with no box."""
+    lines = screen.split("\n")
+    rules = [i for i, line in enumerate(lines) if hwlib.ANSI.sub("", line).startswith("───")]
+    return [_without_dim(line).strip() for line in lines[rules[-2] + 1 : rules[-1]]] if len(rules) >= 2 else []
+
+
+def input_box_text(screen):
+    """What a worker's input box holds on a `herdr agent read --format ansi` screen, without any whitespace (wrapping
+    does not then matter); None when no box is drawn. A long paste shows only as a `[Pasted …]` mark."""
+    box = _box(screen)
+    return "".join("".join(box).split())[1:] if box and box[0].startswith("❯") else None
+
+
+def input_box_is_empty(screen):
+    """Whether the input box, on a `herdr agent read --format ansi` screen, holds nothing the user typed: its prompt
+    mark alone between the box's two rules, with at most dim suggestion text. Anything else is not empty: typed text,
+    more lines, `!` mode, a menu or dialog in the box's place."""
+    return _box(screen) == ["❯"]
 
 
 def _settings_file(folder, agent):

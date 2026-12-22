@@ -1,4 +1,4 @@
-"""Work that stands still, and a wake that cannot be typed (bin/lib/hw/watch.py, hwlib.input_box_is_empty). The watcher
+"""Work that stands still, and a wake that cannot be typed (bin/lib/hw/watch.py, hwclaude.input_box_is_empty). The watcher
 that runs these: test_e2e_watcher.py.
 
 | Claim                                                        | Test                                                          |
@@ -24,7 +24,8 @@ import unittest
 from unittest.mock import patch
 
 import _load  # noqa: F401  (puts bin/lib on the path)
-import hwlib
+import hwagents
+import hwclaude
 from test_hw_assign import AssignCase
 
 PANE = "w1:p1"
@@ -204,7 +205,7 @@ class StandingTests(AssignCase):
         }
         for (runtime, text), held in shown.items():
             with self.subTest(runtime=runtime, held=held):
-                self.assertEqual(hwlib.input_box_text(text, runtime), held)
+                self.assertEqual(hwagents.AGENTS[runtime].input_box_text(text), held)
 
     def test_only_an_empty_input_box_may_be_typed_into(self):
         empty = {
@@ -222,10 +223,10 @@ class StandingTests(AssignCase):
         }
         for name, shown in empty.items():
             with self.subTest(name):
-                self.assertTrue(hwlib.input_box_is_empty(shown))
+                self.assertTrue(hwclaude.input_box_is_empty(shown))
         for name, shown in held.items():
             with self.subTest(name):
-                self.assertFalse(hwlib.input_box_is_empty(shown))
+                self.assertFalse(hwclaude.input_box_is_empty(shown))
 
     def test_a_box_held_for_15_minutes_notifies_once(self):
         shown, typed = [screen("❯\xa0ship it")], []

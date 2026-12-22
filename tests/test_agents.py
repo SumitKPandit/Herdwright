@@ -15,6 +15,7 @@ AGENT_WORDS = {word for a in hwagents.AGENTS.values() for word in (a.KEY, a.TITL
 # (file under bin/, function): why it may name an agent or use one adapter
 EXCEPTIONS = {
     ("lib/hw/watch.py", "session_start_hook"): "Claude Code's own SessionStart hook (.claude/settings.json)",
+    ("lib/hw/watch.py", "deliver_to_pane"): "types into the pane of Claude Code's coordinator, reading its input box",
     ("lib/hw/memory.py", "remember_reply"): "Claude Code's own Stop hook, which names its transcript",
     ("hw", ""): "imports the adapter whose hooks the watch and memory parts serve",
     ("lib/hwgates.py", "suite_tools"): "about the test suite: which of its real-program tests can run on this computer",

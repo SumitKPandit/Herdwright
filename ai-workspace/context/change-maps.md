@@ -265,7 +265,7 @@ being read again (`import_record_files`; `tests/test_hw.py: OldRecordFilesTests`
 setup, so processes that create the database at once do not collide (T542). A call out of the process that must not
 run twice is marked before it and checked after a kill (T542): `deliver_answers` saves `answers_sending` (the state
 number, question ids and text) with its claim; a mark found later, with the number unchanged, means Enter only when the
-worker's box holds that text (`hwlib.input_box_text`, whitespace aside), the prompt again only into an empty box, and
+worker's box holds that text (its adapter's `input_box_text`, whitespace aside), the prompt again only into an empty box, and
 otherwise a line to the coordinator (the answers are given back when the box holds other text alone); with the number
 changed, only the line. Each session's look has its own `try`: a failure is told once
 (`look_error` in its alerts) when the same error comes on two looks in a row; the other sessions are still reported.
@@ -441,7 +441,7 @@ Claude Code facts (v2.1.355, seen on a throwaway herdr session): a turn that end
 not `Stop`; `/compact` runs no `Stop` and leaves async hooks alive; exiting ends them; `/clear` and a new start give the
 same pane a new session id. `herdr agent prompt` submits whatever is already typed, refuses a `blocked` agent and
 accepts an `idle` one with a menu open; `herdr notification show` answers `shown: false` with no client attached.
-Lives in: `bin/lib/hwlib.py: ensure_keeper, flock_held, input_box_is_empty`; `bin/lib/hw/doctor.py: ensure_watcher,
+Lives in: `bin/lib/hwlib.py: ensure_keeper, flock_held`; `bin/lib/hwclaude.py: input_box_is_empty`; `bin/lib/hw/doctor.py: ensure_watcher,
 keep_watcher, arm_watcher`; `bin/lib/hw/watch.py: cmd_watch, hold_wanted, deliver_to_pane, standing_check,
 wait_for_events, login_check, cmd_hook`; `bin/lib/hw/reports.py: store_events, queue_due, queue_delivered, queue_lost,
 queue_end_turn`; `bin/lib/hw/lock.py: heal_lock`; `bin/hw-pretool: main, watcher_problem`;

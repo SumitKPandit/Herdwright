@@ -315,7 +315,7 @@ def deliver_to_pane(pane, live, active, alerts, now=None):
         if now - seen.setdefault("idle_since", now) < PANE_IDLE_SECONDS:
             return
         screen = hwrunner.read_screen(pane, ansi=True)
-        if screen.returncode == 0 and hwlib.input_box_is_empty(screen.stdout):
+        if screen.returncode == 0 and hwclaude.input_box_is_empty(screen.stdout):
             if (live_agents().get(pane) or {}).get("agent_status") not in ("idle", "done"):  # it changed since this look began
                 return
             if hwrunner.prompt(pane, "\n".join([WAKE_HEADING, *map(event_line, events)])).returncode == 0:
@@ -401,7 +401,7 @@ def wait_for_events():
 
 
 # the line as Claude Code draws it, with its mark; anywhere else on a line it is someone quoting it
-LOGIN_EXPIRED = re.compile(r"^\W*(?:API Error: )?Login reached its time limit · Please run /login", re.M)
+LOGIN_EXPIRED = re.compile(hwagents.screen_patterns("login_expired"), re.M)
 LOGIN_TAIL_LINES = 12  # where the line stands while it is why the session stopped, the input box under it
 
 

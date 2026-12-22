@@ -472,7 +472,7 @@ def deliver_answers(conn, s, seq, alerts):
             resume_session(conn, s["id"])
             return f"{stopped}, and the worker's state has changed since: they were not typed again; check they arrived (read its screen)"
         text = "".join(sending["text"].split())
-        box = hwlib.input_box_text(hwrunner.read_screen(s["agent"], ansi=True).stdout, session_runtime(s))
+        box = hwagents.of_session(s["claude_session_id"]).input_box_text(hwrunner.read_screen(s["agent"], ansi=True).stdout)
         if box == text:  # typed and not submitted
             try:
                 hwrunner.send_keys(s["agent"], "enter")

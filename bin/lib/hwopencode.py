@@ -326,6 +326,18 @@ def _compaction_buffer(config_dir, models, model):
         (pathlib.Path(config_dir) / "opencode.json").write_text(json.dumps(config, indent=2) + "\n")
 
 
+def input_box_text(screen):
+    """What a worker's input box holds on a `herdr agent read --format ansi` screen, without any whitespace (wrapping
+    does not then matter); None when no box is drawn. A long paste shows only as a `[Pasted …]` mark."""
+    lines = [hwlib.ANSI.sub("", line).strip() for line in screen.split("\n")]  # barred lines over a `╹▀` ruler
+    start = end = max((i for i, line in enumerate(lines) if line.startswith("╹▀")), default=0)
+    while start and lines[start - 1].startswith("┃"):
+        start -= 1
+    return "".join("".join(line[1:].split()) for line in lines[start : end - 1]) if start < end else None  # the last names the model
+
+
+input_box_is_empty = None  # its coordinator is woken through its server, never typed into
+
 # ---------------------------------------------------------------- transcripts: one SQLite database for all sessions
 
 
