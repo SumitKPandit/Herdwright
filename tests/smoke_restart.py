@@ -252,7 +252,8 @@ class RestartSmoke(unittest.TestCase):
         self.conn.commit()
         self.stop_server()
         self.start_server()
-        self.wait("the restored pane", lambda: herdr("pane", "get", row["pane_id"]).returncode == 0, 60)
+        # for a few seconds `pane get` answers while `process-info` says pane_not_found: such a session is held for a later look
+        self.wait("herdr to read the restored pane", lambda: herdr("pane", "process-info", "--pane", row["pane_id"]).returncode == 0, 60)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             self.z.cmd_start([])
