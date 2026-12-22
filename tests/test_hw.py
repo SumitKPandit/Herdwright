@@ -464,6 +464,30 @@ class HwTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 3)
         self.assertIn("LOCK LOST", self.output.getvalue())
 
+    def test_a_take_over_between_the_two_lock_checks_is_a_lost_lock(self):
+        """The old session is told it lost the lock, not taken for a new session in its own pane."""
+        reads = []
+
+        def read(before, after):
+            """The take-over lands after whichever of the loop's two checks comes first."""
+            reads.append(1)
+            return before if len(reads) == 1 else after
+
+        def lock_holder(*_):
+            return read("ours", "theirs") if started else started.append(1) or "ours"
+
+        started = []
+        with (
+            patch.object(self.z, "require_lock"),
+            patch.object(self.z, "read_lock", return_value=None),
+            patch.object(self.z, "holds_lock", side_effect=lambda: read(True, False)),
+            patch.object(self.z.hwlib, "lock_holder", side_effect=lock_holder),
+            patch.object(self.z, "live_agents", return_value={}),
+        ):
+            with self.assertRaises(SystemExit):
+                self.z.cmd_watch(["--once", "--kept", "0.01"])
+        self.assertIn("LOCK LOST", self.output.getvalue())
+
     DONE_SCREEN = """⏺ Done with the work.
 
   HW:DONE

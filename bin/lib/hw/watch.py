@@ -47,14 +47,15 @@ def cmd_watch(args):
     token_refreshed = -TOKEN_REFRESH_SECONDS
     awake = hwawake.Awake()
     while True:
+        current = hwlib.lock_holder(PROFILE_DIR) if holder else None  # read first: a take-over after it is a lost lock
         if not holds_lock():
             lost = lock_lost_line()
             print(lost, flush=True)
             if record and server_alive(record):
                 wake_coordinator(record, pane, [lost])
             sys.exit(3)
-        if holder and hwlib.lock_holder(PROFILE_DIR) != holder:  # a new session in the same pane still looks like the holder
-            print("a new session is Herdwright: this watcher ends and its keeper starts another", flush=True)
+        if holder and current != holder:  # a new session in the same pane still looks like the holder
+            print("a new session is Herdwright: this watcher and its keeper end, and that session starts its own", flush=True)
             sys.exit(3)
         start_closed_work_check()  # a session left open for days has no start to do it
         if record and not server_alive(record):

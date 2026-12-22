@@ -12,10 +12,13 @@ watcher and the keeper, against the fake herdr, agent CLI and `caffeinate` (test
 | With no hook waiting the wake is typed into the pane, once           | ClaudeWatcher.test_with_no_hook_waiting_the_wake_is_typed_into_the_   |
 |                                                                      | pane                                                                  |
 | Unsent text or a dialog is never typed over                          | ClaudeWatcher.test_unsent_text_or_a_dialog_is_never_typed_over        |
+| A wake whose turn died is typed again, once                          | ClaudeWatcher.test_a_wake_to_a_turn_that_died_is_typed_again_once    |
 | Nothing is typed into a working coordinator                          | ClaudeWatcher.test_nothing_is_typed_into_a_working_coordinator        |
 | A new holder replaces the earlier holder's watcher                   | ClaudeWatcher.test_a_new_holder_replaces_the_earlier_holders_watcher  |
 | So does a new session in the same pane (`/clear`, a new start)       | ClaudeWatcher.test_a_new_session_in_the_same_pane_gets_a_watcher_of_  |
 |                                                                      | its_own                                                               |
+| A session that never took the lock is not handed it                  | ClaudeWatcher.test_a_session_that_never_took_the_lock_is_not_handed_it|
+| A compaction keeps the lock and the watcher                          | ClaudeWatcher.test_a_compaction_keeps_the_lock_and_the_watcher        |
 | A changed program restarts the watcher                               | ClaudeWatcher.test_a_changed_program_restarts_the_watcher             |
 | An idle Herdwright is left alone                                     | ClaudeWatcher.test_an_idle_herdwright_is_left_alone                   |
 | An expired login is the user's to know at once                       | ClaudeWatcher.test_an_expired_login_notifies_the_user_at_once         |
@@ -34,7 +37,7 @@ import subprocess
 import time
 import unittest
 
-from _e2e import RUN_HW, HW, LoopCase, ask, store
+from _e2e import HANG_SECONDS, HW, RUN_HW, LoopCase, ask, store
 
 BRANCH = "task/demo"
 BUSY = [[{"pause": True}]]  # a worker whose turn does not end: its session stays `running`
@@ -64,7 +67,7 @@ class ClaudeWatcher(LoopCase):
 
     def leave_nothing(self):
         self.w.stop_watcher()
-        self.w.wait_for("every watcher process to end", lambda: not self.w.processes(" watch "), timeout=10)
+        self.w.wait_for("every watcher process to end", lambda: not self.w.processes(" watch "))
 
     # ------------------------------------------------------------ Claude Code's hooks
 
@@ -76,7 +79,7 @@ class ClaudeWatcher(LoopCase):
             input=json.dumps(payload or {}),
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=HANG_SECONDS,
         )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r
@@ -88,8 +91,8 @@ class ClaudeWatcher(LoopCase):
             env=self.w.env(coordinator),
             cwd=self.w.root,
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             text=True,
             start_new_session=True,
         )
@@ -103,7 +106,7 @@ class ClaudeWatcher(LoopCase):
         return p
 
     def woken_by(self, waiter):
-        _, said = waiter.communicate(timeout=60)
+        said = self.w.output(waiter)
         self.assertEqual(waiter.returncode, 2, said)
         return said
 
@@ -121,11 +124,11 @@ class ClaudeWatcher(LoopCase):
         return [c[3] for c in self.w.herdr_calls("agent", "prompt") if c[2] == self.pane]
 
     def wait_typed(self):
-        self.w.wait_for("the wake to be typed", self.typed, timeout=15)
+        self.w.wait_for("the wake to be typed", self.typed)
         return self.typed()
 
     def queued(self):
-        self.w.wait_for("an event to be queued", self.w.wakes, timeout=15)
+        self.w.wait_for("an event to be queued", self.w.wakes)
 
     # ------------------------------------------------------------ the processes
 
@@ -139,7 +142,7 @@ class ClaudeWatcher(LoopCase):
 
     def running_watcher(self, not_pid=None):
         """Wait for a watcher other than `not_pid`, with its keeper."""
-        self.w.wait_for("a watcher to run", lambda: self.w.watcher_pid() not in (None, not_pid) and self.keeper_pid(), timeout=20)
+        self.w.wait_for("a watcher to run", lambda: self.w.watcher_pid() not in (None, not_pid) and self.keeper_pid())
         return self.w.watcher_pid()
 
     def one_of_each(self):
@@ -159,10 +162,10 @@ class ClaudeWatcher(LoopCase):
         return self.log().count("ended")
 
     def held(self):
-        self.w.wait_for("the computer to be held", self.starts, timeout=8)
+        self.w.wait_for("the computer to be held", self.starts)
 
     def released(self):
-        self.w.wait_for("the hold to end", lambda: self.ended() == len(self.starts()) and not self.w.processes("caffeinate"), timeout=15)
+        self.w.wait_for("the hold to end", lambda: self.ended() == len(self.starts()) and not self.w.processes("caffeinate"))
 
     # ------------------------------------------------------------ waking
 
@@ -230,6 +233,24 @@ class ClaudeWatcher(LoopCase):
         time.sleep(3)  # well past the pane's idle wait
         self.assertEqual((self.typed(), self.w.herdr_calls("notification")), ([], []))
 
+    def test_a_wake_to_a_turn_that_died_is_typed_again_once(self):
+        s = self.w.started(BRANCH, turns=ASKS)
+        waiter = self.turn_end_hook()
+        self.w.advance(s["agent"])
+        self.woken_by(waiter)  # the turn it wakes then dies: no turn-end hook runs
+        self.status("working")  # or, for all the watcher can tell, is still at it
+        self.w.age_wakes()
+        self.w.watch_state_changes(10)
+        self.assertEqual(self.typed(), [])
+        self.w.rest()
+        self.assertIn("Q1: Red or blue?", self.wait_typed()[0])
+        self.w.age_wakes()
+        self.w.watch_state_changes(10)
+        self.assertEqual(len(self.typed()), 1)
+        self.hook("turn-start")
+        self.turn_end_hook()  # the turn the typing started ends: it had the event, which is retired
+        self.w.wait_for("the event to be retired", lambda: self.w.wakes()[0]["acked"])
+
     def test_an_expired_login_notifies_the_user_at_once(self):
         """Every worker and the coordinator are on one login: no turn of a model can tell the user."""
         expired = [[{"say": "Login reached its time limit · Please run /login"}]]
@@ -237,7 +258,7 @@ class ClaudeWatcher(LoopCase):
         self.w.start()
         self.w.started(f"{BRANCH}-0", turns=expired)
         said = lambda: self.w.herdr_calls("notification", "show")  # noqa: E731
-        self.w.wait_for("the user to be told", said, timeout=15)
+        self.w.wait_for("the user to be told", said)
         self.assertEqual(said()[0][2], "Claude login expired: run /login")
         self.w.started(f"{BRANCH}-1", turns=expired)
         self.w.watch_state_changes(10)
@@ -252,7 +273,7 @@ class ClaudeWatcher(LoopCase):
                 self.running_watcher()  # the hook's process is gone by now
                 self.one_of_each()
                 self.w.stop_watcher()
-        self.assertEqual(self.turn_end_hook().wait(timeout=30), 0)  # no work tracked: the hook itself leaves
+        self.assertEqual(self.turn_end_hook().wait(timeout=HANG_SECONDS), 0)  # no work tracked: the hook itself leaves
         self.running_watcher()
         self.one_of_each()
 
@@ -289,7 +310,7 @@ class ClaudeWatcher(LoopCase):
         pid, keeper = self.running_watcher(), self.keeper_pid()
         other = self.w.coordinator("hw-b")
         out = self.w.hw("start", "--take-over", coordinator=other).stdout
-        self.w.wait_for("the new holder's watcher", lambda: self.w.watcher_pid() not in (None, pid) and self.keeper_pid() not in (None, keeper), timeout=20)
+        self.w.wait_for("the new holder's watcher", lambda: self.w.watcher_pid() not in (None, pid) and self.keeper_pid() not in (None, keeper))
         self.one_of_each()
         self.assertNotIn(f"watcher: alive, pid {pid}", out)
         lock = json.loads((self.w.profile / ".cache" / "hw.lock").read_text())
@@ -301,9 +322,32 @@ class ClaudeWatcher(LoopCase):
         with store.locked(self.w.herdr) as state:  # `/clear`, or an exit and a new start: the pane stays
             state["panes"][self.pane]["agent"]["session"] = "the-next-session"
         out = self.w.hw("start", coordinator=self.w.me | {"CLAUDE_CODE_SESSION_ID": "the-next-session"}).stdout
-        self.w.wait_for("the new session's watcher", lambda: self.w.watcher_pid() not in (None, pid) and self.keeper_pid() not in (None, keeper), timeout=20)
+        self.w.wait_for("the new session's watcher", lambda: self.w.watcher_pid() not in (None, pid) and self.keeper_pid() not in (None, keeper))
         self.one_of_each()
         self.assertIn(f"started now, pid {self.w.watcher_pid()}", out)
+
+    def test_a_session_that_never_took_the_lock_is_not_handed_it(self):
+        """The coordinator exited, or its pane shows another session: what outlives it leaves the lock alone."""
+        self.w.start()
+        self.running_watcher()
+        lock = (self.w.profile / ".cache" / "hw.lock").read_text()
+        with store.locked(self.w.herdr) as state:
+            state["panes"][self.pane]["agent"]["session"] = "someone-else"
+        self.w.wait_for("the watcher and its keeper to end", lambda: not self.w.processes(" watch "))
+        self.assertEqual((self.w.profile / ".cache" / "hw.lock").read_text(), lock)
+        log = (self.w.profile / ".cache" / "watch.log").read_text()
+        self.assertNotIn("LOCK LOST", log)  # nobody took over
+        other = self.w.coordinator("hw-b")
+        self.assertIn("cleared stale lock", self.w.hw("start", coordinator=other).stdout)
+
+    def test_a_compaction_keeps_the_lock_and_the_watcher(self):
+        self.w.start()
+        pid = self.running_watcher()
+        lock = (self.w.profile / ".cache" / "hw.lock").read_text()
+        self.hook("session-start", {"source": "compact", "session_id": self.w.me["CLAUDE_CODE_SESSION_ID"]})
+        self.w.watch_state_changes(10)
+        self.assertEqual((self.w.watcher_pid(), (self.w.profile / ".cache" / "hw.lock").read_text()), (pid, lock))
+        self.one_of_each()
 
     def test_a_changed_program_restarts_the_watcher(self):
         program = self.w.root / "program"
@@ -365,7 +409,7 @@ class ClaudeWatcher(LoopCase):
         self.status("working")
         self.w.start()
         told = lambda: [e for e in self.w.wakes() if "cannot be held awake" in e["text"]]  # noqa: E731
-        self.w.wait_for("the user to be told", told, timeout=15)
+        self.w.wait_for("the user to be told", told)
         self.w.watch_state_changes(10)
         self.assertEqual(len(told()), 1)
 
