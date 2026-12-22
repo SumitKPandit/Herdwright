@@ -42,7 +42,8 @@ the open step lines, cut at 8,000 characters as Claude Code puts hook output ove
 command after `session.compaction.ended` (not for a sub-agent's session) and writes `blocked:` on
 `.failed`; after the canary, `opencode.json` gets `compaction.buffer` = the smaller of the model's input and context
 limits, less the size. The watcher says once when a context is still 25,000 past the size.
-Lives in: `bin/lib/hwcompact.py`; `bin/lib/hw/spawn.py: hat_kit, start_opencode`; `bin/lib/hw/tasks.py: tokens_wanted,
+Lives in: `bin/lib/hwcompact.py`; `bin/lib/hw/spawn.py: hat_kit`; `bin/lib/hwclaude.py: _compacting`; `bin/lib/hwopencode.py: _compaction_plugin,
+_compaction_buffer`; `bin/lib/hw/tasks.py: tokens_wanted,
 compaction_check`; `bin/lib/hw/watch.py: health_events`
 Checked by: `tests/test_hw_compaction.py`, `tests/test_compaction_real.py` (the installed `claude` and `opencode`
 against a fake model server, off unless `HERDWRIGHT_REAL_AGENTS=1`: run it after either is updated)
@@ -82,16 +83,16 @@ under the worktree's `hwlib.REPO_SKILL_FOLDERS` (not the lifecycle skills). A co
 repository (`not_in`), by `worker.connectors` of the profile (`deniedMcpServers`; denying its tools would leave its manual in the start); the
 one name core knows is `Claude in Chrome` (`--no-chrome`). With `claude-artifacts` off Claude Code offers larger
 built-in `Artifact` tools, which the profile then denies in `worker.deny_tools`. OpenCode workers are not changed.
-Lives in: `bin/lib/hw/spawn.py: CLAUDE_TOOLS_OFF, CLAUDE_IN_CHROME, claude_launch, worker_connectors_off, hat_kit, cmd_spawn,
-hat_intro, repo_skills_line`; `bin/lib/hwdeny.py: claude_settings`; `templates/worker-rules.md` ("Fan out sparingly"
+Lives in: `bin/lib/hwclaude.py: TOOLS_OFF, launch, prepare, _connectors_off, _guard_settings`; `bin/lib/hw/spawn.py: hat_kit,
+cmd_spawn, hat_intro, repo_skills_line`; `templates/worker-rules.md` ("Fan out sparingly"
 names no workflow); `profile.template/config/settings.json`; docs/reference.md "On Claude Code".
-Find all: `grep -rn "CLAUDE_TOOLS_OFF\|connectors_off\|deniedMcpServers\|repo_skills_line" bin`
+Find all: `grep -rn "TOOLS_OFF\|connectors_off\|deniedMcpServers\|repo_skills_line" bin`
 Checked by: `tests/test_hw_assign.py: RenderedPolicyTests, SpawnTests`, `tests/test_hw_release.py: TemplateDenyTests`,
 `tests/test_hw_worker_rules.py: ReachTests.test_fanning_out_names_sub_agents_only`
 
 ## A restarted worker's kit
-Rule: a worker runs with its whole kit or not at all. After a restart its pane has a new `terminal_id`; the watcher (before it looks at any session) and `start` close it and start the agent again as `spawn` did, on the same conversation, and nothing prompts it before (T533). Anything `spawn` adds to a worker's launch or environment must reach the restart: put it in `hat_kit`, `claude_launch` or `start_opencode`, which both use, not in `cmd_spawn`. What tells a confirmed worker apart is per agent (`kit_running`: Claude's own `--settings` file, OpenCode's `--session` and `--server`); it is read again `RESTART_SETTLE_SECONDS` after a restart, as `claude --resume` of a conversation it cannot find is ready for a moment and then exits. Of the watcher's state for a restarted session only the dead process's keys are dropped (`cmd_watch`): a new per-session key there is kept unless it is added to that list. A wait the dead process was on is remembered as `dead_wait`: `settle_turn` does not count it again, until `lapse_tick` nudges.
-Lives in: `bin/lib/hw/restore.py`; `bin/lib/hw/spawn.py: hat_kit, claude_launch, start_opencode, start_claude_agent, create_workspace`; `bin/lib/hw/sessions.py: prompt_problem`; `bin/lib/hw/watch.py: cmd_watch, session_start_hook`; `bin/lib/hw/configure.py: cmd_start`; `bin/lib/hwrunner.py: report_resume`; `bin/lib/hw/store.py: START_DIALOGS` (the resume question), `RESTART_SETTLE_SECONDS`.
+Rule: a worker runs with its whole kit or not at all. After a restart its pane has a new `terminal_id`; the watcher (before it looks at any session) and `start` close it and start the agent again as `spawn` did, on the same conversation, and nothing prompts it before (T533). Anything `spawn` adds to a worker's launch or environment must reach the restart: put it in `hat_kit` or the adapter's `prepare`, `launch` or `start`, which both use, not in `cmd_spawn`. What tells a confirmed worker apart is per agent (the adapter's `runs_kit`: Claude's own `--settings` file, OpenCode's `--session` and `--server`); it is read again `RESTART_SETTLE_SECONDS` after a restart, as `claude --resume` of a conversation it cannot find is ready for a moment and then exits. Of the watcher's state for a restarted session only the dead process's keys are dropped (`cmd_watch`): a new per-session key there is kept unless it is added to that list. A wait the dead process was on is remembered as `dead_wait`: `settle_turn` does not count it again, until `lapse_tick` nudges.
+Lives in: `bin/lib/hw/restore.py`; `bin/lib/hw/spawn.py: hat_kit, start_typed_agent, create_workspace`; `bin/lib/hwclaude.py: launch, runs_kit`; `bin/lib/hwopencode.py: start, runs_kit`; `bin/lib/hw/sessions.py: prompt_problem`; `bin/lib/hw/watch.py: cmd_watch, session_start_hook`; `bin/lib/hw/configure.py: cmd_start`; `bin/lib/hwrunner.py: report_resume`; `bin/lib/hwclaude.py: DIALOGS` (the resume question); `bin/lib/hw/store.py: RESTART_SETTLE_SECONDS`.
 Find all: `grep -rn "restore_sessions\|restore_problem\|terminal_id\|resume_nothing" bin`
 Checked by: `tests/test_hw_restore.py`; `tests/smoke_restart.py` (real herdr and Claude Code, outside the default run).
 

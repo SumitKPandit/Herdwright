@@ -10,6 +10,7 @@ from test_hw_assign import HOME, AssignCase, FakeOpenCodeServer
 
 import hwclaude
 import hwlib
+import hwopencode
 
 TEMPLATE = HOME / "profile.template" / "config"
 MODEL_KEYS = {"model", "effort", "variant", "effort_by_kind"}
@@ -326,7 +327,7 @@ class OnOpenCode(ConfigureCase):
     def setUp(self):
         super().setUp()
         self.server = FakeOpenCodeServer(self)
-        patcher = patch.object(self.z, "opencode_api", side_effect=lambda *a, **k: self.server(*a, **k))
+        patcher = patch.object(hwopencode, "_api", side_effect=lambda *a, **k: self.server(*a, **k))
         patcher.start()
         self.addCleanup(patcher.stop)
 

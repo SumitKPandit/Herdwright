@@ -2,11 +2,10 @@
 # ---------------------------------------------------------------- worker reports
 
 BLOCK_START = re.compile(r"^HW:(QUESTION|DONE|BLOCKED|WAITING)\s*$")  # WAITING: on its own run, nothing to decide
-# what ends a block: a closing fence, or the CLI's chrome under a message. Claude Code: its rulers, prompt and footer.
-# OpenCode (v2.2.7): the line naming agent, model and time ("Build · <model> · 1.6s"), then the barred input box.
-BLOCK_END = re.compile(r"^(```|[─━╭╰❯⏵✻✢✽┃╹]|.*\besc to\b|\S+ · .+ · \d+(\.\d+)?(ms|s|m|h)\b)")
-MESSAGE_START = re.compile(r"^\s*[⏺●]")  # Claude Code starts each message and tool call with a bullet: a new one ends a block
-INPUT_BOX = re.compile(r"^[❯┃╹]")  # the input box: with the footer under it, all the screen shows after a turn's end
+# what ends a block: a closing fence, or the CLI's chrome under a message (each adapter's SCREEN)
+BLOCK_END = re.compile(rf"^(```|{hwagents.screen_patterns('chrome')})")
+MESSAGE_START = re.compile(rf"^\s*({hwagents.screen_patterns('message_start')})")  # a new message or tool call ends a block too
+INPUT_BOX = re.compile(rf"^({hwagents.screen_patterns('input_box')})")  # with the footer under it, all the screen shows after a turn's end
 BLOCK_MAX_LINES = 80  # a marker with more text than this after it is old output, not a final report
 DONE_FIELDS = ("Summary", "Branch", "PR", "QA", "Follow-ups", "Learnings")
 NO_QA = re.compile(r"^\W*(none|n/?a|not (run|done|tested)|skipped|no qa|-)?\W*$", re.I)
@@ -666,9 +665,9 @@ def due_by_reply(record):
     if waiting:
         path = f"/session/{record['session']}/message"
         try:
-            messages = opencode_api(record["server"], "GET", f"{path}?limit={REPLY_WINDOW}")
+            messages = hwopencode._api(record["server"], "GET", f"{path}?limit={REPLY_WINDOW}")
             if len(messages) == REPLY_WINDOW and waiting - {m["id"] for m in messages}:
-                messages = opencode_api(record["server"], "GET", path)  # a wake older than the window: read them all
+                messages = hwopencode._api(record["server"], "GET", path)  # a wake older than the window: read them all
         except Exception:  # the watcher must outlive its server's hiccups
             messages = []
         ended = False
@@ -757,7 +756,7 @@ def wake_coordinator(record, pane, lines):
     "api_error"} | {"via": None, "error"}, each with "at"."""
     text = "\n".join([WAKE_HEADING, *lines])
     try:
-        admitted = opencode_api(record["server"], "POST", f"/session/{record['session']}/prompt", {"text": text})
+        admitted = hwopencode._api(record["server"], "POST", f"/session/{record['session']}/prompt", {"text": text})
         return {"via": "api", "message": admitted["id"], "at": now()}
     except Exception as e:  # also a server that dies mid-answer (http.client): the watcher must outlive it
         error = f"{type(e).__name__}: {e}"

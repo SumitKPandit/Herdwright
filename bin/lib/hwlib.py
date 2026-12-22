@@ -82,6 +82,11 @@ def projects():
     return (read_json(PROJECTS_PATH, {}) or {}).get("repos", {})
 
 
+def processes_with(argvs, program, flag, value):
+    """The command lines of `argvs` that run `program` (by name, or as an interpreter's script) with `flag value`."""
+    return [a for a in argvs if any(Path(w).name == program for w in a[:2]) and flag in a and a[a.index(flag) + 1 :][:1] == [value]]
+
+
 def settings():
     return read_json(PROFILE_DIR / "config" / "settings.json", {}) or {}
 

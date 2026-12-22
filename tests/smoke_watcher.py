@@ -191,7 +191,7 @@ class WatcherSmoke(unittest.TestCase):
     def start_claude(self, name):
         started = self.herdr("agent", "start", name, "--kind", "claude", "--pane", self.pane, "--timeout", "60000", "--", *CLAUDE)
         time.sleep(3)
-        if "Yes, I trust this folder" in self.screen():  # the throwaway project is new to Claude Code (START_DIALOGS)
+        if "Yes, I trust this folder" in self.screen():  # the throwaway project is new to Claude Code (hwclaude.DIALOGS)
             self.herdr("pane", "send-keys", self.pane, "down", "enter")
         holder = self.wait(f"the session to take the lock (agent start said {started.stderr or 'ok'})", lambda: self.read("hw.lock").get("agent_session"), 90)
         self.rest()

@@ -807,7 +807,7 @@ def context_line():
 def deny_tools_line():
     """The `start` note when no worker tool is denied by name, or None when `worker.deny_tools` names some.
     A profile from before the rename has no such key (the old code kept the list in code), so its workers
-    would be denied only the built-in tools of `CLAUDE_TOOLS_OFF` and could call a connector's write tools."""
+    would be denied only the built-in tools of the default agent's TOOLS_OFF and could call a connector's write tools."""
     if worker_deny_tools():
         return None
     return (

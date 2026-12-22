@@ -17,7 +17,7 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
   come from the terminal by its device name (`/dev/ttysNNN`): Claude Code and OpenCode cannot watch `/dev/tty` on macOS
   (kqueue); `tests/test_hw_install.py` runs it for real, and reads the pty it gives it (unread output keeps
   macOS from ending the terminal's session leader: the run hangs past any signal).
-- Claude Code or OpenCode, the runtime of the coordinator and its workers (`runtime` in the profile's `config/settings.json`): `bin/lib/hw/spawn.py` (`claude_launch`, `start_opencode`).
+- Claude Code or OpenCode, the runtime of the coordinator and its workers (`runtime` in the profile's `config/settings.json`): `bin/lib/hwclaude.py` (`launch`), `bin/lib/hwopencode.py` (`start`).
 - `caffeinate` (macOS): only `bin/lib/hwawake.py` runs it. The watcher's keeper (`keep_watcher`) asks `Awake.keep` at every look, wanted while `hold_wanted` (a session `running`, or the coordinator's pane `working`) and 60 s after; the hold is `caffeinate -i -w <keeper pid>`, so it ends with the keeper even on `kill -9` (a watcher run by hand holds for itself), and `Awake` also ends it at exit, SIGTERM and SIGHUP. No tool or another system: one "KEEP AWAKE" event, told once (`alerts["keep_awake"]`). `tests/_load.py` replaces `Awake.keep` so no unit test holds the real computer awake; the e2e world has a fake `tests/fakes/bin/caffeinate` (`World.without` takes the tool away).
 - GitHub through `gh`: `bin/lib/hwpr.py`, `bin/hw-pr`. Setup leaves `gh` and Homebrew until a pull request needs them
   (`bin/hw-setup --github`); a failed `gh` call adds `hwpr.setup_hint()`, which names that line. git: `bin/lib/hwlib.py` (`git`), `bin/hw-guard`.
@@ -35,8 +35,8 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
 | hw-plan | `bin/hw-plan` | plan check, tick and progress | hwlib | `hw-plan --help` |
 | gates | `bin/lib/hwgates.py` | written rules turned into refusals (assignment, merge gate, core PR gate and the suite stamp: change-maps.md "Core PR gate") | hwemployee, hwlib | library |
 | conductor | `bin/lib/hwconductor.py` | moves a task from plan to build to review/QA; builds a fresh session's spawn arguments (`fresh_session_args`, for relay's `replace_gone`: a session whose agent is gone); closes a finished session only once its turn ended (`at_work`, from the watcher's `finished_at_work`, which also reads its HW block's notes), so a `done:` line read mid-turn does not lose them; merges a task with clean review and QA and carries its core commits to main (`merge_clean`) | hwlib, hwgates | library |
-| agents | `bin/lib/hwagents.py` (`AGENTS`, `DEFAULT`, `INTERFACE`), `hwclaude.py`, `hwopencode.py` | one adapter per coding agent: who it is and its model settings; other code asks the adapter (`tests/test_agents.py` names what still does not) | hwlib | library |
-| compaction | `bin/lib/hwcompact.py` | what each agent's kit holds so a worker is compacted in place at the size: the settings and hook (Claude Code), the plugin and `opencode.json` buffer (OpenCode) | hwlib | library; the hook and plugin run it as a script for the message |
+| agents | `bin/lib/hwagents.py` (`AGENTS`, `DEFAULT`, `INTERFACE`), `hwclaude.py`, `hwopencode.py` | one adapter per coding agent: who it is, its model settings, how its worker is started (its kit, launch or server, start dialogs, limit and screen patterns); other code asks the adapter (`tests/test_agents.py` names what still does not) | hwlib | library |
+| compaction | `bin/lib/hwcompact.py` | the size a worker is compacted at and the message that sends it back to its brief and plan; each adapter writes the settings and hook (Claude Code) or the plugin and `opencode.json` buffer (OpenCode) | hwlib | library; the hook and plugin run it as a script for the message |
 | tidy | `bin/lib/hwtidy.py` | finds the profile lines `bin/hw tidy` proposes to drop (duplicate, enforced, stale) and drops accepted ones from text | none | library |
 | shared | `bin/lib/hwlib.py` | paths, git, plans, answers, AI-DLC detection | hwrunner (`live_agents`) | library |
 | runner | `bin/lib/hwrunner.py` | the one module that runs herdr; another runner is added here | hwlib (`run_bounded`) | library |
@@ -64,7 +64,7 @@ user's 3 s (`bin/lib/hw/doctor.py: WATCH_SECONDS`), shortens the keeper's, the t
 waits; a test needing 3 s sets `World.watch_seconds`. A quiet look writes nothing, so it counts looks for
 `World.watch_state_changes` (`FAKE_LOOKS`, one byte at the end of each look, so a watcher a test then stops is idle). It also makes `spawn` give up on a
 busy pane shell after 2 s instead of 30 s (`bin/lib/hw/spawn.py: PANE_SHELL_SECONDS`) and skips the 1.5 s pause before an OpenCode
-start (`bin/lib/hw/spawn.py: SPAWN_SHELL_SECONDS`) and replaces `board_line`, so `start` starts no board server (a real one holds a port
+start (`bin/lib/hwopencode.py: _SHELL_SECONDS`) and replaces `board_line`, so `start` starts no board server (a real one holds a port
 and outlives the world; `tests/test_hw.py: HwTests` and `tests/test_hw_assign.py: AssignCase` stub it the same way,
 `tests/test_hw_board.py` starts and stops its own; a throwaway copy of the checkout runs through it too, named by
 `FAKE_HW_PROGRAM`, as `tests/test_hw_rename.py: OldNamesInACheckout` does); a world file `herdr-busy` makes new panes busy and `herdr-slow`

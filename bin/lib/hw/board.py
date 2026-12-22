@@ -220,7 +220,7 @@ def coordinator_kit():
         "record": home / "coordinator.json",
         "model": model,
         "variant": variant,
-        "server": private_server(config_dir / "server.log"),
+        "server": hwopencode._private_server(config_dir / "server.log"),
         "temporary": None if has_profile else home,
     }
 
@@ -242,8 +242,8 @@ def open_coordinator(kit):
         )
     session = None
     try:
-        session, problem = opencode_session(server, HW_HOME, "hw", kit["model"], kit["variant"])
-        problem = problem or opencode_canary(server, session, hwdeny.PRETOOL_CANARY, "coordinator guard (bin/hw-pretool)")
+        session, problem = hwopencode._session(server, HW_HOME, "hw", kit["model"], kit["variant"])
+        problem = problem or hwopencode._canary(server, session, hwdeny.PRETOOL_CANARY, "coordinator guard (bin/hw-pretool)")
     except (OSError, ValueError, KeyError, TypeError) as e:
         log = "" if kit["temporary"] else f"; its log: {server['log']}"  # a temporary kit's log goes with it
         if isinstance(e, socket.timeout):
@@ -359,7 +359,7 @@ def cmd_coordinator(args):
         if problem:
             die(f"the coordinator was not opened: {problem}")
         if args:
-            opencode_api(kit["server"], "POST", f"/session/{session}/prompt", {"text": GREETING})
+            hwopencode._api(kit["server"], "POST", f"/session/{session}/prompt", {"text": GREETING})
         tui = os.environ | {"OPENCODE_CONFIG_DIR": str(kit["config_dir"]), "OPENCODE_PASSWORD": kit["server"]["password"]}
         code = subprocess.call(["opencode", "--server", kit["server"]["url"], "--session", session], env=tui, cwd=HW_HOME)
     finally:

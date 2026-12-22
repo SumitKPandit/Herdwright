@@ -28,12 +28,9 @@ def close_workspace(workspace):
     return herdr("workspace", "close", workspace)
 
 
-def start_claude(agent, pane, launch):
-    return herdr("agent", "start", agent, "--kind", "claude", "--pane", pane, "--timeout", "60000", "--", *launch)
-
-
-def start_opencode(agent, pane, timeout_ms, attach):
-    return herdr("agent", "start", agent, "--kind", "opencode", "--pane", pane, "--timeout", str(timeout_ms), "--", *attach)
+def start_agent(kind, agent, pane, timeout_ms, args):
+    """Start the `kind` of CLI (herdr's name for it) in `pane` as `agent`, with `args`."""
+    return herdr("agent", "start", agent, "--kind", kind, "--pane", pane, "--timeout", str(timeout_ms), "--", *args)
 
 
 def run_in_pane(pane, command):

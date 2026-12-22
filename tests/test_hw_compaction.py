@@ -14,12 +14,13 @@ from unittest.mock import patch
 import _load  # noqa: F401  (drops a worker session's HW_* variables; puts bin/lib on sys.path)
 
 import hwcompact
-import hwdeny
 import hwlib
 from _e2e import World
 from test_hw_assign import AssignCase, FakeOpenCodeServer
 from test_hw_tokens import ProfileCase
 from test_terminal_only import git, upgrade_note
+import hwclaude
+import hwopencode
 
 HOME = Path(__file__).resolve().parents[1]
 HATS = ("plan", "build", "review", "qa", "analyst")
@@ -49,7 +50,7 @@ class KitTests(AssignCase):
             said = subprocess.run(start["hooks"][0]["command"], shell=True, capture_output=True, text=True, check=True).stdout
             for part in (str(self.brief), str(plan), "bin/hw-employee report", "ticks", "do not start over"):
                 self.assertIn(part, said, hat)
-            guard = hwdeny.claude_settings(self.z.HW_HOME, self.z.CLAUDE_TOOLS_OFF)
+            guard = hwclaude._guard_settings(self.z.HW_HOME, hwclaude.TOOLS_OFF)
             for key in ("PreToolUse", "Stop"):
                 self.assertEqual(settings["hooks"][key], guard["hooks"][key], hat)
             self.assertEqual(settings["permissions"], guard["permissions"], hat)
@@ -130,7 +131,7 @@ class OpenCodeKitTests(AssignCase):
     def setUp(self):
         super().setUp()
         self.server = FakeOpenCodeServer(self)
-        self.enterContext(patch.object(self.z, "opencode_api", side_effect=lambda *a, **k: self.server(*a, **k)))
+        self.enterContext(patch.object(hwopencode, "_api", side_effect=lambda *a, **k: self.server(*a, **k)))
         self.kit_dir = self.profile / ".cache" / "hats" / "review-t20-opencode"
         self.config = self.kit_dir / "opencode.json"
 

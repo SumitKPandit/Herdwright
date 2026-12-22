@@ -600,7 +600,7 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
   with it. So a worker is no longer offered the skills of a plugin or of Claude Code itself; it loads the skills of
   its hat with `hw-employee skill show <name>`, and its first prompt names the skills in the repository's own skill folders
   (`.claude/skills`, `.opencode/skills`, `.agents/skills`) with the folder each is in. A worker fans out with
-  sub-agents. To give workers one of the seven back, take its name out of `CLAUDE_TOOLS_OFF` in `bin/hw` (`Skill`
+  sub-agents. To give workers one of the seven back, take its name out of `TOOLS_OFF` in `bin/lib/hwclaude.py` (`Skill`
   only together with `Workflow`: alone it makes the start larger). Measured on 2026-12-16 in a Herdwright worktree
   with Claude Code 2.1.348, a worker's first call was about 30,700 tokens for a plan session, 32,900 build, 28,100
   review, 31,400 qa and 25,300 analyst, each about 25,800 to 28,600 less than before; your figures depend on your

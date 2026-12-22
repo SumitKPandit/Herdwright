@@ -69,6 +69,7 @@ import _load  # noqa: F401  (puts bin/lib on sys.path, drops a worker's HW_* var
 
 import hwemployee as emp
 import hwlib
+import hwopencode
 
 HOME = Path(__file__).resolve().parents[1]
 TURN_SECONDS = 420  # for the worker's first turn (its brief)
@@ -195,7 +196,7 @@ class OpenCodeWorkerSmoke(unittest.TestCase):
         return out.getvalue(), self.conn.execute("SELECT * FROM sessions ORDER BY id DESC").fetchone(), refused
 
     def api(self, method, path, body=None, timeout=30):
-        return self.z.opencode_api(self.kits[-1]["opencode_server"], method, path, body, timeout)
+        return hwopencode._api(self.kits[-1]["opencode_server"], method, path, body, timeout)
 
     def tool_calls(self, session):
         return [part for m in self.api("GET", f"/session/{session}/message") for part in m.get("content") or [] if part.get("type") == "tool"]
@@ -229,7 +230,7 @@ class OpenCodeWorkerSmoke(unittest.TestCase):
             plugin.write_text('export const HwDeny = async () => ({ "tool.execute.before": async () => { throw new Error("denied"); } });\n')
             return Path(directory)
 
-        with patch.object(self.z.hwdeny, "opencode_plugin", side_effect=v1_plugin):
+        with patch.object(hwopencode, "_guard_plugin", side_effect=v1_plugin):
             out, s, refused = self.spawn()
         print("\nguard not live (V1 plugin on OpenCode V2):")
         self.say("spawn said", out.strip().splitlines()[-3:])
@@ -460,7 +461,7 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
         process.wait(15)
 
     def api(self, method, path, body=None, timeout=30):
-        return self.z.opencode_api(self.server, method, path, body, timeout)
+        return hwopencode._api(self.server, method, path, body, timeout)
 
     def turn(self, session, text):
         """One turn of the coordinator; a permission request is answered `once`, as a user who allows it would.

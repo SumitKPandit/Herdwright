@@ -51,7 +51,7 @@ def hat_intro(conn, hat, tid, plan=None, analyst_paths=None, worktree=None):
 
 def repo_skills_line(worktree):
     """The first prompt's sentence naming the repository's own skills and the folder each is in, never their text: no
-    worker starts with the skill list (CLAUDE_TOOLS_OFF), so this is how it learns they exist. "" when there are none.
+    worker starts with the skill list (the adapter's TOOLS_OFF), so this is how it learns they exist. "" when there are none.
     The lifecycle skills are left out: a hat is told the ones it follows with its own skills."""
     skills = (
         [(skill.parent.name, folder) for folder in hwlib.REPO_SKILL_FOLDERS for skill in sorted(Path(worktree, folder).glob("*/SKILL.md"))] if worktree else []
@@ -821,6 +821,6 @@ def read_screen(agent, source="visible", lines=None):
 def limit_line(screen, last=25):
     """The line near the bottom of the screen that looks like Claude Code's usage-limit message, if any."""
     for line in reversed(screen.strip().splitlines()[-last:]):
-        if any(re.search(p, line, re.I) for p in LIMIT_PATTERNS):
+        if any(re.search(p, line, re.I) for a in hwagents.AGENTS.values() for p in a.LIMITS):
             return line.strip(" │┃●")
     return None

@@ -15,6 +15,8 @@ import _load
 
 import hwdeny
 import hwemployee as emp
+import hwclaude
+import hwopencode
 from grammar_cases import ATTACHED_VALUES, REFUSED, WORKTREE_WRITES, form_lines, refused_lines
 from real_shell import Scratch, reach_all
 
@@ -1060,9 +1062,9 @@ class DecideTests(unittest.TestCase):
         self.assertIsNone(self.call("build", "shell", command="echo hw-deny-canary"))
 
     def test_claude_settings_deny_exactly_the_tools_given(self):
-        self.assertEqual(hwdeny.claude_settings(HOME)["permissions"]["deny"], [])  # core names no vendor's tools
+        self.assertEqual(hwclaude._guard_settings(HOME)["permissions"]["deny"], [])  # core names no vendor's tools
         tools = ["mcp__tracker__createIssue", "mcp__wiki__updatePage"]
-        self.assertEqual(hwdeny.claude_settings(HOME, tools)["permissions"]["deny"], tools)
+        self.assertEqual(hwclaude._guard_settings(HOME, tools)["permissions"]["deny"], tools)
 
     def test_glob_regex(self):
         self.assertTrue(hwdeny.glob_regex("**").match("a/b/c.py"))
@@ -1091,7 +1093,7 @@ class OpenCodePluginTests(unittest.TestCase):
     def before(self, tool, tool_input, env=None, deny_tools=(), hook=HOME):
         """What the V2 `execute.before` hook does with one tool call: the plugin is set up with the context OpenCode
         v2.2.7 gives it (`ctx.tool.hook`, `ctx.location.directory`) and called with that version's event shape."""
-        plugin = hwdeny.opencode_plugin(self.root / "cfg", hook, self.env if env is None else env, deny_tools)
+        plugin = hwopencode._guard_plugin(self.root / "cfg", hook, self.env if env is None else env, deny_tools)
         plugin = plugin / "plugins" / "hw-deny" / "index.js"
         script = (
             f'import plugin from {json.dumps(plugin.as_uri())};\n'
@@ -1141,7 +1143,7 @@ class OpenCodePluginTests(unittest.TestCase):
         self.assertIn("blocked: ", self.before("shell", {"command": "ls"}, hook=self.root / "no-such-hw-home"))
 
     def test_the_v1_export_is_gone(self):
-        text = (hwdeny.opencode_plugin(self.root / "cfg", HOME, self.env) / "plugins" / "hw-deny" / "index.js").read_text()
+        text = (hwopencode._guard_plugin(self.root / "cfg", HOME, self.env) / "plugins" / "hw-deny" / "index.js").read_text()
         self.assertNotIn("tool.execute.before", text)  # V2 ignores it; V1 servers are not supported
         self.assertFalse((self.root / "cfg" / "plugins" / "hw-deny.js").exists())
 

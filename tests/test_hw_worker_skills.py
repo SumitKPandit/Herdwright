@@ -15,6 +15,7 @@ import _load
 
 import test_hw_assign as assign
 import hwemployee as emp
+import hwopencode
 
 cli = _load.load("hw-employee")
 review = _load.load("hw-review")
@@ -167,7 +168,7 @@ class FirstPromptTests(assign.AssignCase):
     def test_opencode(self):
         for hat in SKILLS:
             server = assign.FakeOpenCodeServer(self)  # each worker has its own server
-            with patch.object(self.z, "opencode_api", side_effect=server):
+            with patch.object(hwopencode, "_api", side_effect=server):
                 sid = self.spawn(hat, runtime="opencode")
             self.assert_names_the_skills(hat, server.prompts()[-1])
             self.finish(sid)

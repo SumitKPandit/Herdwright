@@ -20,10 +20,12 @@ from unittest.mock import patch
 import _load  # noqa: F401  (puts bin/lib on sys.path)
 
 import hwlib
+import hwclaude
+import hwopencode
 
 HOME = Path(__file__).resolve().parents[1]
 BRIEF = "# Brief\n\n## Plan\n- one\n\n## Definition of done\n- done\n"
-# the built-in Claude Code tools no worker starts with (bin/lib/hw/spawn.py: CLAUDE_TOOLS_OFF), spelled out: the test is the record (T446 plan, D4)
+# the built-in Claude Code tools no worker starts with (bin/lib/hwclaude.py: TOOLS_OFF), spelled out: the test is the record (T446 plan, D4)
 CORE_TOOLS_OFF = ["AskUserQuestion", "Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents", "ShareOnboardingGuide", "Skill"]
 
 
@@ -981,7 +983,7 @@ class WatcherAndStartTests(AssignCase):
 
 
 class FakeOpenCodeServer:
-    """Stands in for `opencode_api`: a worker's server as OpenCode v2.2.7 answered in real runs (session creation echoes
+    """Stands in for hwopencode's `_api`: a worker's server as OpenCode v2.2.7 answered in real runs (session creation echoes
     the model; a tool call stopped by a plugin comes back with status `error` and the thrown text as the message, one
     that ran with status `completed`; `executed` is false in both). `guard`: live (the deny plugin stops the canary), dead (the call runs) or silent (the model makes no call)."""
 
@@ -1027,7 +1029,7 @@ class OpenCodeTests(AssignCase):
     def setUp(self):
         super().setUp()
         self.server = FakeOpenCodeServer(self)
-        patcher = patch.object(self.z, "opencode_api", side_effect=lambda *a, **k: self.server(*a, **k))
+        patcher = patch.object(hwopencode, "_api", side_effect=lambda *a, **k: self.server(*a, **k))
         patcher.start()
         self.addCleanup(patcher.stop)
         self.kit_dir = self.profile / ".cache" / "hats" / "review-t20-opencode"
@@ -1159,7 +1161,7 @@ class OpenCodeTests(AssignCase):
 
     def test_a_server_that_does_not_answer_fails_the_worker(self):
         self.server.up = False
-        with patch.object(self.z, "OPENCODE_SERVER_SECONDS", 0):
+        with patch.object(hwopencode, "_SERVER_SECONDS", 0):
             s = self.refused_start("its OpenCode server at http://127.0.0.1:")
         self.assertIsNone(s["claude_session_id"])
 
@@ -1248,7 +1250,7 @@ class RenderedPolicyTests(AssignCase):
     def start(self, hat):
         """What a Claude session of `hat` is started with: its settings file's contents and its launch arguments."""
         kit, _ = self.kit(hat)
-        return json.loads(kit["claude_settings"].read_text()), self.z.claude_launch(f"{hat}-t20", None, None, kit)
+        return json.loads(kit["claude_settings"].read_text()), hwclaude.launch(f"{hat}-t20", None, None, kit)
 
     def test_a_tool_the_rules_forbid_is_not_offered(self):
         for hat in self.z.emp.hat_names():
@@ -1284,7 +1286,7 @@ class RenderedPolicyTests(AssignCase):
 
     def test_claude_gets_a_settings_hook_with_the_deny_and_stop_guard(self):
         kit, env = self.kit("review")
-        claude = self.z.claude_launch("review-t20", None, None, kit)
+        claude = hwclaude.launch("review-t20", None, None, kit)
         self.assertEqual(claude[claude.index("--settings") + 1], str(kit["claude_settings"]))
         self.assertEqual(claude[claude.index("--append-system-prompt-file") + 1], str(kit["rules"]))
         settings = json.loads(kit["claude_settings"].read_text())

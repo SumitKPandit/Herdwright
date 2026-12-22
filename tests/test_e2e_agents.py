@@ -29,6 +29,7 @@ class Placeholders:
         value = re.sub(r"--port \d+", "--port {port}", value)
         value = re.sub(r"(OPENCODE_PASSWORD=)\S+", r"\1{password}", value)
         value = re.sub(r"ses_[0-9a-f]{12}", "ses_{id}", value)
+        value = re.sub(r"\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", "{uuid}", value)
         return re.sub(r"(hw-(?:deny|pretool)-canary) [0-9a-f]{8}", r"\1 {nonce}", value)
 
     def ready(self):
@@ -84,9 +85,11 @@ class OnClaudeStart(WorkerStart, LoopCase):
                 "low",
                 "--settings",
                 "{profile}/.cache/hats/build-t1-settings.json",
+                "--session-id",
+                "{uuid}",
             ],
         )
-        self.assertEqual(calls[1][:-15], ["agent", "start", "build-t1", "--kind", "claude", "--pane", pane_of(calls), "--timeout", "60000"])
+        self.assertEqual(calls[1][:-17], ["agent", "start", "build-t1", "--kind", "claude", "--pane", pane_of(calls), "--timeout", "60000"])
         self.assertTrue(self.plain(calls[2][3]).startswith(BRIEF), calls[2][3])
         settings = self.plain((self.w.profile / ".cache" / "hats" / "build-t1-settings.json").read_text())
         hook = lambda command, **more: {**more, "hooks": [{"type": "command", "command": command, "timeout": 10}]}  # noqa: E731

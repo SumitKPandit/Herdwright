@@ -1,6 +1,6 @@
 """A hat's `deny` policy (templates/hats/<hat>/capabilities.json). The decision lives here; the hook script
 bin/hw-deny only feeds it a tool call. It runs as a PreToolUse command hook in a per-session settings file
-(`claude --settings`) or from an OpenCode V2 plugin (`opencode_plugin`); git itself is guarded by bin/hw-guard, which spawn installs in the worktree.
+(`claude --settings`) or from an OpenCode V2 plugin (each agent's adapter writes its own); git itself is guarded by bin/hw-guard, which spawn installs in the worktree.
 """
 
 import json
@@ -456,68 +456,6 @@ def hook_command(hw_home):
 
 def stop_command(hw_home):
     return f"{Path(hw_home) / 'bin' / 'hw-employee'} stop-guard"
-
-
-def claude_settings(hw_home, deny_tools=(), connectors_off=()):
-    """Contents of the per-session `claude --settings` file (additive to the project's own settings). `deny_tools` are the
-    tool names a hat session may not call (`worker.deny_tools` in the profile's config/settings.json), e.g. a connector's
-    write tools: only Herdwright, with the user present, posts. `connectors_off` are the connectors the session starts
-    without, by the name Claude Code lists them under: denying a connector's tools would leave its manual in the start."""
-    return {
-        "permissions": {"deny": list(deny_tools)},
-        **({"deniedMcpServers": [{"serverName": name} for name in connectors_off]} if connectors_off else {}),
-        "hooks": {
-            "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook_command(hw_home), "timeout": 10}]}],
-            "Stop": [{"hooks": [{"type": "command", "command": stop_command(hw_home), "timeout": 10}]}],
-        },
-    }
-
-
-def opencode_plugin(directory, hw_home, env, deny_tools=()):
-    """A per-session OpenCode config directory (the worker's server runs with OPENCODE_CONFIG_DIR pointing at it) whose
-    V2 plugin runs bin/hw-deny before every tool call and throws its reason when the call is denied; a throw stops the
-    call. `env` (HW_HAT, HW_SESSION, HW_WORKTREE, HW_PROFILE_DIR, HW_SCRATCH when the session has one) is written into
-    the plugin, so the policy does not depend on how the server was started; `deny_tools` are tool names no worker may
-    call (see `claude_settings`).
-    The same check runs when the server starts a shell for any other caller (its `session.shell` and `/api/shell`
-    routes pass no tool hook but do pass the shell hook), and the server's password is taken out of every shell's
-    environment. Not stopped, and said so in docs/reference.md: a worker that reads the password from the process list and
-    uses the server's terminal route (`/api/pty` passes no hook), starts a server of its own, or runs a script.
-    A shell tool call passes both hooks, so hw-deny runs twice for it: the second run is what checks the routes.
-    A hw-deny that cannot run denies. OpenCode has no hook that can refuse a turn end, so there is no stop-guard here;
-    a finish that was skipped still shows up as `done:` without a recorded finish. V1 is not supported: a V1 server
-    ignores this file, and spawn's canary then refuses the worker."""
-    plugin = Path(directory) / "plugins" / "hw-deny" / "index.js"
-    plugin.parent.mkdir(parents=True, exist_ok=True)
-    plugin.write_text(f"""import {{ Plugin }} from "@opencode/plugin";
-import {{ spawnSync }} from "node:child_process";
-
-const ENV = {json.dumps(dict(env))};
-const DENY_TOOLS = {json.dumps(list(deny_tools))};
-
-export default Plugin.define({{
-  id: "hw.deny",
-  async setup(ctx) {{
-    const check = (tool, input) => {{
-      const res = spawnSync({json.dumps(hook_command(hw_home))}, [], {{
-        input: JSON.stringify({{ tool_name: tool, tool_input: input, cwd: ctx.location.directory }}),
-        encoding: "utf-8",
-        env: {{ ...process.env, ...ENV }},
-      }});
-      if (res.status !== 0) throw new Error((res.stderr || res.stdout || "hw-deny could not run").trim());
-    }};
-    await ctx.tool.hook("execute.before", (event) => {{
-      if (DENY_TOOLS.includes(event.tool)) throw new Error(`hw-deny: the tool ${{event.tool}} is denied to a worker`);
-      check(event.tool, event.input);
-    }});
-    await ctx.shell.hook("create.before", (event) => {{
-      delete event.env.OPENCODE_PASSWORD;
-      check("shell", {{ command: event.command, workdir: event.cwd }});
-    }});
-  }},
-}});
-""")
-    return Path(directory)
 
 
 def coordinator_plugin(directory, hw_home, env):

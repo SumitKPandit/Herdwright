@@ -20,6 +20,7 @@ from _e2e import World, store
 from test_hw import throwaway_checkout
 from test_hw_assign import HOME, AssignCase, FakeOpenCodeServer
 from test_terminal_only import APP_VARIABLE
+import hwopencode
 
 
 class FakeProcess:
@@ -53,10 +54,10 @@ class CoordinatorCase(AssignCase):
             self.tui.append((command, env, (self.profile / ".cache" / "coordinator.json").exists()))
             return 3
 
-        self.z.OPENCODE_SERVER_SECONDS = 0  # a server that is down is given up on at once
+        self.enterContext(patch.object(hwopencode, "_SERVER_SECONDS", 0))  # a server that is down is given up on at once
 
         for target, kwargs in (
-            (self.z, {"attribute": "opencode_api", "side_effect": lambda *a, **k: self.server(*a, **k)}),
+            (hwopencode, {"attribute": "_api", "side_effect": lambda *a, **k: self.server(*a, **k)}),
             (self.z.subprocess, {"attribute": "Popen", "side_effect": popen}),
             (self.z.subprocess, {"attribute": "call", "side_effect": call}),
         ):
@@ -1032,7 +1033,7 @@ class WakeTests(CoordinatorCase):
             limit = re.search(r"\?limit=(\d+)$", path)
             return listed[: int(limit.group(1))] if limit else listed
 
-        return patch.object(self.z, "opencode_api", side_effect=api), calls
+        return patch.object(hwopencode, "_api", side_effect=api), calls
 
     def queue_sql(self, statement):
         with contextlib.closing(self.z.db()) as conn:
@@ -1063,7 +1064,7 @@ class WakeTests(CoordinatorCase):
     def test_an_acked_event_or_an_unanswering_server_shows_nothing_again(self):
         shown = self.z.queue_add(["S1 asks"])
         self.z.queue_receipt(shown, {"via": "api", "message": "msg_9"})
-        down = patch.object(self.z, "opencode_api", side_effect=OSError("connection refused"))
+        down = patch.object(hwopencode, "_api", side_effect=OSError("connection refused"))
         with down:
             self.assertEqual(self.z.deliver(self.z.due_by_reply(self.RECORD)), [])
         ended, calls = self.session_messages(("msg_11", "idle"), ("msg_9", "user"))

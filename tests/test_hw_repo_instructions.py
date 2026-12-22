@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import _load
 from test_hw_assign import HOME, AssignCase
+import hwclaude
 
 TRUST_SCREEN = " Accessing workspace:\n ❯ No, exit\n   Yes, I trust this folder\n Enter to confirm · Esc to cancel"
 IMPORT_SCREEN = (
@@ -136,7 +137,7 @@ class StartupDialogTests(AssignCase):
         self.mock_run.side_effect = run
         self.mock_herdr_json.side_effect = lambda args: {"result": {"agent": {"agent_status": "blocked"}}}
         with patch.object(self.z.time, "monotonic", side_effect=iter(range(0, 10000, 10)).__next__):  # 10 s a look
-            self.assertEqual(self.z.answer_start_dialogs("build-t20", started=False, seconds=60), ([self.z.START_DIALOGS[1]], False))
+            self.assertEqual(self.z.answer_start_dialogs("build-t20", started=False, seconds=60), ([hwclaude.DIALOGS[1]], False))
         self.assertEqual(keys, [["enter"]])
 
     def test_an_unknown_dialog_is_left_blocked_for_hw(self):
@@ -394,7 +395,7 @@ class LaunchTests(AssignCase):
 
     def test_the_per_session_settings_only_add_the_deny_list_hooks_and_compaction(self):
         kit, _ = self.z.hat_kit("build", 7, "build-t20", self.worktree)
-        cli = self.z.claude_launch("build-t20", None, None, kit)
+        cli = hwclaude.launch("build-t20", None, None, kit)
         settings = json.loads(Path(cli[cli.index("--settings") + 1]).read_text())
         self.assertEqual(sorted(settings), ["autoCompactEnabled", "autoCompactWindow", "hooks", "permissions"])
         self.assertEqual(sorted(settings["permissions"]), ["deny"])  # no allow list, no mode: the repo's own stay

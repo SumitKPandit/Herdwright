@@ -34,13 +34,11 @@ STILL_TO_MOVE = {
     ("lib/hw/board.py", "opencode_last_model"),
     ("lib/hw/configure.py", "cmd_start"),
     ("lib/hw/memory.py", "ask_model"),
-    ("lib/hw/spawn.py", "cmd_spawn"),
-    ("lib/hw/spawn.py", "hat_kit"),
+    ("lib/hw/reports.py", "due_by_reply"),
+    ("lib/hw/reports.py", "wake_coordinator"),
     ("lib/hw/store.py", "cmd_first_run"),
     ("lib/hw/watch.py", "cmd_watch"),
     ("lib/hwconductor.py", "fresh_session_args"),
-    ("lib/hwrunner.py", "start_claude"),
-    ("lib/hwrunner.py", "start_opencode"),
 }
 
 

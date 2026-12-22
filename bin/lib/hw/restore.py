@@ -5,7 +5,7 @@
 
 
 def session_runtime(s):
-    return "opencode" if (s["claude_session_id"] or "").startswith(history.OPENCODE_PREFIX) else "claude"
+    return hwagents.of_session(s["claude_session_id"]).KEY
 
 
 def was_restored(s, pane):
@@ -22,19 +22,13 @@ def was_restored(s, pane):
 
 def kit_running(s):
     """True when the process in the session's pane is its agent as spawn starts it, False when it is not (a bare resume,
-    a shell), None when herdr cannot tell. A Claude worker is known by its own settings file, an OpenCode one by the
-    session its TUI is attached to on a server of its own."""
+    a shell), None when herdr cannot tell. The runtime's adapter knows its own (runs_kit)."""
     r = hwrunner.pane_bounded("process-info", "--pane", s["pane_id"])
     try:
         argvs = [p.get("argv") or [] for p in json.loads(r.stdout)["result"]["process_info"]["foreground_processes"]]
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
-    opencode = session_runtime(s) == "opencode"
-    program, flag, value = ("opencode", "--session", s["claude_session_id"]) if opencode else ("claude", "--settings", str(claude_settings_file(s["agent"])))
-    return any(
-        any(Path(a).name == program for a in argv[:2]) and flag in argv and argv[argv.index(flag) + 1 :][:1] == [value] and (not opencode or "--server" in argv)
-        for argv in argvs
-    )
+    return hwagents.AGENTS[session_runtime(s)].runs_kit(argvs, hats_folder(), s["agent"], s["claude_session_id"])
 
 
 def restore_problem(s):
@@ -75,16 +69,17 @@ def start_again(conn, s, workspaces):
     conn.execute("UPDATE sessions SET workspace_id=?, pane_id=?, terminal_id=NULL, updated_at=? WHERE id=?", (workspace, pane_id, now(), s["id"]))
     conn.commit()
     hwrunner.close_workspace(workspaces[0])  # herdr keeps the old agent's name on it
-    if runtime == "opencode":
-        _, failure = start_opencode(s["agent"], pane_id, s["worktree"], kit, s["model"], s["effort"], session)
+    adapter = hwagents.AGENTS[runtime]
+    if adapter.start:
+        _, failure = adapter.start(s["agent"], pane_id, s["worktree"], kit, s["model"], s["effort"], session, die=die)
     else:
-        launch = [*claude_launch(s["agent"], s["model"], s["effort"], kit), "--resume", session]
-        _, _, failure = start_claude_agent(s["agent"], pane_id, launch)
+        launch = adapter.launch(s["agent"], s["model"], s["effort"], kit, session, resume=True)
+        _, _, failure = start_typed_agent(adapter, s["agent"], pane_id, launch)
     if not failure:
         time.sleep(RESTART_SETTLE_SECONDS)
     running = kit_running(dict(s) | {"pane_id": pane_id})
-    # the pane is closed on a failure, so what it shows is kept here; an OpenCode failure says why itself
-    if (failure and runtime == "claude") or (not failure and running is False):
+    # the pane is closed on a failure, so what it shows is kept here; a failed start of its own server says why itself
+    if (failure and not adapter.start) or (not failure and running is False):
         why = (failure or "the agent quit right after its start").split("\n")[0].split(" Inspect with")[0]
         says = pane_says(pane_id)
         return f"{why}; its pane shows: {says}" if says else why

@@ -25,6 +25,8 @@ from unittest.mock import patch
 import _load  # noqa: F401  (drops a worker session's HW_* variables; puts bin/lib on sys.path)
 
 from test_hw_tokens import ProfileCase
+import hwclaude
+import hwopencode
 
 sys.path.insert(0, str(Path(__file__).parent / "fakes"))
 import store  # noqa: E402
@@ -193,7 +195,7 @@ class RealClaudeCode(WorkerCase):
     def run_claude(self, big):
         model = FakeModel(self, self.steps(big, "run_in_background"))
         kit, env = self.z.hat_kit("review", 7, "review-t20", self.work, brief=self.brief, plan=self.plan)
-        launch = self.z.claude_launch("review-t20", "claude-sonnet-5-6", None, kit)
+        launch = hwclaude.launch("review-t20", "claude-sonnet-5-6", None, kit)
         assert launch[:2] == ["--permission-mode", "auto"]
         run_env = self.environment(env) | {
             "ANTHROPIC_BASE_URL": model.url,
@@ -240,14 +242,14 @@ class RealOpenCode(WorkerCase):
             return subprocess.CompletedProcess(command, 0, "", "")
 
         tui = subprocess.CompletedProcess([], 0, "", "")
-        with patch.object(self.z.hwrunner, "run_in_pane", run_in_pane), patch.object(self.z.hwrunner, "start_opencode", return_value=tui):
-            session, problem = self.z.start_opencode("review-t20", "p1", self.work, kit, "fake/fake-tools", None)
+        with patch.object(self.z.hwrunner, "run_in_pane", run_in_pane), patch.object(self.z.hwrunner, "start_agent", return_value=tui):
+            session, problem = hwopencode.start("review-t20", "p1", self.work, kit, "fake/fake-tools", None, die=self.z.die)
         self.assertEqual(problem, "")
         time.sleep(2)  # as a real start, where the TUI's takes longer before the brief is admitted
         server = kit["opencode_server"]
-        self.z.opencode_api(server, "POST", f"/session/{session}/prompt", {"text": "Do the plan."})
-        self.z.opencode_api(server, "POST", f"/experimental/session/{session}/wait", timeout=150)
-        return model, self.z.opencode_api(server, "GET", f"/session/{session}/message")
+        hwopencode._api(server, "POST", f"/session/{session}/prompt", {"text": "Do the plan."})
+        hwopencode._api(server, "POST", f"/experimental/session/{session}/wait", timeout=150)
+        return model, hwopencode._api(server, "GET", f"/session/{session}/message")
 
     def test_a_worker_past_the_size_is_compacted_in_its_turn_and_goes_on(self):
         model, messages = self.run_opencode()
