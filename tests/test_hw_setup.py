@@ -428,7 +428,7 @@ class SetupCase(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 kept = "" if before is None else before.removesuffix("\n") + "\n"
                 self.assertEqual(zprofile.read_text(), kept + line)
-                self.assertRegex(r.stdout, r"(?m)^added +.*~/\.zprofile")
+                self.assertRegex(r.stdout, r"(?m)^added +.*~/\.zprofile.* find herdr: ")  # claude is elsewhere
                 again = self.in_a_terminal("y\n", missing=["herdr"])  # the same terminal: its PATH still lacks the folder
                 self.assertNotIn("added", again.stdout)
                 self.assertEqual(zprofile.read_text(), kept + line)
@@ -442,6 +442,7 @@ class SetupCase(unittest.TestCase):
                     (local / "claude").rename(self.root / "claude.aside")
                 r = self.in_a_terminal("", missing=[name], runtimes=() if name == "claude" else ("claude",))
                 self.assertEqual((r.returncode, zprofile.read_text()), (0, line), r.stdout)
+                self.assertIn(f"find {name}: ", r.stdout)
                 if name == "herdr":
                     (self.root / "claude.aside").rename(local / "claude")
         (local / "claude").unlink()

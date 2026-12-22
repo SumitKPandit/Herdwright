@@ -244,7 +244,11 @@ def open_coordinator(kit):
         session, problem = opencode_session(server, HW_HOME, "hw", kit["model"], kit["variant"])
         problem = problem or opencode_canary(server, session, hwdeny.PRETOOL_CANARY, "coordinator guard (bin/hw-pretool)")
     except (OSError, ValueError, KeyError, TypeError) as e:
-        problem = f"its OpenCode server at {server['url']} failed ({type(e).__name__}: {e}); its log: {server['log']}"
+        log = "" if kit["temporary"] else f"; its log: {server['log']}"  # a temporary kit's log goes with it
+        if isinstance(e, socket.timeout):
+            problem = f"the guard check timed out: its OpenCode server at {server['url']} did not answer in time{log}. Run `bin/hw coordinator` again."
+        else:
+            problem = f"its OpenCode server at {server['url']} failed ({type(e).__name__}: {e}){log}"
     except BaseException:  # a closed terminal or Ctrl-C during the canary turn must not leave the server behind
         process.terminate()
         raise
@@ -468,7 +472,8 @@ def cmd_runtime(args):
     if runtime not in installed:
         print(f"MISSING  the runtime: {runtime} is not installed")
         sys.exit(1)
-    derived = why == "the only one installed" and not (PROFILE_DIR / "profile.md").exists()  # nothing to keep before a profile
+    derived = why == "the only one installed" and not stored and not (PROFILE_DIR / "profile.md").exists()  # nothing to keep yet
     if runtime != stored and not derived:
         store_config(path, {"runtime": runtime})
-    print(f"runtime  {runtime} ({why}" + ("" if derived else f"; \"runtime\" in {path}") + ")")
+    gone = f"; was {stored}, which is not installed" if stored and stored not in installed else ""
+    print(f"runtime  {runtime} ({why}{gone}" + ("" if derived else f"; \"runtime\" in {path}") + ")")

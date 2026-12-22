@@ -10,7 +10,7 @@ while [ $# -gt 0 ]; do
       echo "the line that installs each missing one; on macOS, in a terminal, it asks once and installs what is missing"
       echo "(with no runtime it asks which one), waiting for Apple's installer, and logs OpenCode in when it installed it."
       echo "Elsewhere, or without a terminal, it only prints the lines. It installs its git guard hooks"
-      echo "(core.hooksPath=hooks) and settle the runtime the install uses: an installed one; with both installed it"
+      echo "(core.hooksPath=hooks) and settles the runtime the install uses: an installed one; with both installed it"
       echo "asks (in a terminal), or takes it from --runtime. With a profile it also asks once,"
       echo "in a terminal, what to call the assistant. It asks nothing about models: sessions run on the runtime's own"
       echo "default until you tell the assistant otherwise (bin/hw configure). Safe to re-run; what is set stays."
@@ -99,7 +99,9 @@ add_to_zprofile() {
   [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ] && echo >> "$file"
   # shellcheck disable=SC2016  # written as is: each shell that reads the file expands it
   line='export PATH="$HOME/.local/bin:$PATH"'
-  echo "$line" >> "$file" && echo "added    to ~/.zprofile, so later terminals find herdr and claude: $line"
+  names=
+  for tool in herdr claude; do [ -x "$HOME/.local/bin/$tool" ] && names="${names:+$names and }$tool"; done
+  echo "$line" >> "$file" && echo "added    to ~/.zprofile, so later terminals find $names: $line"
 }
 # Whether a tool, or Homebrew (brew), is there to use.
 found() {

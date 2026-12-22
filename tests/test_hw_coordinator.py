@@ -7,6 +7,7 @@ import json
 import re
 import os
 import shutil
+import socket
 import sqlite3
 import stat
 import subprocess
@@ -128,6 +129,7 @@ class RuntimeTests(CoordinatorCase):
         self.assertEqual(json.loads(path.read_text()), {"runtime": "opencode"})
         with self.installed("claude"):  # until it is gone: a stored runtime that is not installed traps nobody
             self.z.cmd_runtime(["--choose"])
+        self.assertIn("runtime  claude (the only one installed; was opencode, which is not installed; ", self.output.getvalue())
         self.assertEqual(json.loads(path.read_text()), {"runtime": "claude"})
         with self.installed("claude"):  # and one that is not installed is never stored, even when named
             self.dies(lambda: self.z.cmd_runtime(["--choose", "opencode"]), "MISSING  the runtime: opencode is not installed")
@@ -142,6 +144,12 @@ class RuntimeTests(CoordinatorCase):
             self.z.cmd_runtime(["--choose"])
         self.assertIn("runtime  opencode (the only one installed)", self.output.getvalue())
         self.assertFalse(path.exists())
+        self.settings({"runtime": "claude"})  # chosen before, gone now: switched even with no profile yet
+        with self.installed("opencode"):
+            self.z.cmd_runtime(["--choose"])
+        self.assertIn("runtime  opencode (the only one installed; was claude, which is not installed; ", self.output.getvalue())
+        self.assertEqual(json.loads(path.read_text())["runtime"], "opencode")
+        path.unlink()
         with self.installed("claude", "opencode"):
             self.z.cmd_runtime(["--choose", "opencode"])
         template = json.loads((HOME / "profile.template" / "config" / "settings.json").read_text())
@@ -397,6 +405,26 @@ class CommandTests(CoordinatorCase):
             self.dies(lambda: self.z.cmd_coordinator([]), "the coordinator was not opened:", "the coordinator guard (bin/hw-pretool) is not live")
         self.assertEqual(self.tui, [])
         self.assertTrue(self.processes[0].stopped)
+
+    def test_a_guard_check_that_times_out_says_to_run_it_again_and_names_no_deleted_log(self):
+        answering = self.server
+
+        def slow(server, method, path, *args, **kwargs):
+            if path.endswith("/wait"):  # the canary turn
+                raise socket.timeout("timed out")  # not yet TimeoutError on Python 3.9
+            return answering(server, method, path, *args, **kwargs)
+
+        self.server = slow
+        for profile in (True, False):  # without one the log is in a temporary folder that goes with the server
+            with self.subTest(profile=profile), self.installed("opencode"):
+                if not profile:
+                    (self.profile / "profile.md").unlink()
+                self.dies(lambda: self.z.cmd_coordinator([]), "the guard check timed out", "Run `bin/hw coordinator` again")
+                log = re.search(r"log: (\S+?)\.? ", self.output.getvalue())
+                self.assertEqual(bool(log), profile, self.output.getvalue())
+                if log:
+                    self.assertTrue(os.path.exists(log[1]))
+        self.assertEqual(self.tui, [])
 
     def test_it_is_for_an_opencode_install_and_never_for_a_worker(self):
         self.settings({"runtime": "claude"})
