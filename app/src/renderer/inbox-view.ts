@@ -223,19 +223,19 @@ export class InboxView {
     byId("settings-view").hidden = kind !== "settings";
     byId("team-view").hidden = kind !== "team";
     byId("team-chat-view").hidden = kind !== "team-chat";
+    byId("worker-view").hidden = kind !== "worker";
+    byId("board-view").hidden = kind !== "board";
     if (kind === "settings") byId("settings-open").setAttribute("aria-current", "true");
     else byId("settings-open").removeAttribute("aria-current");
     this.settings.shown(kind === "settings");
     this.teamChat.shown(kind === "team-chat");
+    this.team.shown(kind === "team");
     if (kind === "settings") {
       byId("content-title").textContent = WORDS.title;
       byId("content-meta").textContent = "";
       this.drawnContent = key;
       return;
     }
-    byId("worker-view").hidden = kind !== "worker";
-    byId("board-view").hidden = kind !== "board";
-    this.team.shown(kind === "team");
     if (kind === "team") {
       byId("content-title").textContent = TEAM_WORDS.title;
       byId("content-meta").textContent = TEAM_WORDS.line;

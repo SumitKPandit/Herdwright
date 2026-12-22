@@ -1280,3 +1280,28 @@ for (const width of ["team720", "team1360"]) {
     assert.deepEqual(seen[width], { sideways: false, shown: true, roster: true, profile: true });
   });
 }
+
+// T519: the Team page's rules are scoped to it, and it keeps its layout.
+test("the Team page keeps its layout: cards span the list, the profile beside it, or below it when narrow", () => {
+  assert.deepEqual(seen.team1360Boxes, { fill: true, beside: true, below: false });
+  assert.equal(seen.team720Boxes.beside, false);
+  assert.equal(seen.team720Boxes.below, true);
+});
+
+test("Settings shows alone, and leaving it restores the view", () => {
+  const { settingsFromBoard: board, settingsFromTask: task, settingsFromWorker: worker } = seen;
+  assert.deepEqual([board.before.title, board.before.views], ["Board", ["board-view"]]);
+  assert.match(task.before.title, /^T\d+ /, "a task's detail was open");
+  assert.deepEqual(worker.before.views, ["worker-view"]);
+  assert.deepEqual([board.after, task.after, worker.after, seen.settingsFromWorkerKeys], Array(4).fill(["settings-view"]));
+  assert.deepEqual(seen.settingsToWorker, ["worker-view"]);
+});
+
+test("the model picker button is its natural width", () => {
+  const { drawn, natural } = seen.pickerWidth;
+  assert.ok(Math.abs(drawn - natural) < 1, `the button is ${drawn} px wide, its content ${natural} px`);
+});
+
+test("each teammate row in Settings spans the list", () => {
+  for (const name of ["settings1360Rows", "settings720Rows"]) assert.deepEqual(seen[name], { rows: 3, span: 3, lines: 3 }, name);
+});

@@ -178,6 +178,7 @@ const SCENARIOS = {
   pickerNoEffort: { choices: CHOICES, events: [...opener, model], probe: "probe.pickerNoEffort()" },
   pickerWaiting: { choices: CHOICES, events: [...opener, model, { type: "model-waiting", waiting: "Opus 5.5 · high" }], probe: "probe.pickerLine()" },
   pickerApplied: { choices: CHOICES, events: [...opener, model, { type: "model-waiting", waiting: "Opus 5.5 · high" }, { type: "model-waiting", waiting: null }], probe: "probe.pickerLine()" },
+  pickerWidth: { choices: CHOICES, events: [...opener, model], probe: "probe.pickerWidth()" }, // T519
   pickerFootReplying: { choices: CHOICES, events: [...opener, model, working], probe: "probe.pickerFoot()" },
   pickerFootIdle: { choices: CHOICES, events: [...opener, model, working, idle], probe: "probe.pickerFoot()" },
   pickerNone: { events: [...opener, model], probe: "probe.pickerLine()" },
@@ -316,6 +317,8 @@ const SCENARIOS = {
   teamNobody: { assistant: "Aria", settings: { team: none, state: { ...TEAM.state, team_mode: false } }, events: [idle], input: openTeam, probe: "probe.team()" },
   teamRefused: { assistant: "Aria", settings: { ...TEAM, team: { ...TEAM.team, problems: [{ file: "noname.md", problem: "the header has no `name:`" }] } }, events: [idle], input: openTeam, probe: "probe.team()" },
   teamCannotRead: { assistant: "Aria", settings: { problem: "no profile: run `bin/hw first-run`" }, events: [idle], input: openTeam, probe: "probe.teamCannotRead()" },
+  team720Boxes: { assistant: "Aria", settings: TEAM, width: 720, events: [idle], input: openTeam, probe: "probe.teamBoxes()" }, // T519: the Team page keeps its layout
+  team1360Boxes: { assistant: "Aria", settings: TEAM, events: [idle], input: openTeam, probe: "probe.teamBoxes()" },
   teamReading: { assistant: "Aria", settings: TEAM, events: [idle], probe: "probe.teamReading()" },
   teamFocus: { assistant: "Aria", settings: TEAM, events: [idle], input: openTeam, probe: "probe.teamFocus()" },
   teamLight: { assistant: "Aria", settings: TEAM, events: [idle], input: openTeam, probe: "probe.teamContrast()" },
@@ -325,12 +328,19 @@ const SCENARIOS = {
   settingsOpen: { settings: SETTINGS, events: [idle], input: openSettings, probe: "probe.settings()" },
   settingsToConversation: { settings: SETTINGS, events: opener, input: [...openSettings, ["press", "#conversation-rows .row"]], probe: "probe.settingsLeft()" },
   settingsToBoard: { settings: SETTINGS, columns: COLUMNS, events: [idle], input: [...openSettings, ["press", "#board-rows .row"]], probe: "probe.settingsLeft()" },
+  settingsToWorker: { settings: SETTINGS, workers: [session("S40", "build")], events: [idle], input: [["press", "#worker-rows .row"], ...openSettings, ["press", "#worker-rows .row"]], probe: "probe.views()" },
+  settingsFromBoard: { settings: SETTINGS, columns: COLUMNS, events: [idle], input: [["press", "#board-rows .row"]], probe: "probe.settingsFrom()" }, // T519
+  settingsFromTask: { settings: SETTINGS, columns: COLUMNS, events: [idle], input: [["press", "#board-rows .row"], ["press", "#board-view .task-card"]], probe: "probe.settingsFrom()" },
+  settingsFromWorker: { settings: SETTINGS, workers: [session("S40", "build")], events: [idle], input: [["press", "#worker-rows .row"]], probe: "probe.settingsFrom()" },
+  settingsFromWorkerKeys: { settings: SETTINGS, workers: [session("S40", "build")], events: [idle], input: [["press", "#worker-rows .row"], ["tabTo", "#settings-open"], ["key", "Enter"]], probe: "probe.views()" },
   settingsSave: { settings: SETTINGS, events: [idle], input: [...openGroup("go-aheads"), ["press", "[data-field='auto_merge']"]], probe: "probe.settingsSave()" },
   settingsRefused: { settings: SETTINGS, refuse: WORDS, events: [idle], input: [...openGroup("go-aheads"), ["press", "[data-field='auto_merge']"]], probe: "probe.settingsRefused()" },
   settingsGroups: { settings: SETTINGS, events: [idle], input: openSettings, probe: "probe.settingsGroups()" },
   settingsModels: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openGroup("models"), ["tabTo", "[data-field='model:qa']"], ["type", "Haiku"]], probe: "probe.settingsModels()" },
   settingsNoModels: { settings: SETTINGS, events: [idle], input: openGroup("models"), probe: "probe.settingsNoModels()" },
   settingsTeam: { settings: SETTINGS, choices: CHOICES, events: [idle], input: openSettings, probe: "probe.settingsTeam()" },
+  settings720Rows: { settings: SETTINGS, width: 720, events: [idle], input: openSettings, probe: "probe.rosterRows()" }, // T519
+  settings1360Rows: { settings: SETTINGS, events: [idle], input: openSettings, probe: "probe.rosterRows()" },
   settingsNobody: { settings: { ...SETTINGS, team: { ...SETTINGS.team, teammates: [], former: [] }, state: { ...SETTINGS.state, team_mode: false } }, choices: CHOICES, events: [idle], input: openSettings, probe: "probe.settingsTeam()" },
   rosterAdd: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-add]"]], probe: "probe.roster()" },
   rosterAddFaces: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-add]"], ["press", "[data-show-others]"], ["press", "[data-trait-chip='warm'] input"], ["press", "[data-upload]"]], probe: "probe.roster()" },
@@ -902,6 +912,31 @@ const PROBE = `window.probe = (() => {
       return ratios;
     },
     teamLayout: () => { const view = $("#team-view"); return { sideways: view.scrollWidth > view.clientWidth || document.body.scrollWidth > window.innerWidth, shown: shown(view), roster: shown($("#team-roster")), profile: shown($("#team-profile")) }; },
+    // T519: where things land
+    views: () => ["conversation", "board-view", "settings-view", "team-view", "team-chat-view", "worker-view"].filter((id) => shown($("#" + id))),
+    settingsFrom: async () => {
+      const before = { title: $("#content-title").textContent, views: probe.views() };
+      $("#settings-open").click();
+      await sleep(150);
+      return { before, after: probe.views() };
+    },
+    rosterRows: () => {
+      const list = $("#settings-detail .roster").getBoundingClientRect();
+      const rows = $$("#settings-detail .roster .mate-row").map((r) => r.getBoundingClientRect());
+      return { rows: rows.length, span: rows.filter((r) => Math.abs(r.width - list.width) < 1).length, lines: new Set(rows.map((r) => Math.round(r.top))).size };
+    },
+    pickerWidth: () => {
+      const pick = $("#model-line .pick"), drawn = pick.getBoundingClientRect().width;
+      pick.style.width = "max-content";
+      const natural = pick.getBoundingClientRect().width;
+      pick.style.width = "";
+      return { drawn, natural };
+    },
+    teamBoxes: () => {
+      const list = $("#team-roster").getBoundingClientRect(), profile = $("#team-detail").getBoundingClientRect();
+      return { fill: $$("#team-roster .pick").every((c) => Math.abs(c.getBoundingClientRect().width - c.parentElement.getBoundingClientRect().width) < 1),
+        beside: profile.left >= list.right, below: profile.top >= list.bottom };
+    },
     // T487: the Settings page
     settings: () => ({ title: $("#content-title").textContent, page: shown($("#settings-view")), chat: shown($("#conversation")), board: shown($("#board-view")),
       selected: $$(".row[aria-current='true'], #settings-open[aria-current='true']").map((el) => el.id || el.className), entry: $("#settings-open")?.closest(".list-foot") !== null,
