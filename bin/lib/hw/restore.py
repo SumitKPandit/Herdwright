@@ -91,7 +91,7 @@ def start_again(conn, s, workspaces):
     if not failure:
         time.sleep(RESTART_SETTLE_SECONDS)
     running = kit_running(dict(s) | {"pane_id": pane_id})
-    if running is False:
+    if running is False and (runtime == "claude" or not failure):  # an OpenCode failure before its TUI says why itself
         why, says = (failure or "the agent quit right after its start").split("\n")[0], pane_says(pane_id)
         return f"{why}; its pane shows: {says}" if says else why
     if not failure:
