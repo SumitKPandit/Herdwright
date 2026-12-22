@@ -30,14 +30,9 @@ def kit_running(s):
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
     opencode = session_runtime(s) == "opencode"
-    program, flag, value = (
-        ("opencode", "--session", s["claude_session_id"]) if opencode else ("claude", "--settings", str(claude_settings_file(s["agent"])))
-    )
+    program, flag, value = ("opencode", "--session", s["claude_session_id"]) if opencode else ("claude", "--settings", str(claude_settings_file(s["agent"])))
     return any(
-        any(Path(a).name == program for a in argv[:2])
-        and flag in argv
-        and argv[argv.index(flag) + 1 :][:1] == [value]
-        and (not opencode or "--server" in argv)
+        any(Path(a).name == program for a in argv[:2]) and flag in argv and argv[argv.index(flag) + 1 :][:1] == [value] and (not opencode or "--server" in argv)
         for argv in argvs
     )
 
@@ -45,10 +40,7 @@ def kit_running(s):
 def restore_problem(s):
     """Why session `s` must not be prompted now because of a restart, or None."""
     if was_restored(s, pane_record(s["pane_id"])) and not kit_running(s):
-        return (
-            f"refused: S{s['id']} was brought back by a restart without its kit and is not restarted yet; "
-            "the watcher or `bin/hw start` restarts it"
-        )
+        return f"refused: S{s['id']} was brought back by a restart without its kit and is not restarted yet; the watcher or `bin/hw start` restarts it"
     return None
 
 
@@ -91,8 +83,10 @@ def start_again(conn, s, workspaces):
     if not failure:
         time.sleep(RESTART_SETTLE_SECONDS)
     running = kit_running(dict(s) | {"pane_id": pane_id})
-    if running is False and (runtime == "claude" or not failure):  # an OpenCode failure before its TUI says why itself
-        why, says = (failure or "the agent quit right after its start").split("\n")[0], pane_says(pane_id)
+    # the pane is closed on a failure, so what it shows is kept here; an OpenCode failure says why itself
+    if (failure and runtime == "claude") or (not failure and running is False):
+        why = (failure or "the agent quit right after its start").split("\n")[0].split(" Inspect with")[0]
+        says = pane_says(pane_id)
         return f"{why}; its pane shows: {says}" if says else why
     if not failure:
         terminal = resume_nothing(pane_id, runtime, session)

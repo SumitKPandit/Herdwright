@@ -352,7 +352,7 @@ def settle_turn(conn, s, screen, alerts, line, seq, recent, said):
     asked = seen.pop("status_asked", {})  # a turn end closes the turn's asking
     block = parse_block(recent or screen)
     wait = turn_wait(s, block, said)
-    if wait:  # this turn's wait, whatever its words
+    if wait and wait["fingerprint"] != seen.get("dead_wait"):  # this turn's wait, whatever its words
         seen.pop("lapse", None)
         seen["block"], seen["nudges"], seen["waiting"] = wait["fingerprint"], 0, " ".join(wait["text"].split())
         log_event(conn, s["task_id"], "waiting", f"S{s['id']} waiting: {seen['waiting']}")
@@ -468,6 +468,7 @@ def lapse_tick(s, state, seq, alerts):
     if is_young(s) or time.time() - lapse["since"] < LAPSE_GRACE:
         return None
     seen.pop("lapse")
+    seen.pop("dead_wait", None)  # from the nudge on, the same words are a wait again
     if not seen.get("nudges"):
         seen["nudges"] = 1
         hwrunner.prompt(s["agent"], LAPSE_NUDGE)

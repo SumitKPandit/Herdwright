@@ -82,7 +82,17 @@ def new_pane(state, cwd, env=None, label="", shell_pid=None, busy=0):
     state["next"] += 1
     pane = f"{ws}:p1"
     state["workspaces"][ws] = {"pane": pane, "label": label}
-    state["panes"][pane] = {"workspace_id": ws, "cwd": str(cwd), "env": dict(env or {}), "shell_pid": shell_pid, "foreground": [], "busy": busy, "agent": None, "resume": None, "terminal_id": terminal_id()}
+    state["panes"][pane] = {
+        "workspace_id": ws,
+        "cwd": str(cwd),
+        "env": dict(env or {}),
+        "shell_pid": shell_pid,
+        "foreground": [],
+        "busy": busy,
+        "agent": None,
+        "resume": None,
+        "terminal_id": terminal_id(),
+    }
     return ws, pane
 
 

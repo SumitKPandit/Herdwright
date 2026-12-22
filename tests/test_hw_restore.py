@@ -225,6 +225,22 @@ class RestartTests(LoopCase):
         self.w.watch_ticks(4)
         self.assertEqual(len(self.w.rows("SELECT id FROM questions")), 1)
 
+    def test_a_wait_the_dead_process_left_is_nudged_after_a_restart(self):
+        """The restart killed the run it waited on, and the resumed conversation shows the wait again. After the nudge
+        the same words are a wait of the new process."""
+        wait = {"block": "WAITING", "text": "the full test suite, in the background"}
+        s = self.w.started(BRANCH, turns=[[wait]])
+        self.w.age_sessions()  # no longer new: an idle worker with no report is nudged
+        self.w.watch_ticks(2)  # the wait is seen
+        screen = self.w.agent(s["agent"])["screen"]
+        self.w.restart()
+        self.w.script(default={"start": {"screen": screen}, "turns": [[wait]]})
+        self.w.watch_ticks(3)
+        self.w.age_lapses()  # none is pending when the old wait counts as this turn's
+        self.w.watch_ticks(5)
+        self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 1, self.w.events("auto"))  # the one nudge
+        self.assertEqual(len(self.w.events("waiting")), 2, self.w.events("waiting"))  # before the restart, and after the nudge
+
     def test_a_restart_whose_agent_exits_after_its_start_is_reported_as_failed(self):
         """`claude --resume` of a conversation it cannot find is ready for a moment, says so, and exits."""
         s = self.w.started(BRANCH)
@@ -237,6 +253,18 @@ class RestartTests(LoopCase):
         self.assertIn("NOT restarted", told[0])
         self.assertIn(said, told[0])
         self.assertIsNone(self.w.pane_of(s["session"]))  # nothing of it is left running
+
+    def test_a_restarted_agent_that_is_not_ready_is_reported_with_what_its_pane_shows(self):
+        """The pane is closed with the failure, so the report is where its unknown dialog's text is kept."""
+        s = self.w.started(BRANCH)
+        self.w.script(default={"start": {"dialog": "Do you accept the new terms?"}})
+        self.w.restart()
+        self.w.watch_ticks(3)
+        told = restarted(self.w, s["session"])
+        self.assertEqual(len(told), 1, self.w.wakes())
+        self.assertIn("agent start did not report ready", told[0])
+        self.assertIn("Do you accept the new terms?", told[0])
+        self.assertNotIn("Inspect with", told[0])  # there is no pane left to read
 
     def test_a_restored_process_herdr_cannot_read_is_held(self):
         """Not known to be bare: not stopped, not prompted, not taken for gone."""

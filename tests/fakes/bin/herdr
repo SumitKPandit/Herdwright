@@ -93,7 +93,8 @@ def pane(args):
     if args[0] == "get":
         return ok({"type": "pane", "pane": store.pane_record(pane_id, found)})
     if args[0] == "read":
-        print("\n".join(found.get("screen", [])))
+        a = found["agent"]  # its screen is the terminal's while it runs
+        print("\n".join(a["screen"] if a and not a.get("bare") else found.get("screen", [])))
         return 0
     if args[0] == "process-info":
         if (a := found["agent"]) and a.get("exits"):
