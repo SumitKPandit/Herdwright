@@ -162,6 +162,8 @@ class RestartTests(LoopCase):
             with self.subTest(runtime=w.runtime):
                 s = w.started(BRANCH)
                 for lost in ("a new terminal (a live handoff)", "no terminal recorded (a session from before)"):
+                    with w.herdr_state() as state:
+                        state["panes"][s["pane"]]["resume"] = None  # the report never reached herdr
                     if lost.startswith("a new"):
                         with w.herdr_state() as state:
                             state["panes"][s["pane"]]["terminal_id"] = store.terminal_id()
@@ -170,6 +172,7 @@ class RestartTests(LoopCase):
                     w.watch_ticks(2)
                     row = w.session(s["session"])
                     self.assertEqual((row["pane_id"], row["terminal_id"]), (s["pane"], w.pane(s["pane"])["terminal_id"]), lost)
+                    self.assertEqual(w.pane(s["pane"])["resume"], ["true"], lost)
                 self.assertEqual(restarted(w, s["session"]), [])
 
     def test_a_restart_that_fails_leaves_nothing_running_and_says_so_once(self):
@@ -184,6 +187,68 @@ class RestartTests(LoopCase):
         self.assertEqual(len(told), 1, self.w.wakes())
         self.assertEqual(self.w.session(s["session"])["status"], "closed")
         self.assertTrue(Path(s["worktree"]).is_dir())
+
+    def test_an_old_done_is_not_reported_again_after_a_restart(self):
+        """The restart drops what belongs to the dead process only: the status file is not read again."""
+        s = self.w.started(BRANCH, turns=[done("Added the greeting", qa="ran it"), [WAIT]])
+        self.w.watch_once()
+        self.w.ack_all()
+        self.w.hw("prompt", s["session"], "One more thing")  # sent back to work, and cut off mid-turn
+        self.w.watch_ticks(2)
+        self.w.restart()
+        self.w.watch_ticks(3)
+        self.assertEqual([e["text"] for e in self.w.wakes() if "HW:DONE" in e["text"] and not e["acked"]], [])
+        self.assertEqual(self.w.session(s["session"])["status"], "running")
+
+    def test_an_answered_question_still_on_screen_is_not_asked_again(self):
+        s = self.w.started(BRANCH, turns=[ask("Red or blue?"), [WAIT]])
+        self.w.watch_once()
+        self.w.ack_all()
+        screen = self.w.agent(s["agent"])["screen"]
+        self.w.hw("relay", "Q1", "Blue.")
+        self.w.watch_ticks(2)
+        self.w.restart()
+        self.w.script(default={"start": {"screen": screen}})  # the resumed conversation shows the block again
+        self.w.watch_ticks(4)
+        self.assertEqual(self.w.rows("SELECT text FROM events WHERE text LIKE '%again%'"), [])
+        self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 0)  # nothing sent to the restarted process
+
+    def test_a_question_cut_off_before_its_turn_was_judged_is_asked_once(self):
+        """The status file's words and the screen block's differ: the pairing of the two outlives the restart."""
+        s = self.w.started(BRANCH, turns=[[WAIT]])
+        status = self.w.profile / ".cache" / "status" / f"{s['session']}.log"
+        status.parent.mkdir(parents=True, exist_ok=True)
+        status.write_text("needs-decision: Which colour, in short?\n")
+        self.w.watch_once()  # read while it works
+        self.w.restart()
+        self.w.script(default={"start": {"screen": ["HW:QUESTION", "1. Should the greeting be red or blue?"]}})
+        self.w.watch_ticks(4)
+        self.assertEqual(len(self.w.rows("SELECT id FROM questions")), 1)
+
+    def test_a_restart_whose_agent_exits_after_its_start_is_reported_as_failed(self):
+        """`claude --resume` of a conversation it cannot find is ready for a moment, says so, and exits."""
+        s = self.w.started(BRANCH)
+        said = "No conversation found with session ID: 1234"
+        self.w.script(default={"start": {"exit": said}})
+        self.w.restart()
+        self.w.watch_ticks(3)
+        told = restarted(self.w, s["session"])
+        self.assertEqual(len(told), 1, self.w.wakes())
+        self.assertIn("NOT restarted", told[0])
+        self.assertIn(said, told[0])
+        self.assertIsNone(self.w.pane_of(s["session"]))  # nothing of it is left running
+
+    def test_a_restored_process_herdr_cannot_read_is_held(self):
+        """Not known to be bare: not stopped, not prompted, not taken for gone."""
+        s = self.w.started(BRANCH)
+        (self.w.herdr / "herdr-refuses").write_text("pane process-info\n")
+        self.w.restart()
+        self.w.watch_ticks(25)
+        self.assertNotEqual(self.w.hw("prompt", s["session"], "Go on", check=False).returncode, 0)
+        row = self.w.session(s["session"])
+        self.assertEqual((row["pane_id"], row["status"]), (s["pane"], "running"))
+        self.assertEqual([c[:2] for c in store.read(self.w.herdr)["calls"]].count(["workspace", "create"]), 1)
+        self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 1)  # the brief only
 
     def test_the_resume_question_keeps_the_full_conversation(self):
         s = self.w.started(BRANCH)

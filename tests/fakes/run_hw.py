@@ -4,9 +4,10 @@ It loads `bin/hw` and `bin/lib` from a compiled cache in the test run's own fold
 so each start does not compile them again: Python's import system checks each cache against its source, and nothing
 is written in the repo. The programs `bin/hw` starts keep the no-bytecode environment.
 
-Three things differ from the shipped program: `spawn` waits 2 s instead of 30 s for a pane whose shell stays busy
+Four things differ from the shipped program: `spawn` waits 2 s instead of 30 s for a pane whose shell stays busy
 (PANE_SHELL_SECONDS), so a test of a shell that never becomes free waits little; it gives no pause to a new pane's
-shell before an OpenCode start (SPAWN_SHELL_SECONDS), as a pane of the fake herdr has no shell to wait for; and the
+shell before an OpenCode start (SPAWN_SHELL_SECONDS), as a pane of the fake herdr has no shell to wait for; a restart
+waits none to see that its agent stayed (RESTART_SETTLE_SECONDS); and the
 long-lived watcher `start` arms looks every 0.1 s instead of 3 s (WATCH_SECONDS), so a test waiting for its looks
 waits little. The waits of the watcher and its keeper (the turn-end hook's least time, an idle pane, a wake on its way, a
 restart) are short too. Every other wait is the product's own.
@@ -41,6 +42,7 @@ hw = importlib.util.module_from_spec(importlib.util.spec_from_loader("hw", loade
 loader.exec_module(hw)
 hw.PANE_SHELL_SECONDS = 2  # still above the 1 s a test's two busy answers take
 hw.SPAWN_SHELL_SECONDS = 0
+hw.RESTART_SETTLE_SECONDS = 0  # the fake agent that quits after its start is gone when its pane is first asked for
 hw.WATCH_SECONDS = float(os.environ.get("FAKE_WATCH_SECONDS", 0.1))  # a test that needs the user's 3 s says so
 hw.ARM_MIN_SECONDS = 0  # the turn-end hook need not outwait a Stop phase here
 hw.PANE_IDLE_SECONDS = 0.5

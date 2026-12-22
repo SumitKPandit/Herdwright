@@ -74,6 +74,7 @@ from _e2e import BASE, FILL, HANG_SECONDS, HOME, MODELS, REPO, RUN_HW, LoopCase,
 BRANCH = "task/demo"
 FINISH = {"run": ["{bin}/hw-employee", "finish"]}
 TRUST_DIALOG = "Do you trust the files in this folder?\n❯ 1. Yes, I trust this folder\n  2. No, exit"
+REPOSITORY_TRUST_DIALOG = TRUST_DIALOG.replace("this folder", "this repository")  # how Claude Code words it for a repository new to it
 PERMISSION_PROMPT = "Bash(rm -rf build)\nDo you want to proceed?\n❯ 1. Yes\n  2. No"
 # a small task's build writes its own plan, test first, with every step ticked but the one `finish` ticks
 PLANNED = [{"plan": ["Do the work"], "test_first": True}, {"tick": "all"}]
@@ -309,11 +310,13 @@ class Spawn(LoopCase):
     def test_the_trust_dialog_of_a_new_worktree_is_accepted(self):
         if self.RUNTIME != "claude":
             self.skipTest("the folder-trust dialog is Claude Code's: OpenCode v2.2.7 opened a new folder without one")
-        s = self.w.started(BRANCH, start={"dialog": TRUST_DIALOG})
-        agent = self.w.agent(s["agent"])
-        self.assertEqual(agent["keys"], [["down", "enter"]])
-        self.assertEqual(len(agent["prompts"]), 1)
-        self.assertEqual(self.w.session(s["session"])["status"], "running")
+        for branch, dialog in ((BRANCH, TRUST_DIALOG), ("task/other", REPOSITORY_TRUST_DIALOG)):
+            with self.subTest(dialog=dialog):
+                s = self.w.started(branch, start={"dialog": dialog})
+                agent = self.w.agent(s["agent"])
+                self.assertEqual(agent["keys"], [["down", "enter"]])
+                self.assertEqual(len(agent["prompts"]), 1)
+                self.assertEqual(self.w.session(s["session"])["status"], "running")
 
     def claude_start_only(self):
         if self.RUNTIME != "claude":

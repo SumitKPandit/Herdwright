@@ -61,6 +61,12 @@ def resume_nothing(pane_id, runtime, session):
     return pane.get("terminal_id") if isinstance(pane, dict) else None
 
 
+def pane_says(pane_id):
+    """The last two lines on the pane's screen (an agent that quit leaves its reason above the shell's prompt), or ""."""
+    screen = hwrunner.pane_bounded("read", pane_id, "--source", "recent-unwrapped", "--lines", "20").stdout
+    return " / ".join([line.strip() for line in screen.splitlines() if line.strip()][-2:])
+
+
 def start_again(conn, s, workspaces):
     """Start session `s`'s agent as spawn did, on the same conversation, in a new workspace (appended to `workspaces`),
     and close the restored one. Returns "" or why it did not start."""
@@ -83,7 +89,14 @@ def start_again(conn, s, workspaces):
         launch = [*claude_launch(s["agent"], s["model"], s["effort"], kit), "--resume", session]
         _, _, failure = start_claude_agent(s["agent"], pane_id, launch)
     if not failure:
-        conn.execute("UPDATE sessions SET terminal_id=? WHERE id=?", (resume_nothing(pane_id, runtime, session), s["id"]))
+        time.sleep(RESTART_SETTLE_SECONDS)
+    running = kit_running(dict(s) | {"pane_id": pane_id})
+    if running is False:
+        why, says = (failure or "the agent quit right after its start").split("\n")[0], pane_says(pane_id)
+        return f"{why}; its pane shows: {says}" if says else why
+    if not failure:
+        terminal = resume_nothing(pane_id, runtime, session)
+        conn.execute("UPDATE sessions SET terminal_id=? WHERE id=?", (terminal if running else None, s["id"]))  # NULL: looked at again
         conn.commit()
     return failure
 
@@ -117,8 +130,9 @@ def restore_sessions(conn):
                 if not was_restored(s, pane):
                     continue
                 running = kit_running(s)
-                if running:  # a live handoff, or a session from before terminals were recorded
-                    conn.execute("UPDATE sessions SET terminal_id=? WHERE id=?", (pane["terminal_id"], s["id"]))
+                if running:  # a live handoff, a session from before terminals were recorded, or a restart cut short
+                    terminal = resume_nothing(s["pane_id"], session_runtime(s), s["claude_session_id"])  # herdr may not know yet
+                    conn.execute("UPDATE sessions SET terminal_id=? WHERE id=?", (terminal, s["id"]))
                 elif running is None:
                     held.add(s["id"])
                 else:

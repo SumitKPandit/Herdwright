@@ -11,6 +11,8 @@ The fake herdr runs the wrapper once per thing that happens to the agent, named 
 The script is the JSON file $FAKE_AGENT_SCRIPT: {"<agent name>" or "*": {"start": {...}, "swallow": [n, ..],
 "turns": [[act, ..], ..]}}.
   start     {"dialog": "<text>"}: the CLI opens on a dialog and is `blocked` until keys ending in `enter` are pressed
+            {"screen": [line, ..]}: what the CLI shows at its start, as a resumed conversation does
+            {"exit": "<text>"}: the CLI is ready, then prints this and quits (seen once its pane's processes are asked for)
   swallow   prompt numbers (1 = the first) that stay unsent in the input box until `enter` is pressed
   turns     the acts of the turn each prompt starts, in order; a prompt past the last turn ends at once
 
@@ -53,7 +55,10 @@ def main(launch):
         with store.locked() as state:
             agent = state["panes"][pane_id]["agent"]
             agent["launch"] = launch
-            dialog = (script_for(agent).get("start") or {}).get("dialog")
+            start = script_for(agent).get("start") or {}
+            agent["screen"] += start.get("screen", [])
+            agent["exits"] = start.get("exit")
+            dialog = start.get("dialog")
             if dialog:
                 agent["dialog"] = dialog
                 agent["screen"] += dialog.splitlines()

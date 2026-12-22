@@ -12,7 +12,8 @@ It proves, and prints the evidence for:
 2. after a restart herdr types nothing of the agent into the pane: no claude runs there;
 3. `bin/hw start` brings it back with every launch flag, its HW_SESSION and the same conversation, and the same write is
    refused again;
-4. no coordinator start or manual reached the conversation.
+4. no coordinator start or manual reached the conversation;
+5. a restart of a conversation Claude Code does not have is reported as failed, with what the pane said.
 
 Claude Code's resume question is asked for by its thresholds and reported, not required: Claude Code 2.1.355 did not show
 it (2026-12-22). When it does, the full conversation must be the answer.
@@ -28,6 +29,7 @@ import tempfile
 import time
 import types
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import patch
 
@@ -104,11 +106,8 @@ class RestartSmoke(unittest.TestCase):
         self.z.__file__ = str(HOME / "bin/hw")
         with patch.dict(os.environ, {"HW_PROFILE_DIR": str(self.profile)}):
             exec(compile((HOME / "bin/hw").read_text(), self.z.__file__, "exec"), self.z.__dict__)
-        # Claude Code 2.1.355 words the trust question of a repository it has not seen so; spawn only knows "this folder"
-        trust = self.z.StartDialog("repository trust", "Yes, I trust this repository", ["down", "enter"], "accepted")
         # the coordinator's lock, watcher, board and checks of the user's checkout are not what this is about
         for target, kwargs in (
-            ("START_DIALOGS", {"new": [trust, *self.z.START_DIALOGS]}),
             ("require_lock", {}),
             ("require_capacity", {}),
             ("cmd_lock", {}),
@@ -247,6 +246,20 @@ class RestartSmoke(unittest.TestCase):
         for coordinator_text in ("Herdwright session start", "operating manual", "isCompactSummary"):
             self.assertNotIn(coordinator_text, text)
         self.say("conversation", f"{sid}: one transcript, no summary, no coordinator start or manual")
+
+        # a conversation Claude Code does not have: it is up for a moment, then quits
+        self.conn.execute("UPDATE sessions SET claude_session_id=?", (str(uuid.uuid4()),))
+        self.conn.commit()
+        self.stop_server()
+        self.start_server()
+        self.wait("the restored pane", lambda: herdr("pane", "get", row["pane_id"]).returncode == 0, 60)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            self.z.cmd_start([])
+        line = next((l for l in out.getvalue().splitlines() if "brought back" in l), out.getvalue())
+        self.say("start said of a conversation that is gone", line)
+        self.assertIn("S1 NOT restarted: ", line)
+        self.assertIn("No conversation found", line)
 
 
 if __name__ == "__main__":
