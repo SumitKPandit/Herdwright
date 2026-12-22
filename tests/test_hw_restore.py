@@ -90,7 +90,12 @@ class RestartTests(LoopCase):
 
     def test_a_claude_worker_comes_back_with_its_whole_kit_and_conversation(self):
         turn = [{"plan": ["Do the work", "Then more"]}, {"tick": 1}, {"write": "notes.txt", "text": "half done"}, WAIT]
+        # a rule its repository is left out of: the restart must write the rules spawn wrote, not the fuller set
+        (self.w.profile / "rules.md").write_text("# Rules\n\n## Deploy\n<!-- not in: demo -->\n- ship by hand\n")
         s = self.w.started(BRANCH, turns=[turn])
+        kit = [self.w.profile / ".cache" / "hats" / f"{s['agent']}-{name}" for name in ("rules.md", "settings.json")]
+        at_spawn = [f.read_text() for f in kit]
+        self.assertNotIn("ship by hand", at_spawn[0])
         before, env = self.w.agent(s["agent"])["argv"], self.w.pane(s["pane"])["env"]
         plan = self.w.profile / "briefs" / f"T{s['tid']}-demo-plan.md"
         ticked = plan.read_text()
@@ -100,6 +105,7 @@ class RestartTests(LoopCase):
         self.assert_back_with_its_kit(self.w, s, before)
         self.assertEqual(self.w.pane(self.w.session(s["session"])["pane_id"])["env"], env)
         self.assertEqual(env["HW_SESSION"], s["session"])
+        self.assertEqual([f.read_text() for f in kit], at_spawn)
         self.assertEqual(((Path(s["worktree"]) / "notes.txt").read_text(), plan.read_text()), ("half done", ticked))
         self.assertEqual(len(restarted(self.w, s["session"])), 1, self.w.wakes())
 
