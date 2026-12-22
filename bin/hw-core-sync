@@ -93,9 +93,12 @@ def sync_base(branch):
 
 def patch_ids(*revs):
     """[(patch id, commit)] for the non-merge commits in `revs`."""
-    log = git("log", "-p", "--no-merges", *revs).stdout
-    ids = subprocess.run(["git", "patch-id", "--stable"], cwd=HW_HOME, input=log, capture_output=True, text=True).stdout
-    return [tuple(line.split()) for line in ids.splitlines()]
+    # bytes throughout: a patch may hold a file that is not UTF-8
+    log = subprocess.run(["git", "log", "-p", "--no-merges", *revs], cwd=HW_HOME, capture_output=True)
+    if log.returncode != 0:
+        die(f"git log -p {' '.join(revs)} failed:\n{log.stderr.decode(errors='replace')}")
+    ids = subprocess.run(["git", "patch-id", "--stable"], cwd=HW_HOME, input=log.stdout, capture_output=True).stdout
+    return [tuple(line.split()) for line in ids.decode().splitlines()]
 
 
 def plan(branch, skips):

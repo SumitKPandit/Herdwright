@@ -2708,6 +2708,26 @@ class HwTests(unittest.TestCase):
         self.assertFalse(wt.exists())
         self.assertIn("removed worktree", self.output.getvalue())
 
+    def test_close_handles_an_uncommitted_deleted_or_changed_png(self):
+        """T532: finish_tick_only read the PNG from `git show` as UTF-8, so `close` died with UnicodeDecodeError."""
+        repo, wt = self.repo_with_worktree()
+        png = b"\x89PNG\r\n\x1a\n\x00"
+        for name in ("gone.png", "changed.png"):
+            (wt / name).write_bytes(png)
+        self.git(wt, "add", "."), self.git(wt, "commit", "-m", "images"), self.git(wt, "push", "-q", "origin", "feature/x")
+        (wt / "gone.png").unlink()
+        (wt / "changed.png").write_bytes(png + b"\x89")
+        conn = self.worktree_session(repo, wt)
+        with self.assertRaises(SystemExit):
+            self.closing(conn, repo)
+        self.assertIn("2 uncommitted file(s): changed.png, gone.png", self.output.getvalue())
+        self.assertEqual(self.status(conn), "running")
+        self.closing(conn, repo, "keep-worktree")
+        self.assertEqual(self.status(conn), "closed")
+        self.assertTrue(wt.exists())
+        self.closing(conn, repo, "force")
+        self.assertFalse(wt.exists())
+
     def test_close_keeps_a_worktree_with_unpushed_commits(self):
         repo, wt = self.repo_with_worktree()
         (wt / "b.txt").write_text("b")

@@ -37,15 +37,16 @@ class Result:
 
 
 def run_bounded(cmd, timeout=DEFAULT_TIMEOUT, cwd=None, env=None, **options):
-    """Run cmd with a hard time limit; never raises. A missing binary is returncode 127, a timeout is timed_out."""
+    """Run cmd with a hard time limit; never raises. A missing binary is returncode 127, a timeout is timed_out. A byte
+    that is not UTF-8 (a binary file in `git show` or a patch) is replaced."""
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env, timeout=timeout, **options)
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", cwd=cwd, env=env, timeout=timeout, **options)
         return Result(r.returncode, r.stdout, r.stderr)
     except subprocess.TimeoutExpired as e:
         return Result(
             124,
-            (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or ""),
-            (e.stderr or b"").decode() if isinstance(e.stderr, bytes) else (e.stderr or ""),
+            (e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or ""),
+            (e.stderr or b"").decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or ""),
             timed_out=True,
         )
     except FileNotFoundError:

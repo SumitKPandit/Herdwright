@@ -18,6 +18,12 @@ class HwlibTests(unittest.TestCase):
         self.assertTrue(r.timed_out)
         self.assertFalse(r.ok)
 
+    def test_run_bounded_never_raises_on_bytes_that_are_not_utf8(self):
+        write = "import sys, time; sys.stdout.buffer.write(b'a\\x89'); sys.stdout.flush(); time.sleep(float(sys.argv[1]))"
+        self.assertEqual(hwlib.run_bounded([sys.executable, "-c", write, "0"]).stdout, "a\ufffd")
+        r = hwlib.run_bounded([sys.executable, "-c", write, "5"], timeout=1)
+        self.assertEqual((r.timed_out, r.stdout), (True, "a\ufffd"))
+
     def test_cap_lines(self):
         out = hwlib.cap_lines([f"line {i}" for i in range(5)], limit=3)
         self.assertEqual(out, ["line 0", "line 1", "line 2", "... 2 more omitted"])

@@ -1133,6 +1133,25 @@ class CoreSyncCheckTests(unittest.TestCase):
             self.assertEqual(git("log", "-1", "--format=%s", "main").stdout.strip(), "core change")
             self.assertEqual(git("ls-remote", "origin").stdout, before)
 
+    def test_a_commit_of_a_file_that_is_not_utf8_reaches_main(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True, capture_output=True).stdout
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "t@t")
+            git("config", "user.name", "t")
+            script = Path(tmp) / "bin" / "hw-core-sync"  # a copy: the script checks the repo it lives in
+            script.parent.mkdir()
+            script.write_text((HOME / "bin" / "hw-core-sync").read_text())
+            git("add", ".")
+            git("commit", "-qm", "init")
+            git("checkout", "-qb", "profile/me")
+            (Path(tmp) / "logo.bin").write_bytes(b"\x89PNG\n")
+            git("add", "logo.bin")
+            git("commit", "-qm", "add a logo")
+            r = subprocess.run(["python3", str(script), "--apply"], capture_output=True, text=True, cwd=tmp)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(git("show", "main:logo.bin"), b"\x89PNG\n")
+
     def test_check_exits_2_off_a_profile_branch_so_callers_can_tell_it_from_waiting_commits(self):
         with tempfile.TemporaryDirectory() as tmp:
             git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True, capture_output=True, text=True)

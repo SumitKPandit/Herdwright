@@ -67,6 +67,13 @@ class Check(Repo):
         sha = self.commit("Add notes", "notes.txt", "one\ntwo\nmade for ACME\n")
         self.assert_refused(self.check(), f"{sha[:9]} notes.txt:3: matches 'acme'")
 
+    def test_a_file_that_is_not_utf8_is_still_scanned(self):
+        (self.repo / "logo.bin").write_bytes(b"\x89 made for acme\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "Add a logo")
+        sha = self.git("rev-parse", "HEAD")
+        self.assert_refused(self.check(), f"{sha[:9]} logo.bin:1: matches 'acme'")
+
     def test_a_term_in_a_commit_message_is_refused(self):
         sha = self.commit("Port the repo-x helper")
         self.assert_refused(self.check(), f"{sha[:9]} message: matches 're:repo-[a-z]'")
