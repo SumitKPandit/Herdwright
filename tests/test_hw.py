@@ -2116,6 +2116,7 @@ class HwTests(unittest.TestCase):
             "        hw.cmd_ack([line.split()[0].strip('[]')])\n"
         )
         env = os.environ | {"HW_PROFILE_DIR": str(self.root)}
+        self.z.db().close()  # there already, as in a real profile: processes that create it at once race on its migrations (T542)
         running = [
             subprocess.Popen(
                 [sys.executable, "-B", "-c", writer, str(HOME / "bin" / "hw"), name], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
