@@ -1,6 +1,8 @@
 """The real-shell helper (real_shell.Scratch) the guard tests hold their answers against: each case starts from the
 same scratch folder, whatever the case before it did there."""
 
+import contextlib
+import io
 import os
 import shutil
 import subprocess
@@ -60,10 +62,10 @@ class ScratchTests(unittest.TestCase):
     def test_a_failed_delete_names_every_path_left(self):
         left = [str(path) for path in self.s.top.rglob("*")]
         with mock.patch("real_shell.shutil.rmtree", side_effect=OSError(66, "Directory not empty")):
-            with self.assertRaises(OSError) as raised:
+            with contextlib.redirect_stdout(io.StringIO()) as printed, self.assertRaises(OSError) as raised:
                 self.s.fresh()
         self.assertEqual(raised.exception.errno, 66)
-        notes = "\n".join(getattr(raised.exception, "__notes__", []))
+        notes = "\n".join(getattr(raised.exception, "__notes__", [])) + printed.getvalue()  # printed before 3.11
         for path in left:
             self.assertIn(path, notes)
 

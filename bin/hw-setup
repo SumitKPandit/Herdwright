@@ -1,22 +1,35 @@
 #!/bin/sh
 # hw-setup — check Herdwright's prerequisites and, on macOS in a terminal after one yes, install the missing ones; install its git guard hooks. Safe to re-run.
-chosen=''
-case "$1" in
-  -h|--help)
-    echo "hw-setup: check Herdwright's prerequisites (herdr, git, gh, python3 and one runtime: claude or opencode) and name"
-    echo "the line that installs each missing one; on macOS, in a terminal, it asks once and installs what is missing"
-    echo "(Homebrew too, when gh or python3 needs it; with no runtime it asks which one), then runs gh auth login if"
-    echo "GitHub is not logged in. Elsewhere, or without a terminal, it only prints the lines. It installs its git guard hooks"
-    echo "(core.hooksPath=hooks) and settle the runtime the install uses: the one that is installed; with both or"
-    echo "neither installed it asks (in a terminal), or takes it from --runtime. With a profile it also asks once,"
-    echo "in a terminal, what to call the assistant. It asks nothing about models: sessions run on the runtime's own"
-    echo "default until you tell the assistant otherwise (bin/hw configure). Safe to re-run; what is set stays."
-    echo "  hw-setup [--runtime claude|opencode]"
-    exit 0;;
-  --runtime) [ -n "$2" ] && [ $# -eq 2 ] || { echo "usage: hw-setup [--runtime claude|opencode]" >&2; exit 2; }; chosen=$2;;
-  ?*) echo "usage: hw-setup [--runtime claude|opencode]" >&2; exit 2;;
-esac
+# docs/install.sh (the one pasted command) gets the code and runs this with --start.
+usage() { echo "usage: hw-setup [--runtime claude|opencode] [--start] | --github" >&2; exit 2; }
+chosen=''; start=; github=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help)
+      echo "hw-setup: check Herdwright's prerequisites (herdr, git, python3 and one runtime: claude or opencode) and name"
+      echo "the line that installs each missing one; on macOS, in a terminal, it asks once and installs what is missing"
+      echo "(with no runtime it asks which one), waiting for Apple's installer, and logs OpenCode in when it installed it."
+      echo "Elsewhere, or without a terminal, it only prints the lines. It installs its git guard hooks"
+      echo "(core.hooksPath=hooks) and settle the runtime the install uses: the one that is installed; with both or"
+      echo "neither installed it asks (in a terminal), or takes it from --runtime. With a profile it also asks once,"
+      echo "in a terminal, what to call the assistant. It asks nothing about models: sessions run on the runtime's own"
+      echo "default until you tell the assistant otherwise (bin/hw configure). Safe to re-run; what is set stays."
+      echo "In a terminal it asks for git's name and email when git has none."
+      echo "GitHub waits until a pull request needs it: --github installs gh (with Homebrew) and runs gh auth login."
+      echo "--start then opens Herdwright in herdr (bin/hw open)."
+      echo "  hw-setup [--runtime claude|opencode] [--start] | --github"
+      exit 0;;
+    --runtime) [ -n "$2" ] || usage; chosen=$2; shift;;
+    --start) start=1;;
+    --github) github=1;;
+    *) usage;;
+  esac
+  shift
+done
 cd "$(dirname "$0")/.." || exit 1
+# The folders the installers use, so what they install is found in this run. (HW_HOMEBREW_BINS: tests.)
+start_path=$PATH
+for folder in "$HOME/.local/bin" "$HOME/.opencode/bin" ${HW_HOMEBREW_BINS:-/opt/homebrew/bin /usr/local/bin}; do PATH="$PATH:$folder"; done
 darwin=; [ "$(uname -s)" = Darwin ] && darwin=1
 # Without Apple's command line tools, macOS's git and python3 are stubs that only open Apple's install dialog.
 apple_tools=1
@@ -25,7 +38,7 @@ homebrew_installer=https://raw.githubusercontent.com/Homebrew/install/HEAD/insta
 # The command that installs a tool on macOS: the one docs/reference.md#install gives, and the one setup runs.
 install_command() {
   case "$1" in
-    herdr) echo 'curl -fsSL https://releases.herdr.dev/app/install.sh | sh';;
+    herdr) echo 'curl -fsSL https://herdr.dev/install.sh | sh';;
     git) echo 'xcode-select --install';;
     gh) echo 'brew install gh';;
     python3) echo 'brew install python@3.14';;
@@ -40,6 +53,7 @@ install_line() {
     case "$1" in
       gh) echo "\`$(install_command gh)\`, then \`gh auth login\`";;
       claude) echo "\`$(install_command claude)\`, then run \`claude\` once to log in";;
+      python3) if [ -n "$apple_tools" ]; then echo "\`$(install_command python3)\`"; else echo "\`$(install_command git)\`"; fi;;
       *) echo "\`$(install_command "$1")\`";;
     esac
   else
@@ -57,43 +71,68 @@ present() {
   command -v "$1" >/dev/null 2>&1 || return 1
   case "$1" in git|python3) [ -n "$apple_tools" ];; esac
 }
-# Homebrew's installer leaves brew at its prefix, off PATH until the shell profile says otherwise. (HW_HOMEBREW_BINS: tests.)
-homebrew() {
-  command -v brew 2>/dev/null && return
-  for bin in ${HW_HOMEBREW_BINS:-/opt/homebrew/bin /usr/local/bin}; do
-    [ -x "$bin/brew" ] && { echo "$bin/brew"; return; }
-  done
-  return 1
-}
+tools="herdr git python3"; [ -n "$github" ] && tools=gh
 tools_missing() {
-  for tool in herdr git gh python3; do present "$tool" || return 0; done
-  ! present claude && ! present opencode
+  for tool in $tools; do present "$tool" || return 0; done
+  [ -z "$github" ] && ! present claude && ! present opencode
+}
+# Apple's installer returns at once and works in a window of its own: wait for the tools, until that window's app is
+# gone without them (or never showed in a minute).
+apple_installer() { pgrep -f 'Install Command Line Developer Tools' >/dev/null 2>&1; }
+wait_for_apple_tools() {
+  seen=; tries=0
+  until xcode-select -p >/dev/null 2>&1; do
+    if apple_installer; then
+      seen=1
+    elif [ -n "$seen" ] || [ "$tries" -ge 12 ]; then
+      xcode-select -p >/dev/null 2>&1; return
+    fi
+    tries=$((tries + 1)); sleep 5
+  done
+}
+# herdr and Claude Code install into ~/.local/bin, which a Mac's PATH does not hold: one line tells later terminals.
+add_to_zprofile() {
+  case ":$start_path:" in *":$HOME/.local/bin:"*) return;; esac
+  file=$HOME/.zprofile
+  grep -v '^[[:space:]]*#' "$file" 2>/dev/null | grep -qF '.local/bin' && return
+  [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ] && echo >> "$file"
+  # shellcheck disable=SC2016  # written as is: each shell that reads the file expands it
+  line='export PATH="$HOME/.local/bin:$PATH"'
+  echo "$line" >> "$file" && echo "added    to ~/.zprofile, so later terminals find herdr and claude: $line"
 }
 # Whether a tool, or Homebrew (brew), is there to use.
 found() {
-  if [ "$1" = brew ]; then homebrew >/dev/null; else present "$1"; fi
+  if [ "$1" = brew ]; then command -v brew >/dev/null 2>&1; else present "$1"; fi
 }
 # Run a tool's install line (its output shows as it runs), then say whether the tool is there now.
 install_tool() {
   name=$1; [ "$1" = brew ] && name=Homebrew
   command=$(install_command "$1")
   echo "install  $name: $command"
-  path=$PATH
-  case "$1" in gh|python3) brew=$(homebrew) && path="$(dirname "$brew"):$PATH";; esac
   if [ "$1" = brew ]; then
     # Homebrew's line runs `bash -c "$(curl ...)"`, which exits 0 when the download fails: download first.
     script=$(curl -fsSL "$homebrew_installer") && /bin/bash -c "$script"
   else
-    PATH=$path /bin/sh -c "set -o pipefail; $command"
+    /bin/sh -c "set -o pipefail; $command"
   fi
   status=$?
-  if [ "$status" -ne 0 ]; then
+  # `xcode-select --install` fails when Apple's window is open already: wait for that one.
+  if [ "$status" -ne 0 ] && { [ "$1" != git ] || ! apple_installer; }; then
     echo "FAILED   $name (exit $status): $command"
   elif [ "$1" = git ]; then
-    echo "         left for you: finish Apple's dialog, then run bin/hw-setup again"
+    echo "         waiting for Apple's installer: choose Install in its window (it takes some minutes)"
+    if wait_for_apple_tools; then
+      apple_tools=1; echo "ok       git"
+    else
+      echo "MISSING  git: Apple's tools were not installed: run bin/hw-setup again"
+    fi
   elif found "$1"; then
     echo "ok       $name"
-    [ "$1" = claude ] && { echo "         left for you: run claude once to log in"; runtime_login=1; }
+    case "$1" in herdr|claude) [ -x "$HOME/.local/bin/$1" ] && add_to_zprofile;; esac
+    if [ "$1" = opencode ]; then
+      echo "         log in to your model provider (opencode auth login)"
+      opencode auth login || { echo "MISSING  OpenCode login"; echo "         left for you: opencode auth login"; login_missing=1; }
+    fi
   else
     echo "MISSING  $name: installed, but not on PATH: open a new terminal and run bin/hw-setup again"
   fi
@@ -101,8 +140,8 @@ install_tool() {
 
 missing=0
 todo=
-runtime_login=
-for tool in herdr git gh python3; do
+login_missing=
+for tool in $tools; do
   if present "$tool"; then
     echo "ok       $tool"
   else
@@ -111,14 +150,17 @@ for tool in herdr git gh python3; do
 done
 # An install runs on one runtime, Claude Code or OpenCode: one of them is enough.
 runtimes=0
-for runtime in claude opencode; do
-  if command -v "$runtime" >/dev/null 2>&1; then
-    echo "ok       $runtime ($("$runtime" --version 2>/dev/null | head -n 1))"; runtimes=$((runtimes + 1))
-  fi
-done
+if [ -z "$github" ]; then
+  if present gh; then echo "ok       gh"; else echo "later    gh (only pull requests need it): bin/hw-setup --github"; fi
+  for runtime in claude opencode; do
+    if command -v "$runtime" >/dev/null 2>&1; then
+      echo "ok       $runtime ($("$runtime" --version 2>/dev/null | head -n 1))"; runtimes=$((runtimes + 1))
+    fi
+  done
+fi
 # On macOS, in a terminal, setup installs what is missing after one yes; otherwise it only prints the lines.
 asking=; [ -n "$darwin" ] && [ -t 0 ] && asking=1
-if [ "$runtimes" -eq 0 ]; then
+if [ -z "$github" ] && [ "$runtimes" -eq 0 ]; then
   echo "MISSING  a runtime: claude (Claude Code) or opencode (OpenCode)"
   echo "         install: $(install_line claude)"
   echo "         or: $(install_line opencode)"; missing=1
@@ -132,8 +174,9 @@ if [ "$runtimes" -eq 0 ]; then
   fi
 fi
 brewed=
-for tool in $todo; do case "$tool" in gh|python3) brewed="${brewed:+$brewed and }$tool";; esac; done
-if [ -n "$darwin" ] && [ -n "$brewed" ] && ! homebrew >/dev/null; then
+# Without Apple's tools, python3 comes with them: Homebrew is for gh, or for a python3 they did not bring.
+for tool in $todo; do case "$tool:$apple_tools" in gh:*|python3:1) brewed="${brewed:+$brewed and }$tool";; esac; done
+if [ -n "$darwin" ] && [ -n "$brewed" ] && ! found brew; then
   echo "MISSING  Homebrew (it installs $brewed)"; echo "         install: $(install_line brew)"; todo="$todo brew"
 fi
 if [ -n "$asking" ] && [ -n "$todo" ]; then
@@ -143,19 +186,25 @@ if [ -n "$asking" ] && [ -n "$todo" ]; then
     y|Y|yes|Yes|YES)
       for tool in git brew gh python3 herdr claude opencode; do
         case " $todo " in *" $tool "*) ;; *) continue;; esac
-        # Homebrew needs Apple's command line tools: its installs wait for the rerun after Apple's dialog.
+        found "$tool" && continue  # came with an earlier one: python3 with Apple's tools
+        # Homebrew needs Apple's command line tools.
         case "$tool" in brew|gh|python3) [ -z "$apple_tools" ] && continue;; esac
         install_tool "$tool"
       done
-      if tools_missing || [ -n "$runtime_login" ]; then missing=1; else missing=0; fi;;
+      if tools_missing || [ -n "$login_missing" ]; then missing=1; else missing=0; fi;;
   esac
 fi
-if present gh; then
+if [ -n "$github" ]; then
+  present gh || exit 1
   gh auth status >/dev/null 2>&1 || { [ -t 0 ] && gh auth login; }
+  gh auth status >/dev/null 2>&1 && { echo "ok       GitHub login"; exit "$missing"; }
+  echo "MISSING  GitHub login"; echo "         left for you: gh auth login"; exit 1
+fi
+if present gh; then
   if gh auth status >/dev/null 2>&1; then
     echo "ok       GitHub login"
   else
-    echo "MISSING  GitHub login"; echo "         left for you: gh auth login"; missing=1
+    echo "later    GitHub login (only pull requests need it): bin/hw-setup --github"
   fi
 fi
 
@@ -172,6 +221,19 @@ if present git; then
   fi
 fi
 
+# git signs each commit with a name and an email, and a new Mac has neither: `bin/hw first-run` commits the profile.
+if present git && [ -t 0 ]; then
+  for key in name email; do
+    git config --get "user.$key" >/dev/null && continue
+    value=
+    while [ -z "$value" ]; do
+      printf 'What %s should git put on your commits? ' "$key" >&2
+      read -r value || break
+    done
+    [ -n "$value" ] && git config --global "user.$key" "$value"
+  done
+fi
+
 profile="${HW_PROFILE_DIR:-$PWD/profile}"  # where bin/hw looks for it
 # The one runtime the install uses, stored in the profile's settings (also before onboarding has made the profile:
 # `bin/hw coordinator` reads it to open the first session on OpenCode).
@@ -182,9 +244,11 @@ fi
 if [ -f "$profile/profile.md" ]; then
   echo "ok       profile present at $profile (branch: $(git branch --show-current))"
   # What the user calls the assistant: asked once, in a terminal, and kept in the profile's settings.
-  echo "name     $(HW_PROFILE_DIR="$profile" bin/hw name --ask) (change it: bin/hw name --set <name>)"
-else
+  # (--start: the pasted command run again asks nothing.)
+  [ -n "$start" ] || echo "name     $(HW_PROFILE_DIR="$profile" bin/hw name --ask) (change it: bin/hw name --set <name>)"
+elif [ -z "$start" ]; then
   echo "note     no profile yet: start Herdwright here (inside herdr): it asks you for a name, makes your profile and asks for a first task. 'claude' on Claude Code,"
   echo "         'bin/hw coordinator' on OpenCode"
 fi
+[ -n "$start" ] && [ "$missing" -eq 0 ] && exec bin/hw open
 exit $missing

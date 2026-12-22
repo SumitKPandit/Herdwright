@@ -101,6 +101,7 @@ COMMANDS = {
     "repo": cmd_repo,
     "setup-done": cmd_setup_done,
     "coordinator": cmd_coordinator,
+    "open": cmd_open,
     "runtime": cmd_runtime,
     "memory": cmd_memory,
     "configure": cmd_configure,

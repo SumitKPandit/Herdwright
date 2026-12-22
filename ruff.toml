@@ -1,6 +1,6 @@
 # The Python formatter and linter that CI runs (.github/workflows/checks.yml) and that you can run here:
 #   ruff format . && ruff check .
-target-version = "py312"  # the lowest the code runs on: bin/hw-plan uses 3.12 f-string syntax. A later target rewrites `except (A, B):` to a form only 3.14 reads, and tests run the scripts with the system python
+target-version = "py39"  # the lowest the code runs on, Apple's own python3 (the python39 job in checks.yml). A later target rewrites `except (A, B):` to a form only 3.14 reads
 line-length = 160  # the width that changes the fewest lines of the existing code
 # Python scripts without a .py name; bin/hw-setup is a shell script.
 extend-include = ["bin/hw", "bin/hw-*", "tests/fakes/bin/*"]

@@ -411,6 +411,9 @@ class OpenHerdwrightTests(unittest.TestCase):
         """A set-up checkout with no profile, and a `claude` that only writes down how it was started."""
         w = World(self, runtime)
         (w.profile / "profile.md").unlink()
+        with store.locked(w.herdr) as state:  # the fake's own coordinator is one already open in this folder
+            state["panes"].clear()
+            state["workspaces"].clear()
         stub = w.root / "stub"
         stub.mkdir()
         self.started = w.root / "started.log"

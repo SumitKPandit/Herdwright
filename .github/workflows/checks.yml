@@ -1,5 +1,5 @@
 # Checks on every pull request to main: formatting, lint, the test suite and a secret scan.
-# The four job names are what the maintainer makes required in the repo's settings: do not rename them.
+# The job names are what the maintainer makes required in the repo's settings: do not rename them.
 # Reads no secret and holds no write access (the pull request's code runs here); every action is pinned to a full commit
 # and every downloaded tool to an exact version, because a moved tag must not change what runs. The same commands run
 # on your machine: see CONTRIBUTING.md.
@@ -45,7 +45,7 @@ jobs:
       - run: pip install ruff==0.17.8
       - run: ruff check .
       - run: python3 -m compileall -q bin tests
-      - run: shellcheck bin/hw-setup hooks/*
+      - run: shellcheck bin/hw-setup docs/install.sh hooks/*
       - name: Lint the workflow
         env:
           ACTIONLINT_VERSION: 1.7.12
@@ -78,6 +78,22 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
       - run: cd tests && python3 -B run_parallel.py
+
+  # Apple's own python3, 3.9, is what a Mac with only the command line tools has: the one command installs no other.
+  python39:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: The suite on the system's python3
+        run: |
+          mkdir -p "$RUNNER_TEMP/system-python"
+          ln -s /usr/bin/python3 "$RUNNER_TEMP/system-python/python3"
+          export PATH="$RUNNER_TEMP/system-python:$PATH"
+          python3 -c 'import sys; sys.exit(0 if sys.version_info[:2] == (3, 9) else "not Python 3.9: " + sys.version)'
+          cd tests && python3 -B run_parallel.py
 
   secrets:
     runs-on: ubuntu-latest

@@ -96,7 +96,7 @@ def fetch(url):
     require_github_pr_url(url)
     r = hwlib.run_bounded(hwpr.view_command(url), timeout=60)
     if not r.ok:
-        raise PrLookupError(f"gh pr view failed: {(r.stderr or r.stdout).strip()[:300]}")
+        raise PrLookupError(f"gh pr view failed: {(r.stderr or r.stdout).strip()[:300]}{hwpr.setup_hint()}")
     j = json.loads(r.stdout)
     requested = [(x.get("login") or x.get("slug") or "").lower() for x in j.get("reviewRequests") or []]
     reviewed = [(x.get("author") or {}).get("login", "").lower() for x in j.get("latestReviews") or []]
@@ -306,7 +306,13 @@ def cmd_create(a):
     if reason:
         print(f"hw-pr: not opened, the PR gate is not clean:\n{reason}", file=sys.stderr)
         return 1
-    return subprocess.run(["gh", "pr", "create", *a.gh_arguments], cwd=a.repo_dir).returncode
+    try:
+        code = subprocess.run(["gh", "pr", "create", *a.gh_arguments], cwd=a.repo_dir).returncode
+    except FileNotFoundError:  # no gh at all
+        code = 127
+    if code and (hint := hwpr.setup_hint()):
+        print(f"hw-pr: not opened{hint}", file=sys.stderr)
+    return code
 
 
 def build_parser():

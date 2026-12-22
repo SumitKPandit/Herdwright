@@ -140,10 +140,10 @@ class CapturedOutputTests(AssignCase):
         real_stderr = io.StringIO()
         with warnings.catch_warnings(), patch.object(sys, "__stderr__", real_stderr):
             warnings.simplefilter("always", ResourceWarning)
-            sqlite3.connect(":memory:")  # dropped unclosed, as leaked connections are
+            open(os.devnull)  # dropped unclosed, as leaked handles are (a sqlite3 connection warns only from Python 3.13)
             gc.collect()
         self.assertEqual(self.output.getvalue(), "")
-        self.assertIn("ResourceWarning: unclosed database", real_stderr.getvalue())
+        self.assertIn("ResourceWarning: unclosed file", real_stderr.getvalue())
 
 
 class SpawnTests(AssignCase):

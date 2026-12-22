@@ -5,6 +5,7 @@ from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 import os
 import sys
+import unittest
 
 # a worker session carries these; tests must not depend on them
 for _name in [k for k in os.environ if k.startswith(("HW_", "ZED_"))]:  # ZED_: HW_ before the rename
@@ -19,6 +20,16 @@ import hwlib  # noqa: E402
 hwawake.Awake.keep = lambda self, wanted: None  # a unit test holds nothing (a real hold would outlive it) and says nothing
 hwlib.ensure_keeper = lambda *a, **k: False  # a unit test starts no watcher (it would outlive it, or end a real one)
 hwlib.USER_SKILLS = HOME / "tests" / "no-user-skills"  # the developer's own installed skills must not make a test repo AI-DLC
+
+
+if not hasattr(unittest.TestCase, "enterContext"):  # Python 3.11
+
+    def _enter_context(self, context):
+        result = context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        return result
+
+    unittest.TestCase.enterContext = _enter_context
 
 
 def load(name):

@@ -269,7 +269,9 @@ class GitHubNotSetUpTests(unittest.TestCase):
                 (Path(tmp) / "gh").write_text(gh)
                 (Path(tmp) / "gh").chmod(0o755)
             env = {k: v for k, v in os.environ.items() if not k.startswith("HW_")} | {"PATH": tmp, "HW_PROFILE_DIR": tmp}
-            r = subprocess.run([sys.executable, str(_load.HOME / "bin" / "hw-pr"), "state", "https://github.com/o/r/pull/1"], capture_output=True, text=True, env=env)
+            r = subprocess.run(
+                [sys.executable, str(_load.HOME / "bin" / "hw-pr"), "state", "https://github.com/o/r/pull/1"], capture_output=True, text=True, env=env
+            )
             return r.stdout + r.stderr
 
     def test_without_gh_or_its_login_the_failure_names_the_line_that_sets_it_up(self):

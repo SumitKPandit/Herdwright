@@ -372,7 +372,9 @@ def main(argv=None):
         a.json,
         lambda d: (
             [
-                f"{path.name}: {d['done']}/{d['total']} done{f" (+{d['awaiting']} awaiting merge/PR)" if d["awaiting"] else ""}, ~{d['remaining_est_min']} min estimated left"
+                f"{path.name}: {d['done']}/{d['total']} done"
+                + (f" (+{d['awaiting']} awaiting merge/PR)" if d["awaiting"] else "")
+                + f", ~{d['remaining_est_min']} min estimated left"
                 + (f"; next: {d['next']}" if d["next"] else "; complete")
             ]
             + ([f"  ! OVERRUN: {d['overrun']}"] if d["overrun"] else [])

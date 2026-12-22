@@ -3,14 +3,17 @@ in a throwaway HOME with a PATH that holds exactly the tools a test wants found.
 git's `url.<base>.insteadOf`), runs its bin/hw-setup and opens the coordinator in a fake herdr. Nothing is downloaded or
 installed."""
 
+import contextlib
 import fcntl
 import os
 import pty
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import termios
+import threading
 import unittest
 from pathlib import Path
 
@@ -23,6 +26,7 @@ UPSTREAM = "https://github.com/SumitKPandit/Herdwright.git"
 SHELL_TOOLS = ("dirname", "head", "env", "sh", "bash", "grep", "tail", "git", "python3")
 HERDR = "curl -fsSL https://herdr.dev/install.sh"
 AGAIN = "run the same command again"
+SECONDS = 60  # one run of the script: past this it is killed, with everything it started, and the test fails
 # the runtime, as the coordinator's pane runs it: what it was started with, and where
 FAKE_RUNTIME = """#!/bin/sh
 case "$1" in
@@ -50,7 +54,9 @@ class InstallCase(unittest.TestCase):
         for args in (("init", "-q", "-b", "main"), ("add", "."), ("commit", "-q", "-m", "x")):
             subprocess.run(["git", *args], cwd=self.source, env=self.env, check=True)
         config = self.root / "gitconfig"
-        config.write_text(f'[url "{self.source}"]\n\tinsteadOf = {UPSTREAM}\n')
+        self.redirect = f'[url "{self.source}"]\n\tinsteadOf = {UPSTREAM}\n'
+        self.gitconfig = config
+        config.write_text(self.redirect + fakes.IDENTITY)
         self.env |= {"GIT_CONFIG_GLOBAL": str(config)}
 
     def machine(self, have=(), apple_tools=True, platform="Darwin"):
@@ -92,23 +98,43 @@ class InstallCase(unittest.TestCase):
 
     def run_script(self, typed="", env=None, terminal=True, script=None, **machine):
         """`curl ... | sh`: the script on stdin, the person's answers typed into the terminal the session has."""
-        env = (self.machine(**machine)) | (env or {})
+        env = self.machine(**machine) | (env or {})
         user, slave = pty.openpty()
-        self.addCleanup(os.close, user)
-        self.addCleanup(os.close, slave)
-        os.write(user, typed.encode())
-        return subprocess.run(
-            [shutil.which("sh")],
-            input=SCRIPT.read_text() if script is None else script,
-            cwd=self.home,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=90,
-            start_new_session=True,  # no terminal of the test's own: the script's /dev/tty is ours, or none
-            pass_fds=(slave,),
-            preexec_fn=(lambda: fcntl.ioctl(slave, termios.TIOCSCTTY, 0)) if terminal else None,
-        )
+        # What the terminal shows (the echo of what is typed) must be read: macOS does not let the process that leads the
+        # terminal's session exit while some of it is unread, and no signal ends it then.
+        reader = threading.Thread(target=self.read_terminal, args=(user,), daemon=True)
+        try:
+            os.write(user, typed.encode())
+            reader.start()
+            process = subprocess.Popen(
+                [shutil.which("sh")],
+                cwd=self.home,
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,  # no terminal of the test's own: the script's /dev/tty is ours, or none
+                pass_fds=(slave,),
+                preexec_fn=(lambda: fcntl.ioctl(slave, termios.TIOCSCTTY, 0)) if terminal else None,
+            )
+            try:
+                out, err = process.communicate(SCRIPT.read_text() if script is None else script, timeout=SECONDS)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                out, err = process.communicate(timeout=10)
+                self.fail(f"the script did not end in {SECONDS} s:\n{out}{err}")
+            return subprocess.CompletedProcess(process.args, process.returncode, out, err)
+        finally:
+            os.close(slave)  # the last holder: the reader reaches the end
+            reader.join(5)
+            os.close(user)
+
+    @staticmethod
+    def read_terminal(user):
+        with contextlib.suppress(OSError):  # macOS may end a terminal nobody holds with an error
+            while os.read(user, 4096):
+                pass
 
     def lines(self, name):
         path = self.root / name
@@ -140,8 +166,10 @@ class InstallCase(unittest.TestCase):
                 self.herdr_world.mkdir()
                 for name in ("calls.log", "started.log"):
                     (self.root / name).unlink(missing_ok=True)
-                r = self.run_script(f"{runtime}\ny\n", apple_tools=False)
+                self.gitconfig.write_text(self.redirect)  # a bare Mac: git knows no name or email
+                r = self.run_script(f"{runtime}\ny\nGrace\ng@example.invalid\n", apple_tools=False)
                 command = self.opened(r)
+                self.assertIn("email = g@example.invalid", self.gitconfig.read_text())
                 login = ["opencode auth login"] if runtime == "opencode" else []
                 self.assertEqual(self.installs(), ["xcode-select --install", HERDR, f"curl -fsSL {installer}", *login])
                 self.assertEqual(self.git("log", "-1", "--format=%s"), "x")
@@ -164,7 +192,7 @@ class InstallCase(unittest.TestCase):
                 self.assertEqual(self.installs(), installed)
                 self.assertEqual("Which runtime" in r.stderr, not {"claude", "opencode"} & set(have))
 
-    def test_run_again_it_pulls_and_asks_nothing_keeps_the_profile_and_opens_no_second_coordinator(self):
+    def test_run_again_it_pulls_nothing_asks_nothing_keeps_the_profile_and_opens_no_second_coordinator(self):
         self.opened(self.run_script("", have=("herdr", "claude")))
         profile = self.checkout / "profile"
         (profile / "profile.md").write_bytes(b"# Mine")
@@ -210,7 +238,7 @@ class InstallCase(unittest.TestCase):
             self.assertEqual(self.herdr_calls(), [])
 
         with self.subTest("n at the question"):
-            last(self.run_script("claude\nn\n"), AGAIN)
+            last(self.run_script("claude\nn\n\n"), AGAIN)
         with self.subTest("a failed installer"):
             last(self.run_script("claude\ny\n", env={"FAKE_FAIL": "herdr"}), AGAIN)
         with self.subTest("Apple's dialog closed"):

@@ -5,6 +5,10 @@ through its own runner, and each reads the answer itself; the words below are wh
 values. Nothing here posts or changes a PR.
 """
 
+from pathlib import Path
+
+import hwlib
+
 FIELDS = ",".join(
     [
         "state",
@@ -26,6 +30,14 @@ FIELDS = ",".join(
 )
 
 MERGEABLE_WORDS = {"MERGEABLE": "yes", "CONFLICTING": "no"}
+
+
+def setup_hint():
+    """What to add to a failed `gh` call's message when `gh` is missing or not logged in, else "". Setup leaves gh until a
+    pull request needs it (bin/hw-setup --github installs it and logs in)."""
+    if hwlib.run_bounded(["gh", "auth", "status"], timeout=20).ok:
+        return ""
+    return f". GitHub is not set up: run `bin/hw-setup --github` in {Path(__file__).resolve().parents[2]}"
 
 
 def view_command(url):

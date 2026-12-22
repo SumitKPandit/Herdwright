@@ -201,8 +201,8 @@ def count_claude_line(counts, line, line_key):
 def local_day(ts):
     """The local date (YYYY-MM-DD) of a transcript's ISO timestamp, or None."""
     try:
-        return datetime.fromisoformat(ts).astimezone().strftime("%Y-%m-%d")
-    except (TypeError, ValueError):
+        return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d")  # "Z": Python 3.11
+    except (AttributeError, TypeError, ValueError):
         return None
 
 

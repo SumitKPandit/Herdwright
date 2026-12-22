@@ -53,8 +53,8 @@ The no-assumption rule applies in full: write down only what the user said or wh
      little of their plan, so ask first; if login is needed they run `claude` themselves). Run it from `/tmp`, as
      written: started in Herdwright's folder it reads this manual and answers as Herdwright, which proves nothing.
      Then `cd` back into Herdwright's folder by its full path: the shell stays where a `cd` leaves it.
-   - GitHub: `gh auth status` (if needed the user runs `! gh auth login`); check `gh api user` matches
-     their handle.
+   - GitHub: `gh auth status` (if `gh` is missing or not logged in, the user runs `bin/hw-setup --github` in a
+     terminal); check `gh api user` matches their handle.
    - Tools exposed as MCP servers (e.g. a ticket tracker, a wiki, chat): find their tools with ToolSearch;
      if a server needs auth, call its `authenticate` tool and let the user finish in the browser;
      then make one read-only call that proves it works (e.g. the current user's profile). List the

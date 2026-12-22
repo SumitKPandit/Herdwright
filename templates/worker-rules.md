@@ -145,9 +145,9 @@ never force-push, and never merge PRs, unless the user's rules or your brief exp
 
 ## Outward communication
 
-Raising your own PR is fine (follow the user's rules for it). Everything else other people will
-see — tickets, wiki pages, chat, email, PR comments — goes to Herdwright as a draft in an HW:QUESTION for
-the user's approval.
+Raising your own PR is fine (follow the user's rules for it). No `gh`? Ask for `bin/hw-setup --github`.
+Everything else other people will see — tickets, wiki pages, chat, email, PR comments — goes to Herdwright as a draft
+in an HW:QUESTION for the user's approval.
 
 ## How to talk to Herdwright
 

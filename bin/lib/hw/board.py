@@ -279,11 +279,49 @@ def coordinator_record():
     return record if server_alive(record) else None
 
 
-def cmd_coordinator(args):
-    """coordinator — open Herdwright's own session on OpenCode (the Claude Code equivalent is `claude` in Herdwright's home): writes
-    the session's config, starts its server, proves the guard with a canary and opens the TUI on the session. A
-    session whose guard is not proven is not opened. The server stops when the TUI is closed."""
+GREETING = "Hello"  # the first message `open` sends: the coordinator answers it, and asks a new user for a name
+
+
+def cmd_open(args):
+    """open — Herdwright's coordinator in herdr, with a first message (what `bin/hw-setup --start` ends with): from a plain
+    terminal, start herdr's server if none runs, type the coordinator into a new workspace for Herdwright's folder and
+    attach herdr; from inside a herdr pane, run it in this pane. With one already open there, none is started."""
     if args:
+        die("usage: hw open")
+    if os.environ.get("HW_SESSION"):
+        die(f"this is worker session {os.environ['HW_SESSION']}, not Herdwright: `open` is for the user's own terminal.")
+    runtime = install_runtime()
+    if not (program := shutil.which(runtime)):
+        die(f"`{runtime}` is not installed or not on PATH: run bin/hw-setup")
+    command = [program, GREETING] if runtime == "claude" else [str(HW_HOME / "bin" / "hw"), "coordinator", "--greet"]
+    inside = os.environ.get("HERDR_PANE_ID")
+    if not inside:
+        log = PROFILE_DIR / ".cache" / "herdr-server.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            hwrunner.start_server(log)
+        except (OSError, hwrunner.ServerDidNotStart) as e:
+            die(f"herdr's server did not start: {e}")
+    home = os.path.realpath(HW_HOME)
+    if any(p.get("agent") and os.path.realpath(p.get("cwd") or "") == home for p in herdr_json(["pane", "list"])["result"]["panes"]):
+        print("Herdwright is already open in herdr.", flush=True)
+    elif inside:
+        os.chdir(HW_HOME)
+        os.execv(command[0], command)
+    else:
+        pane = herdr_json(["workspace", "create", "--cwd", str(HW_HOME), "--label", "herdwright"])["result"]["root_pane"]["pane_id"]
+        if (r := hwrunner.run_in_pane(pane, shlex.join(command))).returncode:
+            die(f"could not start the coordinator in herdr:\n{r.stderr or r.stdout}")
+    if not inside:
+        hwrunner.attach()
+
+
+def cmd_coordinator(args):
+    """coordinator [--greet] — open Herdwright's own session on OpenCode (the Claude Code equivalent is `claude` in Herdwright's home): writes
+    the session's config, starts its server, proves the guard with a canary and opens the TUI on the session. A
+    session whose guard is not proven is not opened. The server stops when the TUI is closed. --greet (`open`) sends
+    the session a first message before the TUI shows it."""
+    if args not in ([], ["--greet"]):
         die("usage: hw coordinator")
     if os.environ.get("HW_SESSION"):
         die(f"this is worker session {os.environ['HW_SESSION']}, not Herdwright: `coordinator` is for the user's own terminal.")
@@ -315,6 +353,8 @@ def cmd_coordinator(args):
     try:
         if problem:
             die(f"the coordinator was not opened: {problem}")
+        if args:
+            opencode_api(kit["server"], "POST", f"/session/{session}/prompt", {"text": GREETING})
         tui = os.environ | {"OPENCODE_CONFIG_DIR": str(kit["config_dir"]), "OPENCODE_PASSWORD": kit["server"]["password"]}
         code = subprocess.call(["opencode", "--server", kit["server"]["url"], "--session", session], env=tui, cwd=HW_HOME)
     finally:

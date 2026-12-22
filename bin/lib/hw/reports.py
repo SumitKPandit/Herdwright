@@ -428,7 +428,7 @@ def pr_events(conn, s, alerts):
             return []
         out = [
             f"{tag} cannot be read: gh failed on {PR_UNREAD_LOOKS} looks in a row (about "
-            f"{PR_UNREAD_LOOKS * PR_POLL_SECONDS // 60} min); its merge, reviews and checks go unseen until it can"
+            f"{PR_UNREAD_LOOKS * PR_POLL_SECONDS // 60} min); its merge, reviews and checks go unseen until it can{hwpr.setup_hint()}"
         ]
         log_event(conn, s["task_id"], "pr", out[0])
         return out

@@ -182,7 +182,7 @@ to a model. The tests show the manual says them; no test can promise a model fol
    installs for the rerun. The commands below are the ones each tool's own site gives for macOS; the version in
    brackets is the one Herdwright was tested with.
    <!-- test: test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_setup.py::SetupCase.test_without_homebrew_it_is_installed_first_under_the_same_yes; test_hw_setup.py::SetupCase.test_a_no_installs_nothing_and_names_each_install_line -->
-   - herdr (0.9.5): `curl -fsSL https://releases.herdr.dev/app/install.sh | sh` ([herdr.dev](https://herdr.dev))
+   - herdr (0.9.5): `curl -fsSL https://herdr.dev/install.sh | sh` ([herdr.dev](https://herdr.dev))
    - Claude Code (2.1.322): `curl -fsSL https://claude.ai/install.sh | bash`, then run `claude` once to log in
      ([setup](https://code.claude.com/docs/en/setup)); or OpenCode (v2.2.7):
      `curl -fsSL https://opencode.ai/v2/install | bash` ([docs](https://opencode.ai/docs))

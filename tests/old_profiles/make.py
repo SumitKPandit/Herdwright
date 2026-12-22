@@ -92,7 +92,7 @@ def checkout_of(repo, tag, folder):
     """`git archive <tag>` of `repo` in `folder`, committed on a `main` branch: what `first-run` of the release expects."""
     archive = subprocess.run(["git", "-C", str(repo), "archive", tag], check=True, capture_output=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-        tar.extractall(folder, filter="data")
+        tar.extractall(folder, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))  # Apple's 3.9 has no filter
     identity = {
         "GIT_AUTHOR_NAME": "Saved",
         "GIT_AUTHOR_EMAIL": "saved@example.invalid",

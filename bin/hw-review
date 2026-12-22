@@ -32,6 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import hwlib  # noqa: E402
+import hwpr  # noqa: E402
 
 BIN = Path(__file__).resolve().parent
 LARGE_CHANGE_LINES = 50  # changed lines inside one function (from the hunk header) before it is flagged
@@ -249,7 +250,7 @@ def fetch_diff(url):
         raise RuntimeError(str(e))
     r = hwlib.run_bounded(["gh", "pr", "diff", url], timeout=90)
     if not r.ok:
-        raise RuntimeError(f"gh pr diff failed: {(r.stderr or r.stdout).strip()[:300]}")
+        raise RuntimeError(f"gh pr diff failed: {(r.stderr or r.stdout).strip()[:300]}{hwpr.setup_hint()}")
     return r.stdout
 
 

@@ -11,7 +11,7 @@ from pathlib import Path
 
 HOME = Path(__file__).resolve().parents[1]
 WORKFLOW = HOME / ".github" / "workflows" / "checks.yml"
-JOBS = ("format", "lint", "tests", "secrets", "python39")
+JOBS = ("format", "lint", "tests", "python39", "secrets")
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 EXACT_VERSION = re.compile(r"(==|@)\d+\.\d+\.\d+")
 

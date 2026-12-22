@@ -255,7 +255,9 @@ A tool's install command lives twice: `docs/reference.md` "Install" step 1 and `
 `homebrew_installer`, download then run, since `bash -c "$(curl ...)"` exits 0 on a failed download);
 `tests/test_hw_setup.py: test_each_missing_tool_is_named_with_its_install_line_and_fails_the_run` (the four tools),
 `test_one_runtime_is_enough_and_none_fails_the_run` (claude, opencode) and
-`test_without_homebrew_it_is_installed_first_under_the_same_yes` (Homebrew) fail when they differ.
+`test_github_installs_gh_and_homebrew_under_one_yes_then_logs_in` (Homebrew) fail when they differ.
+`docs/install.sh` repeats two things of `bin/hw-setup`, as it runs before the code is there: the wait for Apple's
+installer (`wait_for_apple_tools`) and the download address of the repository.
 Find all: `grep -rn "README" tests/*.py bin manual.md profile.template | grep -v write`
 
 ## A new user (no profile): the first run

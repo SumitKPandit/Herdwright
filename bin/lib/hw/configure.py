@@ -395,7 +395,9 @@ def cmd_help(args):
                                      in a session opened by `coordinator`)
   board serve                        the board's server, which `start` starts (one per profile) and whose link it
                                      prints: a page on 127.0.0.1 (port 8378, or `board_port` in config/settings.json)
-  coordinator                        OpenCode only: open Herdwright's own session with its config, guard plugin and a canary
+  open                               Herdwright in herdr, with a first message: starts herdr's server and a workspace
+                                     for Herdwright's folder, or runs in this pane when inside herdr (hw-setup --start)
+  coordinator [--greet]              OpenCode only: open Herdwright's own session with its config, guard plugin and a canary
                                      that proves the guard (Claude Code: start `claude` in Herdwright's home)
   runtime [--choose [claude|opencode]]
                                      the runtime this install uses (`runtime` in config/settings.json); --choose

@@ -65,7 +65,7 @@ class Scratch:
             except OSError as error:  # name what is left, so the next such failure shows its culprit (T368)
                 # os.walk skips a folder it cannot read, so the listing never hides the delete's own error
                 left = sorted(os.path.join(d, n) for d, dirs, files in os.walk(self.top) for n in dirs + files)
-                error.add_note("left under the scratch folder:\n" + "\n".join(left))
+                getattr(error, "add_note", print)("left under the scratch folder:\n" + "\n".join(left))  # add_note: 3.11
                 raise
         shutil.copytree(self.template, self.top, symlinks=True)
         self.clean, self.fresh_stamps = repo_state(self.repo), self.stamps()

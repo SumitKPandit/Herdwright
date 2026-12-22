@@ -2532,7 +2532,8 @@ class HwTests(unittest.TestCase):
         asked = []
 
         def gh(cmd, *a, **kw):
-            asked.append(cmd[cmd.index("--json") + 1])
+            if "--json" in cmd:  # a failed look also asks `gh auth status` (hwpr.setup_hint)
+                asked.append(cmd[cmd.index("--json") + 1])
             return subprocess.CompletedProcess(cmd, 1, "", "no")
 
         with patch.object(self.z.hwlib, "run_bounded", side_effect=gh):

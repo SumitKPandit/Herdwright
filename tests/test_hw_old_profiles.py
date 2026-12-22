@@ -174,7 +174,7 @@ SHOWS = {
 ELSEWHERE = {c: "written to a saved profile below (WriteOnSavedProfileTests)" for c in ("task", "q", "log", "name", "configure", "setup-done", "ack")}
 ELSEWHERE |= {
     c: "needs a live herdr pane or agent session: tests/test_e2e_*.py and test_hw_assign.py run it in the fake world"
-    for c in ("spawn", "prompt", "relay", "relay-post", "adopt", "close", "watch", "hook", "coordinator")
+    for c in ("spawn", "prompt", "relay", "relay-post", "adopt", "close", "watch", "hook", "coordinator", "open")
 }
 ELSEWHERE |= {
     c: "acts on a repo's worktree and plan files, which a saved profile has none of (its sessions are closed)"
