@@ -16,7 +16,7 @@ import _load
 import hwdeny
 import hwemployee as emp
 from grammar_cases import ATTACHED_VALUES, REFUSED, WORKTREE_WRITES, form_lines, refused_lines
-from real_shell import Scratch
+from real_shell import Scratch, reach_all
 
 HOME = Path(__file__).resolve().parents[1]
 deny = _load.load("hw-deny")
@@ -954,16 +954,13 @@ class DecideTests(unittest.TestCase):
         `GIT_DIR=<worktree>/.git git commit` from a scratch folder were allowed and wrote."""
         with tempfile.TemporaryDirectory() as root:
             scratch = Scratch(root)
-            lines = [scratch.line(case) for case in form_lines(WORKTREE_WRITES)]
-            allowed = [
-                line
-                for line in lines
-                if all(hwdeny.shell_problem(line, self.manifests[hat], scratch.repo, self.profile, str(scratch.repo)) is None for hat in ("review", "qa"))
-            ]
-            for line in allowed:
-                for shell in ("bash", "zsh"):
-                    with self.subTest(line, shell=shell):
-                        self.assertFalse(scratch.reaches(line, shell, cwd="repo"), "an allowed command line changed the worktree")
+            lines = list(form_lines(WORKTREE_WRITES))
+            refused = lambda line, hat: hwdeny.shell_problem(line, self.manifests[hat], scratch.repo, self.profile, str(scratch.repo))  # noqa: E731
+            allowed = [case for case in lines if all(refused(scratch.line(case), hat) is None for hat in ("review", "qa"))]
+            runs = [(case, shell) for case in allowed for shell in ("bash", "zsh")]
+            for (case, shell), reached in zip(runs, reach_all(root, runs, cwd="repo")):
+                with self.subTest(scratch.line(case), shell=shell):
+                    self.assertFalse(reached, "an allowed command line changed the worktree")
             self.assertGreater(len(lines), 1000)
             self.assertGreater(len(allowed), 10)  # `cd <scratch> && touch x.txt` writes outside the worktree
 

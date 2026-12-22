@@ -16,7 +16,7 @@ import hwlib
 import hwshell
 from grammar_cases import ATTACHED_VALUES, PROJECT_WRITES, REFUSED, form_lines, refused_lines
 from probe_git_reads import PROGRAM, probe_repo, repo_state, run_git
-from real_shell import Scratch
+from real_shell import Scratch, reach_all
 
 pt = _load.load("hw-pretool")
 HW, PROFILE = Path("/hw-home"), Path("/hw-home/profile")
@@ -880,18 +880,18 @@ class PretoolTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, unittest.mock.patch.object(hwshell, "can_enter", CAN_ENTER):
             scratch = Scratch(root)
             guard = lambda line: pt.bash_problem(line, str(scratch.home), [scratch.home], [scratch.repo])
-            for shells, case in REACHES_A_PROJECT:
+            refused = [(case, shell) for shells, case in REACHES_A_PROJECT for shell in shells]
+            for (case, shell), reached in zip(refused, reach_all(root, refused)):
                 line = scratch.line(case)
-                for shell in shells:
-                    with self.subTest(line, shell=shell):
-                        self.assertIsNotNone(guard(line))
-                        self.assertTrue(scratch.reaches(line, shell), "the real run neither wrote the repo nor ran the program: the case proves nothing")
-            for case in STAYS_ALLOWED:
+                with self.subTest(line, shell=shell):
+                    self.assertIsNotNone(guard(line))
+                    self.assertTrue(reached, "the real run neither wrote the repo nor ran the program: the case proves nothing")
+            allowed = [(case, shell) for case in STAYS_ALLOWED for shell in BOTH]
+            for (case, shell), reached in zip(allowed, reach_all(root, allowed)):
                 line = scratch.line(case)
-                for shell in BOTH:
-                    with self.subTest(line, shell=shell):
-                        self.assertIsNone(guard(line))
-                        self.assertFalse(scratch.reaches(line, shell), "an allowed command line changed the project repo")
+                with self.subTest(line, shell=shell):
+                    self.assertIsNone(guard(line))
+                    self.assertFalse(reached, "an allowed command line changed the project repo")
 
     @unittest.skipUnless(all(map(shutil.which, ("git", "bash", "zsh"))), "needs git, bash and zsh")
     def test_on_a_real_shell_a_value_attached_to_a_short_option_runs_in_a_repo_of_herdwright_s_own(self):
@@ -915,12 +915,12 @@ class PretoolTests(unittest.TestCase):
         `- touch <repo>/x.txt` and `taskpolicy -b touch <repo>/x.txt` were allowed and wrote."""
         with tempfile.TemporaryDirectory() as root, unittest.mock.patch.object(hwshell, "can_enter", CAN_ENTER):
             scratch = Scratch(root)
-            lines = [scratch.line(case) for case in form_lines(PROJECT_WRITES)]
-            allowed = [line for line in lines if pt.bash_problem(line, str(scratch.home), [scratch.home], [scratch.repo]) is None]
-            for line in allowed:
-                for shell in BOTH:
-                    with self.subTest(line, shell=shell):
-                        self.assertFalse(scratch.reaches(line, shell), "an allowed command line changed the project repo")
+            lines = list(form_lines(PROJECT_WRITES))
+            allowed = [case for case in lines if pt.bash_problem(scratch.line(case), str(scratch.home), [scratch.home], [scratch.repo]) is None]
+            runs = [(case, shell) for case in allowed for shell in BOTH]
+            for (case, shell), reached in zip(runs, reach_all(root, runs)):
+                with self.subTest(scratch.line(case), shell=shell):
+                    self.assertFalse(reached, "an allowed command line changed the project repo")
             self.assertGreater(len(lines), 1000)
             self.assertGreater(len(allowed), 10)  # `cd <home>/sub && touch ../repo/x.txt` writes below Herdwright's own folder
 

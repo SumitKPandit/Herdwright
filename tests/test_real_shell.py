@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from real_shell import Scratch
+from real_shell import Scratch, reach_all
 
 
 def tree(folder):
@@ -29,10 +29,24 @@ class ScratchTests(unittest.TestCase):
         self.clean = tree(self.s.top)
 
     def test_a_case_that_changed_the_folder_never_leaks_into_the_next(self):
-        for line in ("echo y > x", "chmod 000 sub", "rm afile", "ln -sfn afile link", "touch ../repo/new && git -C ../repo add new"):
+        for line in ("echo y > x", "chmod 000 sub", "rm afile", "ln -sfn afile link", "touch ../repo/new && git -C ../repo add new", "chmod 600 .", "chmod u-w ..", "rm -rf ../../top"):
             with self.subTest(line):
                 self.s.reaches(line, "bash")
                 self.assertEqual(tree(self.s.top), self.clean)
+
+    def test_a_rewrite_that_keeps_size_and_time_is_still_undone(self):
+        self.s.reaches("cp -p afile ../was && printf 'y\\n' > afile && touch -r ../was afile && rm ../was", "bash")
+        self.assertEqual((self.s.home / "afile").read_text(), "x\n")
+
+    def test_a_case_that_changed_nothing_leaves_the_folder_as_it_stands(self):
+        with mock.patch("real_shell.shutil.copytree") as copied:
+            self.assertFalse(self.s.reaches("cat afile; git -C ../repo log --oneline", "bash"))
+        copied.assert_not_called()
+
+    def test_lines_run_a_few_at_a_time_answer_in_their_order(self):
+        runs = [(case, "bash") for case in ("true", "touch {repo}/new", "cat afile", "rm {repo}/a.py") * 3]
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(reach_all(root, runs), [False, True, False, True] * 3)
 
     def test_a_failed_delete_names_every_path_left(self):
         left = [str(path) for path in self.s.top.rglob("*")]
