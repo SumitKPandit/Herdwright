@@ -3,6 +3,7 @@ only for it, and an app user is told what to do instead. The names of what was r
 
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -13,10 +14,15 @@ APP_VARIABLE = "HW_DESKTOP_APP"  # the app set it on its coordinator
 MENTIONS = r"desktop[- ]app|Herdwright\.app|HW_DESKTOP_APP|npm --prefix app|test_app\b|coordinator --serve|app-(board|chat)"
 
 
-def git(*args):
-    r = subprocess.run(["git", *args], cwd=HOME, capture_output=True, text=True)
+def git(*args, cwd=HOME):
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
     assert r.returncode in (0, 1), r.stderr  # 1: `grep` found nothing
     return r.stdout.splitlines()
+
+
+def mentions(home=HOME):
+    """The tracked files that name what was removed. `profile/` is the user's own notes, which some checkouts track."""
+    return git("grep", "-I", "-l", "-i", "-E", MENTIONS, "--", ".", ":!ai-workspace/changes", ":!profile", cwd=home)
 
 
 def upgrade_note():
@@ -29,10 +35,18 @@ def upgrade_note():
 class NoDesktopApp(unittest.TestCase):
     def test_the_repository_ships_no_app(self):
         self.assertEqual(git("ls-files", "app"), [])
-        found = git("grep", "-I", "-l", "-i", "-E", MENTIONS, "--", ".", ":!ai-workspace/changes")
-        self.assertEqual(sorted(found), ["docs/reference.md", "tests/test_terminal_only.py"])
+        self.assertEqual(sorted(mentions()), ["docs/reference.md", "tests/test_terminal_only.py"])
         rest = (HOME / "docs" / "reference.md").read_text().replace(upgrade_note(), "")
         self.assertEqual([line for line in rest.splitlines() if re.search(MENTIONS, line, re.I)], [], "only the upgrade note names it")
+
+    def test_a_tracked_profile_is_not_searched(self):
+        with tempfile.TemporaryDirectory() as home:
+            note = Path(home, "profile", "briefs", "T1.md")
+            note.parent.mkdir(parents=True)
+            note.write_text("the desktop app\n")
+            git("init", "-q", cwd=home)
+            git("add", "-A", cwd=home)
+            self.assertEqual(mentions(home), [])
 
     def test_an_app_user_learns_what_to_do_instead(self):
         note = " ".join(upgrade_note().split())

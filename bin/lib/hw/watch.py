@@ -530,7 +530,8 @@ def session_start_hook(data, which=None, part=None):
     model following the manual. With `manual n` it prints the manual's n-th part (manual_parts), to a new user too;
     with `n` the n-th start-of-session file (start_reading), once there is a profile. One hook each, because one
     hook's output is capped: a part or start file more needs an entry more in .claude/settings.json, which
-    test_claude_code_runs_the_session_start_hook_once_and_once_per_start_file holds to both. A worker
+    test_claude_code_runs_the_session_start_hook_once_and_once_per_start_file holds to both; a manual hook past
+    the last part prints nothing, as a long checkout path needs more parts than a short one. A worker
     session gets nothing, it is not Herdwright: one spawn started (HW_SESSION), or one an install from before the
     rename started in a worktree of this repository (the same under its old name; `start` itself only names that
     variable as not read, see old_variables_note)."""
@@ -548,9 +549,10 @@ def session_start_hook(data, which=None, part=None):
         return
     if which == "manual":
         total = len(manual_parts())
-        if not (part or "").isdigit() or not 1 <= int(part) <= total:
+        if not (part or "").isdigit() or int(part) < 1:
             die(f"hook session-start manual [1-{total}]")
-        print(manual_part_text(int(part)))
+        if int(part) <= total:  # a shorter manual or checkout path leaves a hook with no part: it says nothing
+            print(manual_part_text(int(part)))
         return
     files = start_reading()
     if not which.isdigit() or not 1 <= int(which) <= len(files):

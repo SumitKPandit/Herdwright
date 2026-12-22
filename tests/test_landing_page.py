@@ -11,6 +11,7 @@ import json
 import math
 import re
 import struct
+import subprocess
 import unittest
 from html.parser import HTMLParser
 
@@ -298,7 +299,7 @@ class LandingPageTests(unittest.TestCase):
             with self.subTest(place):
                 section = self.html[self.html.find(f'id="{place}"') :]
                 section = section[: section.find("</section>")]
-                shown = [html.unescape(code).strip() for code in re.findall(r"<code[^>]*>(.*?)</code>", section, re.S)]
+                shown = [html.unescape(code.replace("<wbr>", "")).strip() for code in re.findall(r"<code[^>]*>(.*?)</code>", section, re.S)]
                 self.assertEqual(shown, [command], "the command of README.md Start, whole")
                 self.assertRegex(section, r"</code>\s*<button [^>]*>\s*Copy\s*</button>")
         self.assertNotIn("/releases", self.html, "nothing links a download")
@@ -312,8 +313,29 @@ class LandingPageTests(unittest.TestCase):
             self.assertIn("hidden", button, "without JavaScript there is no button, and the command can still be selected")
         self.assertIn("copy.js", [attrs.get("src") for tag, attrs, _, _ in self.page.elements if tag == "script"])
         script = (SITE / "copy.js").read_text()
-        for step in ("button.hidden = false", "navigator.clipboard.writeText(", "previousElementSibling.textContent", '"Copied"'):
+        for step in ("button.hidden = false", "navigator.clipboard.writeText(", "previousElementSibling", "command.textContent", '"Copied"'):
             self.assertIn(step, script)
+
+    def test_the_setup_command_wraps_only_at_a_space_a_slash_or_a_hyphen(self):
+        codes = re.findall(r'<div class="command">.*?<code>(.*?)</code>', self.html, re.S)
+        self.assertEqual(len(codes), 2)
+        for code in codes:
+            self.assertIn("https://<wbr>github.com/<wbr>SumitKPandit/<wbr>Herdwright.git", code)
+        self.assertIn("overflow-wrap: normal", self.rule(".command code"))
+
+    def test_a_refused_copy_selects_the_command(self):
+        before = """
+            const code = {textContent: "the command"};
+            const button = {previousElementSibling: code, addEventListener: (name, run) => (button.press = run)};
+            globalThis.document = {querySelectorAll: () => [button]};
+            const clipboard = {writeText: () => Promise.reject(new Error("refused"))};
+            Object.defineProperty(globalThis, "navigator", {value: {clipboard}});
+            let selected = null;
+            globalThis.getSelection = () => ({selectAllChildren: (node) => (selected = node)});
+        """
+        after = "button.press(); setTimeout(() => console.log(selected === code));"
+        r = subprocess.run(["node", "-e", before + (SITE / "copy.js").read_text() + after], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "true"), r.stderr)
 
     def test_the_page_shows_one_board_screenshot_in_both_schemes(self):
         shots = [attrs for tag, attrs, _, _ in self.page.elements if tag == "img" and attrs.get("src") != LOGO]

@@ -3,9 +3,13 @@ if (navigator.clipboard) {
   for (const button of document.querySelectorAll("button.copy")) {
     button.hidden = false;
     button.addEventListener("click", () => {
-      navigator.clipboard.writeText(button.previousElementSibling.textContent.trim()).then(() => {
-        button.textContent = "Copied";
-      });
+      const command = button.previousElementSibling;
+      navigator.clipboard.writeText(command.textContent.trim()).then(
+        () => {
+          button.textContent = "Copied";
+        },
+        () => getSelection().selectAllChildren(command), // refused: selected, ready for Cmd-C
+      );
     });
   }
 }

@@ -808,14 +808,39 @@ class StartTests(CoordinatorCase):
         commands = [h["command"] for group in hooks for h in group["hooks"]]
         self.assertTrue(all("matcher" not in group for group in hooks))  # every kind of start: new, resumed, cleared, compacted
         base = '"$CLAUDE_PROJECT_DIR"/bin/hw hook session-start'
+        manual = sum(c.startswith(f"{base} manual ") for c in commands)
         self.assertEqual(
             commands,
-            [
-                base,
-                *(f"{base} manual {n}" for n in range(1, len(self.z.manual_parts()) + 1)),
-                *(f"{base} {n}" for n in range(1, len(self.z.start_reading()) + 1)),
-            ],
+            [base, *(f"{base} manual {n}" for n in range(1, manual + 1)), *(f"{base} {n}" for n in range(1, len(self.z.start_reading()) + 1))],
         )
+        self.assertLessEqual(len(self.z.manual_parts()), manual)
+
+    def test_the_manual_hooks_hold_at_a_short_and_a_long_checkout_path(self):
+        """How many parts the manual makes depends on how long the checkout's path is (each part's header names it),
+        while .claude/settings.json has a fixed number of hooks: every part has one, and a hook past the last part
+        says nothing and exits 0."""
+        self.settings({"runtime": "claude"})
+        hooks = (HOME / ".claude" / "settings.json").read_text().count("hook session-start manual ")
+        manual = (HOME / "manual.md").read_text()
+
+        class ManualAt:
+            def __init__(self, path):
+                self.path = path
+
+            def __str__(self):
+                return self.path
+
+            def read_text(self):
+                return manual
+
+        for path in ("/h/manual.md", "/long" * 40 + "/manual.md"):
+            printed = []
+            with patch.object(self.z, "manual_file", return_value=ManualAt(path)):
+                for n in range(1, hooks + 1):
+                    self.start(env=self.CLAUDE, hook=["manual", str(n)])
+                    if out := self.output.getvalue():
+                        printed.append(out.split(":\n\n", 1)[1][:-1])
+            self.assertEqual("".join(printed), manual, path)
 
     def test_every_manual_part_fits_one_hook_output(self):
         """Claude Code hands the model one hook's output whole only below its limit, and the manual is over it: it is

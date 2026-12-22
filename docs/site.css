@@ -165,6 +165,7 @@ a {
   color: var(--color-ink);
 }
 .command code {
+  overflow-wrap: normal; /* breaks at spaces, hyphens and the address's <wbr>s, never inside a word */
   min-width: 0;
   padding-inline: var(--space-xs);
 }
