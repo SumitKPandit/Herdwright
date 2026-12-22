@@ -63,7 +63,7 @@ def start_typed_agent(adapter, agent, pane_id, launch):
     r = start_in_free_shell(lambda: hwrunner.start_agent(adapter.KEY, agent, pane_id, adapter.START_TIMEOUT_MS, launch))
     dialogs, ready = [], False
     if r.returncode == 0 or "agent_not_ready" in r.stderr:
-        dialogs, ready = answer_start_dialogs(agent, started=r.returncode == 0)
+        dialogs, ready = answer_start_dialogs(agent, started=r.returncode == 0, adapter=adapter)
     return r, dialogs, "" if ready else f"agent start did not report ready (pane {pane_id}). Inspect with: herdr agent read {agent}\n{r.stderr}"
 
 
@@ -75,7 +75,7 @@ def create_workspace(t, repo, worktree, env):
     return ws["workspace"]["workspace_id"], ws["root_pane"]["pane_id"]
 
 
-def answer_start_dialogs(agent, started, seconds=60):
+def answer_start_dialogs(agent, started, seconds=60, adapter=hwagents.DEFAULT):
     """Answer each of the start dialogs the CLI shows at startup, once, until the agent is ready for its brief. Returns
     (the dialogs answered, whether it is ready). `started`: herdr's own start reported ready. Ready means herdr says
     idle AND none of the dialogs is on screen, answered or not: herdr reports "blocked" for every dialog alike and may
@@ -84,7 +84,7 @@ def answer_start_dialogs(agent, started, seconds=60):
     answered, deadline = [], time.monotonic() + seconds
     while time.monotonic() < deadline:
         idle = herdr_json(["agent", "get", agent])["result"]["agent"]["agent_status"] == "idle"
-        dialog = start_dialog_on_screen(agent)  # read after the status: a dialog drawn since then still shows
+        dialog = start_dialog_on_screen(agent, adapter)  # read after the status: a dialog drawn since then still shows
         if dialog and dialog not in answered:
             hwrunner.send_keys(agent, *dialog.keys)
             answered.append(dialog)
@@ -434,12 +434,13 @@ def cmd_spawn(args):
     )
     sid = cur.lastrowid
     conn.execute("UPDATE tasks SET status='active' WHERE id=? AND status IN ('intake','parked')", (tid,))
+    _, effort_key = adapter.CHOICES
     log_event(
         conn,
         tid,
         "spawn",
         f"S{sid} {agent} on {kv['repo']} {kv['branch']} ← {kv['base']} ({worktree}); "
-        f"model {model or 'default'} {adapter.CHOICES[1]} {effort or 'default'} ({model_why})"
+        f"model {model or 'default'} {effort_key} {effort or 'default'} ({model_why})"
         + f"; wearing {hat}"
         + (f"; runtime {runtime}, session {runtime_session}" if adapter.start else "")
         + (f"; FAILED to start: {failure.splitlines()[0]}" if failure else ""),

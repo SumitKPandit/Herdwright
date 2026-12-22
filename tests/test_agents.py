@@ -33,6 +33,8 @@ def named_agents(source, filename):
             named = repr(node.value)
         elif filename != "lib/hwagents.py":  # the registry is where the adapters are listed
             word = node.id if isinstance(node, ast.Name) else node.name if isinstance(node, ast.alias) else None
+            if isinstance(node, ast.ImportFrom):
+                word = node.module
             named = word if word in ADAPTERS else None
         if named:
             found.setdefault((filename, where), []).append(named)
@@ -64,6 +66,10 @@ class NoAgentNamedOutsideTests(unittest.TestCase):
     def test_a_new_branch_is_caught_with_its_file_and_function(self):
         source = 'def cmd_new(runtime):\n    if runtime == "opencode":\n        pass\n'
         self.assertEqual(named_agents(source, "lib/hw/new.py"), {("lib/hw/new.py", "cmd_new"): ["'opencode'"]})
+
+    def test_a_name_imported_from_an_adapter_is_caught(self):
+        source = "from hwclaude import KEY\n"
+        self.assertEqual(named_agents(source, "lib/hw/new.py"), {("lib/hw/new.py", ""): ["hwclaude"]})
 
 
 def public_names(adapter):

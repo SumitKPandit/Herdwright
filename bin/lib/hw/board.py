@@ -225,7 +225,7 @@ def coordinator_record():
     proven and its server is still up."""
     path = os.environ.get(COORDINATOR_ENV)
     record = read_json(Path(path), None) if path else None
-    if not record or record.get("guard") != "live" or record.get("session") != os.environ.get(hwagents.of_session(record.get("session")).SESSION_ENV):
+    if not record or record.get("guard") != "live" or record.get("session") != os.environ.get(hwagents.AGENTS[record["runtime"]].SESSION_ENV):
         return None
     return record if server_alive(record) else None
 

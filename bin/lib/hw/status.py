@@ -29,7 +29,7 @@ def note_session_id(conn, s, a):
     sid = (a or {}).get("agent_session", {}).get("value")
     if sid and s["claude_session_id"] != sid:
         adapter = hwagents.of_session(sid)
-        if adapter.accepts_id and not s["external"] and not adapter.accepts_id(adapter.STORE[1](), dict(s), sid):
+        if adapter.accepts_id and not s["external"] and not adapter.accepts_id(adapter.default_store(), dict(s), sid):
             return s["claude_session_id"]
         conn.execute("UPDATE sessions SET claude_session_id=? WHERE id=?", (sid, s["id"]))
         return sid

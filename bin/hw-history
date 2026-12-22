@@ -107,7 +107,7 @@ def load_index(index_path):
 def reader(readers, adapter, paths, indexed=None):
     """The adapter's transcript reader, built into `readers` (KEY -> reader) at its first use."""
     if adapter.KEY not in readers:
-        readers[adapter.KEY] = adapter.Reader(paths[adapter.STORE[0]], indexed)
+        readers[adapter.KEY] = adapter.Reader(paths[adapter.STORE_OPTION], indexed)
     return readers[adapter.KEY]
 
 
@@ -555,7 +555,7 @@ def task_arg(value):
 def default_paths():
     return {
         "db": hwlib.DB_PATH,
-        **{a.STORE[0]: a.STORE[1]() for a in hwagents.AGENTS.values()},
+        **{a.STORE_OPTION: a.default_store() for a in hwagents.AGENTS.values()},
         "index": hwlib.PROFILE_DIR / ".cache" / "history" / "index.json",
     }
 

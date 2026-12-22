@@ -573,7 +573,9 @@ class StartTests(CoordinatorCase):
 
     def proven(self, **changes):
         self.record.parent.mkdir(parents=True, exist_ok=True)
-        self.record.write_text(json.dumps({"session": "ses_test1", "server_pid": os.getpid(), "guard": "live", "started_at": "2026-11-11 10:00"} | changes))
+        self.record.write_text(
+            json.dumps({"runtime": "opencode", "session": "ses_test1", "server_pid": os.getpid(), "guard": "live", "started_at": "2026-11-11 10:00"} | changes)
+        )
 
     def test_start_refuses_an_opencode_session_the_coordinator_command_did_not_open(self):
         refusal = "was not opened by `bin/hw coordinator`, so its guard (bin/hw-pretool) is not proven"
@@ -1001,7 +1003,7 @@ class StartTests(CoordinatorCase):
 class WakeTests(CoordinatorCase):
     """What the long-lived watcher does with an event (tests/test_e2e_wake.py runs it whole; tests/smoke_opencode.py on the real runtime)."""
 
-    RECORD = {"session": "ses_test1", "server": {"url": "http://127.0.0.1:1", "password": "x"}}
+    RECORD = {"runtime": "opencode", "session": "ses_test1", "server": {"url": "http://127.0.0.1:1", "password": "x"}}
 
     def test_the_servers_message_id_is_the_receipt(self):
         receipt = self.z.wake_coordinator(self.RECORD, "w1:p1", ["[E1] S1 asks", "[E2] S2 is gone"])

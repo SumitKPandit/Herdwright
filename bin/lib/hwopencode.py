@@ -329,12 +329,12 @@ def _compaction_buffer(config_dir, models, model):
 # ---------------------------------------------------------------- transcripts: one SQLite database for all sessions
 
 
-def _store():
+def default_store():
     data_home = pathlib.Path(os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local" / "share").expanduser()
     return data_home / "opencode" / "opencode.db"
 
 
-STORE = ("opencode_db", _store)
+STORE_OPTION = "opencode_db"
 ASK = None  # memory folds run on the default agent
 last_text = None  # a turn's end is judged by the screen alone
 accepts_id = None  # the id herdr reports is taken as it is

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import _load
@@ -139,6 +140,13 @@ class StartupDialogTests(AssignCase):
         with patch.object(self.z.time, "monotonic", side_effect=iter(range(0, 10000, 10)).__next__):  # 10 s a look
             self.assertEqual(self.z.answer_start_dialogs("build-t20", started=False, seconds=60), ([hwclaude.DIALOGS[1]], False))
         self.assertEqual(keys, [["enter"]])
+
+    def test_a_typed_agents_dialogs_are_read_with_its_own_adapter(self):
+        dialog = SimpleNamespace(name="other question", text="Proceed with the other agent?", keys=["y"], note="yes")
+        other = SimpleNamespace(KEY="other", START_TIMEOUT_MS=1000, DIALOGS=[dialog], SCREEN={"input_footer": "other>"})
+        keys = self.idle_with(dialog.text)
+        r, dialogs, failure = self.z.start_typed_agent(other, "build-t20", "p1", ["other"])
+        self.assertEqual((dialogs, keys, failure), ([dialog], [["y"]], ""))
 
     def test_an_unknown_dialog_is_left_blocked_for_hw(self):
         with self.assertRaises(SystemExit):

@@ -284,7 +284,7 @@ def turn_transcript(s):
 def turn_text(s):
     """The text the session's last turn ended with, from its transcript (`last_text`); None when it is unknown."""
     adapter = turn_transcript(s)
-    return adapter.last_text(adapter.STORE[1](), s["claude_session_id"]) if adapter else None
+    return adapter.last_text(adapter.default_store(), s["claude_session_id"]) if adapter else None
 
 
 def turn_wait(s, block, said):
@@ -662,7 +662,7 @@ def due_by_reply(record):
     pane has no message to follow and is due REPRESENT_SECONDS after it was shown. The server is asked only while an
     admitted wake is waiting; when it does not answer, nothing is due by it this time."""
     waiting = {e["wake"]["message"] for e in queue_pending() if (e.get("wake") or {}).get("via") == "api"}
-    turn_ended = hwagents.of_session(record["session"]).turns_ended(record, waiting) if waiting else set()
+    turn_ended = hwagents.AGENTS[record["runtime"]].turns_ended(record, waiting) if waiting else set()
 
     def due(q, e):
         wake = e.get("wake") or {}
@@ -744,7 +744,7 @@ def wake_coordinator(record, pane, lines):
     "api_error"} | {"via": None, "error"}, each with "at"."""
     text = "\n".join([WAKE_HEADING, *lines])
     try:
-        admitted = hwagents.of_session(record["session"]).prompt_coordinator(record["server"], record["session"], text)
+        admitted = hwagents.AGENTS[record["runtime"]].prompt_coordinator(record["server"], record["session"], text)
         return {"via": "api", "message": admitted, "at": now()}
     except Exception as e:  # also a server that dies mid-answer (http.client): the watcher must outlive it
         error = f"{type(e).__name__}: {e}"
