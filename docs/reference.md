@@ -39,13 +39,13 @@ assistant, not a team server: one profile, one coordinator.
   <!-- test: test_hw_conductor.py::ReviewAndQaAfterBuildTests.test_a_finished_build_starts_its_review_and_its_qa; test_hw_conductor.py::ReviewAndQaAfterBuildTests.test_a_review_or_qa_that_waits_for_a_slot_wakes_nobody; test_hw_conductor.py::ReviewAndQaAfterBuildTests.test_a_review_or_qa_that_cannot_start_wakes_the_coordinator_once; test_hw_conductor.py::FreedSlotTests.test_a_finished_builds_own_review_and_qa_start_after_the_waiting_spawns; test_e2e_wake.py::WhoIsWoken.test_a_finished_builds_done_wakes_nobody_once_review_and_qa_started; test_e2e_wake.py::WhoIsWoken.test_a_plan_review_qa_or_analyst_done_wakes_as_before; test_e2e_wake.py::Judgment.test_a_builds_done_that_needs_judgment_still_wakes; test_hw.py::HwTests.test_record_block_done_keeps_learnings_as_an_event -->
 - **A question to answer, not code to change, is one analyst session.** `bin/hw brief <T> … hat=analyst` writes a
   brief with a report file and an evidence folder in the profile and no PR or QA lines; `spawn hat=analyst` refuses
-  one without them, starts without a plan session, and its guard lets it write only its plan, that report, that
-  folder and its status log. Its plan holds questions, sources, evidence and what is out of scope instead of tests
+  one without them, starts without a plan session, and its guard lets it write only its plan, that report and that
+  folder. Its plan holds questions, sources, evidence and what is out of scope instead of tests
   (`hw-plan check --hat analyst`), and the report follows the `analysis` skill: bottom line first, every claim cited,
   proven and inferred apart, a "Not established" section. `hw-employee finish` refuses it without that report and
   section, or when the worktree changed. Nothing lands, so no review, QA or merge follows: the watcher says so, and
   `close` takes the clean worktree as landed.
-  <!-- test: test_hw.py::HwTests.test_an_analyst_brief_has_report_and_evidence_fields_and_no_pr_or_qa_lines; test_hw_assign.py::AnalystTests.test_an_analyst_needs_a_report_and_evidence_folder_inside_the_profile; test_hw_assign.py::AnalystTests.test_an_analyst_starts_without_a_plan_session_and_is_told_its_report_and_evidence; test_hw_deny.py::DecideTests.test_an_analyst_writes_only_its_plan_report_evidence_and_status_log; test_hw_deny.py::DecideTests.test_an_analyst_may_not_edit_the_worktree_commit_or_post; test_hw_plan.py::CheckTests.test_check_holds_an_analyst_plan_to_its_own_sections_not_to_tests; test_hw_worker_skills.py::ListedAndShownTests.test_the_analysis_skill_states_the_report_rules_and_plan_shape; test_hw_finish.py::FinishTests.test_an_analyst_report_without_not_established_is_refused; test_hw_finish.py::FinishTests.test_an_analyst_that_changed_the_worktree_is_refused; test_hw_assign.py::AnalystTests.test_an_analysts_done_names_the_report_and_needs_no_review_qa_or_merge; test_hw.py::HwTests.test_a_clean_analyst_worktree_is_landed_and_closes -->
+  <!-- test: test_hw.py::HwTests.test_an_analyst_brief_has_report_and_evidence_fields_and_no_pr_or_qa_lines; test_hw_assign.py::AnalystTests.test_an_analyst_needs_a_report_and_evidence_folder_inside_the_profile; test_hw_assign.py::AnalystTests.test_an_analyst_starts_without_a_plan_session_and_is_told_its_report_and_evidence; test_hw_deny.py::DecideTests.test_an_analyst_writes_only_its_plan_report_and_evidence; test_hw_deny.py::DecideTests.test_an_analyst_may_not_edit_the_worktree_commit_or_post; test_hw_plan.py::CheckTests.test_check_holds_an_analyst_plan_to_its_own_sections_not_to_tests; test_hw_worker_skills.py::ListedAndShownTests.test_the_analysis_skill_states_the_report_rules_and_plan_shape; test_hw_finish.py::FinishTests.test_an_analyst_report_without_not_established_is_refused; test_hw_finish.py::FinishTests.test_an_analyst_that_changed_the_worktree_is_refused; test_hw_assign.py::AnalystTests.test_an_analysts_done_names_the_report_and_needs_no_review_qa_or_merge; test_hw.py::HwTests.test_a_clean_analyst_worktree_is_landed_and_closes -->
 - **The cache folders of test runs do not stall a task**, also when your `.gitignore` does not name them. A
   `__pycache__`, `.pytest_cache`, `.mypy_cache` or `.ruff_cache` folder that holds no tracked file is not a change: a
   plan session finishes with it there, and a worktree whose work has landed is removed with it. Workers and Herdwright's
@@ -448,8 +448,8 @@ runtimes' transcripts, which reads a transcript again only when it changed. No f
        Claude Code model with a 200,000 window compacting at 167,000 is Claude Code's behaviour, not tested, nor is
        the repository's compaction.auto false, which OpenCode decides; a sub-agent getting no message is checked there -->
 - **A compaction that does not work is told once.** A worker whose context is still 25,000 tokens or more past the size
-  wakes the coordinator with one line; an OpenCode compaction that fails ends the worker's turn and is written to its
-  status file as `blocked:`, which the coordinator reads. Three cases are not told: a compaction that fails in Claude Code
+  wakes the coordinator with one line; an OpenCode compaction that fails ends the worker's turn and is reported as
+  `blocked`, which the coordinator reads. Three cases are not told: a compaction that fails in Claude Code
   on a 200,000 window, whose context cannot get that far past the size; Claude Code's "Autocompact is thrashing" stop,
   which ends the worker's turn with its context read as 0; and OpenCode compacting at every step when what is left after
   it lies between the size and 25,000 past it.
@@ -749,7 +749,7 @@ temp folder; `HW_TEST_RUN_SLOT` names another base path.
 <!-- test: test_run_parallel.py::QueueTests.test_a_second_run_runs_its_classes_while_the_first_still_holds_one; test_run_parallel.py::QueueTests.test_runs_together_never_run_more_classes_than_the_slots; test_run_parallel.py::QueueTests.test_a_run_whose_holder_was_killed_does_not_block_the_next; test_run_parallel.py::QueueTests.test_a_left_over_slot_file_does_not_make_a_run_wait; test_run_parallel.py::QueueTests.test_a_lone_run_does_not_wait -->
 
 A pass counts once. In a Herdwright checkout's `tests/`, a run of a clean checkout in which every class passed is
-recorded in the profile (`.cache/suite-passed/`), with the session that ran it. While that record stands, another run
+recorded in the profile's database, with the session that ran it. While that record stands, another run
 of the same code runs nothing and names the run it relies on; `--rerun` runs anyway, and a failed run drops the record.
 A second run of code that is being run waits for it.
 <!-- test: test_run_parallel.py::SuiteRecordTests.test_a_second_run_on_the_same_commit_runs_nothing_and_names_the_run_it_relies_on; test_run_parallel.py::SuiteRecordTests.test_rerun_runs_anyway_and_a_failed_rerun_drops_the_record; test_run_parallel.py::SuiteRecordTests.test_a_second_run_of_the_same_code_waits_and_reuses_it; test_run_parallel.py::SuiteRecordTests.test_a_change_to_code_or_to_a_test_runs_again -->
@@ -868,6 +868,12 @@ migrated or refused, never silently used. `profile/employees/` and the `employee
   on a task and a `token_caps` setting are ignored and left where they are. Answering a cap question still open only
   records the answer: send that task's workers on with `bin/hw prompt`.
   <!-- test: test_e2e_upgrade.py::UpgradedProfile.test_the_cap_field_and_flag_are_refused; test_e2e_upgrade.py::UpgradedProfile.test_a_task_with_a_stored_cap_starts_a_worker; test_e2e_upgrade.py::UpgradedProfile.test_a_stored_cap_raises_no_question_and_no_stop_prompt; test_e2e_upgrade.py::UpgradedProfile.test_an_answer_reaches_a_worker_of_a_task_with_a_stored_cap; test_e2e_upgrade.py::UpgradedProfile.test_a_profile_that_holds_the_cap_setting_starts_and_keeps_it; test_e2e_upgrade.py::UpgradedProfile.test_an_open_cap_question_is_recorded_and_prompts_nobody -->
+- **Records move into the database (December 2026).** A worker reports done, blocked or needs-decision with
+  `hw-employee report`, and those reports, what each closed session cost, the full-suite passes and the accepted
+  `hw-crew` findings are in `db/hw.db`. The first `bin/hw` command imports the old files once and keeps them as
+  `*.imported`; a session closed twice is counted once. A worker started before the upgrade is heard through its `HW:`
+  block. Restart the coordinator after upgrading.
+  <!-- test: test_hw.py::OldRecordFilesTests.test_old_record_files_are_imported_and_renamed; test_hw.py::OldRecordFilesTests.test_only_the_unread_lines_of_sessions_not_closed_become_reports; test_hw.py::OldRecordFilesTests.test_a_file_that_cannot_be_read_is_kept_said_once_and_stops_nothing; test_e2e_wake.py::BeforeTheUpgrade.test_a_line_written_just_before_the_upgrade_is_acted_on_once -->
 - **Your tasks leave git (December 2026).** The watcher's queue and memory moved into `db/hw.db`: the first command
   imports the old files, stops a watcher and a waiting turn-end hook of the old code (found with `lsof`) and keeps the
   files as `*.imported`. git no longer picks up

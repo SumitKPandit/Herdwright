@@ -151,6 +151,34 @@ def hat_charter(hat):
     return (HATS / hat / "hat.md").read_text().strip() + "\n"
 
 
+# ---------------------------------------------------------------- report
+
+REPORT_KINDS = ("needs-decision", "blocked", "done")
+
+
+def report(conn, sid, kind, texts, pr=None, qa=None):
+    """Save what session `sid` reports, one record per text, for the watcher to act on. A report it cannot use is
+    refused with the reason, and nothing is saved."""
+    texts = [t.strip() for t in texts]
+    problem = None
+    if kind not in REPORT_KINDS:
+        problem = f"the kind is one of {', '.join(REPORT_KINDS)}, not {kind!r}"
+    elif not texts or not all(texts):
+        problem = "the report needs its text, and no text may be empty"
+    elif kind != "done":
+        problem = None if pr is None and qa is None else "only `done` takes --pr and --qa"
+    elif len(texts) > 1:
+        problem = "`done` takes one text, the summary: put it in one pair of quotes"
+    elif not re.fullmatch(r"none|https?://\S+", pr or ""):
+        problem = f"`done` needs --pr with the pull request's URL or `none`, not {pr!r}"
+    elif not (qa or "").strip():
+        problem = "`done` needs --qa: what you verified and how"
+    if problem:
+        raise FinishRefused(problem)
+    at = datetime.now().strftime("%Y-%m-%d %H:%M")
+    conn.executemany("INSERT INTO reports(session_id, kind, text, pr, qa, at) VALUES (?,?,?,?,?,?)", [(sid, kind, t, pr, qa, at) for t in texts])
+
+
 # ---------------------------------------------------------------- finish
 
 VERDICTS = ["clean", "blockers"]
@@ -185,17 +213,13 @@ class FinishRefused(Exception):
 
 
 def stop_problem(session=None):
-    """Why a worker's turn may not end yet: it has reported `done:` in its status file but has not run `finish`
-    (the status file is the one report workers write before HW:DONE). None when it may stop.
-    Fails open when the session or its files cannot be read: a hook must never wedge a turn."""
+    """Why a worker's turn may not end yet: it has reported `done` (`report`, which it runs before HW:DONE) but has
+    not run `finish`. None when it may stop. Fails open when the session cannot be read: a hook must never wedge a turn."""
     sid = str(session or "").lstrip("S")
     if not sid.isdigit():
         return None
-    log = hwlib.PROFILE_DIR / ".cache" / "status" / f"S{sid}.log"
-    if not log.is_file() or not re.search(r"^done:", log.read_text(errors="replace"), re.M):
-        return None
     with database() as conn:
-        if hwlib.finish_ran(conn, sid):
+        if not conn.execute("SELECT 1 FROM reports WHERE session_id=? AND kind='done'", (sid,)).fetchone() or hwlib.finish_ran(conn, sid):
             return None
     return (
         f"S{sid} reported done but `hw-employee finish` has not run: run it (it ticks the plan's last step "

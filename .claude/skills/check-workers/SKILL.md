@@ -5,7 +5,7 @@ description: Inspect worker sessions after a watcher event or when the user asks
 
 # Check workers
 
-The watcher already does the routine work in code: it reads each worker's status file and `HW:` block,
+The watcher already does the routine work in code: it reads each worker's reports and `HW:` block,
 records questions (`q add`), PR URLs, session/task status and the done-log itself, answers
 allow-listed permission prompts, nudges a worker that went idle without a block (waking me only on a
 repeat), and flags a usage limit and wakes me once. Each event it prints is

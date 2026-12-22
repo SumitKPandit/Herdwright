@@ -199,13 +199,30 @@ def live_agents():
 
 # a session wears a hat and may carry a verdict: `verdict_tree` is the core-tree hash it is about (core_tree), `core_start`
 # the same hash when the session began. Databases from older versions keep their unused columns and tables.
-SESSION_COLUMNS = [("hat", "TEXT"), ("verdict", "TEXT"), ("verdict_tree", "TEXT"), ("plan", "TEXT"), ("core_start", "TEXT"), ("terminal_id", "TEXT")]
+SESSION_COLUMNS = [
+    ("hat", "TEXT"),
+    ("verdict", "TEXT"),
+    ("verdict_tree", "TEXT"),
+    ("plan", "TEXT"),
+    ("core_start", "TEXT"),
+    ("leftover_accepted", "TEXT"),
+    ("terminal_id", "TEXT"),
+]
+# the records programs other than bin/hw write too
+RECORD_TABLES = (
+    "CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, kind TEXT NOT NULL, "
+    "text TEXT NOT NULL, pr TEXT, qa TEXT, at TEXT NOT NULL, read_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS spend (session_id INTEGER PRIMARY KEY, record TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS suite_passes (id INTEGER PRIMARY KEY AUTOINCREMENT, tree TEXT NOT NULL UNIQUE, record TEXT NOT NULL)",
+)
 
 
 def ensure_session_schema(conn):
     """Add the columns hat sessions need to the sessions table, a task's `size` to the tasks table (TASK_SIZES), and the one answers need to the questions table
     (`delivered_at`: when the session that asked was given the answer; empty while it has not read it; `answered_by`:
-    whose answer it is). Idempotent."""
+    whose answer it is); and create RECORD_TABLES. Idempotent."""
+    for table in RECORD_TABLES:
+        conn.execute(table)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}
     for col, decl in SESSION_COLUMNS if cols else []:  # no sessions table yet: bin/hw creates it, then calls us again
         if col not in cols:

@@ -72,77 +72,37 @@ def parse_block(screen):
     return block
 
 
-STATUS_DIR = PROFILE_DIR / ".cache" / "status"
-STATUS_LINE = re.compile(r"^(done|needs-decision|blocked):\s*(.*)$", re.I)
-
-
-def new_status_lines(s, alerts):
-    """Complete lines a worker has appended to its status file (profile/.cache/status/S<id>.log) since the last
-    look. The file is the primary report channel: it works in any agent state and needs no screen parsing. What was read
-    is kept as a byte offset and a hash of those bytes: a file rewritten (`>`, shorter or longer) no longer starts with
-    them, and is read again from its start."""
-    try:
-        data = (STATUS_DIR / f"S{s['id']}.log").read_bytes()
-    except FileNotFoundError:
-        return []
-    seen = alerts.setdefault(s["id"], {})
-    if "status_lines" in seen:  # a line count kept by a watcher from before the offset: the same lines, as bytes
-        count = seen.pop("status_lines")
-        offset = len(b"".join(data.splitlines(keepends=True)[:count]))
-        seen["status_read"] = [offset, hashlib.sha1(data[:offset]).hexdigest()]
-    offset, digest = seen.get("status_read", [0, None])
-    if hashlib.sha1(data[:offset]).hexdigest() != digest:
-        offset = 0
-    end = data.rfind(b"\n") + 1  # a half-written last line waits for its newline
-    seen["status_read"] = [end, hashlib.sha1(data[:end]).hexdigest()]
-    return data[offset:end].decode(errors="replace").splitlines()
-
-
-def status_blocks(lines):
-    """Fold status-file lines into blocks shaped like parse_block's:
-    `needs-decision: <question>` (one line each), `blocked: <what is needed>`,
-    `done: <summary>; pr=<url|none>; qa=<what was verified>`."""
-    questions, out = [], []
-    for line in lines:
-        m = STATUS_LINE.match(line.strip())
-        if not m:
-            continue
-        kind, text = m.group(1).lower(), m.group(2).strip()
-        if kind == "needs-decision":
-            questions.append(text)
-        elif kind == "blocked":
-            out.append({"kind": "BLOCKED", "items": [text], "fields": {}, "text": text})
-        else:
-            summary = re.split(r";\s*(?:pr|qa)=", text, maxsplit=1)[0].strip()
-            pr, qa = re.search(r";\s*pr=([^\s;]+)", text), re.search(r";\s*qa=(.*)$", text)
-            out.append(
-                {
-                    "kind": "DONE",
-                    "items": [],
-                    "text": text,
-                    "fields": {"Summary": summary, "PR": pr.group(1) if pr else "", "QA": qa.group(1).strip() if qa else ""},
-                }
-            )
-    if questions:
-        out.insert(0, {"kind": "QUESTION", "items": questions, "fields": {}, "text": "\n".join(questions)})
+def report_blocks(reports):
+    """One session's reports (`hw-employee report`) as blocks shaped like parse_block's: its questions together, first."""
+    questions = [r["text"] for r in reports if r["kind"] == "needs-decision"]
+    out = [{"kind": "QUESTION", "items": questions, "fields": {}, "text": "\n".join(questions)}] if questions else []
+    for r in reports:
+        if r["kind"] == "blocked":
+            out.append({"kind": "BLOCKED", "items": [r["text"]], "fields": {}, "text": r["text"]})
+        elif r["kind"] == "done":
+            fields = {"Summary": r["text"], "PR": r["pr"] or "", "QA": r["qa"] or ""}
+            out.append({"kind": "DONE", "items": [], "fields": fields, "text": r["text"]})
     return out
 
 
 def status_events(conn, s, alerts, events, turn_open=True):
-    """Record the blocks of the lines a worker has appended to its status file since the last look and add their
-    events to `events`. One read of the file is saved whole (the offset, every block's records and events): a failure
-    rolls all of it back, so the next look reads these lines again. A block's asking counts for status_copy only while
-    `turn_open`: a line read after the watcher settled its turn would pair with the next turn's block and swallow it."""
+    """Act on what a worker has reported since the last look and add the events to `events`. The unread reports are
+    saved whole (every record and event, and that they are read): a failure rolls all of it back, so the next look
+    reads them again. A report's asking counts for status_copy only while `turn_open`: one read after the watcher
+    settled its turn would pair with the next turn's block and swallow it."""
     try:
-        for block in status_blocks(new_status_lines(s, alerts)):
-            alerts[s["id"]]["nudges"] = 0
-            alerts[s["id"]].pop("lapse", None)
-            report = report_block(conn, s, block, asked_again(conn, s, block, alerts[s["id"]], from_status=True), alerts)
+        reports = conn.execute("SELECT * FROM reports WHERE session_id=? AND read_at IS NULL ORDER BY id", (s["id"],)).fetchall()
+        for block in report_blocks(reports):
+            seen = alerts.setdefault(s["id"], {})
+            seen["nudges"] = 0
+            seen.pop("lapse", None)
+            report = report_block(conn, s, block, asked_again(conn, s, block, seen, from_status=True), alerts)
             if turn_open and block["kind"] in ("QUESTION", "BLOCKED"):  # this turn's asking, for status_copy
-                asked = alerts[s["id"]].setdefault("status_asked", {})
+                asked = seen.setdefault("status_asked", {})
                 asked[block["kind"]] = asked.get(block["kind"], 0) + len(block["items"])
             if report:
-                events.append(f"S{s['id']} T{s['task_id']} {s['agent']} · status file: HW:{block['kind']}\n{report}")
+                events.append(f"S{s['id']} T{s['task_id']} {s['agent']} · report: HW:{block['kind']}\n{report}")
+        conn.executemany("UPDATE reports SET read_at=? WHERE id=?", [(now(), r["id"]) for r in reports])
         conn.commit()
     except Exception:
         conn.rollback()
@@ -165,15 +125,15 @@ def asked_before(conn, sid, text):
 
 
 def status_copy(asked, block):
-    """Whether a screen block is the copy of what the status file asked this turn (`asked`: items per kind). A worker
-    writes its status lines before it prints the block, in other words (a summary), and the screen drops code marks
+    """Whether a screen block is the copy of what the worker reported asking this turn (`asked`: items per kind). It
+    reports before it prints the block, in other words (a summary), and the screen drops code marks
     and wraps lines, so the turn pairs them, not the words. A block with more items than were asked holds a new one."""
     n = asked.get(block["kind"], 0)
     return n > 0 and len(block["items"]) <= n
 
 
 def block_known(conn, s, block):
-    """Whether the bookkeeping for this block was already done (e.g. from the status file)."""
+    """Whether the bookkeeping for this block was already done (e.g. from the worker's report)."""
     if block["kind"] == "DONE":
         summary = block["fields"].get("Summary", "").strip()
         return bool(conn.execute("SELECT 1 FROM events WHERE task_id=? AND kind='done' AND text=?", (s["task_id"], summary)).fetchone())
@@ -185,7 +145,7 @@ def asked_again(conn, s, block, seen, from_status):
     """A worker that asks again, in the same words (asked_before), what the user has already answered is answered from the record:
     the answer counts as not given, so the worker reads it (`hw-employee answers`) or the watcher prompts it once it is
     idle, and the user is not asked twice. Returns the ids of the questions asked again. A block on the screen that
-    only repeats what the status file just said (`seen`) is the same asking, not another one."""
+    only repeats what was just reported (`seen`) is the same asking, not another one."""
     if block["kind"] == "DONE":
         return []
     prefix = "BLOCKED: " if block["kind"] == "BLOCKED" else ""
@@ -260,7 +220,7 @@ def record_block(conn, s, block, again=()):
 
 def keep_notes(conn, s, block):
     """Log a DONE's Follow-ups and Learnings as events, once each: kept for `ready` (T375) and wrap-up (T448). Also
-    called for a screen block already recorded from the status file, whose `done:` line holds neither."""
+    called for a screen block already recorded from a `done` report, which holds neither."""
     if block["kind"] != "DONE":
         return
     for kind, field in (("follow-ups", "Follow-ups"), ("learnings", "Learnings")):
@@ -362,7 +322,7 @@ def settle_turn(conn, s, screen, alerts, line, seq, recent, said):
         seen["block"], seen["nudges"] = block["fingerprint"], 0
         seen.pop("lapse", None)
         again = asked_again(conn, s, block, seen, from_status=False)
-        if status_copy(asked, block) or block_known(conn, s, block):  # reported from the status file, or answered from the record
+        if status_copy(asked, block) or block_known(conn, s, block):  # reported already, or answered from the record
             keep_notes(conn, s, block)
             return None
         report = report_block(conn, s, block, again, alerts)

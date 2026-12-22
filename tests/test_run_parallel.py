@@ -1,8 +1,10 @@
+import contextlib
 import json
 import os
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -436,8 +438,13 @@ class SuiteRecordTests(unittest.TestCase):
             time.sleep(0.05)
 
     def records(self):
-        folder = self.profile / ".cache" / "suite-passed"
-        return {p.name: p.read_text() for p in folder.iterdir() if not p.suffix} if folder.is_dir() else {}
+        """The passes the database holds, {tree: record}; the folder they were files in holds the runs' locks only."""
+        folder, database = self.profile / ".cache" / "suite-passed", self.profile / "db" / "hw.db"
+        self.assertEqual([p.name for p in folder.glob("*") if p.suffix != ".lock"], [])
+        if not database.exists():
+            return {}
+        with contextlib.closing(sqlite3.connect(database)) as conn:
+            return dict(conn.execute("SELECT tree, record FROM suite_passes"))
 
     def passes(self, *args, runs, **env):
         """Run the suite, expect exit 0 and `runs` test runs in total so far; returns the output."""
@@ -564,8 +571,8 @@ class SuiteRecordTests(unittest.TestCase):
     def test_a_record_of_a_commit_this_checkout_lacks_is_not_reused(self):
         """What was added to the plan files since that run cannot be scanned."""
         self.passes(runs=1)
-        record = next(p for p in (self.profile / ".cache" / "suite-passed").iterdir() if not p.suffix)
-        record.write_text(json.dumps({**json.loads(record.read_text()), "head": "0" * 40}))
+        with contextlib.closing(sqlite3.connect(self.profile / "db" / "hw.db")) as conn, conn:
+            conn.execute("UPDATE suite_passes SET record=json_set(record, '$.head', ?)", ("0" * 40,))
         self.passes(runs=2)
 
     def test_a_claude_update_reuses_the_pass(self):

@@ -166,7 +166,7 @@ class Spawn(LoopCase):
         self.assertEqual(len(agent["prompts"]), 1)  # handed over once
         brief = self.w.profile / "briefs" / f"T{s['tid']}-{REPO}.md"
         self.assertEqual(agent["facts"]["brief"], str(brief))
-        self.assertEqual(agent["facts"]["status_file"], str(self.w.profile / ".cache" / "status" / f"{s['session']}.log"))
+        self.assertIn("bin/hw-employee report", agent["prompts"][0])
         rules = self.w.worker_rules(s["agent"])
         self.assertIn("Hat: build", rules.read_text())
         # either runtime loaded them at its start (`rules` is that file): the brief names no second copy
@@ -409,7 +409,7 @@ class Watch(LoopCase):
 
     def test_a_question_on_the_screen_of_a_new_worker_is_reported_once(self):
         """A worker that ends its turn within three minutes of its start, with an HW block on its screen and no
-        status-file line."""
+        report."""
         self.w.watch_ticks(1)  # a watcher has looked before the worker starts, as in any running coordinator
         self.w.started(BRANCH, turns=[[{"block": "QUESTION", "text": "1. Red or blue?"}]])
         self.reported_once(self.w.watch_once().stdout, "HW:QUESTION", "Q1: Red or blue?")
@@ -418,19 +418,25 @@ class Watch(LoopCase):
         self.assertEqual(len(self.w.rows("SELECT id FROM questions")), 1)
 
     def test_a_question_whose_screen_copy_is_reworded_is_reported_once(self):
-        """Workers sum a question up in their status line and say it at length in the block; the screen also drops
+        """Workers sum a question up in their report and say it at length in the block; the screen also drops
         code marks and wraps long lines. The block is the same asking, not a second question."""
         self.w.started(
             BRANCH,
             turns=[
                 [
-                    {"status": "needs-decision: Red or blue? I recommend red."},
+                    {"report": ["needs-decision", "Red or blue? I recommend red."]},
                     {"block": "QUESTION", "text": "1. Should the `button` be red or blue? I would go with red,\n   as the home page uses it already."},
                 ]
             ],
         )
         self.reported_once(self.w.watch_once().stdout, "HW:QUESTION", "Q1: Red or blue? I recommend red.")
         self.assertEqual(self.w.rows("SELECT question FROM questions"), [{"question": "Red or blue? I recommend red."}])
+
+    def test_a_reported_block_and_its_block_on_the_screen_are_one_question(self):
+        said = {"block": "BLOCKED", "text": "I cannot go on without a login to the staging\nsite."}
+        self.w.started(BRANCH, turns=[[{"report": ["blocked", "need a login"]}, said]])
+        self.reported_once(self.w.watch_once().stdout, "report: HW:BLOCKED", "Q1: BLOCKED: need a login")
+        self.assertEqual(len(self.w.rows("SELECT id FROM questions")), 1)
 
     def new_idle_worker(self):
         """A worker under three minutes old that is idle with nothing to report, as one that has not started on its
@@ -482,7 +488,7 @@ class Watch(LoopCase):
 
     def test_a_block_is_reported_once(self):
         reason = "No access to the staging database; I need a login."
-        s = self.w.started(BRANCH, turns=[[{"block": "BLOCKED", "text": reason}]])  # on its screen only: no status line
+        s = self.w.started(BRANCH, turns=[[{"block": "BLOCKED", "text": reason}]])  # on its screen only: no report
         self.reported_once(self.w.watch_once().stdout, "HW:BLOCKED", "Q1: BLOCKED: No access to the staging database; I need a login.")
         self.assertEqual(len(self.w.rows("SELECT id FROM questions")), 1)
         self.assertEqual(self.w.session(s["session"])["status"], "waiting_user")
@@ -504,13 +510,13 @@ class Watch(LoopCase):
         self.assertEqual(len(self.w.herdr_calls("workspace", "close")), 1)
         self.assertTrue((self.w.worktrees / REPO / "demo").is_dir())  # kept: review and QA read it
 
-    def test_a_screen_done_after_a_status_done_still_reports_its_learnings(self):
-        """A DONE is not paired with its status line: only the screen copy carries Follow-ups and Learnings."""
+    def test_a_screen_done_after_a_reported_done_still_reports_its_learnings(self):
+        """A DONE is not paired with its report: only the screen copy carries Follow-ups and Learnings."""
         self.w.started(
             BRANCH,
             turns=[
                 [
-                    {"status": "done: Added the greeting; pr=none; qa=ran the page"},
+                    {"report": ["done", "Added the greeting", "--pr", "none", "--qa", "ran the page"]},
                     {
                         "block": "DONE",
                         "text": "Summary: Added a greeting to the home page\nPR: not raised\nQA: ran the page, saw hello\nLearnings: run make before the tests",
@@ -519,7 +525,7 @@ class Watch(LoopCase):
             ],
         )
         out = self.w.watch_ticks(2)
-        self.assertIn("status file: HW:DONE", out)
+        self.assertIn("report: HW:DONE", out)
         self.assertIn("Learnings: run make before the tests", out)
 
     def test_a_permission_prompt_is_reported_once(self):
@@ -584,7 +590,7 @@ class Answers(LoopCase):
     """On 2026-11-11 a worker asked, went on with other steps, and waited over an hour for an answer the user had
     given: nothing prompts a working session, and it asked again."""
 
-    ASKING = {"status": "needs-decision: Red or blue?"}  # in its status file only: the turn goes on
+    ASKING = {"report": ["needs-decision", "Red or blue?"]}  # reported only: the turn goes on
     READ = {"run": ["{bin}/hw-employee", "answers"]}
     GIVEN = "Answer from the user to your question Q1 (Red or blue?): Blue, as on the home page.\nContinue."
 
@@ -687,7 +693,7 @@ class Answers(LoopCase):
         self.assertIn("recorded Q1", self.relay())  # idle: prompted at once, and it works on
         self.assertEqual(self.w.agent(s["agent"])["prompts"][1:], [self.GIVEN])
         self.w.watch_ticks(1)
-        self.w.advance(s["agent"])  # later it asks the same again, in its status file and on its screen
+        self.w.advance(s["agent"])  # later it asks the same again, in a report and on its screen
         self.assertNotIn("[E", self.w.watch_ticks(3))  # nothing for the coordinator, so nothing for the user
         self.assertEqual(len(self.w.wakes()), 1)
         self.assertEqual(self.w.rows("SELECT question, status FROM questions"), [{"question": "Red or blue?", "status": "answered"}])

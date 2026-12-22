@@ -207,17 +207,25 @@ class SpawnTests(AssignCase):
         self.spawn("build")
         self.assertNotIn("repository's own skills", self.mock_prompt_worker.call_args.args[1])
 
-    def test_the_claude_first_prompt_names_the_brief_the_knowledge_file_the_status_file_and_the_hats_skills(self):
-        sid = self.spawn("build")
+    def test_the_claude_first_prompt_names_the_brief_the_knowledge_file_the_report_command_and_the_hats_skills(self):
+        self.spawn("build")
         prompt = self.mock_prompt_worker.call_args.args[1]
         for part in (
             f"your brief at {self.brief}",
             f"{self.profile}/knowledge/repos/api.md if it exists",
-            f"Your status file is {self.z.STATUS_DIR}/S{sid}.log",
+            "bin/hw-employee report",
             "You wear the build hat.",
             *self.z.emp.hat_skills("build", self.worktree),
         ):
             self.assertIn(part, prompt)
+
+    def test_no_hat_is_told_of_or_allowed_a_status_file(self):
+        for hat in self.z.emp.hat_names():
+            self.assertNotIn(".cache/status", json.dumps(self.z.emp.load_manifest(hat)), hat)
+        for name in ("worker-rules.md", "aidlc-layer.md"):
+            text = (_load.HOME / "templates" / name).read_text()
+            self.assertNotIn(".cache/status", text, name)
+            self.assertIn("hw-employee report", text, name)
 
     def test_the_first_prompt_names_the_session_in_the_words_the_history_reader_matches(self):
         sid = self.spawn("build")
@@ -521,7 +529,7 @@ class FourStepTests(AssignCase):
         self.assertIn(f"Your plan file is {self.plan_file}: write the task's plan there as the `plan-change` skill says", self.first_prompt())
         manifest = self.z.emp.load_manifest("plan")
         self.assertEqual(manifest["deny"]["edit"], ["**", "profile/**"])  # like review and qa: nothing in the worktree
-        self.assertEqual(manifest["deny"]["except"], ["profile/briefs/*-plan.md", "profile/.cache/status/{session}.log"])
+        self.assertEqual(manifest["deny"]["except"], ["profile/briefs/*-plan.md"])
 
     def test_a_plan_session_may_write_its_plan_and_nothing_in_the_worktree(self):
         import hwdeny

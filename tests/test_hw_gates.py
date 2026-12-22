@@ -1,9 +1,11 @@
 """Lessons turned into code: the merge gate (verdicts attach to the code, not the commit), prompt guard, relay-post,
 core-sync check. Each gate is tested for the refusal and the allowed case."""
 
+import contextlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -74,7 +76,12 @@ class GateCase(AssignCase):
         return hwgates.merge_problems(self.conn, tree or self.tree, **kw)
 
     def stamp_suite(self, tree=None):
-        return stamp_suite(tree or self.tree, self.sha)
+        stamp_suite(tree or self.tree, self.sha)
+
+    def set_pass(self, text):
+        """Overwrite what the database holds for the pass on this code."""
+        with contextlib.closing(sqlite3.connect(hwlib.PROFILE_DIR / "db" / "hw.db")) as conn, conn:
+            conn.execute("UPDATE suite_passes SET record=? WHERE tree=?", (text, self.tree))
 
     def commit_file(self, name, text):
         """Commit `text` as `name` on the worktree's branch; returns the head's code hash."""
@@ -199,10 +206,10 @@ class MergeGateTests(GateCase):
     def test_a_record_made_with_other_tools_is_accepted_and_the_gate_names_them(self):
         """The gate compares the code only: another PATH or a tool's update must not ask for a second run of it."""
         self.reviewed()
-        stamp = self.stamp_suite()
-        record = json.loads(stamp.read_text())
+        self.stamp_suite()
+        record = hwgates.suite_record(self.tree)
         now, record["tools"]["node"] = record["tools"]["node"], "v0.0.0"
-        stamp.write_text(json.dumps(record))
+        self.set_pass(json.dumps(record))
         self.assertEqual(self.problems(suite=True), [])
         with self.assertRaises(SystemExit) as e:
             self.z.cmd_gate(["check", self.branch, str(self.repo), "--suite"])
@@ -218,9 +225,9 @@ class MergeGateTests(GateCase):
 
     def test_a_record_without_its_run_is_refused(self):
         self.reviewed()
-        stamp = self.stamp_suite()
+        self.stamp_suite()
         for text in ("", "{", "{}", '{"tree": "x", "head": "y", "command": "true"}'):
-            stamp.write_text(text)
+            self.set_pass(text)
             problems = self.problems(suite=True)
             self.assertEqual(len(problems), 1, text)
             self.assertIn("the full suite has not passed on this code", problems[0])
@@ -409,7 +416,7 @@ class HwCheckoutMergeTests(GateCase):
         self.row("build")
         self.row("review", "clean", self.tree)
         self.row("qa", "clean", self.tree)
-        self.stamp = self.stamp_suite()
+        self.stamp_suite()
         self.git("checkout", "-q", "main")
 
     def git(self, *a):
@@ -452,27 +459,27 @@ class HwCheckoutMergeTests(GateCase):
         self.assertIn("relied on the full-suite run of S7", self.conn.execute("SELECT text FROM events WHERE kind='merge'").fetchone()[0])
 
     def test_a_merge_without_the_suite_stamp_is_refused_and_told_what_to_run(self):
-        self.stamp.unlink()
+        hwgates.drop_suite(self.tree)
         self.assertEqual(self.merge(), 1)
         self.assertIn("the full suite has not passed on this code", self.output.getvalue())
         self.assertIn("bin/hw gate suite", self.output.getvalue())
         self.assertFalse((self.repo / "bin" / "new.py").exists())
 
     def test_a_stamp_for_older_code_does_not_let_a_merge_through(self):
-        self.stamp.unlink()
+        hwgates.drop_suite(self.tree)
         self.stamp_suite("0" * 40)
         self.assertEqual(self.merge(), 1)
         self.assertIn("the full suite has not passed on this code", self.output.getvalue())
 
     def test_the_users_override_merges_without_the_stamp_and_logs_why(self):
-        self.stamp.unlink()
+        hwgates.drop_suite(self.tree)
         with self.assertRaises(SystemExit) as e:
             self.z.cmd_merge([self.branch, str(self.repo), "--override", "suite ran elsewhere"])
         self.assertEqual(e.exception.code, 0)
         self.assertIn("gate overridden: suite ran elsewhere", self.conn.execute("SELECT text FROM events WHERE kind='merge'").fetchone()[0])
 
     def test_gate_check_asks_the_suite_only_with_the_flag(self):
-        self.stamp.unlink()
+        hwgates.drop_suite(self.tree)
         for flags, code in (((), 0), (("--suite",), 1)):
             with self.assertRaises(SystemExit) as e:
                 self.z.cmd_gate(["check", self.branch, str(self.repo), *flags])
@@ -589,7 +596,7 @@ class SuiteStampTests(GateCase):
         self.small_test("self.fail('no')")
         r = self.suite()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertFalse(hwgates.suite_stamp(self.tree).exists())
+        self.assertIsNone(hwgates.suite_record(self.tree))
 
     def test_a_dirty_tree_is_refused_without_running_the_suite(self):
         (self.worktree / "x.txt").write_text("changed after the commit\n")
@@ -597,7 +604,7 @@ class SuiteStampTests(GateCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("uncommitted changes", r.stderr)
         self.assertEqual(self.ran(), [])
-        self.assertFalse(hwgates.suite_stamp(self.tree).exists())
+        self.assertIsNone(hwgates.suite_record(self.tree))
 
     def test_an_uncommitted_profile_file_does_not_stop_the_run(self):
         (self.worktree / "profile").mkdir()
@@ -625,14 +632,14 @@ class SuiteStampTests(GateCase):
         r = self.suite()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual([Path(line).resolve() for line in self.ran()], [(self.worktree / "tests").resolve()])
-        self.assertTrue(hwgates.suite_stamp(self.tree).is_file())
+        self.assertIsNotNone(hwgates.suite_record(self.tree))
         self.assertIsNone(self.problem())
 
     def test_gate_suite_takes_no_other_command(self):
         r = self.suite(None, "--command", "true")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("usage", r.stderr)
-        self.assertFalse(hwgates.suite_stamp(self.tree).exists())
+        self.assertIsNone(hwgates.suite_record(self.tree))
 
     def test_the_qa_hat_tells_its_session_to_run_it(self):
         self.assertIn("bin/hw gate suite", (HOME / "templates" / "hats" / "qa" / "hat.md").read_text())

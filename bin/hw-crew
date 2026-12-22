@@ -3,7 +3,7 @@
 
 Ported from firstmate's fm-crew-state / fm-peek / fm-inactive-reconcile / fm-fleet-snapshot. `state`,
 `reconcile` and `peek` are read-only; `accept`/`unaccept` (a coordinator action, for a finding the
-coordinator has reviewed) write only `<profile>/.cache/crew-accepted.json`. It never writes the DB,
+coordinator has reviewed) write only that session's accepted leftovers in the DB. It writes nothing else,
 never prompts a worker and never touches a worktree.
 firstmate: Copyright (c) 2026 Kun Chen, MIT licence, see THIRD_PARTY_LICENSES.md.
 
@@ -34,9 +34,11 @@ Accepted closed-with-unlanded-work findings are suppressed in reconcile/state an
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import re
+import sqlite3
 import sys
 import time
 from importlib.machinery import SourceFileLoader
@@ -49,7 +51,6 @@ import hwrunner  # noqa: E402
 LIVE_STATUSES = ("running", "waiting_user", "finished")
 RECONCILE_STATUSES = {"live": LIVE_STATUSES, "closed": ("closed",), None: LIVE_STATUSES + ("closed",)}  # by `--only`
 NO_PLAN_MINUTES = 10
-ACCEPTED_NAME = "crew-accepted.json"  # under <profile>/.cache: one current acceptance record per session
 
 
 def plan_progress(s, now=None):
@@ -122,26 +123,11 @@ def git_facts(wt, base):
     }
 
 
-def accepted_path():
-    return hwlib.PROFILE_DIR / ".cache" / ACCEPTED_NAME
-
-
-def load_accepted():
-    """Accepted-finding records from the profile's .cache store; [] when there is none (or it is unreadable,
-    which fails towards reporting the finding again rather than hiding it)."""
-    try:
-        records = hwlib.read_json(accepted_path(), []) or []
-    except OSError:  # e.g. the store path is a directory: report the findings again rather than crash
-        return []
-    return [r for r in records if isinstance(r, dict)] if isinstance(records, list) else []
-
-
-def save_accepted(records):
-    target = accepted_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(".tmp")
-    tmp.write_text(json.dumps(sorted(records, key=lambda r: r.get("session") or 0), indent=2) + "\n")
-    tmp.replace(target)
+def set_accepted(sid, record):
+    """Store a session's accepted leftovers (None: remove them): the one write this script makes."""
+    with contextlib.closing(sqlite3.connect(hwlib.DB_PATH, timeout=10)) as conn, conn:
+        hwlib.ensure_session_schema(conn)
+        conn.execute("UPDATE sessions SET leftover_accepted=? WHERE id=?", (record and json.dumps(record), sid))
 
 
 def closed_unlanded(s, g, in_place):
@@ -153,17 +139,20 @@ def closed_unlanded(s, g, in_place):
     return None
 
 
-def accepted_match(s, g, accepted):
-    """The acceptance record for this session's current unlanded state, or None."""
-    if not g or not accepted:
+def accepted_match(s, g):
+    """The acceptance stored with the session, when it is of the worktree's current unlanded state, else None. An
+    unreadable one counts as none: the finding reports again rather than staying hidden."""
+    try:
+        record = json.loads(s.get("leftover_accepted") or "null")
+    except ValueError:
         return None
-    for r in accepted:
-        if r.get("session") == s["id"] and r.get("worktree") == str(s["worktree"]) and r.get("fingerprint") == g.get("_unlanded_fingerprint"):
-            return r
-    return None
+    if not g or not isinstance(record, dict):
+        return None
+    current = record.get("worktree") == str(s["worktree"]) and record.get("fingerprint") == g.get("_unlanded_fingerprint")
+    return record if current else None
 
 
-def facts(s, live, now=None, accepted=None, git_cache=None):
+def facts(s, live, now=None, git_cache=None):
     """Everything about one session row (a dict), plus its mismatch flags."""
     now = now or time.time()
     agent = live.get(s["pane_id"]) if s["pane_id"] else None
@@ -203,10 +192,10 @@ def facts(s, live, now=None, accepted=None, git_cache=None):
         if g and s["status"] == "finished" and (g["dirty"] or g["unpushed"]):
             flags.append(f"finished-unpushed ({g['dirty']} uncommitted, {g['unpushed']} unpushed)")
         flag = closed_unlanded(s, g, in_place)
-        match = accepted_match(s, g, accepted) if flag else None
+        match = accepted_match(s, g) if flag else None
         if match:
             out["accepted"] = {
-                "session": match.get("session"),
+                "session": s["id"],
                 "task": s["task_id"],
                 "agent": s["agent"],
                 "reason": match.get("reason") or "",
@@ -278,8 +267,7 @@ def cmd_state(a):
         print(f"hw-crew: no session {a.session}", file=sys.stderr)
         return 2
     live = hwlib.live_agents()
-    accepted = load_accepted()
-    data = [strip_private(facts(s, live, accepted=accepted)) for s in sessions]
+    data = [strip_private(facts(s, live)) for s in sessions]
     hwlib.emit(data, a.json, lambda d: hwlib.cap_lines([ln for f in d for ln in render_session(f)], limit=60, width=260) or ["no live sessions"])
     return 0
 
@@ -291,7 +279,7 @@ def accept_session(ref, reason_words):
         print(f"hw-crew: no session {ref}", file=sys.stderr)
         return 2
     s = sessions[0]
-    f = facts(s, hwlib.live_agents())
+    f = facts(s | {"leftover_accepted": None}, hwlib.live_agents())  # accepting again replaces the acceptance
     if not any(x.startswith("closed-with-unlanded-work") for x in f["flags"]):
         print(f"hw-crew: S{s['id']} has no closed-with-unlanded-work finding to accept", file=sys.stderr)
         return 2
@@ -305,8 +293,7 @@ def accept_session(ref, reason_words):
         "reason": " ".join(reason_words).strip(),
         "accepted_at": time.strftime("%Y-%m-%d %H:%M:%S %z", time.localtime()),
     }
-    records = [r for r in load_accepted() if r.get("session") != s["id"]] + [record]
-    save_accepted(records)
+    set_accepted(s["id"], record)
     print(
         f"S{s['id']} T{s['task_id']} {s['agent']}: accepted current closed-with-unlanded-work finding" + (f": {record['reason']}" if record["reason"] else "")
     )
@@ -317,20 +304,13 @@ def cmd_accept(a):
     return accept_session(a.session, a.reason)
 
 
-def ref_matches(record, ref):
-    key = ref[1:] if re.fullmatch(r"S\d+", ref) else ref
-    return record.get("session") == int(key) if key.isdigit() else record.get("agent") == ref
-
-
 def cmd_unaccept(a):
-    records = load_accepted()
-    kept = [r for r in records if not ref_matches(r, a.session)]
-    if len(kept) == len(records):
+    s = next((s for s in load_sessions(a.session) if s.get("leftover_accepted")), None)
+    if not s:
         print(f"hw-crew: no accepted finding for {a.session}", file=sys.stderr)
         return 2
-    removed = next(r for r in records if ref_matches(r, a.session))
-    save_accepted(kept)
-    print(f"S{removed.get('session')} T{removed.get('task')} {removed.get('agent')}: acceptance removed")
+    set_accepted(s["id"], None)
+    print(f"S{s['id']} T{s['task_id']} {s['agent']}: acceptance removed")
     return 0
 
 
@@ -338,12 +318,11 @@ def cmd_reconcile(a, verdict_of=None):
     if getattr(a, "accept", None):
         return accept_session(a.accept[0], a.accept[1:])
     live = hwlib.live_agents()
-    records = load_accepted()
     found, accepted_out, git_cache = [], [], {}
     for s in load_sessions(statuses=RECONCILE_STATUSES[getattr(a, "only", None)]):
         if s["status"] == "closed" and s["external"]:
             continue
-        f = facts(s, live, accepted=records, git_cache=git_cache)
+        f = facts(s, live, git_cache=git_cache)
         if f.get("accepted"):
             accepted_out.append(
                 {

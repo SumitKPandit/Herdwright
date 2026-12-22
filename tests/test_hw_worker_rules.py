@@ -50,7 +50,7 @@ CORE_RULES = [
     ("Decide yourself, like any competent engineer would, without asking:", ALL),
     ("A task runs in four steps, each a session with its own hat", ALL),
     ("Time and tokens come out of the user's plan", ALL),
-    ("append one line per event to your status file", ALL),
+    ("report each event with one command", ALL),
     ("Every turn you take resends your whole context", ALL),
     ("asking for independent reads in one turn", ALL),
     ("in the same command as its last check, never later", ALL),

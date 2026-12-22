@@ -149,7 +149,7 @@ whose DONE did wake (`told` in the conductor's alerts) starts nothing, and a lat
 sent back after its DONE goes from `finished` back to `running` (`bin/lib/hw/sessions.py: send_prompt`), so it is closed only after
 its next DONE is read, never on `finish` alone. A failed
 close of a build the conductor has says who starts its review and QA (`close_failed`). Follow-ups and Learnings are
-logged as events (`keep_notes`), also from a screen block its `done:` status line already recorded; wrap-up reads
+logged as events (`keep_notes`), also from a screen block its `done` report already recorded; wrap-up reads
 `learnings` from `bin/hw task show`.
 Lives in: `bin/lib/hwconductor.py: takes_done, start_review_and_qa, close_failed, tick`; `bin/lib/hw/reports.py: report_block, record_block, keep_notes, send_prompt`
 Tell: `.claude/skills/check-workers/SKILL.md`, `.claude/skills/wrap-up/SKILL.md`, `docs/reference.md`
@@ -172,10 +172,10 @@ Checked by: `tests/test_hw_conductor.py: AutomaticMergeTests`, `tests/test_hw_as
 `tests/test_hw_configure.py`, `tests/test_hw_ready.py`
 
 ## A worker's turn end, as the watcher reports it
-Rule: each look reads a session's status file first, then judges its herdr state; a status-file report wins and the
-screen only adds what the file lacks (`block_known`). A QUESTION or BLOCKED the status file asked this turn makes the
-screen's next block of that kind, with no more items, its copy, whatever its words (`status_copy`: workers summarise
-the status line, the screen drops code marks and wraps); a turn end clears it, and a line read after its turn was
+Rule: each look reads a session's unread reports (`reports`, saved by `hw-employee report`) first, then judges its herdr
+state; a report wins and the screen only adds what it lacks (`block_known`). A QUESTION or BLOCKED reported this turn
+makes the screen's next block of that kind, with no more items, its copy, whatever its words (`status_copy`: workers
+summarise the report, the screen drops code marks and wraps); a turn end clears it, and a report read after its turn was
 settled counts for no turn (it would swallow the next turn's block). DONE is not paired: only its screen
 copy carries Follow-ups and Learnings (T370); `record_block` keeps Follow-ups and Learnings as `follow-ups` and `learnings` events `S<sid>: <text>` ("none", "None.", "-", "N/A" are not kept) and the
 Summary on `sessions.summary` (T375). Every agent's state is taken once at the top of a look
@@ -184,21 +184,19 @@ the state again: if `state_change_seq` moved during the screen reads, it judges 
 next look (T364). The Claude Code transcript's last text (`turn_text`, which `turn_wait` uses to tell this turn's
 HW:WAITING) is read with the screen, before that re-check, and passed in: read later, a turn that ended in between
 would be judged by the next turn's text (T371). `cmd_spawn` commits the session row as `running` before it hands over the brief, so a look can
-see a worker idle before its first prompt; that raises nothing (`is_young`). The status file is read from a byte
-offset kept with a hash of the bytes before it (`status_read` in its `watch_memory` entry): a file rewritten with `>` no longer
-matches and is read again from its start; an old line count (`status_lines`) is turned into an offset once (T401).
-Lives in: `bin/lib/hw/watch.py: cmd_watch` — the look; `status_events, new_status_lines, status_blocks` — the status file;
+see a worker idle before its first prompt; that raises nothing (`is_young`).
+Lives in: `bin/lib/hw/watch.py: cmd_watch` — the look; `bin/lib/hw/reports.py: status_events, report_blocks` — the reports;
+`bin/lib/hwemployee.py: report` (`hw-employee report`) — saves one, for the caller's own session only;
 `settle_turn, turn_text, turn_wait, scan_working, parse_block, status_copy, block_known, record_block` — the screen at a turn's end; `lapse_tick, is_young` — no block;
 `cmd_spawn` — the row, then the brief.
-Find all: `grep -n "def cmd_watch\|def settle_turn\|def new_status_lines\|def lapse_tick\|INSERT INTO sessions" bin/hw bin/lib/hw/*.py`
+Find all: `grep -n "def cmd_watch\|def settle_turn\|def status_events\|def lapse_tick\|INSERT INTO sessions" bin/hw bin/lib/hw/*.py`
 Checked by: `tests/test_hw.py: HwTests.test_watch_reports_fast_turns_once_and_records_first_idle,
-test_a_first_turn_ending_mid_look_is_reported_from_the_status_file, test_a_later_turn_ending_mid_look_is_reported_from_the_status_file,
-test_a_reworded_screen_copy_of_a_status_question_is_no_second_question,
-test_a_status_question_read_after_its_turn_was_settled_does_not_swallow_the_next_turns_question,
+test_a_first_turn_ending_mid_look_is_told_from_its_report, test_a_later_turn_ending_mid_look_is_told_from_its_report,
+test_a_reworded_screen_copy_of_a_reported_question_is_no_second_question,
+test_a_reported_question_read_after_its_turn_was_settled_does_not_swallow_the_next_turns_question,
 test_a_turn_is_judged_by_its_own_text_when_the_next_turn_ends_after_the_recheck`, `tests/test_e2e_wake.py`,
 `tests/test_e2e_loop.py: test_a_question_whose_screen_copy_is_reworded_is_reported_once`,
-`tests/test_hw.py: HwTests.test_a_status_file_rewritten_shorter_is_read_from_its_start,
-test_a_status_file_rewritten_longer_is_read_from_its_start, test_a_line_count_kept_before_the_upgrade_is_not_read_again`
+`tests/test_hw_employee.py: ReportTests`
 
 ## The watcher survives a fault
 Rule (T536): the wake queue (`wake_events`) and what the watcher remembers (`watch_memory`: by session id, `conductor`,
@@ -210,7 +208,9 @@ call out of the process (the write lock is held only to write). Events are store
 watcher's memory); a closed or failed session's memory is deleted, retired events after `KEPT_EVENT_DAYS`. The three
 JSON files of an older profile are imported once, at the first `db()` that finds one (`import_watcher_files`,
 `import_once`), after a watcher and a waiting turn-end hook of the old code are ended (`stop_old_watcher`,
-`stop_old_waiter`: they would go on reading those files). Each session's look has its own `try`: a failure is told once
+`stop_old_waiter`: they would go on reading those files). The record files of an older profile (status logs, spend
+ledger, suite passes, accepted leftovers) are imported once too, after those, and `PRAGMA user_version` keeps them from
+being read again (`import_record_files`; `tests/test_hw.py: OldRecordFilesTests`). Each session's look has its own `try`: a failure is told once
 (`look_error` in its alerts) when the same error comes on two looks in a row; the other sessions are still reported.
 The PR read runs `gh` with a time limit (`PR_READ_SECONDS`); a timeout reads as "could not be read".
 Lives in: `bin/lib/hw/watch.py: Look, deliver, cmd_watch`; `bin/lib/hw/reports.py: queue_write, queue_due, queue_delivered, queue_lost,
@@ -410,8 +410,9 @@ review and QA by non-authors; a merge into a Herdwright checkout needs the suite
 Rule (T527): a pass counts once per code (`bin/lib/hwlib.py: core_tree`, for verdicts too).
 A test that reads the content of a change folder must have its check made by `hwgates.plan_file_problem`, which scans
 the lines added there since the run (today: the secret scan of `test_hw_worker_skills.py: OwnDiffTests`).
-Lives in: `tests/run_parallel.py: run_recorded, reused` — the only writer of a record (per-code lock, `--rerun`);
-`bin/lib/hwgates.py: suite_tools, suite_record, record_suite, plan_file_problem, suite_problem, relied_on,
+Lives in: `tests/run_parallel.py: run_recorded, reused` — the only writer of a record, a row of `suite_passes` (per-code
+lock, `--rerun`);
+`bin/lib/hwgates.py: suite_tools, suite_record, record_suite, drop_suite, plan_file_problem, suite_problem, relied_on,
 merge_problems(suite=, at=), carried_problems, pr_problems, gate_reason(pr=), pr_gate_reason` — the rules;
 `bin/lib/hw/sessions.py: cmd_gate, gate_suite, cmd_merge` — `gate check --suite|--pr --base`, `gate suite` (runs this
 checkout's runner in the target's `tests/`), `merge`; `hooks/reference-transaction` and

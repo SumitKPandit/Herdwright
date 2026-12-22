@@ -26,19 +26,19 @@ def size():
     return max(int(value), FLOOR) if number else SIZE
 
 
-def reread(brief, plan, status):
+def reread(brief, plan):
     """The shell command that says, after a compaction, what the worker is told (message), with the plan read then."""
-    return shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), str(brief), str(plan or ""), str(status)])
+    return shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), str(brief), str(plan or "")])
 
 
-def message(brief, plan, status):
+def message(brief, plan):
     """The line that sends the worker back to its brief and plan, then the plan's ticked count and open step lines (none
     for a missing plan), cut at LIMIT characters."""
     said = (
         f"Your context was compacted. Carry on where you were; do not start over. First read your brief ({brief})"
         + (f" and your plan ({plan})" if plan else "")
         + " again, and check the plan's ticks against the work: tick any step that is finished but unticked, and never "
-        f"redo a ticked one. Your status file is still {status}.\n"
+        f"redo a ticked one. Report with `{hwlib.HW_HOME}/bin/hw-employee report` as your rules say.\n"
     )
     try:
         steps = hwlib.parse_plan_steps(Path(plan).read_text(encoding="utf-8", errors="replace")) if plan else []
@@ -64,21 +64,20 @@ def claude_settings(settings, command):
     return settings
 
 
-def opencode_plugin(config_dir, command, status):
+def opencode_plugin(config_dir, command):
     """A V2 plugin in the worker's config folder: it says what `command` (reread) prints to the worker's session after a
-    compaction, and writes one `blocked:` line to the status file when a compaction fails, which ends the worker's turn.
+    compaction, and reports `blocked` when a compaction fails, which ends the worker's turn.
     A sub-agent's session (it has a parent) is left alone. Also removes the buffer an earlier worker of the folder was
     given, before the server reads it."""
     (Path(config_dir) / "opencode.json").unlink(missing_ok=True)
-    Path(status).parent.mkdir(parents=True, exist_ok=True)
     plugin = Path(config_dir) / "plugins" / "hw-compaction" / "index.js"
     plugin.parent.mkdir(parents=True, exist_ok=True)
+    report = [sys.executable, "-B", str(hwlib.HW_HOME / "bin" / "hw-employee"), "report", "blocked"]
     plugin.write_text(f"""import {{ Plugin }} from "@opencode/plugin";
-import {{ appendFileSync }} from "node:fs";
 import {{ spawnSync }} from "node:child_process";
 
 const COMMAND = {json.dumps(command)};
-const STATUS = {json.dumps(str(status))};
+const REPORT = {json.dumps(report)};
 
 export default Plugin.define({{
   id: "hw.compaction",
@@ -94,7 +93,9 @@ export default Plugin.define({{
         }} else if (!told) {{
           told = true;
           const why = String(event.data.error?.message ?? "no reason given").replace(/\\s+/g, " ").slice(0, 300);
-          appendFileSync(STATUS, `blocked: OpenCode could not compact this worker's context, so its turn ended: ${{why}}\\n`);
+          const what = `OpenCode could not compact this worker's context, so its turn ended: ${{why}}`;
+          const reported = spawnSync(REPORT[0], [...REPORT.slice(1), what], {{ encoding: "utf-8" }});
+          if (reported.status !== 0) console.error("hw-compaction could not report", reported.stderr);
         }}
       }}
     }};

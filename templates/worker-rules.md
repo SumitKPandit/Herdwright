@@ -76,7 +76,7 @@ Time and tokens come out of the user's plan, which you share with Herdwright and
 waste stops everyone.
 - **Produce early.** Begin the deliverable soon after reading your brief. Don't spend your first
   stretch redesigning the process, rewriting docs or building tooling the task doesn't need.
-- **Never redo finished work.** Trust recorded state (status files, logs, commits).
+- **Never redo finished work.** Trust recorded state (plan ticks, logs, commits).
   Re-check only with a concrete reason to doubt it.
 - **Scripts for mechanical work, the model for judgment.** Checks, comparisons, publishing,
   formatting and status go through commands or scripts; write a small script rather than
@@ -94,16 +94,16 @@ waste stops everyone.
 
 ## Report status
 
-Besides the `HW:` block you end your turn with, append one line per event to your status file (the
-path is in your spawn prompt: `{{PROFILE}}/.cache/status/S<your session number>.log`). Herdwright's watcher reads
-it in any state, even while you keep working (e.g. waiting on a background job), so a question is never
-missed. Use the **same words** as in the `HW:` block.
-- `needs-decision: <one question>` (one line per question); Engineering questions only add options:
-  `needs-decision: <one question> || * <recommended option>: <why> || - <other option>: <why>`
-- `blocked: <what is blocking you and what you need>`
-- `done: <summary>; pr=<url or none>; qa=<what you verified and how>` (`qa=` last)
+Besides the `HW:` block you end your turn with, report each event with one command, saved for your session only.
+Herdwright's watcher reads it in any state, even while you keep working, so a question is never missed. Use the
+**same words** as in the `HW:` block, in single quotes so the shell leaves code marks alone.
+- `{{HW_HOME}}/bin/hw-employee report needs-decision '<one question>'` (more questions: more texts). Engineering
+  questions only add options:
+  `… report needs-decision '<one question> || * <recommended option>: <why> || - <other option>: <why>'`
+- `… report blocked '<what is blocking you and what you need>'`
+- `… report done '<summary>' --pr <url|none> --qa '<what you verified and how>'`
 
-Append with `echo 'needs-decision: …' >> <file>`. Do this **before** you print the block.
+Run it **before** you print the block. It refuses a report it cannot use and says why.
 
 Herdwright does not prompt a session that is working. If you asked a question and carried on with other steps, look for the
 answer between plan steps with one command: `{{HW_HOME}}/bin/hw-employee answers` prints the user's answers you have

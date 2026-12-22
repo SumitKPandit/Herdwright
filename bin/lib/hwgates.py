@@ -4,11 +4,13 @@ Each returns the reason it refuses, or None / an empty list when the action is a
 every gate is unit-tested for both outcomes.
 """
 
+import contextlib
 import json
 import os
 import platform
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -72,9 +74,26 @@ SUITE_TOOLS = ("git", "node", "herdr", "bash", "zsh")
 RECORD_KEYS = ("tree", "head", "session", "at", "tests", "tools")
 
 
-def suite_stamp(tree):
-    """Where it is recorded that the full suite passed on the code `tree` (a core_tree hash), in the profile's cache."""
-    return hwlib.PROFILE_DIR / ".cache" / "suite-passed" / tree
+def suite_lock(tree):
+    """The lock a run of the full suite on the code `tree` (a core_tree hash) holds: one at a time."""
+    return hwlib.PROFILE_DIR / ".cache" / "suite-passed" / f"{tree}.lock"
+
+
+def suite_database():
+    """The database that records the full suite's passes."""
+    return hwlib.PROFILE_DIR / "db" / "hw.db"
+
+
+@contextlib.contextmanager
+def suite_writes():
+    """One write of the recorded passes, by programs that are not bin/hw."""
+    database = suite_database()
+    hwlib.refuse_old_database("hw")
+    hwlib.refuse_missing_database(database)
+    database.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.closing(sqlite3.connect(database, timeout=10)) as conn, conn:
+        hwlib.ensure_session_schema(conn)
+        yield conn
 
 
 def suite_tools():
@@ -94,17 +113,20 @@ def tool_changes(recorded, tools):
 
 
 def suite_record(tree):
-    """The recorded run on the code `tree`, or None when there is no whole one (missing, half-written, not a record)."""
-    record = hwlib.read_json(suite_stamp(tree))
+    """The recorded run on the code `tree`, or None when there is no whole one (missing, unreadable, not a record)."""
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{suite_database()}?mode=ro", uri=True, timeout=10)) as conn:
+            row = conn.execute("SELECT record FROM suite_passes WHERE tree=?", (tree,)).fetchone()
+        record = json.loads(row[0]) if row else None
+    except (sqlite3.Error, ValueError):
+        return None
     whole = isinstance(record, dict) and all(k in record for k in RECORD_KEYS) and isinstance(record["tools"], dict)
     return record if whole and record["tree"] == tree else None
 
 
 def record_suite(tree, head, tests, session=None, tools=None):
     """Record that every test class passed on the code `tree`, run on the commit `head`. Only the runner
-    (tests/run_parallel.py) calls this. Written whole or not at all."""
-    stamp = suite_stamp(tree)
-    stamp.parent.mkdir(parents=True, exist_ok=True)
+    (tests/run_parallel.py) calls this."""
     record = {
         "tree": tree,
         "head": head,
@@ -113,9 +135,15 @@ def record_suite(tree, head, tests, session=None, tools=None):
         "tests": tests,
         "tools": tools or suite_tools(),
     }
-    partial = stamp.with_suffix(f".{os.getpid()}.part")
-    partial.write_text(json.dumps(record, indent=2) + "\n")
-    os.replace(partial, stamp)
+    with suite_writes() as conn:
+        conn.execute("INSERT OR REPLACE INTO suite_passes(tree, record) VALUES (?,?)", (tree, json.dumps(record)))
+
+
+def drop_suite(tree):
+    """Forget the pass on the code `tree`: a later run of it failed."""
+    if suite_database().exists():
+        with suite_writes() as conn:
+            conn.execute("DELETE FROM suite_passes WHERE tree=?", (tree,))
 
 
 def relied_on(record):

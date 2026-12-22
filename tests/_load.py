@@ -4,6 +4,8 @@ from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 from unittest.mock import patch
+import contextlib
+import io
 import os
 import sys
 import unittest
@@ -57,3 +59,18 @@ def load(name):
     mod = module_from_spec(spec)
     loader.exec_module(mod)
     return mod
+
+
+def report(profile, *argv, sid=1):
+    """`hw-employee report` as session `sid` of the profile, whose pane a unit test does not have."""
+    import hwemployee
+
+    with (
+        patch.object(hwlib, "PROFILE_DIR", Path(profile)),
+        patch.object(hwlib, "DB_PATH", Path(profile) / "db" / "hw.db"),
+        patch.object(hwemployee, "target_session", lambda *a, **k: sid),
+        contextlib.redirect_stdout(io.StringIO()),
+    ):
+        code = load("hw-employee").main(["report", *argv])
+    if code:
+        raise AssertionError(f"report {argv} refused ({code})")

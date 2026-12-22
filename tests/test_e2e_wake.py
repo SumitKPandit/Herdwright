@@ -83,7 +83,7 @@ class Wake(DaemonCase):
         self.w.started(BRANCH, turns=[ask("Red or blue?")])
         (event,) = self.woken()
         (prompt,) = self.prompts()  # one new turn of the coordinator, started from outside it
-        self.assertEqual(prompt.splitlines()[:2], [HEADING, "[E1] S1 T1 build-t1 · status file: HW:QUESTION"])
+        self.assertEqual(prompt.splitlines()[:2], [HEADING, "[E1] S1 T1 build-t1 · report: HW:QUESTION"])
         self.assertIn("Q1: Red or blue?", prompt)
         self.assertEqual(event["wake"]["via"], "api")
         admitted = [m["id"] for m in self.w.server_messages("hw") if m["type"] == "user"]
@@ -215,7 +215,7 @@ class WhoIsWoken(DaemonCase):
 
     def test_a_builds_question_still_wakes_and_is_on_the_board(self):
         s = self.w.started(BRANCH, turns=[ask("Red or blue?")])
-        self.assertIn("Q1: Red or blue?", self.prompted(r"S1 T1 build-t1 · status file: HW:QUESTION"))
+        self.assertIn("Q1: Red or blue?", self.prompted(r"S1 T1 build-t1 · report: HW:QUESTION"))
         self.assertEqual(self.w.rows("SELECT session_id, status FROM questions"), [{"session_id": int(s["session"].lstrip("S")), "status": "open"}])
         self.assertEqual(self.w.session(s["session"])["status"], "waiting_user")
         waiting = lambda: (self.w.profile / "STATUS.md").read_text().split("## In progress")[0]  # noqa: E731
@@ -259,13 +259,15 @@ class WhoIsWoken(DaemonCase):
     def test_a_finished_builds_done_wakes_nobody_once_review_and_qa_started(self):
         self.taken_care_of([])
 
-    def test_a_done_whose_status_line_came_first_keeps_its_learnings_and_follow_ups(self):
-        """The order a worker's rules give: the `done:` line, which holds neither, then the block (QA S1699)."""
-        self.taken_care_of([{"status": "done: Added the greeting; pr=none; qa=ran the page"}])
+    REPORTED = {"report": ["done", "Added the greeting", "--pr", "none", "--qa", "ran the page"]}
+
+    def test_a_done_whose_report_came_first_keeps_its_learnings_and_follow_ups(self):
+        """The order a worker's rules give: `report done`, which holds neither, then the block (QA S1699)."""
+        self.taken_care_of([self.REPORTED])
 
     def test_a_done_read_before_its_turn_ended_keeps_its_learnings_and_follow_ups(self):
-        """The watcher can read the `done:` line while the worker is still at work: it is closed after its block (T394)."""
-        self.taken_care_of([{"status": "done: Added the greeting; pr=none; qa=ran the page"}, {"pause": True}], paused=True)
+        """The watcher can read the report while the worker is still at work: it is closed after its block (T394)."""
+        self.taken_care_of([self.REPORTED, {"pause": True}], paused=True)
 
     def taken_care_of(self, before_the_block, paused=False):
         tid = self.w.task()
@@ -292,7 +294,7 @@ class WhoIsWoken(DaemonCase):
         s = self.w.session(build["session"])
         self.assertEqual((s["status"], s["summary"]), ("closed", "Added the greeting"))
         self.assertEqual(self.w.events("done"), ["Added the greeting"])
-        # a `done:` line first closes the session; its block on the screen is read by a later look (reports.keep_notes), and
+        # a report first closes the session; its block on the screen is read by a later look (reports.keep_notes), and
         # two looks do not promise that one came after the block, so wait for the notes themselves (T394)
         self.w.wait_for("the block's follow-ups and learnings to be recorded", lambda: self.w.events("follow-ups") and self.w.events("learnings"))
         self.assertEqual(self.w.events("follow-ups"), ["S1: greet by name"])
@@ -309,6 +311,35 @@ class WhoIsWoken(DaemonCase):
         self.w.rest()
         self.assertIn("Q1: Red or blue?", self.prompted(r"\[E1\] S1 T1 build-t1"))
         self.assertIn("[E1] ", self.w.hw("start").stdout)  # un-acked: still listed
+
+
+class BeforeTheUpgrade(LoopCase):
+    """A worker started before the upgrade was told to append to a status file and then print its HW: block (T537)."""
+
+    def echoed(self, session, line):
+        log = self.w.profile / ".cache" / "status" / f"{session}.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(line + "\n")
+        return log
+
+    def test_a_line_written_just_before_the_upgrade_is_acted_on_once(self):
+        s = self.w.started(BRANCH, turns=[[{"block": "QUESTION", "text": "1. Should it be red or blue?"}]])
+        log = self.echoed(s["session"], "needs-decision: Red or blue?")
+        self.w.sql("PRAGMA user_version=0")  # the database as the old code left it
+        self.assertIn("Q1: Red or blue?", self.w.watch_once().stdout)
+        self.w.ack_all()
+        self.assertNotIn("[E", self.w.watch_ticks(2))
+        self.assertEqual(self.w.rows("SELECT question FROM questions"), [{"question": "Red or blue?"}])
+        self.assertFalse(log.exists())
+
+    def test_a_line_it_echoes_after_the_upgrade_is_left_alone_and_its_block_acted_on_once(self):
+        s = self.w.started(BRANCH, turns=[[{"block": "QUESTION", "text": "1. Round or square corners?"}]])
+        log = self.echoed(s["session"], "needs-decision: Round or square?")
+        self.assertIn("Q1: Round or square corners?", self.w.watch_once().stdout)
+        self.w.ack_all()
+        self.assertNotIn("[E", self.w.watch_ticks(2))
+        self.assertEqual(self.w.rows("SELECT question FROM questions"), [{"question": "Round or square corners?"}])
+        self.assertTrue(log.exists())
 
 
 class Judgment(LoopCase):

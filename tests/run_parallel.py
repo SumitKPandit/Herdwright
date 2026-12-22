@@ -221,8 +221,8 @@ def run_recorded(root, jobs, rerun, limit):
         reason = not_about_the_commit(root, tree)
         lock = contextlib.nullcontext()
         if not (rerun or reason):
-            hwgates.suite_stamp(tree).parent.mkdir(parents=True, exist_ok=True)
-            lock = hold(hwgates.suite_stamp(tree).with_suffix(".lock"), "the run of this code")
+            hwgates.suite_lock(tree).parent.mkdir(parents=True, exist_ok=True)
+            lock = hold(hwgates.suite_lock(tree), "the run of this code")
         with lock:
             head = hwlib.git(root, "rev-parse", "HEAD").stdout.strip()
             if not (rerun or reason):
@@ -233,7 +233,7 @@ def run_recorded(root, jobs, rerun, limit):
             code, tests = run_all(jobs, limit)
             if code:
                 if not reason:
-                    hwgates.suite_stamp(tree).unlink(missing_ok=True)
+                    hwgates.drop_suite(tree)
                 return code
             if not reason and (hwlib.core_tree(root) != tree or not_about_the_commit(root, tree)):
                 reason = "the code changed during the run"

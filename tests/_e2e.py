@@ -44,15 +44,15 @@ FILL = re.compile(r"<FILL\b[^>\n]*>")  # what `bin/hw brief` leaves for the coor
 
 
 def ask(*questions):
-    """Acts of a worker asking: one status line per question, then the HW:QUESTION block in the same words."""
-    return [*({"status": f"needs-decision: {q}"} for q in questions), {"block": "QUESTION", "text": "\n".join(f"{n}. {q}" for n, q in enumerate(questions, 1))}]
+    """Acts of a worker asking: it reports its questions, then prints the HW:QUESTION block in the same words."""
+    return [{"report": ["needs-decision", *questions]}, {"block": "QUESTION", "text": "\n".join(f"{n}. {q}" for n, q in enumerate(questions, 1))}]
 
 
 def done(summary, qa, pr="not raised", branch="task/demo"):
-    """Acts of a worker reporting: the status line, then the HW:DONE block."""
+    """Acts of a worker reporting it is done: `report done`, then the HW:DONE block."""
     url = pr if pr.startswith("http") else "none"
     return [
-        {"status": f"done: {summary}; pr={url}; qa={qa}"},
+        {"report": ["done", summary, "--pr", url, "--qa", qa]},
         {"block": "DONE", "text": f"Summary: {summary}\nBranch: {branch}  Commits: abc1234\nPR: {pr}\nQA: {qa}\nFollow-ups: none\nLearnings: none"},
     ]
 

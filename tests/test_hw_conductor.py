@@ -612,6 +612,7 @@ class AutomaticMergeTests(ConductorCase):
     def verdict(self, hat, verdict="clean", base="main", suite=True):
         tree = hwlib.core_tree(self.worktree)
         if suite:
+            self.conn.commit()  # the pass is written by another program, which needs the write lock
             stamp_suite(tree, self.head())  # a merge into Herdwright's checkout needs the suite stamp too
         cur = self.conn.execute(
             "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,verdict,verdict_tree,core_start,created_at,updated_at) "

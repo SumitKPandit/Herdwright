@@ -139,9 +139,9 @@ class StopGuardTests(AssignDb):
             return run("stop-guard")
 
     def report_done(self):
-        log = self.profile / ".cache" / "status" / "S1.log"
-        log.parent.mkdir(parents=True)
-        log.write_text("needs-decision: x\ndone: built; pr=none; qa=ran it\n")
+        with patch.object(emp, "target_session", lambda *a, **k: 1):
+            self.assertEqual(run("report", "needs-decision", "x")[0], 0)
+            self.assertEqual(run("report", "done", "built", "--pr", "none", "--qa", "ran it")[0], 0)
 
     def test_a_turn_that_reported_done_without_finish_is_blocked_and_after_finish_it_is_not(self):
         self.seed("build")

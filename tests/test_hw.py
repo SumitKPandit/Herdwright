@@ -439,17 +439,16 @@ class HwTests(unittest.TestCase):
 
     def watch_a_turn_ending_mid_look(self, seq, seen):
         """One `watch --once` run, its earlier looks recorded in `seen` (the saved state), while S1 is idle at `seq`.
-        The worker's whole turn (status line, block, idle again two changes later) lands while the first look reads its
+        The worker's whole turn (report, block, idle again two changes later) lands while the first look reads its
         screen, after that look took its state. Returns what the watcher printed."""
         self.session()
-        self.z.STATUS_DIR.mkdir(parents=True, exist_ok=True)
         self.remember(**seen)
         agent = {"agent_status": "idle", "state_change_seq": seq}
         block = "HW:QUESTION\n1. Red or blue?"
 
         def screen(*_):
             if agent["state_change_seq"] == seq:  # the turn happens once, during the first screen read
-                (self.z.STATUS_DIR / "S1.log").write_text("needs-decision: Red or blue?\n")
+                _load.report(self.root, "needs-decision", "Red or blue?")
                 agent["state_change_seq"] = seq + 2
             return block
 
@@ -462,17 +461,17 @@ class HwTests(unittest.TestCase):
             self.z.cmd_watch(["--once", "0.01"])
         return self.output.getvalue()
 
-    def test_a_first_turn_ending_mid_look_is_reported_from_the_status_file(self):
+    def test_a_first_turn_ending_mid_look_is_told_from_its_report(self):
         """T364: a look saw a just-started worker idle before its first prompt, and its whole first turn ran before the
         look read its screen: the question was recorded from the screen under the stale "→ idle"."""
         out = self.watch_a_turn_ending_mid_look(0, {})
-        self.assertIn("S1 T1 qa · status file: HW:QUESTION\nHW:QUESTION\nQ1: Red or blue?", out)
+        self.assertIn("S1 T1 qa · report: HW:QUESTION\nHW:QUESTION\nQ1: Red or blue?", out)
         self.assertNotIn("→ idle", out)
         self.assertEqual(out.count("Red or blue?"), 1)
 
-    def test_a_later_turn_ending_mid_look_is_reported_from_the_status_file(self):
+    def test_a_later_turn_ending_mid_look_is_told_from_its_report(self):
         out = self.watch_a_turn_ending_mid_look(10, {"s1": {"state": {"state": "working", "sequence": 9}}, "watching": True})
-        self.assertIn("S1 T1 qa · status file: HW:QUESTION\nHW:QUESTION\nQ1: Red or blue?", out)
+        self.assertIn("S1 T1 qa · report: HW:QUESTION\nHW:QUESTION\nQ1: Red or blue?", out)
         self.assertNotIn("→ idle", out)
         self.assertEqual(out.count("Red or blue?"), 1)
 
@@ -572,7 +571,7 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         s = conn.execute("SELECT * FROM sessions").fetchone()
         done = self.z.parse_block("HW:DONE\nSummary: built\nPR: not raised\nQA: ran it\nLearnings: run make before the tests")
-        for _ in range(2):  # the status file's copy and the screen's
+        for _ in range(2):  # the report's copy and the screen's
             self.assertIn("Learnings: run make before the tests", self.z.record_block(conn, s, done))
         learned = [r["text"] for r in conn.execute("SELECT text FROM events WHERE kind='learnings'")]
         self.assertEqual(learned, [f"S{s['id']}: run make before the tests"])
@@ -1105,7 +1104,7 @@ class HwTests(unittest.TestCase):
         usage = {"output": 400_000, "input": 10, "cache_read": 5, "cache_write": 7}
         with patch.object(self.z, "session_tokens", return_value=usage):
             self.z.record_spend(conn, s)
-            rows = self.z.spend_rows()
+            rows = self.z.spend_rows(conn)
             self.assertEqual((rows[0]["session"], rows[0]["plan_done"], rows[0]["plan_total"]), (1, 2, 3))
             self.assertEqual(rows[0]["tokens"]["output"], 400_000)
             status = self.z.render_status(conn, live={})
@@ -1118,7 +1117,23 @@ class HwTests(unittest.TestCase):
         self.assertIn("200k output tokens per step", status)
         conn.execute("UPDATE sessions SET external=1")
         self.z.record_spend(conn, conn.execute("SELECT * FROM sessions").fetchone())
-        self.assertEqual(len(self.z.spend_rows()), 1)  # external sessions aren't ours to account
+        self.assertEqual(len(self.z.spend_rows(conn)), 1)  # external sessions aren't ours to account
+
+    def close_again(self, *outputs):
+        """S1 recorded once per output figure (None: unreadable), as a repeat close does; returns STATUS.md's text."""
+        conn = self.session()
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        for output in outputs:
+            usage = None if output is None else {"output": output, "input": 1, "cache_read": 0, "cache_write": 0}
+            with patch.object(self.z, "session_tokens", return_value=usage):
+                self.z.record_spend(conn, s)
+        return self.z.render_status(conn, live={})
+
+    def test_a_session_closed_twice_is_counted_once_with_the_later_figures(self):
+        self.assertIn("spend (closed sessions): 0.50M output tokens", self.close_again(400_000, 500_000))
+
+    def test_a_repeat_close_never_lowers_a_sessions_tokens(self):
+        self.assertIn("spend (closed sessions): 0.40M output tokens", self.close_again(400_000, 100_000, None))
 
     def hook(self, mode, data=None, lock=True, tracked=True, watcher=None, watch=None):
         """Run `hw hook <mode>`; returns the exit code (0 when it simply returns)."""
@@ -1848,94 +1863,86 @@ class HwTests(unittest.TestCase):
         self.assertIn("new HW:BLOCKED while still working", self.output.getvalue())
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0], 1)
 
-    def test_status_file_is_read_in_any_state_and_not_reported_twice(self):
-        conn = self.session()
-        conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
-        conn.commit()
-        s = conn.execute("SELECT * FROM sessions").fetchone()
-        self.z.STATUS_DIR.mkdir(parents=True)
-        path = self.z.STATUS_DIR / "S1.log"
-        path.write_text("needs-decision: Which greeting?\nneeds-decision: Which colour?\ndone: half writ")
-        alerts = {}
-        lines = self.z.new_status_lines(s, alerts)
-        self.assertEqual(lines, ["needs-decision: Which greeting?", "needs-decision: Which colour?"])  # no newline yet
-        blocks = self.z.status_blocks(lines)
-        self.assertEqual((blocks[0]["kind"], blocks[0]["items"]), ("QUESTION", ["Which greeting?", "Which colour?"]))
-        self.z.record_block(conn, s, blocks[0])
-        path.write_text(path.read_text() + "ten\nblocked: Need a login\n")
-        more = self.z.status_blocks(self.z.new_status_lines(s, alerts))
-        self.assertEqual([b["kind"] for b in more], ["DONE", "BLOCKED"])
-        self.assertEqual(self.z.new_status_lines(s, alerts), [])
-        done = self.z.status_blocks(["done: Added label; pr=https://github.com/o/r/pull/3; qa=playwright, happy path"])[0]
-        self.assertEqual(done["fields"], {"Summary": "Added label", "PR": "https://github.com/o/r/pull/3", "QA": "playwright, happy path"})
-        # the same question later printed as an HW block is already known: no second event
-        self.assertTrue(self.z.block_known(conn, s, self.z.parse_block("HW:QUESTION\n1. Which greeting?")))
-        conn.commit()
-        self._conn = conn
-        line, _ = self.settle("HW:QUESTION\n1. Which greeting?", {})
-        self.assertIsNone(line)
-
     REWORDED = "HW:QUESTION\n1. Should the button be red or blue? I would go with red, as the home\n   page uses it already.\n"
 
-    def status_asked(self, *lines):
-        """A worker whose status file has `lines`, read by the watcher as one look does: (conn, session, alerts)."""
+    def reporting(self):
+        """S1, just started, so a look reads what it reported."""
         conn = self.session()
         conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
         conn.commit()
         self._conn = conn
-        s = conn.execute("SELECT * FROM sessions").fetchone()
-        self.z.STATUS_DIR.mkdir(parents=True)
-        (self.z.STATUS_DIR / "S1.log").write_text("".join(f"{line}\n" for line in lines))
-        alerts, events = {}, []
-        self.z.status_events(conn, s, alerts, events)
-        self.assertEqual(len(events), 1)
-        return conn, s, alerts
+        return conn
+
+    def look_at_reports(self, conn, alerts):
+        events = []
+        self.z.status_events(conn, conn.execute("SELECT * FROM sessions").fetchone(), alerts, events)
+        return events
+
+    def reported(self, *reports):
+        """A worker that ran `report` with each of `reports`, read by the watcher as one look does: (conn, session, alerts)."""
+        conn = self.reporting()
+        for argv in reports:
+            _load.report(self.root, *argv)
+        alerts = {}
+        self.assertEqual(len(self.look_at_reports(conn, alerts)), 1)
+        return conn, conn.execute("SELECT * FROM sessions").fetchone(), alerts
+
+    def test_two_questions_in_one_report_are_told_once_in_one_event(self):
+        conn, _, alerts = self.reported(("needs-decision", "Red or blue?", "Round or square corners?"))
+        self.assertEqual(self.questions(conn), ["Red or blue?", "Round or square corners?"])
+        self.assertEqual(self.look_at_reports(conn, alerts), [])
+
+    def test_a_reported_block_and_a_reported_done_are_each_acted_on_once(self):
+        conn, _, alerts = self.reported(("blocked", "need a login"))
+        self.assertEqual(self.questions(conn), ["BLOCKED: need a login"])
+        self.assertEqual(self.look_at_reports(conn, alerts), [])
+        _load.report(self.root, "done", "Added the label", "--pr", "https://github.com/o/r/pull/3", "--qa", "ran it")
+        (event,) = self.look_at_reports(conn, alerts)
+        for part in ("report: HW:DONE", "Added the label", "ran it"):
+            self.assertIn(part, event)
+        self.assertEqual(tuple(conn.execute("SELECT pr_url, status FROM sessions").fetchone()), ("https://github.com/o/r/pull/3", "finished"))
+        self.assertEqual(self.look_at_reports(conn, alerts), [])
 
     def questions(self, conn):
         return [r["question"] for r in conn.execute("SELECT question FROM questions ORDER BY id")]
 
-    def test_a_status_question_with_options_is_recorded_and_announced_whole(self):
+    def test_a_reported_question_with_options_is_recorded_and_announced_whole(self):
         asked = "Engineering: Which cache? || * Redis: already deployed || - Memcached: lighter"
-        conn = self.session()
-        self.z.STATUS_DIR.mkdir(parents=True)
-        (self.z.STATUS_DIR / "S1.log").write_text(f"needs-decision: {asked}\n")
-        events = []
-        self.z.status_events(conn, conn.execute("SELECT * FROM sessions").fetchone(), {}, events)
+        conn = self.reporting()
+        _load.report(self.root, "needs-decision", asked)
+        events = self.look_at_reports(conn, {})
         self.assertEqual(self.questions(conn), [asked])
         self.assertIn(f"Q1: {asked}", events[0])
         self.output.truncate(0)
         self.z.cmd_q(["show", "Q1"])
         self.assertIn(asked, self.output.getvalue())
 
-    def test_a_reworded_screen_copy_of_a_status_question_is_no_second_question(self):
-        conn, _, alerts = self.status_asked("needs-decision: Red or blue? I recommend red.")
+    def test_a_reworded_screen_copy_of_a_reported_question_is_no_second_question(self):
+        conn, _, alerts = self.reported(("needs-decision", "Red or blue? I recommend red."))
         line, _ = self.settle(self.REWORDED, alerts)
         self.assertIsNone(line)
         self.assertEqual(self.questions(conn), ["Red or blue? I recommend red."])
 
     def test_a_reworded_screen_copy_seen_while_working_is_no_second_question(self):
-        conn, s, alerts = self.status_asked("needs-decision: Red or blue? I recommend red.")
+        conn, s, alerts = self.reported(("needs-decision", "Red or blue? I recommend red."))
         with patch.object(self.z, "WORKING_SCAN", 0), patch.object(self.z, "read_screen", return_value=self.REWORDED):
             self.assertEqual([self.z.scan_working(conn, s, alerts, {}) for _ in range(2)], [None, None])  # two looks
         self.assertEqual(self.questions(conn), ["Red or blue? I recommend red."])
 
-    def test_two_status_questions_and_their_reworded_block_make_two_questions(self):
-        conn, _, alerts = self.status_asked("needs-decision: Red or blue?", "needs-decision: Round or square corners?")
+    def test_two_reported_questions_and_their_reworded_block_make_two_questions(self):
+        conn, _, alerts = self.reported(("needs-decision", "Red or blue?"), ("needs-decision", "Round or square corners?"))
         line, _ = self.settle("HW:QUESTION\n1. Should the button be red, or\n   blue?\n2. Do the corners round off or stay square?\n", alerts)
         self.assertIsNone(line)
         self.assertEqual(self.questions(conn), ["Red or blue?", "Round or square corners?"])
 
-    def test_a_reworded_screen_copy_of_a_status_blocked_is_no_second_question(self):
-        conn, _, alerts = self.status_asked("blocked: need a login")
+    def test_a_reworded_screen_copy_of_a_reported_blocked_is_no_second_question(self):
+        conn, _, alerts = self.reported(("blocked", "need a login"))
         line, _ = self.settle("HW:BLOCKED\nI cannot go on without a login to the staging\nsite.\n", alerts)
         self.assertIsNone(line)
         self.assertEqual(self.questions(conn), ["BLOCKED: need a login"])
 
-    def test_a_status_question_read_after_its_turn_was_settled_does_not_swallow_the_next_turns_question(self):
-        conn = self.session()
-        conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
-        conn.commit()
-        self.z.STATUS_DIR.mkdir(parents=True)
+    def test_a_reported_question_read_after_its_turn_was_settled_does_not_swallow_the_next_turns_question(self):
+        self.reporting()
 
         def look(seq, screen):
             with (
@@ -1952,17 +1959,14 @@ class HwTests(unittest.TestCase):
                     pass
 
         look(3, "HW:QUESTION\n1. Should the button be red or blue?\n")  # the turn ends: its screen block is Q1
-        (self.z.STATUS_DIR / "S1.log").write_text("needs-decision: Red or blue?\n")  # its status line, read late
+        _load.report(self.root, "needs-decision", "Red or blue?")  # its report, read late
         look(3, "HW:QUESTION\n1. Should the button be red or blue?\n")
         look(5, "HW:QUESTION\n1. Round or square corners?\n")  # the next turn asks only on its screen
         self.assertIn("Round or square corners?", self.questions(self.z.db()))
 
-    def test_watch_reports_status_file_lines_while_working(self):
-        conn = self.session()
-        conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
-        conn.commit()
-        self.z.STATUS_DIR.mkdir(parents=True)
-        (self.z.STATUS_DIR / "S1.log").write_text("needs-decision: Which greeting?\n")
+    def test_watch_tells_a_report_while_the_worker_works(self):
+        self.reporting()
+        _load.report(self.root, "needs-decision", "Which greeting?")
         agent = {"agent_status": "working", "state_change_seq": 3}
         with (
             patch.object(self.z, "require_lock"),
@@ -1972,19 +1976,16 @@ class HwTests(unittest.TestCase):
             patch.object(self.z, "read_screen", return_value="busy"),
         ):
             self.z.cmd_watch(["--once", "0.01"])
-        self.assertIn("status file: HW:QUESTION", self.output.getvalue())
+        self.assertIn("report: HW:QUESTION", self.output.getvalue())
         self.assertIn("Q1: Which greeting?", self.output.getvalue())
 
-    def test_a_failed_watch_look_reads_its_status_lines_again(self):
-        conn = self.session()
-        conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
-        conn.commit()
-        self.z.STATUS_DIR.mkdir(parents=True)
-        (self.z.STATUS_DIR / "S1.log").write_text("needs-decision: Which greeting?\n")
+    def test_a_failed_watch_look_still_tells_its_report_once(self):
+        self.reporting()
+        _load.report(self.root, "needs-decision", "Which greeting?")
         agent = {"agent_status": "working", "state_change_seq": 3}
         looks = iter([RuntimeError("late failure")])
 
-        def tick(*_):  # the first look fails after it has read the status file; later ones pass
+        def tick(*_):  # the first look fails after it has read the report; later ones pass
             if e := next(looks, None):
                 raise e
             return []
@@ -2003,11 +2004,8 @@ class HwTests(unittest.TestCase):
         self.assertEqual(self.output.getvalue().count("Q1: Which greeting?"), 1)
 
     def test_a_look_that_fails_after_a_commit_still_announces_the_question(self):
-        conn = self.session()
-        conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
-        conn.commit()
-        self.z.STATUS_DIR.mkdir(parents=True)
-        (self.z.STATUS_DIR / "S1.log").write_text("needs-decision: Which greeting?\n")
+        self.reporting()
+        _load.report(self.root, "needs-decision", "Which greeting?")
         agent = {"agent_status": "working", "state_change_seq": 3}
         looks = []
 
@@ -2031,12 +2029,9 @@ class HwTests(unittest.TestCase):
         self.assertEqual(stored, ["Which greeting?"])
         self.assertEqual(self.output.getvalue().count("Q1: Which greeting?"), 1, "stored but never announced")
 
-    def test_a_status_question_that_fails_to_be_stored_is_read_again(self):
-        conn = self.session()
-        conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
-        conn.commit()
-        self.z.STATUS_DIR.mkdir(parents=True)
-        (self.z.STATUS_DIR / "S1.log").write_text("needs-decision: Which greeting?\n")
+    def test_a_report_that_fails_to_be_stored_is_read_again(self):
+        self.reporting()
+        _load.report(self.root, "needs-decision", "Which greeting?")
         agent = {"agent_status": "working", "state_change_seq": 3}
         record, failed, sleeps = self.z.record_block, [], []
 
@@ -2046,7 +2041,7 @@ class HwTests(unittest.TestCase):
                 raise RuntimeError("database is locked")
             return record(*a, **k)
 
-        def sleep(_):  # a look that never reads the lines again would loop forever: fail instead
+        def sleep(_):  # a look that never reads the report again would loop forever: fail instead
             sleeps.append(1)
             if len(sleeps) > 5:
                 raise AssertionError("the question was never stored in 5 more looks")
@@ -2184,12 +2179,15 @@ class HwTests(unittest.TestCase):
         )
         conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
         conn.commit()
-        self.z.STATUS_DIR.mkdir(parents=True)
-        unreadable = self.z.STATUS_DIR / "S1.log"
-        unreadable.write_text("done: x\n")
-        unreadable.chmod(0)
-        self.addCleanup(unreadable.chmod, 0o644)
-        (self.z.STATUS_DIR / "S2.log").write_text("needs-decision: Which greeting?\n")
+        _load.report(self.root, "blocked", "x")
+        _load.report(self.root, "needs-decision", "Which greeting?", sid=2)
+        record = self.z.record_block
+
+        def broken_for_s1(conn, s, block, again=()):
+            if s["id"] == 1:
+                raise RuntimeError("S1's record cannot be stored")
+            return record(conn, s, block, again)
+
         agent = {"agent_status": "working", "state_change_seq": 3}
         with (
             patch.object(self.z, "require_lock"),
@@ -2198,6 +2196,7 @@ class HwTests(unittest.TestCase):
             patch.object(self.z, "live_agents", return_value={"qa:p1": agent, "qa:p2": agent}),
             patch.object(self.z, "read_screen", return_value="busy"),
             patch.object(self.z.time, "sleep", side_effect=InterruptedError("the look reported nothing")),
+            patch.object(self.z, "record_block", broken_for_s1),
         ):
             self.assertTrue(self.z.cmd_watch(["--once", "0.01"]))
             self.assertNotIn("could not look", self.output.getvalue())  # once may pass: it is read again next look
@@ -2884,31 +2883,6 @@ class HwTests(unittest.TestCase):
                     self.assertEqual(self.z.live_agents(), {})
 
     # ---- T401 (fault drill second tier, F5 to F11)
-
-    def status_file(self, text):
-        conn = self.session()
-        self.z.STATUS_DIR.mkdir(parents=True, exist_ok=True)
-        (self.z.STATUS_DIR / "S1.log").write_text(text)
-        return conn.execute("SELECT * FROM sessions").fetchone()
-
-    def test_a_status_file_rewritten_shorter_is_read_from_its_start(self):
-        s, alerts = self.status_file("note: a\nnote: b\nnote: c\n"), {}
-        self.assertEqual(len(self.z.new_status_lines(s, alerts)), 3)
-        (self.z.STATUS_DIR / "S1.log").write_text("done: Added the greeting; pr=none; qa=ran it\n")  # `>`, not `>>`
-        self.assertEqual(self.z.new_status_lines(s, alerts), ["done: Added the greeting; pr=none; qa=ran it"])
-        self.assertEqual(self.z.new_status_lines(s, alerts), [])
-
-    def test_a_status_file_rewritten_longer_is_read_from_its_start(self):
-        s, alerts = self.status_file("note: a\n"), {}
-        self.assertEqual(self.z.new_status_lines(s, alerts), ["note: a"])
-        (self.z.STATUS_DIR / "S1.log").write_text("needs-decision: Which colour?\nneeds-decision: Which size?\n")
-        self.assertEqual(self.z.new_status_lines(s, alerts), ["needs-decision: Which colour?", "needs-decision: Which size?"])
-
-    def test_a_line_count_kept_before_the_upgrade_is_not_read_again(self):
-        s = self.status_file("note: a\nnote: b\nblocked: Need a login\n")
-        alerts = {1: {"status_lines": 2}}  # what a watcher from before the byte offset kept
-        self.assertEqual(self.z.new_status_lines(s, alerts), ["blocked: Need a login"])
-        self.assertEqual(self.z.new_status_lines(s, alerts), [])
 
     def gone_session(self, status="running", external=0):
         conn = self.session()
@@ -3605,6 +3579,173 @@ hw.cmd_watch(["0.01"])
 """
 
 
+class OldRecordFilesTests(unittest.TestCase):
+    """The worker reports, spend ledger, suite passes and accepted leftovers an old profile kept in files are carried
+    into the database once (T537): nothing lost or counted twice, the files renamed and never deleted."""
+
+    session = HwTests.session
+    TREE, CUT_SHORT = "a" * 40, "b" * 40
+
+    def setUp(self):
+        HwTests.setUp(self)
+        self.enterContext(patch.object(_load.hwlib, "PROFILE_DIR", self.root))  # where the gate looks for a pass
+
+    def before_the_upgrade(self):
+        """A profile with a running session whose records are still to be carried over."""
+        conn = self.session()
+        conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
+        conn.execute("PRAGMA user_version=0")
+        conn.commit()
+        return conn
+
+    def another(self, conn, sid, status="running"):
+        conn.execute(
+            "INSERT INTO sessions(id,task_id,repo,base,branch,worktree,agent,pane_id,status,created_at,updated_at) "
+            "VALUES (?,1,'scratch','main','feature/qa',?,?,?,?,?,?)",
+            (sid, str(self.root), f"q{sid}", f"q{sid}:p1", status, self.z.now(), self.z.now()),
+        )
+        conn.commit()
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def spend_line(self, session, output, done):
+        tokens = None if output is None else {"output": output}
+        return json.dumps({"ts": "2026-12-22 10:00", "session": session, "task": 1, "tokens": tokens, "plan_done": done, "plan_total": 3}) + "\n"
+
+    def old_records(self):
+        """A file of each kind, as the old code wrote them: {path: its text}."""
+        a_pass = {"tree": self.TREE, "head": "h", "session": "S1", "at": "2026-12-22 10:00", "tests": 5, "tools": {}}
+        before_t527 = {"tree": self.CUT_SHORT, "head": "h", "session": "S1", "at": "2026-12-20 10:00"}
+        accepted = [{"session": 1, "task": 1, "agent": "qa", "worktree": str(self.root), "fingerprint": "f", "reason": "kept"}]
+        files = {
+            "db/spend.jsonl": self.spend_line(1, 100, 1) + self.spend_line(2, 70, 3) + self.spend_line(1, 40, 2),
+            f".cache/suite-passed/{self.TREE}": json.dumps(a_pass),
+            f".cache/suite-passed/{self.CUT_SHORT}": json.dumps(before_t527),
+            ".cache/crew-accepted.json": json.dumps(accepted),
+            ".cache/status/S1.log": "needs-decision: Which greeting?\n",
+            ".cache/status/S2.log": "done: Closed long ago; pr=none; qa=none\n",
+        }
+        return {self.write(name, text): text for name, text in files.items()}
+
+    def rows(self, sql):
+        with contextlib.closing(self.z.db()) as conn:
+            return [tuple(r) for r in conn.execute(sql)]
+
+    def carried_over(self):
+        """(spend by session, pass trees, accepted records by session, the reports) as the database holds them."""
+        spend = {sid: json.loads(record) for sid, record in self.rows("SELECT session_id, record FROM spend")}
+        passes = [tree for (tree,) in self.rows("SELECT tree FROM suite_passes ORDER BY tree")]
+        accepted = {sid: json.loads(v) for sid, v in self.rows("SELECT id, leftover_accepted FROM sessions WHERE leftover_accepted IS NOT NULL")}
+        reports = self.rows("SELECT session_id, kind, text FROM reports ORDER BY id")
+        return spend, passes, accepted, reports
+
+    def assert_all_there_once(self):
+        spend, passes, accepted, reports = self.carried_over()
+        self.assertEqual({sid: (r["tokens"]["output"], r["plan_done"]) for sid, r in spend.items()}, {1: (100, 2), 2: (70, 3)})
+        self.assertEqual(passes, [self.TREE, self.CUT_SHORT])
+        self.assertEqual({sid: r["reason"] for sid, r in accepted.items()}, {1: "kept"})
+        self.assertEqual(reports, [(1, "needs-decision", "Which greeting?")])
+
+    def assert_renamed(self, files):
+        for path, text in files.items():
+            self.assertFalse(path.exists(), path)
+            self.assertEqual(path.with_name(path.name + ".imported").read_text(), text, path)
+
+    def test_old_record_files_are_imported_and_renamed(self):
+        conn = self.before_the_upgrade()
+        self.another(conn, 2, status="closed")
+        files = self.old_records()
+        self.assert_all_there_once()
+        self.assert_renamed(files)
+        self.assertIsNotNone(self.z.hwgates.suite_record(self.TREE))
+        self.assertIsNone(self.z.hwgates.suite_record(self.CUT_SHORT))  # carried over, still not relied on
+        self.write(".cache/status/S1.log", "blocked: echoed after the upgrade\n")
+        self.assert_all_there_once()
+        self.assertTrue((self.root / ".cache" / "status" / "S1.log").exists())
+
+    def test_an_import_stopped_before_its_commit_loses_and_adds_nothing(self):
+        conn = self.before_the_upgrade()
+        self.another(conn, 2, status="closed")
+        files = self.old_records()
+        conn.execute("CREATE TRIGGER cut BEFORE INSERT ON reports BEGIN SELECT RAISE(ABORT, 'cut off'); END")
+        conn.commit()
+        with self.assertRaisesRegex(sqlite3.DatabaseError, "cut off"):
+            self.z.db()
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM spend").fetchone()[0], 0)
+        self.assertTrue(all(path.exists() for path in files))
+        conn.execute("DROP TRIGGER cut")
+        conn.commit()
+        self.assert_all_there_once()
+        self.assert_renamed(files)
+
+    def test_an_import_stopped_before_its_renames_adds_nothing_twice_and_overwrites_no_file(self):
+        conn = self.before_the_upgrade()
+        self.another(conn, 2, status="closed")
+        files = self.old_records()
+        earlier = self.write("db/spend.jsonl.imported", "an earlier one\n")
+        with patch.object(Path, "rename", side_effect=OSError("cut off")), self.assertRaisesRegex(OSError, "cut off"):
+            self.z.db()
+        ledger = self.root / "db" / "spend.jsonl"
+        self.assert_all_there_once()
+        self.assertEqual(earlier.read_text(), "an earlier one\n")
+        self.assertEqual([p.read_text() for p in (self.root / "db").glob("spend.jsonl.imported-*")], [files.pop(ledger)])
+        self.assertFalse(ledger.exists())
+        self.assert_renamed(files)
+
+    def test_a_file_that_cannot_be_read_is_kept_said_once_and_stops_nothing(self):
+        self.before_the_upgrade()
+        files = {
+            self.write(name, text): text
+            for name, text in {
+                ".cache/crew-accepted.json": "{broken",
+                f".cache/suite-passed/{self.CUT_SHORT}": "{",
+                "db/spend.jsonl": "{not a line\n" + self.spend_line(1, 100, 1),
+            }.items()
+        }
+        (note,) = [e["text"] for e in self.z.queue_pending()]
+        for name in ("crew-accepted.json", self.CUT_SHORT, "spend.jsonl"):
+            self.assertIn(name, note)
+        self.assert_renamed(files)
+        spend, passes, accepted, _ = self.carried_over()
+        self.assertEqual((list(spend), passes, accepted), ([1], [], {}))  # the finding reports again
+        self.assertEqual(len(self.z.queue_pending()), 1)
+
+    def test_only_the_unread_lines_of_sessions_not_closed_become_reports(self):
+        conn = self.before_the_upgrade()
+        for sid, status in ((2, "closed"), (3, "running"), (4, "finished")):
+            self.another(conn, sid, status)
+        read = "note: started\nblocked: already told\n"
+        offset = [len(read), hashlib.sha1(read.encode()).hexdigest()]
+        memory = {
+            1: {"status_read": offset},
+            2: {},
+            3: {"status_lines": 1},  # what a watcher from before the byte offset kept
+            4: {"status_read": [len(read), "rewritten since"]},
+        }
+        conn.executemany("INSERT OR REPLACE INTO watch_memory VALUES (?,?)", [(str(k), json.dumps(v)) for k, v in memory.items()])
+        conn.commit()
+        unread = "needs-decision: Which colour?\ndone: Added it; pr=none; qa=ran it"  # the last line has no newline yet
+        self.write(".cache/status/S1.log", read + unread)
+        self.write(".cache/status/S2.log", "needs-decision: Too late?\n")
+        self.write(".cache/status/S3.log", "note: started\nblocked: Need a login\n")
+        self.write(".cache/status/S4.log", "blocked: Read again\n")
+        got = self.rows("SELECT session_id, kind, text, pr, qa FROM reports WHERE read_at IS NULL ORDER BY session_id, id")
+        self.assertEqual(
+            got,
+            [
+                (1, "needs-decision", "Which colour?", None, None),
+                (1, "done", "Added it", "none", "ran it"),
+                (3, "blocked", "Need a login", None, None),
+                (4, "blocked", "Read again", None, None),
+            ],
+        )
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM reports"), [(4,)])
+
+
 class WatcherStateTests(unittest.TestCase):
     """The watcher's queue and memory live in the database (T536): nothing lost or doubled, the write lock held only to
     write, a quiet look writes nothing, old records go, an old profile's files are imported once, git leaves it alone."""
@@ -3664,7 +3805,7 @@ class WatcherStateTests(unittest.TestCase):
         conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
         self.another(conn, "qb", created=self.z.now())
         self.another(conn, "qc", status="finished", pr="https://github.com/o/r/pull/1")
-        self.status_line("needs-decision: Which greeting?")
+        _load.report(self.root, "needs-decision", "Which greeting?")
 
     def killed_watcher(self, profile, kill_at):
         return subprocess.run(
@@ -3721,7 +3862,8 @@ class WatcherStateTests(unittest.TestCase):
     def test_every_external_call_of_a_look_finds_the_database_free(self):
         conn = self.session()
         conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
-        self.status_line("needs-decision: Which greeting?")
+        conn.commit()
+        _load.report(self.root, "needs-decision", "Which greeting?")
         self.another(conn, "qb")  # idle with no block: nudged
         self.another(conn, "qc")  # idle with an answer it has not read: prompted
         conn.execute("INSERT INTO questions(task_id,session_id,question,answer,status,asked_at) VALUES (1,3,'Red?','yes','answered','now')")

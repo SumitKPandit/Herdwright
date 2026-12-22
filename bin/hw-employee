@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""hw-employee — what a hat session (build, review, qa) uses: its skills and `finish` (no model).
+"""hw-employee — what a hat session (build, review, qa) uses: its skills, `report` and `finish` (no model).
 
 Usage
   hw-employee skill list|show <name> [--hat H]   print a skill (the hat's, then the shared ones; the hat defaults to $HW_HAT;
       in an AI-DLC worktree, $HW_WORKTREE, the lifecycle skills the hat follows there)
   hw-employee hats                               the hats and the problems, if any, in their manifests
+  hw-employee report needs-decision "<question>"... | blocked "<what you need>" |
+                     done "<summary>" --pr <url|none> --qa "<what you verified and how>"
+      save what this session reports, for Herdwright's watcher to act on; a report it cannot use is refused with the
+      reason. A session reports only for itself (known from its herdr pane).
   hw-employee finish [--verdict clean|blockers] [--draft FILE] [--remove-untracked] [--as-hw --session S<id>]
       end the session before HW:DONE: ticks the plan's last step, stores the verdict of a review/qa with the code it
       is about (`blockers` needs the findings --draft) and records the draft for whoever fixes. Refuses an incomplete
@@ -18,8 +22,8 @@ Usage
       and carried on with other steps (an answer left unread is prompted to it once it is idle). --task: the answers
       to questions earlier sessions on this task asked, so a new session does not ask them again (none marked read)
   hw-employee stop-guard
-      the worker's Stop hook (spawn renders it into the session's settings): blocks the end of a turn that reported `done:` in
-      its status file without having run `finish`; reads the hook JSON on stdin; prints {"decision":"block",...}
+      the worker's Stop hook (spawn renders it into the session's settings): blocks the end of a turn that reported `done`
+      without having run `finish`; reads the hook JSON on stdin; prints {"decision":"block",...}
 
 Exit codes: 0 ok · 1 refused (the reason is printed) · 2 usage or unknown hat
 """
@@ -65,6 +69,12 @@ def cmd_finish(args):
     print("\n".join(emp.finish(session, verdict=args.verdict, draft=args.draft, remove_untracked=args.remove_untracked)))
 
 
+def cmd_report(args):
+    with emp.database() as conn:
+        emp.report(conn, emp.target_session(conn), args.kind, args.text, args.pr, args.qa)
+    print(f"saved: {args.kind}")
+
+
 def cmd_answers(args):
     with emp.database() as conn:
         session = emp.target_session(conn)
@@ -101,6 +111,11 @@ def build_parser():
     s.add_argument("--hat")
     add("hats", cmd_hats)
     add("stop-guard", cmd_stop_guard)
+    s = add("report", cmd_report)
+    s.add_argument("kind")
+    s.add_argument("text", nargs="*")
+    s.add_argument("--pr")
+    s.add_argument("--qa")
     s = add("answers", cmd_answers)
     s.add_argument("--task", action="store_true")
     s = add("finish", cmd_finish)

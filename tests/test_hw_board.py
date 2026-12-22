@@ -77,6 +77,11 @@ class BoardCase(unittest.TestCase):
         self.conn.commit()
         return self.conn.execute("SELECT * FROM sessions WHERE id=?", (cur.lastrowid,)).fetchone()
 
+    def report(self, s, question):
+        """`report needs-decision` run by session `s`, then read by the watcher."""
+        _load.report(self.root, "needs-decision", question, sid=s["id"])
+        self.z.status_events(self.conn, s, {}, [])
+
     def question(self, task, text, asked="2026-12-12 09:00"):
         cur = self.conn.execute("INSERT INTO questions(task_id,question,asked_at) VALUES (?,?,?)", (task, text, asked))
         self.conn.commit()
@@ -170,14 +175,17 @@ class BoardColumnTests(BoardCase):
     def recorded(self, block):
         """The question of `block`, recorded as the watcher does for a running worker session, and its board item."""
         s = self.session(self.task())
-        self.z.record_block(self.conn, s, block)
+        if isinstance(block, str):  # a question the worker reported
+            self.report(s, block)
+        else:
+            self.z.record_block(self.conn, s, block)
         self.conn.execute("UPDATE questions SET asked_at='2026-12-12 09:00'")  # past the two minutes a new one is held
         self.conn.commit()
         return self.needs()[0]
 
     def test_a_question_with_options_gives_the_board_its_ask_alone(self):
-        line = f"needs-decision: {self.ASK} || - Memcached: lighter || * Redis: already deployed || - None: the pages are fast enough"
-        self.assertEqual(self.recorded(self.z.status_blocks([line])[0])["text"], f"Q1 {self.ASK}")
+        asked = f"{self.ASK} || - Memcached: lighter || * Redis: already deployed || - None: the pages are fast enough"
+        self.assertEqual(self.recorded(asked)["text"], f"Q1 {self.ASK}")
 
     def test_a_block_question_with_options_gives_the_board_its_ask_alone(self):
         screen = f"HW:QUESTION\n1. {self.ASK}\n   - Memcached: lighter\n   * Redis: already deployed\n   - None: the pages are fast enough\n"
@@ -191,9 +199,9 @@ class BoardColumnTests(BoardCase):
 
     def test_the_worker_rules_option_example_is_in_the_option_form(self):
         rules = (HOME / "templates" / "worker-rules.md").read_text()
-        example = re.search(r"`(needs-decision: [^`]*\|\|[^`]*)`", rules)
-        self.assertIsNotNone(example, "the worker rules show a needs-decision line in the option form")
-        item = self.recorded(self.z.status_blocks([example.group(1)])[0])
+        example = re.search(r"report needs-decision '([^'`]*\|\|[^'`]*)'", rules)
+        self.assertIsNotNone(example, "the worker rules show a needs-decision report in the option form")
+        item = self.recorded(example.group(1))
         self.assertNotIn("||", item["text"], item)
 
     def test_a_plan_awaiting_approval_needs_input_until_approved(self):
@@ -416,7 +424,7 @@ class BoardOnlyItsPageTests(BoardServerCase):
         self.event(t, "finish", hwlib.finish_event_text(planned["id"], "plan"))
         self.event(t, "plan-check", hwlib.plan_event_text(str(plan), "checked"))
         running = self.session(self.task(), "build", "running")
-        self.z.record_block(self.conn, running, self.z.status_blocks(["needs-decision: Which? || * One: a || - Two: b"])[0])
+        self.report(running, "Which? || * One: a || - Two: b")
         self.conn.execute("UPDATE questions SET asked_at='2026-12-12 09:00'")  # past the two minutes a new one is held
         self.conn.commit()
         with patch.object(self.z, "read_screen", return_value="screen"):

@@ -294,8 +294,7 @@ def passed_since(conn, mine):
     """The active tasks whose review and QA sessions are all closed, when a suite pass was recorded or that set changed
     since the last look: a pass recorded after their verdicts closes no session, so nothing else would merge them.
     Returns them and what to remember of this look."""
-    passes = hwgates.suite_stamp("x").parent
-    stamps = passes.stat().st_mtime_ns if passes.exists() else 0
+    latest = conn.execute("SELECT MAX(id) FROM suite_passes").fetchone()[0]
     tasks = [
         r[0]
         for r in conn.execute(
@@ -303,7 +302,7 @@ def passed_since(conn, mine):
             "GROUP BY t.id HAVING SUM(s.status!='closed')=0 ORDER BY t.id"
         )
     ]
-    seen = [stamps, tasks]
+    seen = [latest, tasks]
     return [] if mine.get("passed") == seen else tasks, seen
 
 

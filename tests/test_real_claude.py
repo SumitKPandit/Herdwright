@@ -5,10 +5,19 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+import _load
+import hwlib
+from test_hw import load_hw
+
+sys.path.insert(0, str(_load.HOME / "tests" / "fakes"))
+import store  # noqa: E402
 
 
 def claude_logged_in():
@@ -89,6 +98,46 @@ class RealClaudeCode(unittest.TestCase):
         )
         _, (_, reply) = self.turns(2)
         self.assertIn("WOKEN-BY-S9", reply)
+
+    def test_claude_reports_with_the_command_and_the_watcher_acts_on_each_report_once(self):
+        """A throwaway profile whose one session's pane (a fake herdr's) holds this process, so Claude's shell is in it."""
+        profile, fake, path = self.home / "profile", self.home / "herdr", self.home / "path"
+        for folder in (profile, path):
+            folder.mkdir()
+        (profile / "profile.md").write_text("# Throwaway test profile\n")
+        (path / "herdr").symlink_to(_load.HOME / "tests" / "fakes" / "bin" / "herdr")  # never the real herdr's panes
+        with store.locked(fake) as state:
+            _, pane = store.new_pane(state, self.home, shell_pid=os.getpid())
+        z = load_hw(self, profile)
+        conn = z.db()
+        self.addCleanup(conn.close)
+        conn.execute("INSERT INTO tasks(id,title,status,created_at,updated_at) VALUES (1,'t','active',?,?)", (z.now(), z.now()))
+        conn.execute(
+            "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,pane_id,hat,status,created_at,updated_at) "
+            "VALUES (1,'scratch','main','b',?,'w',?,'build','running',?,?)",
+            (str(self.home), pane, z.now(), z.now()),
+        )
+        conn.commit()
+        script = self.home / "report.sh"  # the throwaway profile goes with the command, whatever the shell exports
+        script.write_text(
+            f'#!/bin/sh\nHW_PROFILE_DIR="{profile}" FAKE_HERDR_DIR="{fake}" PATH="{path}:$PATH" exec "{_load.HOME / "bin" / "hw-employee"}" report "$@"\n'
+        )
+        script.chmod(0o755)
+        prompt = (
+            "Run these three commands with the Bash tool, one at a time, exactly as written, then reply DONE.\n"
+            "./report.sh needs-decision 'Red or blue?'\n./report.sh blocked 'need a login'\n"
+            "./report.sh done 'built the greeting' --pr none --qa 'ran it'"
+        )
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("HW_", "HERDR_", "CLAUDE_CODE_")) and k != "CLAUDECODE"}
+        run = subprocess.run(["claude", "-p", prompt, "--allowedTools", "Bash"], cwd=self.home, env=env, capture_output=True, text=True, timeout=240)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM reports").fetchone()[0], 3, run.stdout + run.stderr)
+        alerts, looks = {}, ([], [])
+        with patch.object(hwlib, "PROFILE_DIR", profile):
+            for events in looks:
+                z.status_events(conn, conn.execute("SELECT * FROM sessions").fetchone(), alerts, events)
+        self.assertEqual((len(looks[0]), looks[1]), (3, []), looks[0])
+        self.assertEqual([r[0] for r in conn.execute("SELECT question FROM questions ORDER BY id")], ["Red or blue?", "BLOCKED: need a login"])
+        self.assertEqual(conn.execute("SELECT status FROM sessions").fetchone()[0], "finished")
 
 
 if __name__ == "__main__":

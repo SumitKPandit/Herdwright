@@ -90,12 +90,11 @@ def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_p
         identity["HW_PLAN"] = writes[0]  # an AI-DLC plan session's guard lets it write its plan and the context (hwdeny)
     env = [f"{k}={v}" for k, v in (identity | hwlib.NO_BYTECODE).items()]  # no `__pycache__/` from a worker's test runs
     deny_tools = worker_deny_tools()
-    status = STATUS_DIR / f"S{sid}.log"
-    reread = hwcompact.reread(brief, plan, status)
+    reread = hwcompact.reread(brief, plan)
     if runtime == "opencode":
         config_dir = hwdeny.opencode_plugin(out / f"{agent}-opencode", HW_HOME, identity, deny_tools)
         (config_dir / "AGENTS.md").write_text(rules + "\n\n" + OPENCODE_RULES_NOTE)
-        hwcompact.opencode_plugin(config_dir, reread, status)
+        hwcompact.opencode_plugin(config_dir, reread)
         kit["opencode_config"] = config_dir
         kit["opencode_server"] = private_server(config_dir / "server.log")
         env += [f"OPENCODE_CONFIG_DIR={config_dir}", f"OPENCODE_PASSWORD={kit['opencode_server']['password']}"]
@@ -646,7 +645,6 @@ def cmd_spawn(args):
 
     # 3. hand over the brief
     require_lock()
-    STATUS_DIR.mkdir(parents=True, exist_ok=True)
     # either runtime already loaded the rules (hat_kit: Claude's system prompt file, OpenCode's instruction file):
     # naming the file would load them twice
     text = (
@@ -656,7 +654,7 @@ def cmd_spawn(args):
         f"Your worker rules are already in your instructions (they begin '# You are a Herdwright worker'). "
         f"Read your brief at {brief}, then "
         f"{PROFILE_DIR}/knowledge/repos/{kv['repo']}.md if it exists. "
-        f"Your status file is {STATUS_DIR}/S{sid}.log (see 'Report status' in your rules). "
+        f"Report done, blocked or needs-decision with `{HW_HOME}/bin/hw-employee report` (see 'Report status' in your rules). "
     )
     text += hat_intro(conn, hat, tid, plan, analyst_paths, worktree)
     if scratch:

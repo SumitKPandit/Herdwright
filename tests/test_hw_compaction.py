@@ -47,7 +47,7 @@ class KitTests(AssignCase):
             (start,) = settings["hooks"]["SessionStart"]
             self.assertEqual(start["matcher"], "compact")
             said = subprocess.run(start["hooks"][0]["command"], shell=True, capture_output=True, text=True, check=True).stdout
-            for part in (str(self.brief), str(plan), str(self.profile / ".cache" / "status" / "S7.log"), "ticks", "do not start over"):
+            for part in (str(self.brief), str(plan), "bin/hw-employee report", "ticks", "do not start over"):
                 self.assertIn(part, said, hat)
             guard = hwdeny.claude_settings(self.z.HW_HOME, self.z.CLAUDE_TOOLS_OFF)
             for key in ("PreToolUse", "Stop"):
@@ -147,7 +147,7 @@ class OpenCodeKitTests(AssignCase):
         self.assertEqual(json.loads(self.config.read_text()), {"compaction": {"auto": True, "buffer": 100_000}})
         self.assertEqual(written, [True])  # before its brief
         plugin = (self.kit_dir / "plugins" / "hw-compaction" / "index.js").read_text()
-        for part in ("session.compaction.ended", "session.compaction.failed", "ctx.session.synthetic", str(self.brief), "S1.log"):
+        for part in ("session.compaction.ended", "session.compaction.failed", "ctx.session.synthetic", str(self.brief), "hw-employee", "blocked"):
             self.assertIn(part, plugin)
 
     def test_a_small_or_unknown_model_keeps_opencodes_default(self):

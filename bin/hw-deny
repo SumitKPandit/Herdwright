@@ -10,7 +10,7 @@ It denies, per the hat: edits matching `deny.edit` (`**` = nothing in the worktr
 `deny.commands` prefix, shell writes (redirects, rm/mv/cp/tee..., sed -i) to a denied path, for a hat that may not edit
 every git command that is no read, but in its scratch folder (hwdeny.git_problem), subagents when `subagents` is `none`;
 `deny.except` globs stay writable inside a denied area (review/qa: their plan,
-findings draft and status log); a command starting with a `deny.gated` prefix (`gh pr create`) runs only once
+findings draft); a command starting with a `deny.gated` prefix (`gh pr create`) runs only once
 `bin/hw gate check HEAD` passes.
 Not caught: a worker that deliberately routes around the hook through another program: a script that writes files
 itself (python -c ...), or under OpenCode the server's terminal route or a server it starts. The guard prevents

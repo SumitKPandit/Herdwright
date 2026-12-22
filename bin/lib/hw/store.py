@@ -12,7 +12,6 @@ PROFILE_RULES = PROFILE_DIR / "rules.md"
 LOCK_PATH = PROFILE_DIR / ".cache" / "hw.lock"
 CLAUDE_CONFIG_PATH = PROFILE_DIR / "config" / "claude.json"
 OPENCODE_CONFIG_PATH = PROFILE_DIR / "config" / "opencode.json"
-SPEND_LEDGER_PATH = PROFILE_DIR / "db" / "spend.jsonl"
 # the three files the watcher kept before the database did: imported once (import_watcher_files)
 WAKE_QUEUE_PATH = PROFILE_DIR / ".cache" / "wake-queue.json"
 WATCH_STATE_PATH = PROFILE_DIR / ".cache" / "watch-state.json"
@@ -438,6 +437,7 @@ def db(factory=sqlite3.Connection):
     hwlib.ensure_session_schema(conn)
     conn.commit()  # what a migration wrote: the caller starts with no write open
     import_watcher_files(conn)
+    import_record_files(conn)  # after: it needs how far the old watcher had read
     return conn
 
 
@@ -449,8 +449,13 @@ def import_once(conn, paths, insert):
         with conn:
             insert(conn, found)
         for path in found:
-            aside = path.with_name(path.name + ".imported")
-            path.rename(aside if not aside.exists() else aside.with_name(f"{aside.name}-{int(time.time())}"))
+            set_aside(path)
+
+
+def set_aside(path):
+    """Rename an imported file; an earlier one of the name is never overwritten."""
+    aside = path.with_name(path.name + ".imported")
+    path.rename(aside if not aside.exists() else aside.with_name(f"{aside.name}-{int(time.time())}"))
 
 
 def import_watcher_files(conn):
@@ -529,6 +534,83 @@ def insert_watcher_files(conn, paths):
     if queue:
         memory["turns"] = {"turn": queue.get("turn", 0), "running": queue.get("running", True)}
     conn.executemany("INSERT OR IGNORE INTO watch_memory VALUES (?,?)", [(key, json.dumps(value)) for key, value in memory.items()])
+
+
+def import_record_files(conn):
+    """The worker reports, spend ledger, suite passes and accepted leftovers of a profile from before the database held
+    them, carried in once. `PRAGMA user_version` says how far that got: 1 committed, renames pending; 2 done, so what a
+    worker of the old code writes afterwards is left alone."""
+
+    def version():
+        return conn.execute("PRAGMA user_version").fetchone()[0]
+
+    if version() == 2:
+        return
+    profile = DB_PATH.parent.parent
+    cache = profile / ".cache"
+    ledger, accepted = profile / "db" / "spend.jsonl", cache / "crew-accepted.json"
+    passes = [p for p in cache.glob("suite-passed/*") if not p.suffix]  # not the locks, nor what was imported
+    logs = sorted(cache.glob("status/S*.log"))
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if version() == 0:  # another command may have imported while this one waited
+            insert_record_files(conn, ledger, passes, accepted, logs)
+            conn.execute("PRAGMA user_version=1")
+    for found in (ledger, accepted, *passes, *logs):
+        with contextlib.suppress(FileNotFoundError):  # not there, or another command renamed it
+            set_aside(found)
+    conn.execute("PRAGMA user_version=2")
+    conn.commit()
+
+
+def insert_record_files(conn, ledger, passes, accepted, logs):
+    cut = []  # what could not be read: said once, and the rest is imported
+    for line in ledger.read_text(errors="replace").splitlines() if ledger.exists() else []:
+        try:
+            save_spend(conn, json.loads(line))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            cut.append(ledger.name)
+    for path in passes:
+        record = path.read_text(errors="replace")
+        try:
+            json.loads(record)
+        except ValueError:
+            cut.append(path.name)
+        else:
+            conn.execute("INSERT OR IGNORE INTO suite_passes(tree, record) VALUES (?,?)", (path.name, record))
+    try:
+        for record in json.loads(accepted.read_text()) if accepted.exists() else []:
+            conn.execute("UPDATE sessions SET leftover_accepted=? WHERE id=? AND leftover_accepted IS NULL", (json.dumps(record), record["session"]))
+    except (ValueError, KeyError, TypeError):
+        cut.append(accepted.name)
+    for path in logs:
+        named = re.fullmatch(r"S(\d+)", path.stem)
+        if named and conn.execute("SELECT 1 FROM sessions WHERE id=? AND status!='closed'", (int(named[1]),)).fetchone():
+            insert_unread_reports(conn, int(named[1]), path.read_bytes())
+    if cut:
+        said = f"OLD RECORDS CUT: {', '.join(dict.fromkeys(cut))} could not be read whole; each file is kept as <name>.imported"
+        conn.execute("INSERT INTO wake_events(ts, text) VALUES (?,?)", (now(), said))
+
+
+def insert_unread_reports(conn, sid, data):
+    """The reports in a session's old status file that the watcher had not read. It kept a byte offset with a hash of
+    those bytes, and before that a line count."""
+    row = conn.execute("SELECT value FROM watch_memory WHERE key=?", (str(sid),)).fetchone()
+    seen = json.loads(row[0]) if row else {}
+    if "status_lines" in seen:
+        offset = len(b"".join(data.splitlines(keepends=True)[: seen["status_lines"]]))
+    else:
+        offset, digest = seen.get("status_read", [0, None])
+        offset = offset if hashlib.sha1(data[:offset]).hexdigest() == digest else 0
+    for line in data[offset:].decode(errors="replace").splitlines():
+        if not (match := re.match(r"(done|needs-decision|blocked):\s*(.*)", line.strip(), re.I)):
+            continue
+        kind, text, pr, qa = match[1].lower(), match[2], None, None
+        if kind == "done":
+            pr, qa = re.search(r";\s*pr=([^\s;]+)", text), re.search(r";\s*qa=(.*)", text)
+            pr, qa = pr and pr[1], qa and qa[1].strip()
+            text = re.split(r";\s*(?:pr|qa)=", text, maxsplit=1)[0].strip()
+        conn.execute("INSERT INTO reports(session_id, kind, text, pr, qa, at) VALUES (?,?,?,?,?,?)", (sid, kind, text, pr, qa, now()))
 
 
 def keep_daily_copy():

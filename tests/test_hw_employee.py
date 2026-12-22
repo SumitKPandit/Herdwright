@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -159,6 +160,71 @@ class DbTests(ProfileCase):
         with emp.database() as conn:
             self.assertIsNone(conn.execute("SELECT delivered_at FROM questions WHERE id=4").fetchone()[0])  # nothing marked read
         self.assertEqual(emp.answers(7, task=True), ["no answers to earlier sessions on this task"])
+
+
+class ReportTests(ProfileCase):
+    """`report` saves a worker's own done, blocked or needs-decision; one it cannot use is refused with the reason."""
+
+    def setUp(self):
+        super().setUp()
+        schema = re.search(r'SCHEMA = """(.*?)"""', (HOME / "bin" / "lib" / "hw" / "store.py").read_text(), re.S).group(1)
+        with contextlib.closing(emp.connect()) as conn:
+            conn.executescript(schema)
+            hwlib.ensure_session_schema(conn)
+            conn.execute("INSERT INTO tasks(id,title,status,created_at,updated_at) VALUES (1,'t','active','x','x')")
+            conn.execute(
+                "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,pane_id,hat,status,created_at,updated_at) "
+                "VALUES (1,'api','main','b',?,'w','p1','build','running','x','x')",
+                (str(self.repo),),
+            )
+            conn.commit()
+        self.pane = "p1"
+        self.enterContext(patch.object(emp, "process_pane", lambda hint=None: self.pane))
+        self.enterContext(patch.dict(os.environ))
+        for name in ("HW_SESSION", "HW_HAT", "HERDR_PANE_ID"):
+            os.environ.pop(name, None)
+
+    def saved(self):
+        with contextlib.closing(sqlite3.connect(hwlib.DB_PATH)) as conn:
+            return conn.execute("SELECT session_id, kind, text, pr, qa FROM reports ORDER BY id").fetchall()
+
+    def test_a_report_is_saved_for_the_session_of_this_pane(self):
+        self.assertEqual(run("report", "needs-decision", "Red or blue?", "Round or square?")[0], 0)
+        self.assertEqual(run("report", "done", "built", "--pr", "none", "--qa", "ran it")[0], 0)
+        self.assertEqual(
+            self.saved(),
+            [(1, "needs-decision", "Red or blue?", None, None), (1, "needs-decision", "Round or square?", None, None), (1, "done", "built", "none", "ran it")],
+        )
+
+    def test_a_report_it_cannot_use_is_refused_with_the_reason_and_not_saved(self):
+        done = ("done", "built", "--pr", "none", "--qa", "ran it")
+        for argv, said in (
+            (("finished", "built"), "needs-decision"),  # names the kinds there are
+            (("blocked",), "text"),
+            (("blocked", "  "), "text"),
+            (("needs-decision", "Red?", ""), "text"),
+            (("done", "built", "--qa", "ran it"), "--pr"),
+            (("done", "built", "--pr", "none"), "--qa"),
+            ((*done[:3], "raised", *done[4:]), "URL or `none`"),
+            (("done", "built", "tested", *done[2:]), "one"),
+            (("blocked", "no login", "--qa", "ran it"), "only `done`"),
+            (("needs-decision", "Red?", "--pr", "none"), "only `done`"),
+        ):
+            with self.subTest(argv=argv):
+                code, _, err = run("report", *argv)
+                self.assertEqual((code, said in err), (1, True), err)
+        self.assertEqual(self.saved(), [])
+
+    def test_a_worker_reports_only_for_its_own_session(self):
+        for pane, claim in ((None, {}), ("elsewhere", {}), ("p1", {"HW_SESSION": "S2"})):
+            with self.subTest(pane=pane, claim=claim), patch.dict(os.environ, claim):
+                self.pane = pane
+                code, _, err = run("report", "blocked", "no login")
+                self.assertEqual(code, 1, err)
+        self.pane = "p1"
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            cli.main(["report", "blocked", "no login", "--session", "S1"])  # no option names a session
+        self.assertEqual(self.saved(), [])
 
 
 class OldDatabaseTests(unittest.TestCase):

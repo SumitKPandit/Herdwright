@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -24,6 +25,9 @@ from unittest.mock import patch
 import _load  # noqa: F401  (drops a worker session's HW_* variables; puts bin/lib on sys.path)
 
 from test_hw_tokens import ProfileCase
+
+sys.path.insert(0, str(Path(__file__).parent / "fakes"))
+import store  # noqa: E402
 
 SIZE = 200_000
 SUMMARY = "SUMMARY-MARKER"
@@ -261,14 +265,30 @@ class RealOpenCode(WorkerCase):
         self.assertTrue(model.after_compaction())
         self.assertNotIn("Carry on where you were", json.dumps([request for _, request in model.requests]))
 
-    def test_a_failed_compaction_is_written_to_the_status_file_once(self):
+    def test_a_failed_compaction_is_reported_once(self):
+        fake, path = self.root / "herdr", self.root / "path"
+        path.mkdir()
+        (path / "herdr").symlink_to(Path(__file__).parent / "fakes" / "bin" / "herdr")  # never the real herdr's panes
+        with store.locked(fake) as state:
+            _, pane = store.new_pane(state, self.work, shell_pid=os.getpid())  # OpenCode's server is a child of this process
+        now = self.z.now()
+        self.conn.execute("INSERT OR IGNORE INTO tasks(id,title,status,created_at,updated_at) VALUES (1,'t','active',?,?)", (now, now))
+        self.conn.execute(
+            "INSERT INTO sessions(id,task_id,repo,base,branch,worktree,agent,pane_id,hat,status,created_at,updated_at) "
+            "VALUES (7,1,'scratch','main','b',?,'review-t20',?,'review','running',?,?)",
+            (str(self.work), pane, now, now),
+        )
+        self.conn.commit()
+        base, reach = self.environment, {"HW_PROFILE_DIR": str(self.root), "FAKE_HERDR_DIR": str(fake)}
+        self.environment = lambda env: (e := base(env)) | reach | {"PATH": f"{path}:{e['PATH']}"}
         self.run_opencode(refuse_summary=True)
-        status = self.root / ".cache" / "status" / "S7.log"
+        reports = lambda: self.conn.execute("SELECT session_id, kind, text FROM reports").fetchall()
         deadline = time.monotonic() + 15
-        while not (status.exists() and status.read_text()) and time.monotonic() < deadline:
+        while not reports() and time.monotonic() < deadline:
             time.sleep(0.2)
-        (line,) = status.read_text().splitlines()
-        self.assertTrue(line.startswith("blocked: ") and "SUMMARY-REFUSED" in line, line)
+        ((sid, kind, text),) = reports()
+        self.assertEqual((sid, kind), (7, "blocked"))
+        self.assertIn("SUMMARY-REFUSED", text)
 
 
 if __name__ == "__main__":

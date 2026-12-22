@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import re
@@ -136,16 +137,9 @@ class CrewTests(unittest.TestCase):
     def test_reconcile_reads_a_shared_worktree_once(self):
         rows = [self.session(id=n, status="closed") for n in (1, 2, 3)]
         calls, real = [], crew.git_facts
-        old = (crew.load_sessions, hwlib.live_agents, crew.load_accepted, crew.git_facts)
-        self.addCleanup(
-            lambda: (
-                setattr(crew, "load_sessions", old[0])
-                or setattr(hwlib, "live_agents", old[1])
-                or setattr(crew, "load_accepted", old[2])
-                or setattr(crew, "git_facts", old[3])
-            )
-        )
-        crew.load_sessions, hwlib.live_agents, crew.load_accepted = (lambda **k: rows), (lambda: {}), (lambda: [])
+        old = (crew.load_sessions, hwlib.live_agents, crew.git_facts)
+        self.addCleanup(lambda: setattr(crew, "load_sessions", old[0]) or setattr(hwlib, "live_agents", old[1]) or setattr(crew, "git_facts", old[2]))
+        crew.load_sessions, hwlib.live_agents = (lambda **k: rows), (lambda: {})
         crew.git_facts = lambda wt, base: calls.append((wt, base)) or real(wt, base)
         out = __import__("io").StringIO()
         with __import__("contextlib").redirect_stdout(out):
@@ -160,17 +154,10 @@ class CrewTests(unittest.TestCase):
         """`hw-crew reconcile <args>` over the sessions `rows`: (exit code, what it printed, the worktrees whose git
         facts it read)."""
         read, real = [], crew.git_facts
-        old = (crew.load_sessions, hwlib.live_agents, crew.load_accepted, crew.git_facts)
-        self.addCleanup(
-            lambda: (
-                setattr(crew, "load_sessions", old[0])
-                or setattr(hwlib, "live_agents", old[1])
-                or setattr(crew, "load_accepted", old[2])
-                or setattr(crew, "git_facts", old[3])
-            )
-        )
+        old = (crew.load_sessions, hwlib.live_agents, crew.git_facts)
+        self.addCleanup(lambda: setattr(crew, "load_sessions", old[0]) or setattr(hwlib, "live_agents", old[1]) or setattr(crew, "git_facts", old[2]))
         crew.load_sessions = lambda ref=None, statuses=crew.LIVE_STATUSES: [r for r in rows if r["status"] in statuses]
-        hwlib.live_agents, crew.load_accepted = (lambda: {}), (lambda: [])
+        hwlib.live_agents = lambda: {}
         crew.git_facts = lambda wt, base: read.append(str(wt)) or real(wt, base)
         out = __import__("io").StringIO()
         with __import__("contextlib").redirect_stdout(out), __import__("contextlib").redirect_stderr(out):
@@ -312,7 +299,22 @@ class CrewTests(unittest.TestCase):
         findingless = self.crew_cli(env, "accept", "S1", "nothing to accept")
         self.assertEqual(findingless.returncode, 2)
         self.assertIn("no closed-with-unlanded-work", findingless.stderr)
+        self.assertEqual(self.accepted(prof), {})
+
+    def accepted(self, prof):
+        """{session id: the accepted record} on the session rows."""
+        with contextlib.closing(sqlite3.connect(prof / "db" / "hw.db")) as conn:
+            if "leftover_accepted" not in [r[1] for r in conn.execute("PRAGMA table_info(sessions)")]:
+                return {}
+            return {i: json.loads(v) for i, v in conn.execute("SELECT id, leftover_accepted FROM sessions WHERE leftover_accepted IS NOT NULL")}
+
+    def test_an_accepted_leftover_is_stored_with_its_session_and_in_no_file(self):
+        prof, env = self.closed_profile()
+        self.assertEqual(self.crew_cli(env, "accept", "S1", "local only").returncode, 0)
+        self.assertEqual({i: r["reason"] for i, r in self.accepted(prof).items()}, {1: "local only"})
         self.assertFalse((prof / ".cache" / "crew-accepted.json").exists())
+        self.assertEqual(self.crew_cli(env, "unaccept", "S1").returncode, 0)
+        self.assertEqual(self.accepted(prof), {})
 
     def test_unaccept_restores_the_finding(self):
         prof, env = self.closed_profile()
@@ -381,11 +383,21 @@ class CrewTests(unittest.TestCase):
 
     def test_unreadable_accepted_store_fails_towards_reporting(self):
         prof, env = self.closed_profile()
-        (prof / ".cache" / "crew-accepted.json").mkdir(parents=True)
+        self.assertEqual(self.crew_cli(env, "accept", "S1", "local only").returncode, 0)
+        with contextlib.closing(sqlite3.connect(prof / "db" / "hw.db")) as conn, conn:
+            conn.execute("UPDATE sessions SET leftover_accepted='{'")
         rec = self.crew_cli(env, "reconcile")
         self.assertEqual(rec.returncode, 1, rec.stdout + rec.stderr)
         self.assertIn("closed-with-unlanded-work", rec.stdout)
         self.assertNotIn("Traceback", rec.stderr)
+
+    def test_state_and_reconcile_leave_the_database_unchanged(self):
+        prof, env = self.closed_profile()
+        dump = lambda: list(sqlite3.connect(prof / "db" / "hw.db").iterdump())  # noqa: E731
+        before = dump()
+        self.assertEqual(self.crew_cli(env, "state", "S1").returncode, 0)
+        self.assertEqual(self.crew_cli(env, "reconcile").returncode, 1)
+        self.assertEqual(dump(), before)
 
     def test_cli_against_a_temp_profile(self):
         prof = self.root / "profile"

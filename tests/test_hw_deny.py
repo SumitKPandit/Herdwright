@@ -115,13 +115,15 @@ class DecideTests(unittest.TestCase):
         self.assertIsNone(self.bash("build", "cd $D && git commit -m x"))
 
     def test_review_and_qa_write_only_their_plan_findings_and_status_log_in_the_profile(self):
-        briefs, status = self.profile / "briefs", self.profile / ".cache" / "status"
+        briefs, status = self.profile / "briefs", self.profile / ".cache" / "status"  # `report` replaced the status file
         with mock.patch.dict(os.environ, {"HW_SESSION": "S76"}):
             for hat in ("review", "qa"):
-                for allowed in (briefs / "T28-plan.md", briefs / "T24-rereview3-findings.md", status / "S76.log"):
+                for allowed in (briefs / "T28-plan.md", briefs / "T24-rereview3-findings.md"):
                     self.assertIsNone(self.call(hat, "Write", file_path=str(allowed)), (hat, allowed))
                     self.assertIsNone(self.bash(hat, f"echo x >> {allowed}"), (hat, allowed))
-                for refused in (briefs / "T28-hw.md", status / "S1.log", self.profile / "lessons.md"):
+                report = "report needs-decision 'keep `a > b`; || * yes: it reads || - no: rm it'"
+                self.assertIsNone(self.bash(hat, f"{_load.HOME}/bin/hw-employee {report}"), hat)
+                for refused in (briefs / "T28-hw.md", status / "S76.log", self.profile / "lessons.md"):
                     self.assertIn("denied", self.call(hat, "Edit", file_path=str(refused)), (hat, refused))
                     self.assertIn("denied", self.bash(hat, f"echo x > {refused}"), (hat, refused))
             self.assertIsNone(self.call("build", "Edit", file_path=str(briefs / "T28-hw.md")))  # build is not limited
@@ -139,13 +141,12 @@ class DecideTests(unittest.TestCase):
             self.assertIsNone(self.bash("analyst", "git log --oneline -3"))
             self.assertIsNone(self.call("analyst", "Write", file_path=str(self.evidence / "notes.md")))  # outside both
 
-    def test_an_analyst_writes_only_its_plan_report_evidence_and_status_log(self):
+    def test_an_analyst_writes_only_its_plan_report_and_evidence(self):
         briefs, cache = self.profile / "briefs", self.profile / ".cache"
         with mock.patch.dict(os.environ, self.ANALYST_ENV):
             for allowed in (
                 briefs / "T20-api-plan.md",
                 briefs / "T20-api-report.md",
-                cache / "status" / "S5.log",
                 cache / "evidence" / "T20" / "log.txt",
                 cache / "evidence" / "T20" / "sub" / "dump.json",
             ):
@@ -155,7 +156,7 @@ class DecideTests(unittest.TestCase):
                 briefs / "T20-api.md",
                 briefs / "T21-api-report.md",
                 briefs / "T20-api-findings.md",
-                cache / "status" / "S1.log",
+                cache / "status" / "S5.log",
                 cache / "evidence" / "T21" / "log.txt",
                 cache / "evidence" / "T200" / "x",
                 self.profile / "lessons.md",
@@ -180,16 +181,6 @@ class DecideTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"HW_SESSION": "S5", "HW_REPORT": "", "HW_EVIDENCE": ""}):
             self.assertIn("denied", self.call("analyst", "Write", file_path=str(self.profile / "x.md")))
             self.assertIn("denied", self.call("analyst", "Write", file_path=str(cache / "x" / "y")))
-
-    def test_a_session_placeholder_names_only_this_sessions_file(self):
-        status = self.profile / ".cache" / "status"
-        with mock.patch.dict(os.environ, {"HW_SESSION": "S7"}):
-            self.assertIsNone(self.call("review", "Write", file_path=str(status / "S7.log")))
-            for other in ("S70.log", "S1.log", "S7.log.bak", "-.log"):
-                self.assertIn("denied", self.call("review", "Write", file_path=str(status / other)), other)
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("HW_SESSION", None)
-            self.assertIn("denied", self.call("review", "Write", file_path=str(status / "S7.log")))
 
     def test_a_read_only_hat_may_not_commit_in_the_checkout_holding_the_profile(self):
         home = self.profile.parent

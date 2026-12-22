@@ -166,16 +166,22 @@ def session_plan_progress(conn, s):
     return task_plan_progress(conn, s["task_id"])
 
 
-def spend_rows():
-    try:
-        return [json.loads(l) for l in SPEND_LEDGER_PATH.read_text().splitlines() if l.strip()]
-    except FileNotFoundError:
-        return []
+def spend_rows(conn):
+    """What each closed session cost, one record per session."""
+    return [json.loads(r[0]) for r in conn.execute("SELECT record FROM spend ORDER BY session_id")]
+
+
+def save_spend(conn, row):
+    """Keep one record per session, so nothing is counted twice: the later one, with the larger token count (Q1551)."""
+    if old := conn.execute("SELECT record FROM spend WHERE session_id=?", (row["session"],)).fetchone():
+        tokens = json.loads(old[0])["tokens"]
+        if sum((tokens or {}).values()) > sum((row["tokens"] or {}).values()):
+            row = row | {"tokens": tokens}
+    conn.execute("INSERT OR REPLACE INTO spend VALUES (?,?)", (row["session"], json.dumps(row)))
 
 
 def record_spend(conn, s):
-    """Append what a session cost (tokens), how long it ran and how far its plan got to the spend ledger
-    (db/spend.jsonl), when it is closed."""
+    """Record what a session cost (tokens), how long it ran and how far its plan got, when it is closed."""
     if s["external"]:
         return
     token_index(refresh=True)  # its last turns count too
@@ -194,13 +200,12 @@ def record_spend(conn, s):
         "plan_done": done,
         "plan_total": total,
     }
-    SPEND_LEDGER_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with SPEND_LEDGER_PATH.open("a") as f:
-        f.write(json.dumps(row) + "\n")
+    save_spend(conn, row)
+    conn.commit()  # kept even when the close fails later, and no write is open while herdr is called
 
 
 def spend_line(conn, task_id, rows):
-    """Spend against plan progress for a task, from its closed sessions' ledger rows."""
+    """Spend against plan progress for a task, from its closed sessions' spend records."""
     mine = [r for r in rows if r["task"] == task_id]
     if not mine:
         return None
@@ -258,7 +263,7 @@ def session_line(s, live):
 
 def render_status(conn, live=None):
     live = live if live is not None else live_agents()
-    ledger = spend_rows()
+    spent = spend_rows(conn)
     lines = ["# Herdwright status", "", f"_Generated {now()} from the task DB (`bin/hw status`). Do not edit by hand._", ""]
 
     items = needs_input(conn)
@@ -287,7 +292,7 @@ def render_status(conn, live=None):
                 done, todo = plan_progress(plan)
                 whose = s["hat"] if s["hat"] == hwlib.PLAN_HAT else f"{s['hat']} plan"  # a plan session's plan is the task's
                 out.append(f"- S{s['id']} {whose} `{plan.name}`: {done}/{done + todo} steps done")
-        if line := spend_line(conn, t["id"], ledger):
+        if line := spend_line(conn, t["id"], spent):
             out.append(line)
         last = conn.execute("SELECT * FROM events WHERE task_id=? ORDER BY id DESC LIMIT 3", (t["id"],)).fetchall()
         for e in reversed(last):

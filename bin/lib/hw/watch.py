@@ -511,7 +511,7 @@ GONE_LOOKS = 20  # looks in a row (~60 s at WATCH_SECONDS) a session's agent is 
 
 
 def finished_at_work(conn):
-    """The ids of finished sessions (DONE read, `finish` run) whose turn has not ended: the status file's `done:` line comes
+    """The ids of finished sessions (DONE read, `finish` run) whose turn has not ended: the `done` report comes
     before the HW block, which holds the Follow-ups and Learnings, so one closed now loses them. The block of one whose turn
     has ended is read here, as only the looks at running sessions read a screen block. An agent that is gone has none."""
     finished = hwconductor.finished_sessions(conn)[0]
