@@ -261,21 +261,15 @@ def render_status(conn, live=None):
     ledger = spend_rows()
     lines = ["# Herdwright status", "", f"_Generated {now()} from the task DB (`bin/hw status`). Do not edit by hand._", ""]
 
-    open_q = conn.execute("SELECT q.*, t.ticket, t.title FROM questions q LEFT JOIN tasks t ON t.id=q.task_id WHERE q.status='open' ORDER BY q.id").fetchall()
-    lines.append("## Waiting on you")
-    lines.append("")
-    if open_q:
-        for q in open_q:
-            tag = f"T{q['task_id']} {q['ticket'] or ''}".strip() if q["task_id"] else "general"
-            lines.append(f"- **Q{q['id']}** ({tag}, asked {q['asked_at']}): {q['question']}")
-    else:
-        lines.append("- Nothing.")
-    lines.append("")
+    items = needs_input(conn)
+    queued = waiting_for_a_slot(conn)
+    lines += ["## Waiting on you", "", *([f"- {line}" for line in needs_lines(items)] or ["- Nothing."]), ""]
 
     def task_block(t):
+        note = waiting_note(conn, t, items, queued)
         out = [
             f"### T{t['id']} · {t['ticket'] or 'no-ticket'} · {t['title']}",
-            f"- status: **{t['status']}** · worktype: {t['worktype'] or '-'} · updated {t['updated_at']}",
+            f"- status: **{t['status']}**{f' · {note}' if note else ''} · worktype: {t['worktype'] or '-'} · updated {t['updated_at']}",
         ]
         if t["description"]:
             out.append(f"- {t['description']}")
@@ -319,7 +313,12 @@ def render_status(conn, live=None):
         lines.append("- None.")
     for t in done:
         prs = [s["pr_url"] for s in conn.execute("SELECT pr_url FROM sessions WHERE task_id=? AND pr_url IS NOT NULL", (t["id"],))]
-        lines.append(f"- T{t['id']} {t['ticket'] or ''} {t['title']} — {t['status']} {t['updated_at']}" + (f" — {', '.join(prs)}" if prs else ""))
+        result = result_line(conn, t)
+        lines.append(
+            f"- T{t['id']} {t['ticket'] or ''} {t['title']} — {t['status']} {t['updated_at']}"
+            + (f" — {', '.join(prs)}" if prs else "")
+            + (f" — {result}" if result else "")
+        )
     lines.append("")
     return "\n".join(lines)
 
@@ -346,55 +345,43 @@ def question_parts(text):
 
 
 def render_digest(conn):
-    """`status`: one line per open task (state, what it waits on, sessions as a count, the last event), the open
-    questions by their first line and the last few finished tasks. Every detail is in `status --full` and STATUS.md."""
+    """`status`: one line per open task (state, what it waits on, sessions as a count, the last event), what waits on
+    the user and the last few finished tasks. Every detail is in `status --full` and STATUS.md."""
+    items = needs_input(conn)
+    queued = waiting_for_a_slot(conn)
     lines = [f"Herdwright status {now()} (one line per task; every session, plan and event: `status --full` or STATUS.md)"]
-    qs = conn.execute("SELECT * FROM questions WHERE status='open' ORDER BY id").fetchall()
-    asked = {q["task_id"] for q in qs}
-    unasked = [t for t in conn.execute("SELECT * FROM tasks WHERE status='waiting_user' ORDER BY id") if t["id"] not in asked]
-    shown = {t["id"] for t in unasked}
-    lines += [
-        "Waiting on you:",
-        *(
-            [f"  Q{q['id']} T{q['task_id'] or '-'} ({q['asked_at']}): {question_line(q)}" for q in qs] + [f"  {task_line(conn, t, qs)}" for t in unasked]
-            or ["  nothing"]
-        ),
-    ]
+    lines += ["Waiting on you:", *([f"  {line}" for line in needs_lines(items)] or ["  nothing"])]
     for header, states in TASK_GROUPS:
-        rows = [t for t in conn.execute(f"SELECT * FROM tasks WHERE status IN ({','.join('?' * len(states))}) ORDER BY id", states) if t["id"] not in shown]
+        rows = conn.execute(f"SELECT * FROM tasks WHERE status IN ({','.join('?' * len(states))}) ORDER BY id", states).fetchall()
         lines.append(f"{header}:")
-        lines += [f"  {task_line(conn, t, qs)}" for t in rows] or ["  none"]
+        lines += [f"  {task_line(conn, t, items, queued)}" for t in rows] or ["  none"]
     lines.append(coordinator_line())
     done = conn.execute("SELECT * FROM tasks WHERE status IN ('done','cancelled') ORDER BY updated_at DESC LIMIT 5")
     lines.append("Recently finished (`status --full` for more):")
-    lines += [f"  T{t['id']} {t['status']} {t['updated_at']} {t['ticket'] or '-'} {t['title']}" for t in done] or ["  none"]
+    finished = []
+    for t in done:
+        result = result_line(conn, t)
+        finished.append(f"  T{t['id']} {t['status']} {t['updated_at']} {t['ticket'] or '-'} {t['title']}" + (f" — {result}" if result else ""))
+    lines += finished or ["  none"]
     return "\n".join(lines)
 
 
-def task_line(conn, t, open_questions):
-    """One open task for the digest: what it waits on is the user (an open question, or a task in waiting_user), else its running sessions,
-    else its PR, else Herdwright."""
+def task_line(conn, t, items, queued):
+    """One open task for the digest: the sessions it waits on while one of them runs, else that it is waiting (waiting_note)."""
     sessions = conn.execute("SELECT * FROM sessions WHERE task_id=? ORDER BY id", (t["id"],)).fetchall()
     running = [s for s in sessions if s["status"] in ("running", "waiting_user")]
     finished = [s for s in sessions if s["status"] == "finished"]  # DONE reported, wrap-up has not closed it yet
-    asked = [f"Q{q['id']}" for q in open_questions if q["task_id"] == t["id"]]
-    if asked:
-        waits = "you (" + ", ".join(asked) + ")"
-    elif t["status"] == "waiting_user":
-        waits = "you"
-    elif running:
-        waits = ", ".join(running_session_word(s) for s in running)
-    else:
-        waits = "its PR" if t["status"] == "pr_open" else "Herdwright"
+    waits = waiting_note(conn, t, items, queued) or "waits on " + ", ".join(running_session_word(s) for s in running)
     failed = [s for s in sessions if s["status"] == "failed"]  # never briefed: not work that ended
     out = (
-        f"T{t['id']} {t['status']} {t['ticket'] or '-'} {t['title']} · waits on {waits} · "
+        f"T{t['id']} {t['status']} {t['ticket'] or '-'} {t['title']} · {waits} · "
         f"{len(running)} running/{len(finished)} finished/"
         + (f"{len(failed)} failed/" if failed else "")
         + f"{len(sessions) - len(running) - len(finished) - len(failed)} closed sessions"
         + tokens_part(conn, t)
     )
-    if e := conn.execute("SELECT * FROM events WHERE task_id=? ORDER BY id DESC LIMIT 1", (t["id"],)).fetchone():
+    # a question event quotes the question, which the list holds back while it is new
+    if e := conn.execute("SELECT * FROM events WHERE task_id=? AND kind!='question' ORDER BY id DESC LIMIT 1", (t["id"],)).fetchone():
         out += f" · last {e['ts']} [{e['kind']}] {(e['text'].splitlines() or [''])[0][:120]}"
     return out
 
@@ -424,15 +411,17 @@ def board_data(conn):
     """The board as the page draws it: what waits on the user, oldest first, then every task but the cancelled ones in
     its stage column. No hats, sessions, plan steps or events."""
     columns = {name: [] for name in BOARD_COLUMNS}
-    tasks = conn.execute("SELECT * FROM tasks WHERE status NOT IN ('cancelled','done') ORDER BY id").fetchall()
-    for t in tasks:
+    items = needs_input(conn)
+    queued = waiting_for_a_slot(conn)
+    for t in conn.execute("SELECT * FROM tasks WHERE status NOT IN ('cancelled','done') ORDER BY id").fetchall():
         name, marks = board_column(t, conn.execute("SELECT * FROM sessions WHERE task_id=? AND status!='failed' ORDER BY id", (t["id"],)).fetchall())
-        columns[name].append(board_card(conn, t, marks))
+        note = waiting_note(conn, t, items, queued)
+        columns[name].append(board_card(conn, t, marks + ([note] if note else [])))
     done = conn.execute("SELECT * FROM tasks WHERE status='done' ORDER BY updated_at DESC, id DESC").fetchall()
-    columns["Done"] = [board_card(conn, t, []) for t in done[:DONE_CARDS]]
+    columns["Done"] = [board_card(conn, t, [], result_line(conn, t)) for t in done[:DONE_CARDS]]
     return {
         "updated": now(),
-        "needs_input": needs_input(conn, tasks),
+        "needs_input": items,
         "columns": [
             {
                 "name": name,
@@ -456,9 +445,9 @@ def board_column(t, sessions):
     return name, marks
 
 
-def board_card(conn, t, marks):
-    """A task's card: what it is, whether a worker of it runs right now and its cost so far (all four kinds of token
-    summed)."""
+def board_card(conn, t, marks, result=None):
+    """A task's card: what it is, whether a worker of it runs right now, its cost so far (all four kinds of token
+    summed) and, once done, what came of it."""
     tt = task_tokens(conn, t["id"])
     running = conn.execute("SELECT 1 FROM sessions WHERE task_id=? AND status='running' LIMIT 1", (t["id"],)).fetchone()
     return {
@@ -467,20 +456,27 @@ def board_card(conn, t, marks):
         "ticket": t["ticket"],
         "marks": marks,
         "running": bool(running),
+        "result": result,
         "tokens": history.compact(sum(tt["total"].values())) if tt["counted"] else None,
         "not_counted": not_counted_note(tt["not_counted"]),
     }
 
 
-def needs_input(conn, tasks):
-    """What waits on the user, oldest first: open questions, tasks waiting on them with no question, plans awaiting
-    their approval and PRs ready for their review (user, Q1094: "ready for review is also kind of needs input")."""
+QUESTION_HOLD_MINUTES = 2  # a worker's new question is not listed yet: Herdwright may answer it itself (T476, Q1563)
+
+
+def needs_input(conn):
+    """The one list of what waits on the user, oldest first: open questions, tasks waiting on them with no question,
+    plans awaiting their approval and PRs ready for their review (user, Q1094: "ready for review is also kind of needs
+    input"). `status`, `start`, `next`, the board and the notification all read it."""
     qs = conn.execute(
         "SELECT q.* FROM questions q LEFT JOIN tasks t ON t.id=q.task_id WHERE q.status='open' AND t.status IS NOT 'cancelled' ORDER BY q.id"
     ).fetchall()  # cancelled work is hidden (Q1109)
-    asked = {q["task_id"] for q in qs}
-    items = [question_item(q) for q in qs]
-    for t in tasks:
+    asked = {q["task_id"] for q in qs}  # a held question counts too: no other item stands in for it
+    # asked_at is kept to the minute, so the hold lasts 2 to 3 minutes and never less
+    held = (datetime.now() - timedelta(minutes=QUESTION_HOLD_MINUTES)).strftime("%Y-%m-%d %H:%M")
+    items = [question_item(q) for q in qs if not (q["session_id"] and q["asked_at"] >= held)]
+    for t in conn.execute("SELECT * FROM tasks WHERE status NOT IN ('cancelled','done') ORDER BY id").fetchall():
         if t["status"] == "waiting_user" and t["id"] not in asked:
             items.append(needs_item(t, "waiting on you"))
         if plan_awaits_approval(conn, t["id"]):
@@ -489,6 +485,59 @@ def needs_input(conn, tasks):
             pr = conn.execute("SELECT pr_url FROM sessions WHERE task_id=? AND pr_url IS NOT NULL ORDER BY id DESC LIMIT 1", (t["id"],)).fetchone()
             items.append(needs_item(t, "ready for review", pr and pr["pr_url"]))
     return sorted(items, key=lambda item: item["since"])
+
+
+def needs_lines(items):
+    """The list as `status` and `start` print it, one line per item."""
+    return [f"{i['task'] or '-'} {i['kind']} ({i['since']}): {i['text']}" + (f" {i['url']}" if i["url"] else "") for i in items]
+
+
+# the first of an idle task's items that applies says why it waits
+WAITING_WHY = (
+    ("plan awaiting approval", "your approval"),
+    ("question", "your answer"),
+    ("waiting on you", "your answer"),
+    ("ready for review", "your review"),
+)
+
+
+def waiting_for_a_slot(conn):
+    """The ids of the tasks that wait for a free slot: a queued spawn, or an answer held while every slot is taken
+    (deliver_answers). Read once per render: the queue's query scans the event history."""
+    held = []
+    if not slot_free(conn):
+        held = conn.execute(
+            "SELECT task_id FROM sessions s WHERE status='waiting_user' "
+            "AND EXISTS (SELECT 1 FROM questions WHERE session_id=s.id AND status='answered' AND delivered_at IS NULL) "
+            "AND NOT EXISTS (SELECT 1 FROM questions WHERE session_id=s.id AND status='open')"
+        ).fetchall()
+    return {r["task_id"] for r in held} | {tid for tid, _, _ in hwconductor.waiting_for_slot(conn)}
+
+
+def waiting_note(conn, t, items, queued):
+    """What an open task says while no worker of it runs: "waiting", with why where code knows it; else None.
+    `queued`: waiting_for_a_slot."""
+    if conn.execute("SELECT 1 FROM sessions WHERE task_id=? AND status='running'", (t["id"],)).fetchone():
+        return None
+    kinds = {i["kind"] for i in items if i["task"] == f"T{t['id']}"}
+    why = next((why for kind, why in WAITING_WHY if kind in kinds), None)
+    if not why and t["id"] in queued:
+        why = "a free slot"
+    return f"waiting: {why}" if why else "waiting"
+
+
+def result_line(conn, t):
+    """The first sentence of what came of a done task: its latest build's DONE summary, else its latest report."""
+    if t["status"] != "done":
+        return None
+    build = conn.execute("SELECT * FROM sessions WHERE task_id=? AND hat='build' ORDER BY id DESC LIMIT 1", (t["id"],)).fetchone()
+    said = build and session_records(conn, t["id"], build)[0]
+    if not said:
+        latest = conn.execute(
+            "SELECT text FROM events WHERE task_id=? AND kind='done' AND text!='(no summary)' ORDER BY id DESC LIMIT 1", (t["id"],)
+        ).fetchone()
+        said = latest and latest["text"]
+    return one_line(re.split(r"(?<=[.!?])\s", (said or "").strip())[0]) or None
 
 
 def one_per_plan(items):
@@ -528,3 +577,24 @@ def plan_awaits_approval(conn, tid):
 def write_status(conn):
     if holds_lock():  # read-only sessions never write
         STATUS_PATH.write_text(render_status(conn))
+        notify_new(conn)
+
+
+def notify_new(conn):
+    """One notification for each item new to the list. `notified` holds what was told while it stays listed, so neither a
+    second writer nor a restarted watcher tells it again, and one herdr did not show is not retried (T541)."""
+    listed = {}
+    for i in needs_input(conn):
+        if i["kind"] == "question":
+            key, body = i["text"].split(" ", 1)  # the id is the key and stays out of the notification
+        else:
+            key, body = f"{i['task']} {i['kind']}", f"{i['kind']}: {i['text']}"
+        listed[key] = body
+    told = {r["item"] for r in conn.execute("SELECT item FROM notified")}
+    if told == set(listed):
+        return
+    conn.executemany("DELETE FROM notified WHERE item=?", [(key,) for key in told - set(listed)])
+    new = [body for key, body in listed.items() if key not in told and conn.execute("INSERT OR IGNORE INTO notified VALUES (?)", (key,)).rowcount]
+    conn.commit()  # before herdr: no write lock is held over a call that can take long
+    for body in new:
+        hwrunner.notify(f"{hwlib.assistant_name()} needs you", body)

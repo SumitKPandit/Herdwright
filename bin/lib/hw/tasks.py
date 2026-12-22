@@ -366,23 +366,26 @@ def question_block(q):
 
 def cmd_next(args):
     """The oldest item that needs the user, ready to paste into the conversation as one message (T434): a question as
-    a fenced block, a plan with its task's open questions and an approve block, a PR with its link."""
+    a fenced block, a plan by its path and Problem section with its task's open questions, a PR with its link."""
     conn = db()
-    tasks = conn.execute("SELECT * FROM tasks WHERE status NOT IN ('cancelled','done') ORDER BY id").fetchall()
-    items = one_per_plan(needs_input(conn, tasks))
+    listed = needs_input(conn)
+    items = one_per_plan(listed)
     if not items:
         print("Nothing needs you.")
         return
-    item, title = items[0], dict((f"T{t['id']}", t["title"]) for t in tasks)
+    item = items[0]
     if item["kind"] == "question":
         q = question(conn, item["text"].split()[0])
         print(f"1 of {len(items)} · {item['task'] or 'no task'} · question\n\n{question_block(q)}", end="")
     elif item["kind"] == "plan awaiting approval":
-        qs = conn.execute("SELECT * FROM questions WHERE task_id=? AND status='open' ORDER BY id", (task_number(item["task"]),)).fetchall()
-        blocks = [fenced(f"plan {item['task']}"), *map(question_block, qs), fenced(f"approve {item['task']}")]
-        print(f"1 of {len(items)} · {item['task']} · plan to approve: {title[item['task']]}\n\n" + "\n".join(blocks), end="")
+        path = hwlib.written_plans(conn, task_number(item["task"]))[0]["plan"]
+        text = Path(path).read_text() if Path(path).is_file() else ""  # a removed worktree takes its plan along
+        problem = re.search(r"^## Problem[^\n]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+        about = f"{path}\n\n" + (f"{problem[1].strip()}\n\n" if problem and problem[1].strip() else "")
+        blocks = [question_block(question(conn, i["text"].split()[0])) for i in listed if i["kind"] == "question" and i["task"] == item["task"]]
+        print(f"1 of {len(items)} · {item['task']} · plan to approve: {item['text']}\n\n{about}" + "\n".join(blocks), end="")
     else:
-        print(f"1 of {len(items)} · {item['task']} · {item['kind']}: {title[item['task']]}" + (f"\n\n{item['url']}" if item["url"] else ""))
+        print(f"1 of {len(items)} · {item['task']} · {item['kind']}: {item['text']}" + (f"\n\n{item['url']}" if item["url"] else ""))
 
 
 def cmd_q(args):

@@ -9,6 +9,7 @@ import tempfile
 import threading
 from pathlib import Path
 
+from _e2e import HANG_SECONDS
 from probe_git_reads import probe_repo, repo_state
 
 
@@ -92,7 +93,7 @@ class Scratch:
             env=self.env,
             capture_output=True,
             stdin=subprocess.DEVNULL,
-            timeout=30,
+            timeout=HANG_SECONDS,
         )
         if self.stamps() == self.fresh_stamps:  # nothing moved: no need to read the repo or to copy the folder again
             return False

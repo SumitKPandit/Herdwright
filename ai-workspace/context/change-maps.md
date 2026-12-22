@@ -275,13 +275,19 @@ Checked by: `tests/test_hw_coordinator.py: StartTests`, `tests/test_hw.py: First
 `tests/test_hw_rename.py: OldNamesInACheckout`, `tests/test_hw_setup.py`
 
 ## What waits on the user
-Rule: an open question, and a task in `waiting_user` with no open question, wait on the user. The board adds a plan
-awaiting the user's approval (not while a plan session writes that plan again) and a task in `pr_open`.
-Lives in: `bin/lib/hw/status.py: render_digest` — `status`'s "Waiting on you"; `bin/lib/hw/status.py: needs_input, plan_awaits_approval` — the
-board's Needs input strip; `bin/lib/hwlib.py: plan_recorded` — a plan's check or approval since it was written, shared
-with `build_wait_problem`.
-Find all: `grep -n "waiting_user\|plan_recorded\|plan_awaits_approval" bin/hw bin/lib/hw/*.py bin/lib/hwlib.py`
-Checked by: `tests/test_hw.py: HwTests.test_status_prints_one_line_per_task_with_a_session_count`, `tests/test_hw_board.py: BoardColumnTests`
+Rule: one list. An open question, a task in `waiting_user` with no open question, a plan awaiting the user's approval
+(not while a plan session writes that plan again) and a task in `pr_open` wait on the user. A worker's question (one
+with a session) is left off for `QUESTION_HOLD_MINUTES`, so whatever must not quote it early reads the list, never the
+`questions` table. An open task with no running session says "waiting", with the reason taken from the list or the slot
+queue or a held answer (`waiting_for_a_slot`, read once per render: the queue's query scans the event history, so
+never call it per task; `waiting_note`). `start` caps every kind but questions (`render_brief`). Each item new to the list is notified once (`notify_new`, on every `write_status` and watcher
+look): the `notified` table holds it while it stays listed, keyed `Q<n>` or `T<n> <kind>`, and it is committed before
+herdr is called, so one herdr does not show is not retried. A command that changes the list calls `write_status`.
+Lives in: `bin/lib/hw/status.py: needs_input, notify_new`; `bin/lib/hwrunner.py: notify`. The list is read by `render_digest`, `render_status`,
+`board_data`, `bin/lib/hw/doctor.py: render_brief` and `bin/lib/hw/tasks.py: cmd_next`; `plan_awaits_approval`; `waiting_note`;
+`bin/lib/hwlib.py: plan_recorded` — a plan's check or approval since it was written, shared with `build_wait_problem`.
+Find all: `grep -rn "needs_input\|waiting_user\|plan_recorded\|plan_awaits_approval" bin`
+Checked by: `tests/test_hw_board.py: OneListTests, HoldTests, WaitingTests, NotifyTests, BoardColumnTests`, `tests/test_hw.py: HwTests`
 
 ## A question's options
 Rule: a question's ask, then options, `* Label: why` the recommended one and `- Label: why` the others, all or

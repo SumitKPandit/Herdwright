@@ -9,15 +9,15 @@ The watcher already does the routine work in code: it reads each worker's status
 records questions (`q add`), PR URLs, session/task status and the done-log itself, answers
 allow-listed permission prompts, nudges a worker that went idle without a block (waking me only on a
 repeat), and flags a usage limit and wakes me once. Each event it prints is
-`[E<id>] S<s> T<t> <agent> …` followed by the extracted text (Q-ids, PR, QA). So:
+`[E<id>] S<s> T<t> <agent> …` followed by the extracted text (question ids, PR, QA). So:
 
 1. **Read `playbook.md` and `failure-modes.md` first**, once per session: they are not loaded at start, and their
    lessons and guards are about handling workers.
    **Read the event text once and trust it.** Don't re-read the worker's screen for what the event
    already contains. `bin/hw start` lists every un-acked event.
 2. **Act on each kind:**
-   - `HW:QUESTION` / `HW:BLOCKED` (Q-ids already recorded) → ask the user: numbered, with the Q-ids,
-     the worker's trade-offs and recommendation, verbatim.
+   - `HW:QUESTION` / `HW:BLOCKED` (already recorded) → ask the user: the worker's trade-offs and
+     recommendation, verbatim.
    - a finished build's `HW:DONE` never arrives: the watcher closes the session and starts its review and QA itself
      (queued when no slot is free). `S<s> T<t> build finished and was closed; review not started: …` means it could
      not: do what the line says, then spawn it. A build's DONE that does arrive needs judgment (`finish` not run, a PR

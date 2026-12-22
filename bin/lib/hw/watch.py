@@ -162,6 +162,7 @@ def cmd_watch(args):
                 active = tracked or bool(conn.execute("SELECT 1 FROM tasks WHERE status='active'").fetchone())
             first = False
             conn.commit()
+            notify_new(conn)
             conn.close()
         except Exception as e:  # keep the watch alive through transient failures
             print(f"watch error: {e}", file=sys.stderr, flush=True)
@@ -264,7 +265,7 @@ def standing_check(conn, live, alerts, now=None):
     now = time.time() if now is None else now
     state = alerts.setdefault("standing", {})
     tasks = conn.execute("SELECT * FROM tasks ORDER BY id").fetchall()
-    on_user = {item["task"] for item in needs_input(conn, tasks)}
+    on_user = {item["task"] for item in needs_input(conn)}
     standing = [t for t in tasks if t["status"] == "active" and f"T{t['id']}" not in on_user]
     busy, seen, runs = False, [], {}
     for s in conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user') ORDER BY id").fetchall():

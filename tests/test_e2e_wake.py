@@ -65,6 +65,18 @@ class DaemonCase(LoopCase):
 
 
 class Wake(DaemonCase):
+    def test_a_question_notifies_once_across_a_watcher_restart(self):
+        self.w.started(BRANCH, turns=[ask("Red or blue?")])
+        self.woken()
+        self.assertEqual(self.w.herdr_calls("notification"), [])
+        self.w.age_questions()
+        self.w.wait_for("the notification", lambda: self.w.herdr_calls("notification"))
+        self.w.stop_watcher()
+        self.w.watch_ticks(2)
+        (call,) = self.w.herdr_calls("notification")
+        self.assertEqual(call[:2], ["notification", "show"])
+        self.assertIn("Red or blue?", call)
+
     def test_an_idle_coordinator_is_woken_through_its_server_and_the_receipt_is_kept(self):
         self.assertRegex(self.started, r"(?m)^watcher: was NOT RUNNING; started now, pid \d+$")
         self.assertEqual(self.prompts(), [])
@@ -206,8 +218,12 @@ class WhoIsWoken(DaemonCase):
         self.assertIn("Q1: Red or blue?", self.prompted(r"S1 T1 build-t1 · status file: HW:QUESTION"))
         self.assertEqual(self.w.rows("SELECT session_id, status FROM questions"), [{"session_id": int(s["session"].lstrip("S")), "status": "open"}])
         self.assertEqual(self.w.session(s["session"])["status"], "waiting_user")
+        waiting = lambda: (self.w.profile / "STATUS.md").read_text().split("## In progress")[0]  # noqa: E731
         self.w.hw("status")
-        self.assertIn("Red or blue?", (self.w.profile / "STATUS.md").read_text().split("## In progress")[0])  # waiting on the user
+        self.assertNotIn("Red or blue?", waiting())  # held two minutes: the coordinator may answer it itself
+        self.w.age_questions()
+        self.w.hw("status")
+        self.assertIn("Red or blue?", waiting())  # waiting on the user
 
     def test_a_plan_review_qa_or_analyst_done_wakes_as_before(self):
         tid = self.w.task(size="normal")

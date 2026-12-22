@@ -54,8 +54,8 @@ def read_screen(agent, source="visible", lines=None, ansi=False):
 
 def notify(title, body):
     """A notification to the user, with herdr's sound for one that wants them. Returns whether herdr showed it: with no
-    client attached it does not, and the caller asks again at a later look."""
-    said = herdr("notification", "show", title, "--body", body, "--sound", "request").stdout
+    client attached it does not (the watcher's alerts then ask again). Never raises or hangs: a command goes on without herdr."""
+    said = hwlib.run_bounded(["herdr", "notification", "show", title, "--body", body, "--sound", "request"], timeout=10).stdout
     try:
         return json.loads(said)["result"]["shown"] is True
     except (ValueError, KeyError, TypeError):

@@ -744,6 +744,7 @@ class StartTests(CoordinatorCase):
                 (sid, tid, agent, status, hat, str(self.root / "T22-plan.md"), ts, ts),
             )
         self.z.add_question(self.conn, 20, 2, "Red or blue?")
+        self.conn.execute("UPDATE questions SET asked_at=?", (ts,))  # past the two minutes a new one is held
         for tid, kind, text in (
             (21, "queued", self.z.hwconductor.queue_text("review", ["21", "repo=api", "base=main", "branch=b", f"brief={self.brief}", "hat=review"])),
             (22, "finish", self.z.hwlib.finish_event_text(3, "plan")),
@@ -755,18 +756,23 @@ class StartTests(CoordinatorCase):
         self.start(env=self.CLAUDE, hook=[], said={"session_id": "c1", "source": "compact"})
         out = self.output.getvalue()
         for thread in (
-            "Q1 T20",
-            "Red or blue?",  # an open question
+            "T20 question (2026-10-27 09:00): Q1 Red or blue?",  # an open question
             "S1 T20 build-t20 running",  # a running session
             "S2 T20 qa-t20 waiting_user",  # a session waiting on the user
             "[E1] ",
             "S9 T20 review-t20",  # an un-acked wake event
             "Waiting for a slot:",
             "T21 review",  # a queued spawn
-            "Plans awaiting the user's approval:",
-            "T22 Plan to approve",
+            "T22 plan awaiting approval (",
         ):
             self.assertIn(thread, out)
+
+    def test_the_manual_asks_for_a_few_plain_lines_without_ids(self):
+        manual = (HOME / "manual.md").read_text()
+        self.assertIn("a few plain lines", manual.lower())
+        self.assertNotIn("in full", manual)
+        for text in (manual, (HOME / ".claude" / "skills" / "check-workers" / "SKILL.md").read_text()):
+            self.assertNotIn("Q-ids", text)
 
     def test_the_session_start_hook_starts_a_first_run_without_onboarding(self):
         self.settings({"runtime": "claude"})

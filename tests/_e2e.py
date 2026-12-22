@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parents[1]
@@ -421,6 +422,13 @@ class World:
         except OSError:  # none of it left; EPERM on macOS when only exiting (zombie) members remain, as in `stop_watcher`
             return False
         return True
+
+    def age_questions(self):
+        """Stand in for waiting: the open questions were asked before the two minutes a new one is held."""
+        with contextlib.closing(sqlite3.connect(self.profile / "db" / "hw.db")) as conn:
+            earlier = f"{datetime.now() - timedelta(minutes=3):%Y-%m-%d %H:%M}"
+            conn.execute("UPDATE questions SET asked_at=?", (earlier,))
+            conn.commit()
 
     def ack_all(self):
         self.hw("ack", "--all")

@@ -117,8 +117,8 @@ assistant, not a team server: one profile, one coordinator.
   changed state), no worker is working or has been on a background run for under 30 minutes, and an active task has
   nothing waiting on you: the watcher wakes the coordinator with those tasks. 15 minutes later you get one
   notification. An expired Claude login, seen on a worker's screen, is notified at once. Notifications go through
-  herdr (`[ui.toast] delivery` in its config); one herdr does not show, as with no client attached, is not counted as
-  told.
+  herdr (`[ui.toast] delivery` in its config); one of these two that herdr does not show, as with no client attached,
+  is not counted as told.
   <!-- test: test_hw_standing.py::StandingTests.test_standing_work_wakes_once_then_notifies_once; test_hw_standing.py::StandingTests.test_a_background_run_past_30_minutes_is_no_longer_work; test_hw_standing.py::StandingTests.test_a_move_restarts_the_clock; test_hw_standing.py::StandingTests.test_a_long_run_or_a_wait_on_the_user_raises_nothing; test_hw_standing.py::StandingTests.test_a_restarted_watcher_does_not_wake_twice; test_hw_standing.py::StandingTests.test_an_expired_login_is_told_once_per_expiry; test_hw_standing.py::StandingTests.test_a_notification_herdr_did_not_show_is_asked_again; test_e2e_watcher.py::ClaudeWatcher.test_an_expired_login_notifies_the_user_at_once -->
 - **The computer is held awake while there is work, and let go when there is none.** Work is a running worker session
   or a coordinator in a turn in its herdr pane; a session waiting for you, or an open PR alone, is none. The watcher's
@@ -307,8 +307,23 @@ the database again every 3 s, so it shows each change without a reload. A second
 <!-- test: test_hw_board.py::BoardStartTests.test_start_starts_the_board_and_prints_its_link; test_hw_board.py::BoardStartTests.test_a_second_start_reuses_the_running_board; test_hw_board.py::BoardStartTests.test_start_replaces_a_board_that_runs_older_code; test_hw_board.py::BoardServerTests.test_the_board_follows_each_write; test_hw_board.py::BoardPageTests.test_the_page_refreshes_its_data_on_a_timer -->
 
 - **Needs input**, pinned across the top: open questions, tasks waiting on you, plans awaiting your approval (when
-  plan approval is on) and tasks ready for your review, with the PR's link.
+  plan approval is on) and tasks ready for your review, with the PR's link. `bin/hw status`, `bin/hw start` and
+  `bin/hw next` show the same items: there is one list. `start` lists every question first; when the other items
+  are many it shows the oldest and counts the rest.
+  <!-- test: test_hw_board.py::OneListTests.test_status_start_next_and_board_name_the_same_items; test_hw_board.py::OneListTests.test_start_never_drops_a_question; test_hw_board.py::OneListTests.test_every_list_says_nothing_waits -->
   <!-- test: test_hw_board.py::BoardColumnTests.test_a_task_with_an_open_question_needs_input_and_keeps_its_stage; test_hw_board.py::BoardColumnTests.test_a_task_waiting_on_the_user_needs_input; test_hw_board.py::BoardColumnTests.test_a_general_question_needs_input; test_hw_board.py::BoardColumnTests.test_a_plan_awaiting_approval_needs_input_until_approved; test_hw_board.py::BoardColumnTests.test_a_checked_plan_needs_no_input_when_approval_is_off; test_hw_board.py::BoardColumnTests.test_a_task_with_an_open_pr_needs_input_as_ready_for_review; test_hw_board.py::BoardColumnTests.test_a_task_whose_done_summary_named_its_pr_needs_input_as_ready_for_review -->
+- **A new question from a worker is held for two minutes** (2 to 3, as the time is kept to the minute), so that one
+  the coordinator answers itself never reaches you. Everything else is listed at once.
+  <!-- test: test_hw_board.py::HoldTests.test_a_new_worker_question_is_left_out_of_every_list_for_two_minutes; test_hw_board.py::HoldTests.test_a_question_answered_within_two_minutes_never_shows; test_hw_board.py::HoldTests.test_everything_but_a_new_worker_question_shows_at_once -->
+- **Each new item on that list notifies you once**, with sound, through herdr, when a command writes it or the watcher
+  next looks. It says `<assistant name> needs you` with the question, or the task's title, and no ids. A restarted
+  watcher does not repeat it. To see it, set `[ui.toast] delivery = "system"` in herdr's config and let your system show
+  herdr's notifications. One herdr does not show is not tried again; the item stays on the list.
+  <!-- test: test_hw_board.py::NotifyTests.test_each_new_item_notifies_once; test_hw_board.py::NotifyTests.test_an_item_that_left_and_came_back_notifies_again; test_hw_board.py::NotifyTests.test_a_command_survives_a_missing_herdr; test_hw_board.py::HoldTests.test_a_new_worker_question_notifies_only_after_two_minutes; test_hw_assign.py::FourStepTests.test_plan_check_notifies_of_a_plan_to_approve; test_e2e_wake.py::Wake.test_a_question_notifies_once_across_a_watcher_restart; test_e2e_loop.py::Watch.test_a_workers_question_notifies_once -->
+- **An idle task says so.** While no worker of it runs, its card and its line in `status` say "waiting", with why
+  where that is known: your approval, your answer, your review or a free slot. A done task shows the first sentence of
+  its saved result.
+  <!-- test: test_hw_board.py::WaitingTests.test_an_idle_task_says_waiting_and_why; test_hw_board.py::WaitingTests.test_an_idle_task_with_no_known_reason_says_only_waiting; test_hw_board.py::WaitingTests.test_a_task_with_a_running_worker_does_not_say_waiting; test_hw_board.py::WaitingTests.test_a_held_answer_says_waiting_for_a_free_slot; test_hw_board.py::ResultTests.test_a_finished_task_shows_its_builds_first_sentence; test_hw_board.py::ResultTests.test_a_finished_task_without_a_build_shows_its_latest_done; test_hw_board.py::ResultTests.test_a_finished_task_with_no_result_shows_only_its_title; test_hw_board.py::BoardPageTests.test_the_page_draws_a_cards_result -->
 - **The columns**: Backlog, Planning, Building, Verifying, Reviewing and Done, each task in the step it is in or last
   reached; Done shows the newest 10 and counts the rest. Cancelled tasks are not shown. Each card shows the task's
   tokens so far, all four kinds summed, with no hats, sessions or plan steps.
@@ -590,8 +605,9 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
   <!-- test: test_hw_pretool.py::PretoolTests.test_file_writers; test_hw_pretool.py::PretoolTests.test_only_git_reads_run_in_a_project_repo -->
   <!-- note: that it hands these two to the user, and that a merged branch stays, was observed in the install test -->
 - **What needs you, one at a time.** Ask what needs you and the coordinator brings the oldest item (`bin/hw next`): a
-  question, a plan to approve with its task's open questions, or a PR with its link. Your answer goes back verbatim.
-  <!-- test: test_hw.py::HwTests.test_next_brings_the_oldest_question_as_a_block; test_hw.py::HwTests.test_next_brings_a_plan_with_its_open_questions_and_an_approve_block; test_hw.py::HwTests.test_next_brings_a_pr_with_its_link; test_hw.py::HwTests.test_next_says_when_nothing_needs_you -->
+  question, a plan to approve (its file's path and "Problem" section) with its task's open questions, or a PR with its
+  link. Your answer goes back verbatim.
+  <!-- test: test_hw.py::HwTests.test_next_brings_the_oldest_question_as_a_block; test_hw.py::HwTests.test_next_brings_a_plan_with_its_open_questions_and_its_problem; test_hw.py::HwTests.test_next_brings_a_plan_without_a_problem_section_by_its_path; test_hw.py::HwTests.test_next_brings_a_pr_with_its_link; test_hw.py::HwTests.test_next_says_when_nothing_needs_you -->
 - **The coordinator's conversation is yours to manage.** Herdwright neither compacts it nor reminds you to. A session's
   start after a compaction names every open thread again: questions, plans awaiting your approval, spawns waiting for a
   slot.
@@ -703,13 +719,14 @@ herdr, the runtimes and `gh` (`tests/fakes/`) and a throwaway profile: they need
 <!-- test: test_e2e_fakes.py::Herdr.test_a_started_agent_is_listed_with_its_pane_session_and_launch_flags; test_e2e_fakes.py::Gh.test_only_a_listed_pull_request_can_be_read -->
 
 It runs each test class in its own process, 5 at a time, slowest first, and exits non-zero, with each failing class's
-output in full, when any test fails or a module does not import. 5 takes about 4.75 min; at 6 the tests that wait on a real shell or a background process are starved
-and time out. To run one module or class, or the whole suite in one
+output in full, when any test fails or a module does not import. 5 takes about 7 min (405 s measured at a load of 14 to 22; runs have taken 378 to 534 s); at 6 the
+tests that wait on a real shell or a background process are starved and time out. To run one module or class, or the whole suite in one
 process, use `python3 -B -m unittest -v <module[.Class]>` or `python3 -B -m unittest discover -v`.
 <!-- test: test_run_parallel.py::RunnerTests.test_a_failing_class_fails_the_run_and_its_failure_is_printed; test_run_parallel.py::RunnerTests.test_a_module_that_fails_to_import_fails_the_run -->
 
 A class still running after 900 s (`--limit`) fails the run by name, with what it had printed: the processes its run
-started are stopped, no others, and its slot is freed.
+started are stopped, no others, and its slot is freed. A macOS system program (`/bin/sh`, `/bin/sleep`) whose parent
+had already ended is not found and stays alive.
 <!-- test: test_run_parallel.py::RunnerTests.test_a_class_past_the_time_limit_fails_by_name_and_only_its_processes_are_stopped -->
 
 Several runs can run at once: they share the machine's class slots, 5 by default (`--jobs`), so together they run no

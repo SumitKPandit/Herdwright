@@ -154,6 +154,7 @@ CREATE TABLE IF NOT EXISTS events (
   kind TEXT NOT NULL,
   text TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS notified (item TEXT PRIMARY KEY);  -- what waits on the user that they were told of (notify_new)
 """
 
 

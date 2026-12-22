@@ -374,6 +374,17 @@ class Watch(LoopCase):
         self.assertNotIn("[E", self.w.watch_ticks(2))
         self.assertEqual(len(self.w.wakes()), 1)
 
+    def test_a_workers_question_notifies_once(self):
+        self.w.started(BRANCH, turns=[ask("Red or blue?")])
+        self.w.watch_once()
+        self.w.ack_all()
+        self.assertEqual(self.w.herdr_calls("notification"), [])
+        self.w.age_questions()
+        self.w.watch_ticks(2)
+        self.w.watch_ticks(2)
+        (call,) = self.w.herdr_calls("notification")
+        self.assertIn("Red or blue?", call)
+
     def test_a_question_is_reported_once_until_acknowledged(self):
         s = self.w.started(BRANCH, turns=[ask("Red or blue? I recommend red.", "Round or square corners?")])
         first = self.w.watch_once().stdout

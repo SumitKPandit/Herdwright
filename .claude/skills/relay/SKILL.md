@@ -27,6 +27,5 @@ description: Pass the user's answers or new instructions to the right worker ses
 ## Bring the next item
 
 When the user asks what needs them next, run `bin/hw next` and paste its output as your whole reply, unchanged: one
-item per message. A `plan T<id>` block is empty: add the plan's path, which `bin/hw plan check T<id>` prints first.
-Their answer goes back as any answer does: a question by step 2 with its Q-id; an approval by
+item per message. Their answer goes back as any answer does: a question by step 2 with its Q-id; an approval by
 `bin/hw plan approve T<id> "<their words>"`; changes to a plan to a plan session, verbatim.

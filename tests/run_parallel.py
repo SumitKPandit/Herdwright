@@ -17,7 +17,7 @@ run it relies on. `--rerun` runs anyway. A second run of code that is being run 
 Runs on one machine share its class slots: a class runs while it holds one of N slot files (N is --jobs), each an
 flock on <slot>.0 to <slot>.<N-1>, where <slot> is $HW_TEST_RUN_SLOT or the temp folder's herdwright-test-run.slot. So
 several runs together run no more classes at once than one run alone, and none waits for another to end. The waiter
-next in line holds <slot>.turn, so a run that just freed a slot goes behind it. The kernel frees a lock when its holder
+next in line of the runs with this N holds <slot>.turn.<N>, so a run that just freed a slot goes behind it. The kernel frees a lock when its holder
 dies, so a killed run never blocks another.
 """
 
@@ -77,7 +77,7 @@ def slowest_first(units, timings):
 
 def started_by(pid, mark):
     """`pid`, its descendants and every process that carries `mark` in its environment: what a class's run started."""
-    # shortcut: macOS `ps -E`; a process that lost its parent and was given a new environment is not found
+    # shortcut: macOS `ps -E`; a process that lost its parent and hides its environment from `ps` (a macOS system program) or was given a new one is not found
     ps = subprocess.run(["/bin/ps", "-E", "-ww", "-axo", "pid,ppid,command"], capture_output=True, text=True, errors="replace")
     rows = [row for row in (line.split(None, 2) for line in ps.stdout.splitlines()[1:]) if len(row) == 3]
     found = {pid} | {int(child) for child, _, command in rows if mark in command.split()}
@@ -162,7 +162,7 @@ def free_slot(slots, jobs):
 def class_slot(jobs, told):
     """Hold one of the machine's class slots, waiting for one; `told` is set once the run has said it waits."""
     slots = os.environ.get("HW_TEST_RUN_SLOT") or str(Path(tempfile.gettempdir()) / "herdwright-test-run.slot")
-    with open(f"{slots}.turn", "a") as turn:
+    with open(f"{slots}.turn.{jobs}", "a") as turn:  # per N: a small run that waits must not hold back a larger one
         fcntl.flock(turn, fcntl.LOCK_EX)
         while not (slot := free_slot(slots, jobs)):
             if not told.is_set():

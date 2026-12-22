@@ -371,6 +371,10 @@ class Watcher(LoopCase):
         self.w.hw = lambda *args, **kw: real(*args, **kw | {"timeout": 1})  # the limit, short for this test
         with self.assertRaisesRegex(AssertionError, "the watcher reported nothing"):
             self.w.watch_once()  # no worker: it has nothing to say and never returns
+        # the limit kills `bin/hw` alone: a herdr call and the caffeinate it started still write into the world's herdr
+        # folder, which the cleanup then fails to remove (`Directory not empty`)
+        for program in ("fakes/bin/herdr", "fakes/bin/caffeinate"):
+            self.w.wait_for(f"the killed watcher's {program} to end", lambda: not self.w.processes(program))
 
     def test_a_watcher_the_test_stops_leaves_no_herdr_call_of_its_own_running(self):
         """`watch_ticks` stopped its watcher mid-tick on a busy machine and the watcher's `herdr pane get` ran on,

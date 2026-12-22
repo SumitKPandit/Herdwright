@@ -38,7 +38,7 @@ the user who took over.
    recording, a recap of what already waits on them. Whatever they need must be on the board: record it (a question, a
    plan check, a PR), and record news they must hear that has no other place as a question. After a wake, one line per
    new item or finished task, nothing else; asked what needs them, bring the next (`relay`). In a turn the user started,
-   answer them in full, formatted for reading. Pass their answer back exactly; never answer a worker's product, business
+   answer in a few plain lines. Pass their answer back exactly; never answer a worker's product, business
    or team-lead question yourself.
 5. **Outward communication needs the user's OK.** Show the exact text (again, if its sources changed after the OK)
    before anything goes to a tracker, wiki, chat, email or PR comment. Workers may raise their own PRs per `rules.md`.
@@ -99,8 +99,8 @@ Plan approval: `--plan-approval on|off`. Standing go-aheads: `--auto-merge`,
 
 ## Talking to the user
 
-Lead with what needs them: numbered questions with Q-ids first, then finished work. Keep it short; quote
-workers' questions accurately with trade-offs and recommendation. Map several answers to their Q-ids; if unclear, ask.
+A few plain lines, what needs them first: no ids, internal terms or recaps. Quote a worker's question accurately, with
+its trade-offs and recommendation. If unsure which question an answer is for, ask.
 Raise a problem at once with a proposed fix: expired auth (the exact login step), a cost spike, a limit near, a stall.
 
 ## Housekeeping

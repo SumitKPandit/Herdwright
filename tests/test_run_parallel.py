@@ -114,21 +114,21 @@ class RunnerTests(unittest.TestCase):
             import os, subprocess, time, unittest
             class Hangs(unittest.TestCase):
                 def test_never_ends_in_time(self):
-                    own = subprocess.Popen(["/bin/sleep", "60"], start_new_session=True)  # a session of its own
-                    bare = subprocess.Popen(["/bin/sleep", "60"], env={{}})  # an environment of its own
+                    own = subprocess.Popen(["/bin/sleep", "300"], start_new_session=True)  # a session of its own
+                    bare = subprocess.Popen(["/bin/sleep", "300"], env={{}})  # an environment of its own
                     with open({str(marks)!r}, "w") as f:
                         f.write(f"{{os.getpid()}} {{own.pid}} {{bare.pid}}")
-                    time.sleep(60)
+                    time.sleep(300)
             """)
         )
-        bystander = subprocess.Popen(["/bin/sleep", "60"])  # not of the run: it must live on
+        bystander = subprocess.Popen(["/bin/sleep", "300"])  # not of the run: it must live on
         self.addCleanup(bystander.wait)
         self.addCleanup(bystander.kill)
         # one slot: the classes after test_hang.Hangs run only if its slot is freed
-        code, out = self.run_runner(folder, "--jobs", "1", "--limit", "10")
+        code, out = self.run_runner(folder, "--jobs", "1", "--limit", "60")
         self.assertEqual(code, 1, out)
         self.assertIn("FAILED test_hang.Hangs", out)
-        self.assertIn("still running after 10 s: stopped", out)
+        self.assertIn("still running after 60 s: stopped", out)
         self.assertIn("test_never_ends_in_time", out)  # what it had printed
         self.assertIn("ok test_two.Third", out)
         self.assertEqual(self.total(out), 4)
@@ -320,7 +320,7 @@ class QueueTests(unittest.TestCase):
         again.close()
 
     def test_a_left_over_slot_file_does_not_make_a_run_wait(self):
-        for left in (f"{self.slot}.0", f"{self.slot}.turn", str(self.slot)):
+        for left in (f"{self.slot}.0", f"{self.slot}.turn.5", str(self.slot)):
             Path(left).write_text("pid 999999 folder /nowhere started 00:00:00\n")
         code, out = self.run_runner(self.marking_folder(), "--jobs", "1", slot=self.slot)
         self.assertEqual(code, 0, out)

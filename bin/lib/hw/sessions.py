@@ -192,6 +192,7 @@ def cmd_plan(args):
         plan_shown(conn, tid, repo)
     else:
         die(PLAN_USAGE)
+    write_status(conn)
 
 
 def plan_arguments(args):

@@ -386,6 +386,12 @@ class HwTests(unittest.TestCase):
         conn.commit()
         return conn
 
+    def ask(self, conn, text):
+        """A worker's question old enough to be listed: a new one is held for two minutes."""
+        self.z.add_question(conn, 1, 1, text)
+        conn.execute("UPDATE questions SET asked_at='2026-10-27 09:00'")
+        conn.commit()
+
     def test_closing_a_workspace_that_is_already_gone_succeeds(self):
         gone = subprocess.CompletedProcess([], 1, '{"error":{"code":"workspace_not_found"}}', "")
         with patch.object(self.z.hwrunner, "run", return_value=gone):
@@ -615,17 +621,20 @@ class HwTests(unittest.TestCase):
 
     def test_status_file_is_written_only_by_the_lock_holder(self):
         conn = self.session()
+        self.ask(conn, "Post it?")
         with patch.object(self.z, "holds_lock", return_value=False), patch.object(self.z, "live_agents", return_value={}):
-            self.z.cmd_status([])
-            self.z.write_status(conn)
+            with patch.object(self.z.hwrunner, "notify") as notify:
+                self.z.cmd_status([])
+                self.z.write_status(conn)
         self.assertFalse(self.z.STATUS_PATH.exists())
+        notify.assert_not_called()
         with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "live_agents", return_value={}):
             self.z.cmd_status([])
         self.assertIn("### T1 · no-ticket · QA", self.z.STATUS_PATH.read_text())
 
     def test_start_digest_shows_only_a_questions_first_line(self):
         conn = self.session()
-        self.z.add_question(conn, 1, 1, "Approve the PR text?\nTitle: a long title\nBody: many lines")
+        self.ask(conn, "Approve the PR text?\nTitle: a long title\nBody: many lines")
         brief = "\n".join(self.z.render_brief(conn, live={}))
         self.assertIn("Approve the PR text?", brief)
         self.assertNotIn("Body: many lines", brief)
@@ -683,12 +692,12 @@ class HwTests(unittest.TestCase):
     def test_a_task_waiting_on_the_user_without_a_question_is_listed_as_waiting_on_you(self):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='waiting_user'")
+        conn.execute("UPDATE sessions SET status='waiting_user'")
         conn.commit()
         out = self.status_output()
         waiting = out.split("Waiting on you:", 1)[1].split("In progress:", 1)[0]
-        self.assertIn("T1 waiting_user", waiting)
-        self.assertIn("waits on you", waiting)
-        self.assertNotIn("T1", out.split("In progress:", 1)[1].split("PR open:", 1)[0])
+        self.assertIn("T1 waiting on you (", waiting)
+        self.assertIn("T1 waiting_user - QA · waiting: your answer · ", out.split("In progress:", 1)[1].split("PR open:", 1)[0])
 
     def test_status_full_prints_the_whole_detail(self):
         conn = self.session()
@@ -700,8 +709,7 @@ class HwTests(unittest.TestCase):
 
     def test_status_shows_only_a_questions_first_line(self):
         conn = self.session()
-        self.z.add_question(conn, 1, 1, "Approve the PR text?\nTitle: a long title\nBody: many lines")
-        conn.commit()
+        self.ask(conn, "Approve the PR text?\nTitle: a long title\nBody: many lines")
         out = self.status_output()
         self.assertIn("Q1", out)
         self.assertIn("Approve the PR text?", out)
@@ -740,22 +748,39 @@ class HwTests(unittest.TestCase):
 
     def test_next_brings_the_oldest_question_as_a_block(self):
         conn = self.session()
-        self.z.add_question(conn, 1, 1, "Which log entry keeps one?\n* Keep it: a shown message never changes\n- Merge it: the old way")
-        self.z.add_question(conn, 1, 1, "A later question")
-        conn.commit()
+        self.ask(conn, "Which log entry keeps one?\n* Keep it: a shown message never changes\n- Merge it: the old way")
+        self.ask(conn, "A later question")
         self.assertEqual(
             self.next_item(),
             "1 of 2 · T1 · question\n\n```question Q1\nWhich log entry keeps one?\n* Keep it: a shown message never changes\n- Merge it: the old way\n```\n",
         )
 
-    def test_next_brings_a_plan_with_its_open_questions_and_an_approve_block(self):
+    def next_plan(self, text):
+        """`next` for T1's finished plan of `text`, awaiting approval with an open question."""
         conn = self.session()
-        self.z.add_question(conn, 1, 1, "Keep or merge?")
-        conn.commit()
+        plan = self.root / "T1-plan.md"
+        if text is not None:
+            plan.write_text(text)
+        conn.execute("UPDATE sessions SET hat='plan', status='closed', plan=?", (str(plan),))
+        self.z.log_event(conn, 1, "finish", self.z.hwlib.finish_event_text(1, "plan"))
+        self.ask(conn, "Keep or merge?")
         with patch.object(self.z, "plan_awaits_approval", lambda conn, tid: tid == 1):
-            out = self.next_item()
-        self.assertEqual(out, "1 of 1 · T1 · plan to approve: QA\n\n```plan T1\n```\n\n```question Q1\nKeep or merge?\n```\n\n```approve T1\n```\n")
-        self.assertNotIn("bin/hw", out)
+            return plan, self.next_item()
+
+    def test_next_brings_a_plan_with_its_open_questions_and_its_problem(self):
+        plan, out = self.next_plan("# Fix it\n\n## Problem\nThe label is wrong.\nUsers see it.\n\n## Done when\n- fixed\n")
+        self.assertEqual(
+            out,
+            f"1 of 1 · T1 · plan to approve: QA\n\n{plan}\n\nThe label is wrong.\nUsers see it.\n\n```question Q1\nKeep or merge?\n```\n",
+        )
+
+    def test_next_brings_a_plan_without_a_problem_section_by_its_path(self):
+        plan, out = self.next_plan("# Fix it\n\n## Done when\n- fixed\n")
+        self.assertEqual(out, f"1 of 1 · T1 · plan to approve: QA\n\n{plan}\n\n```question Q1\nKeep or merge?\n```\n")
+
+    def test_next_brings_a_plan_whose_file_is_gone_by_its_path(self):
+        plan, out = self.next_plan(None)
+        self.assertIn(f"plan to approve: QA\n\n{plan}\n\n```question Q1\n", out)
 
     def test_next_brings_a_pr_with_its_link(self):
         conn = self.session()
@@ -931,10 +956,13 @@ class HwTests(unittest.TestCase):
     def test_brief_status_is_bounded_and_start_prints_a_digest(self):
         conn = self.session()
         for i in range(20):
-            conn.execute("INSERT INTO questions(task_id,session_id,question,asked_at) VALUES (1,1,?,'now')", (f"q{i}",))
+            conn.execute("INSERT INTO questions(task_id,session_id,question,asked_at) VALUES (1,1,?,'2026-10-27 09:00')", (f"q{i}",))
+        for i in range(19):
+            conn.execute("INSERT INTO tasks(title,status,created_at,updated_at) VALUES (?,'intake','now','now')", (f"t{i}",))
         conn.commit()
         brief = "\n".join(self.z.render_brief(conn, live={"qa:p1": {"agent_status": "idle"}}))
-        self.assertIn("8 more omitted", brief)
+        self.assertIn("8 more omitted", brief)  # 20 tasks not started, 12 named
+        self.assertIn("Q20 q19", brief)  # a question is never cut (T541)
         self.assertIn("S1 T1 qa running/idle", brief)
         commands, real_run = [], self.z.run
         with (

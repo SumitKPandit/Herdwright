@@ -16,6 +16,7 @@ import threading
 import time
 import types
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -107,6 +108,13 @@ class BoardCase(unittest.TestCase):
     def needs(self, board=None):
         return (board or self.board())["needs_input"]
 
+    def planned_and_checked(self):
+        t = self.task()
+        s = self.session(t, "plan", status="finished", plan="/w/plan.md")
+        self.event(t, "finish", hwlib.finish_event_text(s["id"], "plan"))
+        self.event(t, "plan-check", hwlib.plan_event_text("/w/plan.md", "checked"))
+        return t
+
 
 class BoardShapeTests(BoardCase):
     def test_the_board_keeps_every_key_it_has(self):
@@ -162,6 +170,7 @@ class BoardColumnTests(BoardCase):
         """The question of `block`, recorded as the watcher does for a running worker session, and its board item."""
         s = self.session(self.task())
         self.z.record_block(self.conn, s, block)
+        self.conn.execute("UPDATE questions SET asked_at='2026-12-12 09:00'")  # past the two minutes a new one is held
         self.conn.commit()
         return self.needs()[0]
 
@@ -185,13 +194,6 @@ class BoardColumnTests(BoardCase):
         self.assertIsNotNone(example, "the worker rules show a needs-decision line in the option form")
         item = self.recorded(self.z.status_blocks([example.group(1)])[0])
         self.assertNotIn("||", item["text"], item)
-
-    def planned_and_checked(self):
-        t = self.task()
-        s = self.session(t, "plan", status="finished", plan="/w/plan.md")
-        self.event(t, "finish", hwlib.finish_event_text(s["id"], "plan"))
-        self.event(t, "plan-check", hwlib.plan_event_text("/w/plan.md", "checked"))
-        return t
 
     def test_a_plan_awaiting_approval_needs_input_until_approved(self):
         self.settings({"plan_approval": True})
@@ -243,8 +245,8 @@ class BoardColumnTests(BoardCase):
         intake, parked, active = self.task("intake"), self.task("parked"), self.task("active")
         board = self.board()
         self.assertEqual([c["task"] for c in self.column("Backlog", board)["cards"]], [f"T{intake}", f"T{parked}", f"T{active}"])
-        self.assertEqual(self.card(parked, board)["marks"], ["parked"])
-        self.assertEqual(self.card(intake, board)["marks"], [])
+        self.assertEqual(self.card(parked, board)["marks"], ["parked", "waiting"])
+        self.assertEqual(self.card(intake, board)["marks"], ["waiting"])
 
     def test_a_running_step_puts_its_task_in_that_steps_column(self):
         tasks = {hat: self.task() for hat in ("plan", "build", "qa", "review", None)}
@@ -414,6 +416,7 @@ class BoardOnlyItsPageTests(BoardServerCase):
         self.event(t, "plan-check", hwlib.plan_event_text(str(plan), "checked"))
         running = self.session(self.task(), "build", "running")
         self.z.record_block(self.conn, running, self.z.status_blocks(["needs-decision: Which? || * One: a || - Two: b"])[0])
+        self.conn.execute("UPDATE questions SET asked_at='2026-12-12 09:00'")  # past the two minutes a new one is held
         self.conn.commit()
         with patch.object(self.z, "read_screen", return_value="screen"):
             for path in ("/workers.json", "/chat.json", f"/chat/T{t}.json", f"/screen/S{running['id']}", f"/plan/T{t}"):
@@ -424,6 +427,228 @@ class BoardOnlyItsPageTests(BoardServerCase):
         self.assertEqual([item for item in board["needs_input"] if "options" in item], [])
 
 
+class ListsCase(BoardCase):
+    """What each command says waits on the user (T541)."""
+
+    def said(self, command, *args):
+        self.output.truncate(0)
+        self.output.seek(0)
+        with patch.object(self.z, "holds_lock", return_value=False), patch.object(self.z, "live_agents", return_value={}):
+            command(list(args))
+        return self.output.getvalue()
+
+    def lists(self):
+        """The "waiting on you" part of `status`, `status --full` and `start`."""
+        return (
+            self.said(self.z.cmd_status).split("Waiting on you:\n")[1].split("\nIn progress:")[0],
+            self.said(self.z.cmd_status, "--full").split("## Waiting on you\n\n")[1].split("\n\n## ")[0],
+            self.said(self.z.cmd_status, "--brief").split("Waiting on the user:\n")[1].split("\nSessions running:")[0],
+        )
+
+    def task_line(self, task):
+        return next(line for line in self.said(self.z.cmd_status).splitlines() if line.startswith(f"  T{task} ") and " closed sessions" in line)
+
+
+class OneListTests(ListsCase):
+    def test_every_list_says_nothing_waits(self):
+        self.task()
+        self.assertEqual([part.strip() for part in self.lists()], ["nothing", "- Nothing.", "nothing"])
+        self.assertEqual(self.said(self.z.cmd_next), "Nothing needs you.\n")
+        self.assertEqual(self.needs(), [])
+
+    def test_status_start_next_and_board_name_the_same_items(self):
+        self.settings({"plan_approval": True})
+        asked = self.task()
+        self.question(asked, "Which label?")
+        planned = self.planned_and_checked()
+        pr = self.task("pr_open")
+        for part in self.lists():
+            for task, kind in ((asked, "question"), (planned, "plan awaiting approval"), (pr, "ready for review")):
+                self.assertIn(f"T{task} {kind} (", part)
+            self.assertEqual(len(part.strip().splitlines()), 3, part)
+        self.assertIn("1 of 3 · ", self.said(self.z.cmd_next))
+        self.assertEqual(sorted(item["task"] for item in self.needs()), sorted(f"T{t}" for t in (asked, planned, pr)))
+
+    def test_start_never_drops_a_question(self):
+        for _ in range(13):
+            self.task("pr_open", updated="2026-12-11 10:00")
+        asked = self.task()
+        for text in ("Which label?", "Which colour?"):
+            self.question(asked, text)
+        part = self.lists()[2].splitlines()
+        self.assertEqual([line.split()[0] for line in part[:2]], [f"T{asked}"] * 2)  # questions first
+        self.assertEqual(part[-1].strip(), "… 1 more omitted")  # the cap is for the rest alone
+        self.assertEqual(len(part), 2 + self.z.BRIEF_LINES + 1)
+
+
+class HoldTests(ListsCase):
+    def test_everything_but_a_new_worker_question_shows_at_once(self):
+        self.settings({"plan_approval": True})
+        asked = self.z.now()
+        self.question(None, "Asked by no worker", asked=asked)
+        self.task("waiting_user", updated=asked)
+        self.task("pr_open", updated=asked)
+        self.planned_and_checked()
+        kinds = sorted(item["kind"] for item in self.needs())
+        self.assertEqual(kinds, ["plan awaiting approval", "question", "ready for review", "waiting on you"])
+
+    def asked_by_a_worker(self):
+        """A running build that has just asked: (its task, the question's number)."""
+        t = self.task()
+        s = self.session(t, "build")
+        q = self.z.add_question(self.conn, t, s["id"], "Red or blue?")
+        self.conn.commit()
+        return t, q
+
+    def pass_two_minutes(self):
+        earlier = (datetime.now() - timedelta(minutes=3)).strftime("%Y-%m-%d %H:%M")
+        self.conn.execute("UPDATE questions SET asked_at=?", (earlier,))
+        self.conn.commit()
+
+    def test_a_new_worker_question_is_left_out_of_every_list_for_two_minutes(self):
+        self.asked_by_a_worker()
+        self.assertEqual([part.strip() for part in self.lists()], ["nothing", "- Nothing.", "nothing"])
+        self.assertEqual(self.said(self.z.cmd_next), "Nothing needs you.\n")
+        self.assertEqual(self.needs(), [])
+        self.pass_two_minutes()
+        for part in self.lists():
+            self.assertIn("Red or blue?", part)
+        self.assertIn("Red or blue?", self.said(self.z.cmd_next))
+        self.assertEqual(len(self.needs()), 1)
+
+    def notified(self):
+        with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "live_agents", return_value={}):
+            with patch.object(self.z.hwrunner, "notify") as notify:
+                self.z.write_status(self.conn)
+        return notify.call_count
+
+    def test_a_new_worker_question_notifies_only_after_two_minutes(self):
+        self.asked_by_a_worker()
+        self.assertEqual(self.notified(), 0)
+        self.pass_two_minutes()
+        self.assertEqual(self.notified(), 1)
+
+    def test_a_question_answered_within_two_minutes_never_shows(self):
+        t, q = self.asked_by_a_worker()
+        self.assertEqual(self.needs(), [])
+        self.z.answer_question(self.conn, self.z.question(self.conn, q), "Red", by=hwlib.HERDWRIGHT_ANSWER)
+        self.conn.commit()
+        self.pass_two_minutes()
+        self.assertEqual(self.needs(), [])
+        self.assertEqual(self.notified(), 0)
+
+
+class WaitingTests(ListsCase):
+    def test_a_task_with_a_running_worker_does_not_say_waiting(self):
+        t = self.task()
+        self.session(t, "build")
+        self.assertEqual(self.card(t)["marks"], [])
+        self.assertNotIn("waiting", self.task_line(t))
+
+    def test_an_idle_task_says_waiting_and_why(self):
+        self.settings({"plan_approval": True})
+        planned = self.planned_and_checked()
+        asked = self.task("waiting_user")
+        self.question(asked, "Which label?")
+        pr = self.task("pr_open")
+        queued = self.task()
+        self.event(queued, "queued", self.z.hwconductor.queue_text("review", [str(queued), "repo=widget", "hat=review"]))
+        for task, why in ((planned, "your approval"), (asked, "your answer"), (pr, "your review"), (queued, "a free slot")):
+            self.assertEqual(self.card(task)["marks"], [f"waiting: {why}"])
+            self.assertIn(f" · waiting: {why} · ", self.task_line(task))
+
+    def test_the_slot_waits_are_read_once_per_render(self):
+        for _ in range(3):
+            self.task()
+        for render in (lambda: self.said(self.z.cmd_status), lambda: self.z.render_status(self.conn, {}), lambda: self.z.board_data(self.conn)):
+            with patch.object(self.z.hwconductor, "waiting_for_slot", wraps=self.z.hwconductor.waiting_for_slot) as read:
+                render()
+            self.assertEqual(read.call_count, 1)
+
+    def test_a_held_answer_says_waiting_for_a_free_slot(self):
+        t = self.task()
+        s = self.session(t, "build", "waiting_user")
+        self.question(t, "Which label?")
+        self.conn.execute("UPDATE questions SET status='answered', answer='x', session_id=?", (s["id"],))
+        self.conn.commit()
+        with patch.object(self.z, "slot_free", return_value=False):
+            self.assertEqual(self.card(t)["marks"], ["waiting: a free slot"])
+        with patch.object(self.z, "slot_free", return_value=True):  # it is about to be prompted: no reason is known
+            self.assertEqual(self.card(t)["marks"], ["waiting"])
+
+    def test_an_idle_task_with_no_known_reason_says_only_waiting(self):
+        t = self.task()
+        self.assertEqual(self.card(t)["marks"], ["waiting"])
+        self.assertIn(" · waiting · ", self.task_line(t))
+
+
+class ResultTests(ListsCase):
+    def test_a_finished_task_with_no_result_shows_only_its_title(self):
+        t = self.task("done", title="Widget")
+        self.assertIsNone(self.card(t).get("result"))
+        finished = self.said(self.z.cmd_status).split("Recently finished")[1]
+        self.assertTrue(finished.rstrip().endswith("Widget"), finished)
+
+    def shows(self, task, sentence):
+        self.assertEqual(self.card(task)["result"], sentence)
+        for args in ((), ("--full",)):
+            finished = self.said(self.z.cmd_status, *args).split("Recently finished")[1]
+            self.assertTrue(finished.rstrip().endswith(sentence), finished)
+
+    def test_a_finished_task_shows_its_builds_first_sentence(self):
+        t = self.task("done")
+        build = self.session(t, "build", status="closed")
+        self.conn.execute("UPDATE sessions SET summary='Fixed the label. Tests pass.' WHERE id=?", (build["id"],))
+        self.event(t, "done", "Reviewed the label. Clean.")
+        self.shows(t, "Fixed the label.")
+
+    def test_a_finished_task_without_a_build_shows_its_latest_done(self):
+        t = self.task("done")
+        self.event(t, "done", "Read the logs. Found nothing.")
+        self.event(t, "done", "Traced the crash. It is the parser.")
+        self.shows(t, "Traced the crash.")
+
+
+class NotifyTests(ListsCase):
+    def test_a_command_survives_a_missing_herdr(self):
+        self.conn.commit()  # opening the database leaves a write open
+        with patch.dict(os.environ, {"PATH": str(self.root / "no-bin")}), patch.object(self.z, "require_lock"):
+            with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z.hwrunner, "notify", self.z.hwrunner.real_notify):
+                self.z.cmd_q(["add", "-", "Post it?"])
+        self.assertIn("Post it?", self.z.STATUS_PATH.read_text())
+
+    def write(self):
+        """A command of the lock holder writes the status: the notifications it sent, as herdr was asked."""
+        sent = []
+        herdr = lambda cmd, **options: sent.append(cmd) or hwlib.Result(0, "", "")  # noqa: E731
+        with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "live_agents", return_value={}):
+            with patch.object(self.z.hwrunner, "notify", self.z.hwrunner.real_notify), patch.object(hwlib, "run_bounded", herdr):
+                self.z.write_status(self.conn)
+        return sent
+
+    def test_each_new_item_notifies_once(self):
+        self.assertEqual(self.write(), [])
+        t = self.task()
+        self.question(t, "Which label?")
+        (sent,) = self.write()
+        self.assertEqual(sent[:3], ["herdr", "notification", "show"])
+        self.assertEqual(sent[sent.index("--sound") + 1], "request")
+        self.assertEqual(sent[sent.index("--body") + 1], "Which label?")
+        self.assertNotRegex(" ".join(sent), r"\b[TQS]\d+\b")
+        self.assertEqual(self.write(), [])
+
+    def test_an_item_that_left_and_came_back_notifies_again(self):
+        self.settings({"plan_approval": True})
+        t = self.planned_and_checked()
+        self.assertEqual(len(self.write()), 1)
+        s = self.session(t, "plan", plan="/w/plan.md")  # sent back: a new plan session writes it again
+        self.assertEqual(self.write(), [])
+        self.conn.execute("UPDATE sessions SET status='finished' WHERE id=?", (s["id"],))
+        self.event(t, "finish", hwlib.finish_event_text(s["id"], "plan"))
+        self.event(t, "plan-check", hwlib.plan_event_text("/w/plan.md", "checked"))
+        self.assertEqual(len(self.write()), 1)
+
+
 class BoardPageTests(BoardCase):
     def page(self):
         return (HOME / "board" / "index.html").read_text()
@@ -432,6 +657,9 @@ class BoardPageTests(BoardCase):
         page = self.page()
         self.assertIn("/board.json", page)
         self.assertRegex(page, r"setInterval\([^)]*3000\s*\)")
+
+    def test_the_page_draws_a_cards_result(self):
+        self.assertIn('el("p", "result", card.result)', self.page())
 
     def test_the_page_has_a_remembered_light_and_dark_switch(self):
         page = self.page()

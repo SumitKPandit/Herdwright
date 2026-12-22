@@ -391,6 +391,11 @@
         color: var(--color-ink);
         overflow-wrap: anywhere;
       }
+      .card .result {
+        font-size: var(--text-xs);
+        color: var(--color-muted);
+        overflow-wrap: anywhere;
+      }
       .live {
         width: 8px;
         height: 8px;
@@ -593,6 +598,7 @@
         if (card.ticket) head.append(el("span", "ticket", card.ticket));
         if (card.tokens) head.append(el("span", "tokens", card.tokens + " tokens"));
         item.append(head, el("p", "title", card.title));
+        if (card.result) item.append(el("p", "result", card.result));
         if (card.marks.length) {
           const marks = el("p", "marks");
           marks.append(...card.marks.map((mark) => el("span", "mark", mark)));

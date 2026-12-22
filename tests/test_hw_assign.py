@@ -606,6 +606,14 @@ class FourStepTests(AssignCase):
         settings = {"plan_approval": True} | ({} if rule else {"auto_plan_approval": False})
         (self.profile / "config" / "settings.json").write_text(json.dumps(settings))
 
+    def test_plan_check_notifies_of_a_plan_to_approve(self):
+        self.planned()
+        self.approval_by_hand()
+        with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "live_agents", return_value={}):
+            with patch.object(self.z.hwrunner, "notify") as notify:
+                self.hw(self.z.cmd_plan, "check", "T20", "ok")
+        self.assertEqual(notify.call_count, 1)
+
     def approvals(self):
         return [r[0] for r in self.conn.execute("SELECT text FROM events WHERE task_id=20 AND kind='plan-approve'")]
 
@@ -646,8 +654,7 @@ class FourStepTests(AssignCase):
         self.assertEqual(self.approvals(), [])
         self.assertIn(f"S{sid} left follow-ups on T20: the user approves this plan", said)
         self.refused("build", "plan approval is on and the user has not approved this plan")
-        task = self.conn.execute("SELECT * FROM tasks WHERE id=20").fetchone()
-        self.assertIn("plan awaiting approval", [n["kind"] for n in self.z.needs_input(self.conn, [task])])
+        self.assertIn("plan awaiting approval", [n["kind"] for n in self.z.needs_input(self.conn)])
 
     def test_follow_ups_of_an_earlier_plan_session_do_not_hold_the_plan(self):
         first = self.planned()
