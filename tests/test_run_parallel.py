@@ -7,9 +7,11 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 RUNNER = Path(__file__).resolve().parent / "run_parallel.py"
 
@@ -303,6 +305,19 @@ class QueueTests(unittest.TestCase):
             self.assertLessEqual(sum(b <= began < e for b, e in ran.values()), 2, ran)
         starts = lambda run: [began for name, (began, _) in ran.items() if name.startswith(run)]
         self.assertLess(min(starts("second")), max(starts("first")), "the second run got no slot until the first had ended")
+
+    def test_a_released_slot_is_free_although_a_starting_process_still_has_a_copy_of_it(self):
+        sys.path.insert(0, str(RUNNER.parent))
+        self.addCleanup(sys.path.remove, str(RUNNER.parent))
+        import run_parallel
+
+        with mock.patch.dict(os.environ, {"HW_TEST_RUN_SLOT": str(self.slot)}):
+            with run_parallel.class_slot(1, threading.Event()) as held:
+                copy = os.dup(held.fileno())  # what a child has between its fork and its exec
+        self.addCleanup(os.close, copy)
+        again = run_parallel.free_slot(str(self.slot), 1)
+        self.assertIsNotNone(again, "a lone run would wait for its own released slot")
+        again.close()
 
     def test_a_left_over_slot_file_does_not_make_a_run_wait(self):
         for left in (f"{self.slot}.0", f"{self.slot}.turn", str(self.slot)):

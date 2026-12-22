@@ -170,7 +170,10 @@ def class_slot(jobs, told):
                 print(f"waiting for one of the {jobs} class slots: other test runs hold them", flush=True)
             time.sleep(0.05)
     with slot:
-        yield
+        try:
+            yield slot
+        finally:  # closing is not enough: a child being started by another thread holds a copy until it execs
+            fcntl.flock(slot, fcntl.LOCK_UN)
 
 
 def herdwright_checkout():
