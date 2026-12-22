@@ -3,8 +3,7 @@
 The decisions are functions of the DB, so a crashed watcher loses nothing and a re-run does nothing twice. The only
 effects are `bin/hw` commands run through `cli`, the same entry points a person uses, so every gate applies unchanged.
 A finished hat session is closed once it has run `hw-employee finish` (its herdr pane and spend are settled), and a
-finished build's review and QA are started (start_review_and_qa) unless its DONE went to the coordinator (takes_done). A build
-that handed over (`hw-employee handover`) is closed once its turn ends and a fresh build is started on its worktree.
+finished build's review and QA are started (start_review_and_qa) unless its DONE went to the coordinator (takes_done).
 A task of Herdwright's own checkout whose review and QA are clean is merged (merge_clean) and its core commits carried
 to the local main, never pushed: the standing go-aheads the user switched on (T447).
 """
@@ -42,36 +41,6 @@ def finished_sessions(conn):
     for s in conn.execute("SELECT * FROM sessions WHERE status='finished' AND external=0 AND hat IS NOT NULL ORDER BY id"):
         (done if hwlib.finish_ran(conn, s["id"]) else waiting).append(s)
     return done, waiting
-
-
-def handed_over_sessions(conn, idle):
-    """Builds that recorded a hand-over (`hw-employee handover`) and whose turn has ended (their id in idle)."""
-    return [
-        s
-        for s in conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user') AND external=0 AND hat='build' ORDER BY id")
-        if s["id"] in idle and hwlib.handed_over(conn, s["id"])
-    ]
-
-
-def replace_handed_over(conn, cli, s, mine):
-    """Close a handed-over build keeping its worktree, and spawn a fresh build with its arguments and runtime there:
-    its first prompt names the note (bin/lib/hw/sessions.py: hat_intro). Returns a wake line, or None when the fresh build started."""
-    tag = f"S{s['id']} T{s['task_id']}"
-    rc, out = _run(conn, cli, ["close", f"S{s['id']}", "keep-worktree"])
-    if rc != 0:
-        if mine.setdefault("close_failed", {}).get(str(s["id"])) == out:
-            return None
-        mine["close_failed"][str(s["id"])] = out
-        return f"{tag} handed over but close failed: {out.strip().splitlines()[-1] if out.strip() else rc}"
-    args = fresh_session_args(s, "build")
-    rc, out = _run(conn, cli, ["spawn", *args])
-    if rc == 0:
-        new = conn.execute("SELECT text FROM events WHERE task_id=? AND kind='spawn' ORDER BY id DESC", (s["task_id"],)).fetchone()
-        _event(conn, s["task_id"], f"S{s['id']} handed over: closed; started {new[0].split()[0] if new else 'a fresh build'} on its worktree")
-        return None
-    why = "it waits for a slot (queued)" if rc == 75 else (out.strip().splitlines() or [f"spawn exited {rc}"])[-1]
-    _event(conn, s["task_id"], f"S{s['id']} handed over: closed; fresh build not started: {why}")
-    return f"{tag} handed over and was closed; its fresh build did not start: {why} (bin/hw spawn {shlex.join(args)})"
 
 
 def fresh_session_args(s, hat):
@@ -339,12 +308,12 @@ def passed_since(conn, mine):
 
 
 def tick(conn, alerts, cli, clock=time.time, idle=frozenset(), at_work=frozenset(), free=lambda: False, sync=None, home=hwlib.HW_HOME, wakes=None):
-    """One conductor pass for the watcher. Replaces each handed-over build whose turn ended (idle: the ids of sessions
-    idle or done at this look) with a fresh one (replace_handed_over). Closes finished sessions that ran `finish`
+    """One conductor pass for the watcher. Closes finished sessions that ran `finish`
     (keeping their worktree: review and QA read it), but not one whose turn has not ended (`at_work`: its `done:` line was
     read before its HW block was on the screen, and closing it first loses the block) and flags one that has not after FINISH_WAIT. A close that frees a slot while a spawn waits for one
     starts the waiting spawns (start_waiting) and says what it did in one line; so does a slot freed otherwise (`free`:
-    a worker started waiting on the user), unless a held answer the watcher can give now waits for it. Then each
+    a worker started waiting on the user), unless a held answer the watcher can give now waits for it (idle: the ids of
+    sessions idle or done at this look). Then each
     closed build's review and QA are started (start_review_and_qa), unless its DONE went to the coordinator
     (takes_done). A task whose review or QA closed is merged when clean (merge_clean;
     sync: runs `hw-core-sync`, by default in `home`). Returns the lines that need Herdwright; with `wakes`, adds each to
@@ -353,9 +322,6 @@ def tick(conn, alerts, cli, clock=time.time, idle=frozenset(), at_work=frozenset
     waiting_since = mine.setdefault("finishing", {})
     told = mine.setdefault("told", {})  # builds whose DONE the coordinator has: it starts their review and QA
     said, closed, builds, checked = [] if wakes is None else wakes, [], [], []
-    for s in handed_over_sessions(conn, idle):
-        if line := replace_handed_over(conn, cli, s, mine):
-            said.append(line)
     done, waiting = finished_sessions(conn)
     for s in done:
         waiting_since.pop(str(s["id"]), None)

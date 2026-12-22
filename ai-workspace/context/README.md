@@ -6,27 +6,35 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
 
 ## External systems
 - herdr (terminal workspaces and agent panes): only `bin/lib/hwrunner.py` runs it (`tests/test_hw_runner.py` guards
-  that); callers ask it by what they want done (start, prompt, send keys, read, list, close). Its server is not started by
-  Herdwright: the user starts it (plain `herdr`). With none running every API command exits 1 with `server_not_running`, while `herdr status server`
+  that); callers ask it by what they want done (start, prompt, send keys, read, list, close). Its server is the user's to start
+  (plain `herdr`); only `bin/hw open` starts it when none runs (`hwrunner.start_server`, `herdr server` in a session of
+  its own, so it outlives the terminal), then types the coordinator into a new workspace and attaches. With none running every API command exits 1 with `server_not_running`, while `herdr status server`
   exits 0 either way (read its text or `status --json`: `server.running`); `herdr server` stays in the foreground and a
   second one refuses; only `--session <name>` gives a separate socket (seen on 0.9.5, T441).
+- The one pasted command: `docs/install.sh` (served as `https://hw.sumitkpandit.com/install.sh` once published) gets
+  Apple's tools and the code into `~/herdwright`, then `bin/hw-setup --start`, which ends in `bin/hw open`. Its questions
+  come from the terminal by its device name (`/dev/ttysNNN`): Claude Code and OpenCode cannot watch `/dev/tty` on macOS
+  (kqueue); `tests/test_hw_install.py` runs it for real, and reads the pty it gives it (unread output keeps
+  macOS from ending the terminal's session leader: the run hangs past any signal).
 - Claude Code or OpenCode, the runtime of the coordinator and its workers (`runtime` in the profile's `config/settings.json`): `bin/lib/hw/spawn.py` (`claude_launch`, `start_opencode`).
 - `caffeinate` (macOS): only `bin/lib/hwawake.py` runs it. The watcher's keeper (`keep_watcher`) asks `Awake.keep` at every look, wanted while `hold_wanted` (a session `running`, or the coordinator's pane `working`) and 60 s after; the hold is `caffeinate -i -w <keeper pid>`, so it ends with the keeper even on `kill -9` (a watcher run by hand holds for itself), and `Awake` also ends it at exit, SIGTERM and SIGHUP. No tool or another system: one "KEEP AWAKE" event, told once (`alerts["keep_awake"]`). `tests/_load.py` replaces `Awake.keep` so no unit test holds the real computer awake; the e2e world has a fake `tests/fakes/bin/caffeinate` (`World.without` takes the tool away).
-- GitHub through `gh`: `bin/lib/hwpr.py`, `bin/hw-pr`. git: `bin/lib/hwlib.py` (`git`), `bin/hw-guard`.
+- GitHub through `gh`: `bin/lib/hwpr.py`, `bin/hw-pr`. Setup leaves `gh` and Homebrew until a pull request needs them
+  (`bin/hw-setup --github`); a failed `gh` call adds `hwpr.setup_hint()`, which names that line. git: `bin/lib/hwlib.py` (`git`), `bin/hw-guard`.
 - The profile (`profile/`, or `HW_PROFILE_DIR`): the user's data, DB `db/hw.db`, briefs and config. Not core: it is
   never committed to `main`.
 
 ## Codemap
 | Module | Path | Purpose | Depends on | Entry point |
 |---|---|---|---|---|
-| hw | `bin/hw` (an entry point: `PARTS`, `COMMANDS`, `main`), its code in `bin/lib/hw/` parts run in order inside its one namespace, so a patch on the loaded `hw` reaches all: `store` (paths, schema, `db`, daily copies, the old-file import, first run, old names), `lock`, `settings`, `status` (digest, board data), `tasks` (task, ready, log, q), `spawn` (brief, spawn), `sessions` (plan, prompt, relay, gate, merge, session, queue, landed, close, adopt), `reports` (worker reports, ack), `watch` (watch, hook), `memory` (memory, the hooks' remember_*), `doctor` (doctor, tidy, paths, status, closed-work-check), `board`, `configure` (configure, name, start, help) | task DB, spawn (and a repo's worktree setup recipe; what a Claude worker starts without: change-maps.md "What a Claude worker starts with"), watch, relay, close, plan check, token figures, a build's hand-over ask (`handover_check`), the ready message on a finished task, the board (`board_data`, `BoardHandler`, which serves the page, its data and its fonts; `start` runs `board serve` through `board_line`) | hw-history, hwawake, hwconductor, hwdeny, hwemployee, hwgates, hwlib, hwpr, hwrunner, hwtidy | `bin/hw help` |
+| hw | `bin/hw` (an entry point: `PARTS`, `COMMANDS`, `main`), its code in `bin/lib/hw/` parts run in order inside its one namespace, so a patch on the loaded `hw` reaches all: `store` (paths, schema, `db`, daily copies, the old-file import, first run, old names), `lock`, `settings`, `status` (digest, board data), `tasks` (task, ready, log, q), `spawn` (brief, spawn), `sessions` (plan, prompt, relay, gate, merge, session, queue, landed, close, adopt), `reports` (worker reports, ack), `watch` (watch, hook), `memory` (memory, the hooks' remember_*), `doctor` (doctor, tidy, paths, status, closed-work-check), `board`, `configure` (configure, name, start, help) | task DB, spawn (and a repo's worktree setup recipe; what a Claude worker starts without: change-maps.md "What a Claude worker starts with"), watch, relay, close, plan check, token figures, a context that was not compacted (`compaction_check`), the ready message on a finished task, the board (`board_data`, `BoardHandler`, which serves the page, its data and its fonts; `start` runs `board serve` through `board_line`) | hw-history, hwawake, hwcompact, hwconductor, hwdeny, hwemployee, hwgates, hwlib, hwpr, hwrunner, hwtidy | `bin/hw help` |
 | hw-history | `bin/hw-history` | the one transcript reader: an incremental index of each session's tokens, tools and commands and its context (`context`: the last call of its own transcript), the coordinator's use; `insights`: where one task's tokens went, read on demand; `last_text`: the text a Claude Code turn ended with, which the watcher reads to tell this turn's HW:WAITING (`bin/lib/hw/reports.py: turn_text`, read before the turn-end re-check, then `turn_wait`); each session is counted from the transcript whose first prompt names it (change-maps.md "A session's own transcript"); `bin/hw` loads it as a module (`load_sibling`) | hwlib | `hw-history --help` |
-| hw-employee | `bin/hw-employee`, `bin/lib/hwemployee.py` | a hat session's skills, `finish` and a build's `handover` | hwlib, hwrunner | `hw-employee --help` |
+| hw-employee | `bin/hw-employee`, `bin/lib/hwemployee.py` | a hat session's skills and `finish` | hwlib, hwrunner | `hw-employee --help` |
 | hw-deny | `bin/hw-deny`, `bin/lib/hwdeny.py` | a hat's deny policy as a PreToolUse hook or OpenCode plugin | hwgates, hwlib, hwshell | hook |
 | hw-pretool | `bin/hw-pretool` | keeps the coordinator from doing the work itself | hwdeny, hwlib, hwshell | hook |
 | hw-plan | `bin/hw-plan` | plan check, tick and progress | hwlib | `hw-plan --help` |
 | gates | `bin/lib/hwgates.py` | written rules turned into refusals (assignment, merge gate, core PR gate and the suite stamp: change-maps.md "Core PR gate") | hwemployee, hwlib | library |
-| conductor | `bin/lib/hwconductor.py` | moves a task from plan to build to review/QA; replaces a handed-over build with a fresh one (`replace_handed_over`, with `fresh_session_args`, which relay's `replace_gone` reuses for a session whose agent is gone); closes a finished session only once its turn ended (`at_work`, from the watcher's `finished_at_work`, which also reads its HW block's notes), so a `done:` line read mid-turn does not lose them; merges a task with clean review and QA and carries its core commits to main (`merge_clean`) | hwlib, hwgates | library |
+| conductor | `bin/lib/hwconductor.py` | moves a task from plan to build to review/QA; builds a fresh session's spawn arguments (`fresh_session_args`, for relay's `replace_gone`: a session whose agent is gone); closes a finished session only once its turn ended (`at_work`, from the watcher's `finished_at_work`, which also reads its HW block's notes), so a `done:` line read mid-turn does not lose them; merges a task with clean review and QA and carries its core commits to main (`merge_clean`) | hwlib, hwgates | library |
+| compaction | `bin/lib/hwcompact.py` | what each agent's kit holds so a worker is compacted in place at the size: the settings and hook (Claude Code), the plugin and `opencode.json` buffer (OpenCode) | hwlib | library; the hook and plugin run it as a script for the message |
 | tidy | `bin/lib/hwtidy.py` | finds the profile lines `bin/hw tidy` proposes to drop (duplicate, enforced, stale) and drops accepted ones from text | none | library |
 | shared | `bin/lib/hwlib.py` | paths, git, plans, answers, AI-DLC detection | hwrunner (`live_agents`) | library |
 | runner | `bin/lib/hwrunner.py` | the one module that runs herdr; another runner is added here | hwlib (`run_bounded`) | library |
@@ -68,14 +76,15 @@ For the same reason a watcher a test stops (`World.stop`, `stop_watcher`) is end
 until it is gone before the world's folder is removed (`World.processes` lists what of a world still runs).
 
 ## Pull-request checks (T480)
-`.github/workflows/checks.yml` runs on every pull request to `main` as four jobs whose names the maintainer makes required in the
+`.github/workflows/checks.yml` runs on every pull request to `main` as five jobs whose names the maintainer makes required in the
 repo's settings (do not rename them): `format` (`ruff format --check`, `prettier --check`), `lint` (`ruff check`, `compileall`,
 `shellcheck`, `actionlint`, `git diff --check`), `tests`
-(`cd tests && python3 -B run_parallel.py`) and `secrets` (`gitleaks` on the pull request's commits). `tests/test_ci_workflow.py`
+(`cd tests && python3 -B run_parallel.py`), `python39` (that suite on the runner's `/usr/bin/python3`, 3.9, what a Mac with only
+Apple's tools has) and `secrets` (`gitleaks` on the pull request's commits). `tests/test_ci_workflow.py`
 guards its shape: pull_request only, no secret, read-only token, timeouts, actions pinned to full commits, tools to exact versions,
 `fetch-depth: 0` (tests build old profiles from release tags). Settings: `ruff.toml` (rules `F`, `E9`; `bin/hw` and `bin/lib/hw/*.py`
 share one namespace, so their cross-file names and imports are exempt: `PARTS` in `bin/hw`) and `.prettierrc.json`, both
-`160` wide, the width that changed the fewest lines; `target-version` is `py312`, the lowest the code runs on (a later one makes `ruff format` write `except A, B:`, which only 3.14 reads, and tests run the scripts with the system python). The whole repo was formatted once in one commit that `.git-blame-ignore-revs` lists (`git config blame.ignoreRevsFile .git-blame-ignore-revs`; GitHub reads it itself). The suite runs on `macos-latest` only: on Linux `bin/hw-setup`'s install lines
+`160` wide, the width that changed the fewest lines; `target-version` is `py39`, the lowest the code runs on, Apple's own python (a later one makes `ruff format` write `except A, B:`, which only 3.14 reads). Code and tests keep to 3.9: no 3.12 f-strings, `datetime.fromisoformat` takes no `Z`, and `enterContext` comes from `tests/_load.py` there. The whole repo was formatted once in one commit that `.git-blame-ignore-revs` lists (`git config blame.ignoreRevsFile .git-blame-ignore-revs`; GitHub reads it itself). The suite runs on `macos-latest` only: on Linux `bin/hw-setup`'s install lines
 fail under dash (`set -o pipefail`), which makes `test_hw_setup.SetupCase` hang, and more classes fail
 (git's `--remerge-diff` on old git, timing; seen in Docker, T480). Settings the repo owner makes in GitHub (not in the repo): those checks
 required to merge, set after the first run lists them, and approval of workflow runs from a fork's first pull request.

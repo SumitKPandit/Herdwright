@@ -133,7 +133,7 @@ def cmd_watch(args):
             if why_not and not alerts.get("keep_awake"):
                 alerts["keep_awake"] = True  # told once, kept across runs
                 events.append(f"KEEP AWAKE: the computer cannot be held awake here ({why_not}), so it may sleep while workers run")
-            idle = set()  # sessions whose turn has ended at this look: the conductor may replace a handed-over build
+            idle = set()  # sessions whose turn has ended at this look: their held answers go before a queued spawn
             if time.monotonic() - token_refreshed >= TOKEN_REFRESH_SECONDS and tokens_wanted(sessions):
                 token_index(refresh=True)
                 token_refreshed = time.monotonic()
@@ -228,6 +228,7 @@ def cmd_watch(args):
             if claude:
                 deliver_to_pane(pane, live, active, alerts)
             conn.commit()
+            notify_new(conn)
             conn.close()
         except Exception as e:  # keep the watch alive through transient failures
             print(f"watch error: {e}", file=sys.stderr, flush=True)
@@ -321,7 +322,7 @@ def standing_check(conn, live, alerts, now=None):
     now = time.time() if now is None else now
     state = alerts.setdefault("standing", {})
     tasks = conn.execute("SELECT * FROM tasks ORDER BY id").fetchall()
-    on_user = {item["task"] for item in needs_input(conn, tasks)}
+    on_user = {item["task"] for item in needs_input(conn)}
     standing = [t for t in tasks if t["status"] == "active" and f"T{t['id']}" not in on_user]
     busy, seen, runs = False, [], {}
     for s in conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user') ORDER BY id").fetchall():
@@ -540,10 +541,8 @@ def gone_events(conn, s, live, alerts):
 
 def health_events(conn, s, a, state, alerts):
     """Deterministic checks the watcher runs on every live session: no plan progress (while working, or idle on its
-    HW:WAITING past STALL_MINUTES: a hung background run never starts the worker's next turn, T425), a build's
-    hand-over (handover_check), long blocks."""
-    note_session_id(conn, s, a)  # the transcript's id, kept so the spend ledger can find it after the session closes
-    conn.commit()  # no write stays open over the worktree's walk and the hand-over's prompt
+    HW:WAITING past STALL_MINUTES: a hung background run never starts the worker's next turn, T425), a context that
+    was not compacted (compaction_check), long blocks."""
     out, seen = [], alerts.setdefault(s["id"], {})
     tag = f"S{s['id']} T{s['task_id']} {s['agent']}"
     now = datetime.now()
@@ -572,8 +571,9 @@ def health_events(conn, s, a, state, alerts):
     else:
         seen.pop("blocked_since", None)
         seen.pop("block_reminded", None)
-    if line := handover_check(conn, s, state, alerts):
+    if line := compaction_check(s, alerts):
         out.append(f"{tag} · {line}")
+    note_session_id(conn, s, a)  # the transcript's id, for the spend ledger; last, so no write waits on the reads above
     return out
 
 
@@ -587,30 +587,6 @@ def hook_input():
         return json.loads(sys.stdin.read() or "{}") if not sys.stdin.isatty() else {}
     except ValueError:
         return {}
-
-
-def compaction_notice(data):
-    """The line that tells a terminal coordinator its context reached compaction_level(), or None. Once each time the
-    context grows past the level (a mark file remembers it was told). `data` is the hook's input: its `transcript_path` is this session's transcript, whose last model call's
-    context is the figure (hw-history)."""
-    level = compaction_level()
-    if not level:
-        return None
-    try:
-        context = history.last_context(history.read_claude_file(Path(data.get("transcript_path") or ""))) or 0
-    except history.Unreadable:
-        return None
-    if context < level:
-        COMPACTION_TOLD_PATH.unlink(missing_ok=True)
-        return None
-    if COMPACTION_TOLD_PATH.exists():
-        return None
-    COMPACTION_TOLD_PATH.parent.mkdir(parents=True, exist_ok=True)
-    COMPACTION_TOLD_PATH.touch()
-    return (
-        f"hw: this session's context is {context:,} tokens, past the {level:,} at which it is compacted: "
-        "tell the user to type /compact (in a terminal only they can)"
-    )
 
 
 def arm_ran_since(ts):
@@ -640,8 +616,7 @@ def cmd_hook(args):
       Every one of the first three has the long-lived watcher run (ensure_watcher), and so do `start` and hw-pretool.
       stop-guard  (Stop) blocks ending a turn with tracked work and no live watcher, once per stop (stop_hook_active),
                   and leaves the stamp that lets the coordinator arm one itself (hwlib.stop_guard_asked_path).
-      turn-start  (UserPromptSubmit) records that a turn of Herdwright is running, and tells a terminal coordinator
-                  whose context reached the compaction level to have the user type /compact (compaction_notice)."""
+      turn-start  (UserPromptSubmit) records that a turn of Herdwright is running."""
     mode = args[0] if args else ""
     if mode not in ("arm", "stop-guard", "turn-start", "session-start"):
         die("hook arm | hook stop-guard | hook turn-start | hook session-start [manual] [n]")
@@ -655,8 +630,6 @@ def cmd_hook(args):
                 ensure_watcher()
                 queue_turn_started()
                 remember_prompt(data)
-                if notice := compaction_notice(data):
-                    print(notice)
             return
         if not holds_lock():
             return
