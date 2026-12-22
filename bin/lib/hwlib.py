@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import sqlite3
 import shutil
 import signal
@@ -132,6 +133,35 @@ def refuse_old_database(program):
             f"{program}: this profile is from before the rename to Herdwright: its database is still {OLD_DB_PATH}. "
             "Run `bin/hw start` first: it renames the profile's old names once."
         )
+
+
+def db_copies_path(database):
+    """Where the daily copies of the profile's `database` are (T400 D1: .cache is not committed)."""
+    return database.parent.parent / ".cache" / "db-backups"
+
+
+def latest_copy(database):
+    return max(db_copies_path(database).glob("hw-*.db"), default=None)  # named by date, so the greatest name is the newest
+
+
+def refuse_missing_database(database):
+    """Stop a command that would create an empty database where one with daily copies is missing: everything would look
+    gone, and each later day's copy would be of the empty one (T536)."""
+    if not database.exists() and latest_copy(database):
+        raise sqlite3.DatabaseError("it is missing")
+
+
+def database_failure(error, database):
+    """The one plain line for a database a command cannot use (T400): the cause and what to do, never a traceback."""
+    if "locked" in str(error):
+        return f"the task database {database} is locked by another process: wait for it to finish, then run the command again."
+    copy = latest_copy(database)
+    fix = (
+        f"restore the latest daily copy: `cp {shlex.quote(str(copy))} {shlex.quote(str(database))}`"
+        if copy
+        else "there is no daily copy yet (`bin/hw start` makes one each day)"
+    )
+    return f"the task database {database} cannot be read: {error}. To recover, {fix}."
 
 
 def db_readonly():

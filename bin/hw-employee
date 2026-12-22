@@ -27,6 +27,7 @@ Exit codes: 0 ok · 1 refused (the reason is printed) · 2 usage or unknown hat
 import argparse
 import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -120,6 +121,9 @@ def main(argv=None):
         return 1
     except emp.HatError as e:
         print(f"hw-employee: {e}", file=sys.stderr)
+        return 2
+    except sqlite3.DatabaseError as e:  # missing, damaged or locked: one plain line, as bin/hw gives
+        print(f"hw-employee: {emp.hwlib.database_failure(e, emp.hwlib.DB_PATH)}", file=sys.stderr)
         return 2
 
 

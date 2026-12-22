@@ -693,7 +693,7 @@ def cmd_hook(args):
     except SystemExit:
         raise
     except sqlite3.DatabaseError as e:  # stop-guard blocks with the reason; arm does not wake: it runs after every turn
-        print(f"hw: {database_failure(e)}", file=sys.stderr)
+        print(f"hw: {hwlib.database_failure(e, DB_PATH)}", file=sys.stderr)
         sys.exit(2 if mode == "stop-guard" else 1)
     except Exception as e:  # a broken hook must never wedge a turn: report it without blocking
         print(f"hw hook {mode}: {e}", file=sys.stderr)

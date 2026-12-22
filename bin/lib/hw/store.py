@@ -3,7 +3,7 @@ HW_HOME = Path(__file__).resolve().parent.parent
 PROFILE_DIR = Path(os.environ.get("HW_PROFILE_DIR") or HW_HOME / "profile").expanduser().resolve()
 DB_PATH = PROFILE_DIR / "db" / "hw.db"
 DB_WAIT_SECONDS = 10  # how long a command waits for another process writing the database
-DB_COPIES_PATH = PROFILE_DIR / ".cache" / "db-backups"  # the daily copies (T400 D1: .cache is not committed)
+DB_COPIES_PATH = hwlib.db_copies_path(DB_PATH)  # the daily copies
 DB_COPIES = 7  # how many daily copies are kept (T536)
 STATUS_PATH = PROFILE_DIR / "STATUS.md"
 PROJECTS_PATH = PROFILE_DIR / "config" / "projects.json"
@@ -407,8 +407,7 @@ def db(factory=sqlite3.Connection):
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     if not (ignore := DB_PATH.parent / ".gitignore").exists():  # git keeps none of what a program writes here (T536)
         ignore.write_text("*\n")
-    if not DB_PATH.exists() and latest_copy():  # an empty one in its place would lose everything without a word
-        raise sqlite3.DatabaseError("it is missing")
+    hwlib.refuse_missing_database(DB_PATH)
     conn = sqlite3.connect(DB_PATH, timeout=DB_WAIT_SECONDS, factory=factory)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
@@ -459,40 +458,48 @@ def import_watcher_files(conn):
         import_once(conn, paths, insert_watcher_files)
 
 
+def end_process(pid):
+    with contextlib.suppress(ProcessLookupError):  # already gone
+        os.kill(pid, signal.SIGTERM)
+
+
 def stop_old_watcher():
     """End a watcher of the old code: it writes the files nobody would read again. Only the holder of the watcher's lock
     is signalled, by a pid above 0."""
     deadline, stopped = time.monotonic() + 2, None  # 2 s for a watcher that just took the lock to write its pid
     while (pid := watcher_alive()) and pid != os.getpid() and time.monotonic() < deadline:
         if pid > 0 and pid != stopped:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGTERM)
+            end_process(pid)
             stopped, deadline = pid, time.monotonic() + DB_WAIT_SECONDS
         time.sleep(0.05)
 
 
+def waiting_hooks(path):
+    """The pids of the turn-end hooks that have `path` open: lsof names them, and only a `hook arm` counts."""
+    opened = subprocess.run([shutil.which("lsof") or "/usr/sbin/lsof", "-t", str(path)], capture_output=True, text=True, timeout=10)
+    for pid in map(int, opened.stdout.split()):
+        command = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout
+        if pid != os.getpid() and command.rstrip().endswith("hook arm"):
+            yield pid
+
+
 def stop_old_waiter():
     """End a turn-end hook of the old code that still waits: it reads and rewrites the queue file, and holds the lock
-    that keeps the new hook and the typed wake out. lsof names who has that lock's file open; only a `hook arm` is
-    signalled."""
+    that keeps the new hook and the typed wake out."""
     if not hwlib.flock_held(WAITER_LOCK_PATH):
         return
     with contextlib.suppress(OSError, subprocess.TimeoutExpired):  # no lsof: it ends once no work is tracked
-        opened = subprocess.run([shutil.which("lsof") or "/usr/sbin/lsof", "-t", str(WAITER_LOCK_PATH)], capture_output=True, text=True, timeout=10)
-        for pid in map(int, opened.stdout.split()):
-            command = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout
-            if pid != os.getpid() and command.rstrip().endswith("hook arm"):
-                os.kill(pid, signal.SIGTERM)
+        for pid in waiting_hooks(WAITER_LOCK_PATH):
+            end_process(pid)
 
 
 def insert_watcher_files(conn, paths):
-    read = {}
+    read, cut = {}, []
     for path in paths:
         try:
             read[path] = json.loads(path.read_text())
         except ValueError as e:  # cut short by a kill or a full disk: said once, and the rest is imported
-            said = f"STATE FILE CUT: {path.name} could not be read ({e}); kept as {path.name}.imported"
-            conn.execute("INSERT INTO wake_events(ts, text) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM wake_events WHERE text=?)", (now(), said, said))
+            cut.append(f"STATE FILE CUT: {path.name} could not be read ({e}); kept as {path.name}.imported")
     queue, state, alerts = (read.get(p, {}) for p in (WAKE_QUEUE_PATH, WATCH_STATE_PATH, WATCH_ALERTS_PATH))
     conn.executemany(
         "INSERT OR IGNORE INTO wake_events(id, ts, text, shown, shown_at, due_turn, acked, wake) VALUES (?,?,?,?,?,?,?,?)",
@@ -505,6 +512,8 @@ def insert_watcher_files(conn, paths):
     if queue:  # the next id and the turn count carry on
         conn.execute("INSERT INTO sqlite_sequence SELECT 'wake_events', 0 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='wake_events')")
         conn.execute("UPDATE sqlite_sequence SET seq=MAX(seq, ?) WHERE name='wake_events'", (queue.get("next", 1) - 1,))
+    for said in cut:  # after the old events, so a notice takes a new id and never one of theirs
+        conn.execute("INSERT INTO wake_events(ts, text) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM wake_events WHERE text=?)", (now(), said, said))
     memory = dict(alerts)
     for sid, snapshot in state.items():
         memory[sid] = memory.get(sid, {}) | {"state": snapshot}
@@ -513,23 +522,6 @@ def insert_watcher_files(conn, paths):
     if queue:
         memory["turns"] = {"turn": queue.get("turn", 0), "running": queue.get("running", True)}
     conn.executemany("INSERT OR IGNORE INTO watch_memory VALUES (?,?)", [(key, json.dumps(value)) for key, value in memory.items()])
-
-
-def latest_copy():
-    return max(DB_COPIES_PATH.glob("hw-*.db"), default=None)  # named by date, so the greatest name is the newest
-
-
-def database_failure(error):
-    """The one plain line for a database a command cannot use (T400): the cause and what to do, never a traceback."""
-    if "locked" in str(error):
-        return f"the task database {DB_PATH} is locked by another process: wait for it to finish, then run the command again."
-    copy = latest_copy()
-    fix = (
-        f"restore the latest daily copy: `cp {shlex.quote(str(copy))} {shlex.quote(str(DB_PATH))}`"
-        if copy
-        else "there is no daily copy yet (`bin/hw start` makes one each day)"
-    )
-    return f"the task database {DB_PATH} cannot be read: {error}. To recover, {fix}."
 
 
 def keep_daily_copy():
@@ -554,7 +546,7 @@ def keep_daily_copy():
     if check != "ok":
         return [
             f"THE TASK DATABASE {DB_PATH} failed its check, so no copy was made today; the latest copy is "
-            f"{latest_copy() or 'none'}. Reason: {check}. Tell the user."
+            f"{hwlib.latest_copy(DB_PATH) or 'none'}. Reason: {check}. Tell the user."
         ]
     partial.replace(today)
     for old in sorted(DB_COPIES_PATH.glob("hw-*.db"))[:-DB_COPIES]:  # named by date: the oldest first

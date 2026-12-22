@@ -2086,11 +2086,11 @@ class HwTests(unittest.TestCase):
         self.assertEqual(self.z.queue_add(["S1 finished", "S2 asks"]), ["[E1] S1 finished", "[E2] S2 asks"])
         with patch.object(self.z, "require_lock"):
             self.end_turns(2)
-            self.assertEqual(len(self.z.queue_represent()), 2)  # shown a 2nd time (a crash lost the 1st)
+            self.assertEqual(len(self.z.deliver(self.z.due_by_turn)), 2)  # shown a 2nd time (a crash lost the 1st)
             self.end_turns(1)
-            self.assertEqual(len(self.z.queue_represent()), 2)  # a 3rd
+            self.assertEqual(len(self.z.deliver(self.z.due_by_turn)), 2)  # a 3rd
             self.end_turns(5)
-            self.assertEqual(self.z.queue_represent(), [])  # capped: a forgotten ack can't loop the hook
+            self.assertEqual(self.z.deliver(self.z.due_by_turn), [])  # capped: a forgotten ack can't loop the hook
             self.assertEqual(len(self.z.queue_pending()), 2)  # but `start` still lists them
             self.z.cmd_ack(["E1"])
             self.assertEqual([e["id"] for e in self.z.queue_pending()], [2])
@@ -2098,6 +2098,7 @@ class HwTests(unittest.TestCase):
             self.assertEqual(self.z.queue_pending(), [])
             with self.assertRaises(SystemExit):
                 self.z.cmd_ack(["E99"])
+        self.assertFalse(hasattr(self.z, "queue_represent"))  # delivering has one way: deliver (queue_due, queue_delivered)
 
     def test_processes_writing_the_queue_at_once_keep_every_event_and_never_share_an_id(self):
         writer = (
@@ -3897,7 +3898,10 @@ class WatcherStateTests(unittest.TestCase):
 
     def test_a_cut_old_file_is_set_aside_and_said_once(self):
         paths = self.old_profile(watch_alerts='{"1": {')
-        said = [e["text"] for e in self.z.queue_pending() if "could not be read" in e["text"]]
+        events = self.z.queue_pending()
+        self.assertEqual([(e["id"], e["text"]) for e in events[:2]], [(1, "shown twice"), (2, "never shown")])  # the notice takes a new id
+        self.assertEqual([e["id"] for e in events[2:]], [7])
+        said = [e["text"] for e in events if "could not be read" in e["text"]]
         self.assertEqual(len(said), 1)
         self.assertIn("watch-alerts.json", said[0])
         self.assertTrue(paths[2].with_name("watch-alerts.json.imported").exists())
@@ -3968,6 +3972,21 @@ class WatcherStateTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.z.main(["status"])
         self.assertIn(f"cp {shlex.quote(str(copy))} {shlex.quote(str(self.z.DB_PATH))}", self.output.getvalue())
+        self.assertFalse(self.z.DB_PATH.exists())
+
+    def test_hw_employee_makes_no_empty_database_where_one_is_missing(self):
+        copy = self.z.DB_COPIES_PATH / "hw-2026-12-21.db"
+        copy.parent.mkdir(parents=True)
+        copy.write_bytes(b"a copy")
+        r = subprocess.run(
+            [sys.executable, "-B", str(HOME / "bin" / "hw-employee"), "answers", "--task"],
+            env=os.environ | {"HW_PROFILE_DIR": str(self.root), "HW_SESSION": "S1"},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn(f"cp {shlex.quote(str(copy))} {shlex.quote(str(self.z.DB_PATH))}", r.stderr)
         self.assertFalse(self.z.DB_PATH.exists())
 
 

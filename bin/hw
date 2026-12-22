@@ -119,7 +119,7 @@ def main(argv):
     try:
         COMMANDS[argv[0]](argv[1:])
     except sqlite3.DatabaseError as e:
-        die(database_failure(e))
+        die(hwlib.database_failure(e, DB_PATH))
 
 
 if __name__ == "__main__":

@@ -373,7 +373,9 @@ def tick(conn, alerts, cli, clock=time.time, idle=frozenset(), at_work=frozenset
         checked += [s["task_id"]] if s["hat"] in hwgates.GATE_HATS and s["task_id"] not in checked else []
     if (closed or waiting_for_slot(conn) and free()) and not held_answers(conn, idle):
         said += start_waiting(conn, cli, closed)
-    said += [line for s in builds if (line := start_review_and_qa(conn, cli, s))]
+    for s in builds:  # one at a time: the next build's spawns commit, and save the lines appended so far
+        if line := start_review_and_qa(conn, cli, s):
+            said.append(line)
     later, passed = passed_since(conn, mine)
     for tid in checked + [t for t in later if t not in checked]:
         said += merge_clean(conn, cli, sync or core_sync_in(home), home, tid, mine)

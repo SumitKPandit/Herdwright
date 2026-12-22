@@ -197,6 +197,20 @@ class ReviewAndQaAfterBuildTests(ConductorCase):
             self.assertEqual(self.tick(cli), [])
         self.assertEqual(self.spawns(cli), [["spawn", *self.args("review")], ["spawn", *self.args("qa")]])
 
+    def test_a_builds_line_is_held_for_saving_before_the_next_builds_checks_start(self):
+        """Each spawn commits first, and what the watcher holds then is saved with that commit (T536)."""
+        first = self.finished_build()
+        self.finished_build()
+        cli, wakes, held = self.cli(spawn=[(1, "hw: refused: no"), (0, "ok"), (0, "ok"), (0, "ok")]), [], []
+
+        def seen(args):
+            held.append((args[0], list(wakes)))
+            return cli(args)
+
+        hwconductor.tick(self.conn, self.alerts, seen, clock=lambda: self.clock[0], wakes=wakes)
+        self.assertEqual([word for word, _ in held], ["close", "close", "spawn", "spawn", "spawn", "spawn"])
+        self.assertIn(f"S{first} T20 build finished", "".join(held[4][1]))  # the second build's first spawn
+
     def takes(self, sid, needs_judgment=False):
         return hwconductor.takes_done(self.conn, self.alerts, self.session(sid), needs_judgment)
 

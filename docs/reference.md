@@ -161,7 +161,7 @@ to a model. The tests show the manual says them; no test can promise a model fol
   the first attended `bin/hw start` of each day copies the database to `.cache/db-backups/hw-<date>.db` once it passes
   SQLite's check, and then deletes all but the newest seven. A file that fails the check is not copied, and `start` says
   so. Work recorded since the copy was made is lost.
-  <!-- test: test_hw.py::WatcherStateTests.test_a_missing_database_with_a_daily_copy_is_not_replaced_by_an_empty_one; test_e2e_loop.py::DatabaseFailure.test_a_corrupt_database_gives_one_plain_line; test_e2e_loop.py::DatabaseFailure.test_the_daily_copy_restores_the_tasks; test_hw_coordinator.py::StartTests.test_start_makes_one_copy_a_day; test_hw_coordinator.py::StartTests.test_only_the_newest_copies_are_kept; test_hw_coordinator.py::StartTests.test_a_damaged_database_is_not_copied; test_hw_coordinator.py::StartTests.test_a_non_interactive_start_makes_no_copy -->
+  <!-- test: test_hw.py::WatcherStateTests.test_a_missing_database_with_a_daily_copy_is_not_replaced_by_an_empty_one; test_hw.py::WatcherStateTests.test_hw_employee_makes_no_empty_database_where_one_is_missing; test_e2e_loop.py::DatabaseFailure.test_a_corrupt_database_gives_one_plain_line; test_e2e_loop.py::DatabaseFailure.test_the_daily_copy_restores_the_tasks; test_hw_coordinator.py::StartTests.test_start_makes_one_copy_a_day; test_hw_coordinator.py::StartTests.test_only_the_newest_copies_are_kept; test_hw_coordinator.py::StartTests.test_a_damaged_database_is_not_copied; test_hw_coordinator.py::StartTests.test_a_non_interactive_start_makes_no_copy -->
 
 ## What you need
 

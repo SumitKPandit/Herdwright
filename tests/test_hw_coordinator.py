@@ -1050,26 +1050,26 @@ class WakeTests(CoordinatorCase):
         self.queue_sql("UPDATE wake_events SET shown_at = shown_at - 3600")  # an hour: a long turn is no reason to show it again
         running, calls = self.session_messages(("msg_10", "assistant"), ("msg_9", "user"), ("msg_8", "idle"))
         with running:  # the turn that took the wake in has not ended: only the typed wake's timer has run out
-            (again,) = self.z.queue_represent(self.z.due_by_reply(self.RECORD))
+            (again,) = self.z.deliver(self.z.due_by_reply(self.RECORD))
         self.assertRegex(again, r"^\[E2\] \(again, un-acked since .*\) S2 is gone$")
         self.assertEqual(calls, [f"/session/{self.RECORD['session']}/message?limit={self.z.REPLY_WINDOW}"])
         ended, _ = self.session_messages(("msg_11", "idle"), ("msg_10", "assistant"), ("msg_9", "user"), ("msg_8", "idle"))
         with ended:
-            (again,) = self.z.queue_represent(self.z.due_by_reply(self.RECORD))
+            (again,) = self.z.deliver(self.z.due_by_reply(self.RECORD))
             self.assertRegex(again, r"^\[E1\] \(again, un-acked since .*\) S1 asks$")
             self.z.queue_receipt([again], {"via": "api", "message": "msg_12"})  # the new wake is a new message to follow
-            self.assertEqual(self.z.queue_represent(self.z.due_by_reply(self.RECORD)), [])
+            self.assertEqual(self.z.deliver(self.z.due_by_reply(self.RECORD)), [])
 
     def test_an_acked_event_or_an_unanswering_server_shows_nothing_again(self):
         shown = self.z.queue_add(["S1 asks"])
         self.z.queue_receipt(shown, {"via": "api", "message": "msg_9"})
         down = patch.object(self.z, "opencode_api", side_effect=OSError("connection refused"))
         with down:
-            self.assertEqual(self.z.queue_represent(self.z.due_by_reply(self.RECORD)), [])
+            self.assertEqual(self.z.deliver(self.z.due_by_reply(self.RECORD)), [])
         ended, calls = self.session_messages(("msg_11", "idle"), ("msg_9", "user"))
         self.queue_sql("UPDATE wake_events SET acked = 1")
         with ended:
-            self.assertEqual(self.z.queue_represent(self.z.due_by_reply(self.RECORD)), [])
+            self.assertEqual(self.z.deliver(self.z.due_by_reply(self.RECORD)), [])
         self.assertEqual(calls, [])  # nothing waits: the server is not asked
 
     def test_a_wake_older_than_the_window_is_found_in_the_whole_list(self):
@@ -1078,7 +1078,7 @@ class WakeTests(CoordinatorCase):
         newer = [(f"msg_{i}", "assistant") for i in range(self.z.REPLY_WINDOW)]
         ended, calls = self.session_messages(*newer[:1], ("msg_idle", "idle"), *newer[1:], ("msg_old", "user"))
         with ended:
-            self.assertEqual(len(self.z.queue_represent(self.z.due_by_reply(self.RECORD))), 1)
+            self.assertEqual(len(self.z.deliver(self.z.due_by_reply(self.RECORD))), 1)
         self.assertEqual(calls[-1], f"/session/{self.RECORD['session']}/message")
 
 

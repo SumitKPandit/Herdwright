@@ -657,16 +657,8 @@ def queue_delivered(events, via=None):
         turns["running"] = True
 
 
-def queue_represent(due=due_by_turn):
-    """Un-acked events to show again (a handling turn that crashed, hit a limit or forgot never acked them), marked as
-    shown: their lines."""
-    events = queue_due(due)
-    queue_delivered(events)
-    return [event_line(e) for e in events]
-
-
 def due_by_reply(record):
-    """The re-show rule of the long-lived watcher (OpenCode), as `due` for queue_represent: an event whose wake the
+    """The re-show rule of the long-lived watcher (OpenCode), as `due` for queue_due: an event whose wake the
     coordinator's server admitted is due once a turn of its session has ended after that message entered it (an
     `idle` message follows it: the turn had the event in front of it), however long that took. A wake typed into the
     pane has no message to follow and is due REPRESENT_SECONDS after it was shown. The server is asked only while an
