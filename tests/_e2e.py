@@ -155,6 +155,11 @@ class World:
         shutil.copytree(template() / REPO, self.repo)
         shutil.copytree(template() / "origin.git", self.root / "origin.git")
         self.git("remote", "set-url", "origin", str(self.root / "origin.git"))
+        sockets = tempfile.TemporaryDirectory(prefix="hw-s-", dir="/tmp")  # a socket's path holds 104 characters at most
+        case.addCleanup(sockets.cleanup)
+        server = store.serve_socket(Path(sockets.name) / "herdr.sock", self.herdr)
+        case.addCleanup(server.server_close)
+        case.addCleanup(server.shutdown)
         self.me = self.coordinator("hw")
         case.assertEqual(shutil.which("herdr", path=self.env()["PATH"]), str(FAKES / "bin" / "herdr"))
 
@@ -459,6 +464,18 @@ class World:
         kept = self.sql("SELECT value FROM watch_memory WHERE key='turns'")
         counted = (json.loads(kept[0][0])["turn"] if kept else 0) + turns
         self.sql("INSERT OR REPLACE INTO watch_memory VALUES ('turns', ?)", json.dumps({"turn": counted, "running": False}))
+
+    def restart(self):
+        """herdr, the terminal or the Mac restarts under the workers (store.restart); the coordinator goes on."""
+        store.restart(keep=[c["HERDR_PANE_ID"] for c in self.coordinators.values()], root=self.herdr)
+
+    def herdr_state(self):
+        """The fake herdr's world, to change it under its lock."""
+        return store.locked(self.herdr)
+
+    def pane_of(self, sid):
+        """The fake pane of session `sid` as the world holds it, or None once its workspace is closed."""
+        return store.read(self.herdr)["panes"].get(self.session(sid)["pane_id"])
 
     def rest(self, name="hw"):
         """A coordinator's turn ends: it is idle, as herdr reports its runtime after a turn, and on OpenCode its

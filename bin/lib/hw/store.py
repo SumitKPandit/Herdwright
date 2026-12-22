@@ -76,7 +76,10 @@ START_DIALOGS = [
     # the one folder a worker is started with besides its worktree (claude_launch: --add-dir): a profile outside
     # Herdwright's home ($HW_PROFILE_DIR) is not covered by the trust of that home
     StartDialog("profile folder", "Yes, add it", ["down", "enter"], "accepted: the worker reads its brief and rules there"),
+    # asked by `--resume` of a large or old session, when a restarted worker is started again; the second option
+    StartDialog("resume question", "Resume full session as-is", ["down", "enter"], "the whole conversation is kept"),
 ]
+INPUT_BOX_FOOTER = "shift+tab to cycle"  # under Claude Code's input box, which is not drawn while a dialog is up
 # e.g. "You've hit your session limit · resets 3pm", "Usage limit reached · continuing automatically at …"
 LIMIT_PATTERNS = [r"hit your \w+ limit", r"usage limit reached", r"limit reached\b.*\breset"]
 # OpenCode V2 workers (`spawn runtime=opencode`), observed on v2.2.7. Each worker has its own server (`opencode serve`),

@@ -215,6 +215,11 @@ def cmd_start(args, from_hook=False):
     conn = db()
     if not non_interactive() and holds_lock():
         notes += keep_daily_copy()
+        if restored := restore_sessions(conn)[0]:
+            notes.append(
+                "brought back by a restart: "
+                + "; ".join(f"S{s['id']} NOT restarted: {problem}" if problem else f"S{s['id']} restarted with its kit" for s, problem in restored)
+            )
         start_closed_work_check()
         if folds := previous_memories():
             for path in folds:

@@ -42,6 +42,7 @@ import threading
 import time
 import types
 import urllib.request
+import uuid
 from collections import namedtuple
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -63,7 +64,7 @@ import hwuse  # noqa: E402
 
 # The code lives in parts under bin/lib/hw/, run here in this order inside this one namespace, as if written in this
 # file: a part uses any name another defines, and a test that patches a name on the loaded `hw` reaches every part.
-PARTS = ("store", "lock", "settings", "status", "tasks", "spawn", "sessions", "reports", "watch", "memory", "doctor", "board", "configure")
+PARTS = ("store", "lock", "settings", "status", "tasks", "spawn", "restore", "sessions", "reports", "watch", "memory", "doctor", "board", "configure")
 for _part in PARTS:
     _path = Path(__file__).resolve().parent / "lib" / "hw" / f"{_part}.py"
     exec(compile(_path.read_text(), str(_path), "exec"))

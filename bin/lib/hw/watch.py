@@ -122,6 +122,14 @@ def cmd_watch(args):
             for (sid,) in conn.execute("SELECT id FROM sessions WHERE status IN ('closed','failed')").fetchall():
                 alerts.pop(sid, None)
             first = not alerts.get("watching")  # this profile's first watcher
+            # before anything looks at a session: a restarted worker runs with its kit again, or is not looked at
+            restored, held = restore_sessions(conn)
+            events.extend(
+                f"S{s['id']} T{s['task_id']} {s['agent']} · brought back by a restart: "
+                + (f"NOT restarted: {problem} (it was stopped; its worktree is kept)" if problem else "restarted with its kit")
+                for s, problem in restored
+            )
+            conn.commit()
             sessions = conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user')").fetchall()
             open_prs = conn.execute(OPEN_PRS).fetchall()
             tracked = bool(sessions or open_prs)
@@ -138,10 +146,19 @@ def cmd_watch(args):
                 token_index(refresh=True)
                 token_refreshed = time.monotonic()
             for s in sessions:
+                if s["id"] in held:
+                    continue
                 try:  # one session that cannot be looked at must not hide the others
                     a = live.get(s["pane_id"])
                     state = a["agent_status"] if a else "gone"
                     key = s["id"]
+                    if alerts.get(key, {}).get("pane", s["pane_id"]) != s["pane_id"]:  # restarted
+                        if "waiting" in alerts[key]:  # on a run of the dead process, which the resumed screen still shows
+                            alerts[key]["dead_wait"] = alerts[key]["block"]
+                        # only what was the dead process's: what was read of the status file and seen of its blocks stays
+                        for dead in ("state", "waiting", "nudges", "answers_failed", "auto_last", "gone_looks", "gone_told"):
+                            alerts[key].pop(dead, None)
+                    alerts.setdefault(key, {})["pane"] = s["pane_id"]
                     if state in ("idle", "done"):
                         idle.add(key)
                     events.extend(health_events(conn, s, a, state, alerts))
@@ -738,8 +755,11 @@ def session_start_hook(data, which=None, part=None):
     the last part prints nothing, as a long checkout path needs more parts than a short one. A worker
     session gets nothing, it is not Herdwright: one spawn started (HW_SESSION), or one an install from before the
     rename started in a worktree of this repository (the same under its old name; `start` itself only names that
-    variable as not read, see old_variables_note)."""
+    variable as not read, see old_variables_note). So does a linked worktree of this repository that has no profile of
+    its own: what starts there without HW_SESSION is a worker herdr resumed bare (T533), never Herdwright."""
     if os.environ.get("HW_SESSION") or os.environ.get(OLD_VARIABLES + "SESSION"):
+        return
+    if PROFILE_DIR == (HW_HOME / "profile").resolve() and not (PROFILE_DIR / "profile.md").exists() and (HW_HOME / ".git").is_file():
         return
     if which is None:
         if data.get("session_id"):  # the hook's own word for the session, where its environment does not carry one

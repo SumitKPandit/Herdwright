@@ -199,7 +199,7 @@ def live_agents():
 
 # a session wears a hat and may carry a verdict: `verdict_tree` is the core-tree hash it is about (core_tree), `core_start`
 # the same hash when the session began. Databases from older versions keep their unused columns and tables.
-SESSION_COLUMNS = [("hat", "TEXT"), ("verdict", "TEXT"), ("verdict_tree", "TEXT"), ("plan", "TEXT"), ("core_start", "TEXT")]
+SESSION_COLUMNS = [("hat", "TEXT"), ("verdict", "TEXT"), ("verdict_tree", "TEXT"), ("plan", "TEXT"), ("core_start", "TEXT"), ("terminal_id", "TEXT")]
 
 
 def ensure_session_schema(conn):

@@ -217,6 +217,8 @@ def prompt_problem(s, redirect):
     agent, and a `working` one unless redirect (lesson: don't derail a working session)."""
     if s["external"]:
         return None, f"S{s['id']} is external (the user's own session): not prompted"
+    if problem := restore_problem(s):  # before "gone": a fresh session must not replace one that is about to be restarted
+        return "restored", problem
     state = session_agent_state(s)
     if state == "gone":
         return state, f"S{s['id']} has no live agent"

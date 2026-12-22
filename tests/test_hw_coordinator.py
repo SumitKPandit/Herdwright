@@ -1253,7 +1253,7 @@ class RelayTests(CoordinatorCase):
             calls,
             [
                 ["close", f"S{sid}", "keep-worktree"],
-                ["spawn", "20", f"repo={s['repo']}", f"base={s['base']}", f"branch={s['branch']}", f"brief={s['brief']}", "hat=plan"],
+                ["spawn", "20", f"repo={s['repo']}", f"base={s['base']}", f"branch={s['branch']}", f"brief={s['brief']}", "hat=plan", "runtime=claude"],
             ],
         )
         self.assertIn(
@@ -1271,7 +1271,7 @@ class RelayTests(CoordinatorCase):
         self.assertIn(
             f"S{sid} had no live agent: closed it, keeping its worktree; its fresh plan session did not start: it "
             f"waits for a slot (queued) (bin/hw spawn 20 repo={s['repo']} base={s['base']} branch={s['branch']} "
-            f"brief={s['brief']} hat=plan)",
+            f"brief={s['brief']} hat=plan runtime=claude)",
             self.output.getvalue(),
         )
 

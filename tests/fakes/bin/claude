@@ -4,11 +4,13 @@ bin/hw) and what its screen looks like; what the agent then does is agent.py, sh
 another runtime is a file like this one, named after its executable, reading that runtime's flags."""
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import agent  # noqa: E402
+import store  # noqa: E402
 
 VERSION = "9.9.9 (fake Claude Code)"
 # the screen, as `herdr agent read` showed Claude Code v2.1.322 on 2026-11-12: a prompt is echoed behind `❯` (its other
@@ -32,6 +34,8 @@ def launch(argv):
     p.add_argument("--model")
     p.add_argument("--effort")
     p.add_argument("--settings")
+    p.add_argument("--session-id")
+    p.add_argument("--resume")
     return vars(p.parse_args(argv)) | {"runtime": "claude"} | SCREEN
 
 
@@ -40,4 +44,7 @@ if __name__ == "__main__":
     if flags["version"]:
         print(VERSION)
         sys.exit(0)
+    if os.environ.get("FAKE_AGENT_EVENT", "start") == "start" and (session := flags["resume"] or flags["session_id"]):
+        with store.locked() as state:
+            state["panes"][os.environ["FAKE_AGENT_PANE"]]["agent"]["session"] = session
     agent.main(flags)

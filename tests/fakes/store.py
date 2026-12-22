@@ -8,6 +8,9 @@ in the background and a test acting in the foreground never tear it; `read()` on
    "workspaces": {id: {"pane": pane_id, "label": str}},
    "panes": {pane_id: {"workspace_id", "cwd", "env": {..}, "shell_pid": int|None, "foreground": [pid, ..],
                        "busy": int,                  `agent start` calls its shell still refuses (-1: all)
+                       "terminal_id": str,           new after a restart (`restart`)
+                       "resume": None | [argv..],    what herdr was told to type here after a restart
+                       "typed": [str, ..],           prompts that reached a bare shell (see `restart`)
                        "agent": None | {see new_agent},
                        "server": {"port", "pid"}, "opencode": {session id: {..}}}},   an OpenCode pane only (bin/opencode)
    "calls": [[argv..], ..]}                    every herdr command received, oldest first
@@ -17,7 +20,10 @@ import contextlib
 import fcntl
 import json
 import os
+import signal
+import socketserver
 import subprocess
+import threading
 import uuid
 from pathlib import Path
 
@@ -55,6 +61,10 @@ def agent_event(pane_id, event, payload="", env=None, root=None):
     environment. `env` is the environment of whoever makes it happen (default: this process's)."""
     pane = read(root)["panes"][pane_id]
     agent = pane["agent"]
+    if agent.get("bare"):  # herdr still lists it, but there is only a shell: what is submitted is typed into that
+        with locked(root) as state:
+            state["panes"][pane_id].setdefault("typed", []).append(payload)
+        return
     env = pane_env(pane_id, pane, env) | {"FAKE_AGENT_EVENT": event, "FAKE_AGENT_PAYLOAD": payload}
     subprocess.run([agent["kind"], *agent["argv"]], cwd=pane["cwd"], env=env, check=True)
 
@@ -72,8 +82,58 @@ def new_pane(state, cwd, env=None, label="", shell_pid=None, busy=0):
     state["next"] += 1
     pane = f"{ws}:p1"
     state["workspaces"][ws] = {"pane": pane, "label": label}
-    state["panes"][pane] = {"workspace_id": ws, "cwd": str(cwd), "env": dict(env or {}), "shell_pid": shell_pid, "foreground": [], "busy": busy, "agent": None}
+    state["panes"][pane] = {"workspace_id": ws, "cwd": str(cwd), "env": dict(env or {}), "shell_pid": shell_pid, "foreground": [], "busy": busy, "agent": None, "resume": None, "terminal_id": terminal_id()}
     return ws, pane
+
+
+def terminal_id():
+    return f"term_{uuid.uuid4().hex[:12]}"
+
+
+def restart(keep=(), root=None):
+    """herdr, the terminal or the Mac restarts: every pane but those in `keep` (the coordinator's) keeps its id and folder,
+    gets a new terminal, loses its environment and processes, and herdr types what it was told to resume there
+    (`resume_argv`), else the agent's own plain resume, with none of the flags it was started with."""
+    with locked(root) as state:
+        for pane_id, pane in state["panes"].items():
+            if pane_id in keep:
+                continue
+            state.setdefault("disk", {}).update(pane.pop("opencode", {}))  # OpenCode keeps its sessions on disk
+            if server := pane.pop("server", None):
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(os.getpgid(server["pid"]), signal.SIGTERM)
+            pane.update(terminal_id=terminal_id(), env={}, foreground=[])
+            agent = pane["agent"]
+            if not agent:
+                continue
+            agent.update(seq=0, status="idle", dialog=None, unsent=None, queued=[], paused=False)
+            if pane["resume"] == ["true"]:
+                agent.update(bare=True, status="unknown", argv=[])
+            else:
+                agent["argv"] = ["--session" if agent["kind"] == "opencode" else "--resume", agent["session"]]
+
+
+def serve_socket(path, root):
+    """herdr's socket, for the one method `bin/hw` calls on it: `pane.report_agent_session`, whose `resume_argv` is what a
+    restart types into the pane. Returns the server (the caller shuts it down)."""
+
+    class Request(socketserver.StreamRequestHandler):
+        def handle(self):
+            request = json.loads(self.rfile.readline())
+            params = request["params"]
+            with locked(root) as state:
+                state["calls"].append(["socket", request["method"], params["pane_id"]])
+                pane = state["panes"].get(params["pane_id"])
+                if pane:
+                    pane["resume"] = params.get("resume_argv")
+                    pane["report"] = params
+            answer = {"result": {"type": "ok"}} if pane else {"error": {"code": "pane_not_found"}}
+            self.wfile.write((json.dumps({"id": request["id"]} | answer) + "\n").encode())
+
+    server = socketserver.ThreadingUnixStreamServer(str(path), Request)
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    (home(root) / "socket").write_text(str(path))
+    return server
 
 
 def new_agent(name, kind, argv):
@@ -148,7 +208,7 @@ def agent_record(pane_id, pane):
 
 def pane_record(pane_id, pane):
     """The pane as `herdr pane get` / `pane list` print it."""
-    out = {"pane_id": pane_id, "workspace_id": pane["workspace_id"], "cwd": pane["cwd"]}
+    out = {"pane_id": pane_id, "workspace_id": pane["workspace_id"], "cwd": pane["cwd"], "terminal_id": pane["terminal_id"]}
     if pane["agent"]:
         out |= {k: v for k, v in agent_record(pane_id, pane).items() if k in ("agent", "agent_status", "agent_session")}
     return out

@@ -55,11 +55,16 @@ def worker_connectors_off(hat, repo=None):
     return off
 
 
-def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None, plan=None, brief=None, repo=None):
+def claude_settings_file(agent):
+    """The `claude --settings` file of a worker: its own, so a running process that names it has that worker's kit."""
+    return PROFILE_DIR / ".cache" / "hats" / f"{agent}-settings.json"
+
+
+def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None, plan=None, repo=None):
     """What a hat session starts with, written under profile/.cache/hats/: the rules (worker rules and the hat's
-    charter), the hat's deny policy (bin/hw-deny as a Claude hook, or as an OpenCode plugin when `runtime` is
-    opencode) and what compacts its context in place (hwcompact), which names its `brief` and `plan`. Returns the kit
-    for claude_launch or start_opencode, plus the env that identifies the session to its hooks and scripts.
+    charter) and the hat's deny policy (bin/hw-deny as a Claude hook, or as an OpenCode plugin when `runtime` is
+    opencode). Returns the kit for claude_launch or start_opencode, plus the env that identifies the session to its
+    hooks and scripts.
     OpenCode: the kit's directory is the OPENCODE_CONFIG_DIR of the worker's own server. Its AGENTS.md (the rules) is
     loaded as OpenCode's global instruction file, next to the repository's own AGENTS.md, which is never touched."""
     out = PROFILE_DIR / ".cache" / "hats"
@@ -85,25 +90,16 @@ def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_p
         identity["HW_PLAN"] = writes[0]  # an AI-DLC plan session's guard lets it write its plan and the context (hwdeny)
     env = [f"{k}={v}" for k, v in (identity | hwlib.NO_BYTECODE).items()]  # no `__pycache__/` from a worker's test runs
     deny_tools = worker_deny_tools()
-    status = STATUS_DIR / f"S{sid}.log"
-    reread = hwcompact.reread(brief, plan, status)
     if runtime == "opencode":
         config_dir = hwdeny.opencode_plugin(out / f"{agent}-opencode", HW_HOME, identity, deny_tools)
         (config_dir / "AGENTS.md").write_text(rules + "\n\n" + OPENCODE_RULES_NOTE)
-        hwcompact.opencode_plugin(config_dir, reread, status)
-        kit["opencode_config"] = config_dir
         kit["opencode_server"] = private_server(config_dir / "server.log")
         env += [f"OPENCODE_CONFIG_DIR={config_dir}", f"OPENCODE_PASSWORD={kit['opencode_server']['password']}"]
     else:
         kit["connectors_off"] = worker_connectors_off(hat, repo)
-        kit["claude_settings"] = out / f"{agent}-settings.json"
+        kit["claude_settings"] = claude_settings_file(agent)
         kit["claude_settings"].write_text(
-            json.dumps(
-                hwcompact.claude_settings(
-                    hwdeny.claude_settings(HW_HOME, CLAUDE_TOOLS_OFF + deny_tools, [c for c in kit["connectors_off"] if c != CLAUDE_IN_CHROME]), reread
-                ),
-                indent=2,
-            )
+            json.dumps(hwdeny.claude_settings(HW_HOME, CLAUDE_TOOLS_OFF + deny_tools, [c for c in kit["connectors_off"] if c != CLAUDE_IN_CHROME]), indent=2)
             + "\n"
         )
     return kit, env
@@ -168,8 +164,9 @@ def opencode_canary(server, session, program=hwdeny.CANARY_COMMAND, plugin="deny
     return f"the canary call `{command}` was not denied (status {state.get('status')}): the {plugin} is not live"
 
 
-def opencode_session(server, directory, title, model, variant):
-    """Wait for an OpenCode server that was just started, then create a session in `directory`: with `model`
+def opencode_session(server, directory, title, model, variant, session=None):
+    """Wait for an OpenCode server that was just started, then create a session in `directory` (with `session`, an
+    earlier one, create none): with `model`
     ("provider/model") and `variant` when they are set, else with none, which leaves the choice to OpenCode. Returns
     (the session id or None, "" or why it is not the configured session). Raises OSError when the server does not
     answer in OPENCODE_SERVER_SECONDS."""
@@ -182,6 +179,8 @@ def opencode_session(server, directory, title, model, variant):
             if time.monotonic() > deadline:
                 raise
             time.sleep(1)
+    if session:
+        return session, ""
     body = {"location": {"directory": str(directory)}, "title": title}
     if model:
         provider, _, name = model.partition("/")
@@ -193,11 +192,12 @@ def opencode_session(server, directory, title, model, variant):
     return created["id"], ""
 
 
-def start_opencode(agent, pane_id, worktree, kit, model, variant):
+def start_opencode(agent, pane_id, worktree, kit, model, variant, session=None):
     """Start an OpenCode worker: its own server as a background job of its pane (it ends with the pane), a session
-    created with `model` and `variant`, the canary, then the TUI attached to that session. Returns (the OpenCode
+    created with `model` and `variant` (or `session`, the one a restarted worker had), the canary, then the TUI attached to that session. Returns (the OpenCode
     session id or None, "" or why the worker must not get its brief). The TUI is not started for a worker whose guard
     is not proven."""
+    time.sleep(SPAWN_SHELL_SECONDS)
     server = kit["opencode_server"]
     port = server["url"].rsplit(":", 1)[1]
     serve = hwrunner.run_in_pane(
@@ -205,12 +205,10 @@ def start_opencode(agent, pane_id, worktree, kit, model, variant):
     )  # the log names a plugin that failed to load
     if serve.returncode:
         die(f"command failed: {' '.join(serve.args)}\n{serve.stdout}{serve.stderr}")
-    session = None
     try:
-        session, problem = opencode_session(server, worktree, agent, model, variant)
+        session, problem = opencode_session(server, worktree, agent, model, variant, session)
         if problem or (problem := opencode_canary(server, session)):
             return session, problem
-        hwcompact.opencode_buffer(kit["opencode_config"], opencode_api(server, "GET", "/model"), model)  # before its brief
     except (OSError, ValueError, KeyError, TypeError) as e:
         return session, f"its OpenCode server at {server['url']} failed ({type(e).__name__}: {e}); its log: {server['log']}"
     r = hwrunner.start_opencode(agent, pane_id, OPENCODE_START_TIMEOUT_MS, ["--server", server["url"], "--auto", "--session", session])
@@ -222,7 +220,27 @@ def start_opencode(agent, pane_id, worktree, kit, model, variant):
 def start_dialog_on_screen(agent):
     """The one of START_DIALOGS the agent's screen shows, or None."""
     screen = hwrunner.read_screen(agent).stdout
+    if INPUT_BOX_FOOTER in screen:  # no dialog is up: a resumed conversation on screen may quote one
+        return None
     return next((d for d in START_DIALOGS if d.text in screen), None)
+
+
+def start_claude_agent(agent, pane_id, launch):
+    """`agent start` for a Claude worker, its startup dialogs answered: (herdr's result, the dialogs answered, "" or why
+    it is not ready)."""
+    r = start_in_free_shell(lambda: hwrunner.start_claude(agent, pane_id, launch))
+    dialogs, ready = [], False
+    if r.returncode == 0 or "agent_not_ready" in r.stderr:
+        dialogs, ready = answer_start_dialogs(agent, started=r.returncode == 0)
+    return r, dialogs, "" if ready else f"agent start did not report ready (pane {pane_id}). Inspect with: herdr agent read {agent}\n{r.stderr}"
+
+
+def create_workspace(t, repo, worktree, env):
+    """A new herdr workspace in `worktree` for a session of task `t`, its pane carrying `env`: (workspace id, pane id)."""
+    label = f"T{t['id']} {t['ticket'] or ''} {repo}".strip()
+    args = ["workspace", "create", "--cwd", str(worktree), "--label", label, "--no-focus", *[a for e in env for a in ("--env", e)]]
+    ws = herdr_json(args)["result"]
+    return ws["workspace"]["workspace_id"], ws["root_pane"]["pane_id"]
 
 
 def answer_start_dialogs(agent, started, seconds=60):
@@ -539,17 +557,14 @@ def cmd_spawn(args):
 
     # 2. herdr workspace + agent CLI
     require_lock()
-    kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch, analyst_paths, plan, brief, kv["repo"])
-    label = f"T{tid} {t['ticket'] or ''} {kv['repo']}".strip()
-    ws = herdr_json(["workspace", "create", "--cwd", str(worktree), "--label", label, "--no-focus", *[a for e in env for a in ("--env", e)]])["result"]
-    ws_id, pane_id = ws["workspace"]["workspace_id"], ws["root_pane"]["pane_id"]
-    runtime_session = None
+    kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch, analyst_paths, plan, kv["repo"])
+    ws_id, pane_id = create_workspace(t, kv["repo"], worktree, env)
     if runtime == "opencode":
-        time.sleep(SPAWN_SHELL_SECONDS)
         runtime_session, failure = start_opencode(agent, pane_id, worktree, kit, model, effort)
     else:
-        launch = claude_launch(agent, model, effort, kit)
-        r = start_in_free_shell(lambda: hwrunner.start_claude(agent, pane_id, launch))
+        runtime_session = str(uuid.uuid4())  # named by us, so a restart can resume it
+        launch = [*claude_launch(agent, model, effort, kit), "--session-id", runtime_session]
+        r, dialogs, failure = start_claude_agent(agent, pane_id, launch)
         if "agent_pane_busy" in r.stderr:  # nothing ran in the pane: no session to keep, nothing to inspect (T367 plan, Decision 3)
             hwrunner.close_workspace(ws_id)
             failure = f"FAILED to start: the shell of pane {pane_id} never became available in {PANE_SHELL_SECONDS} s"
@@ -557,16 +572,14 @@ def cmd_spawn(args):
             touch_task(conn, tid)
             conn.commit()
             die(f"{failure}; its workspace {ws_id} is closed, no session is recorded, the worktree is kept. Spawn again")
-        dialogs, ready = [], False
-        if r.returncode == 0 or "agent_not_ready" in r.stderr:
-            dialogs, ready = answer_start_dialogs(agent, started=r.returncode == 0)
         for dialog in dialogs:
             print(f"startup dialog: {dialog.name}: {dialog.note}")
-        failure = "" if ready else f"agent start did not report ready (pane {pane_id}). Inspect with: herdr agent read {agent}\n{r.stderr}"
+    # an OpenCode worker that failed its start checks is never briefed, so there is nothing of it to bring back
+    terminal = None if failure and runtime == "opencode" else resume_nothing(pane_id, runtime, runtime_session)
     ts = now()
     cur = conn.execute(
         "INSERT INTO sessions(id,task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,claude_session_id,status,"
-        "model,effort,brief,scratch,hat,plan,core_start,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "model,effort,brief,scratch,hat,plan,core_start,terminal_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             sid,
             tid,
@@ -587,6 +600,7 @@ def cmd_spawn(args):
             hat,
             str(plan),
             session_start_state(conn, hat, worktree, scratch, plan),
+            terminal,
             ts,
             ts,
         ),

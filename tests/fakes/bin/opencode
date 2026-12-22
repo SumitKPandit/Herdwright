@@ -199,6 +199,7 @@ def serve(port):
     server = ThreadingHTTPServer(("127.0.0.1", port), Api)
     with store.locked() as state:
         state["panes"][Api.pane]["server"] = {"port": port, "pid": os.getpid()}
+        state["panes"][Api.pane]["opencode"] = dict(state.get("disk", {}))
 
     def pane_alive():
         try:

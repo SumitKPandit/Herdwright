@@ -111,6 +111,14 @@ assistant, not a team server: one profile, one coordinator.
 - **Workers cannot post outward**: outward commands and the tools listed under `worker.deny_tools` are denied to them,
   and the profile template lists the write tools of one tracker and wiki connector.
   <!-- test: test_hw_deny.py::DecideTests.test_outward_commands_are_denied_by_prefix_whatever_the_program_path_or_env; test_hw_assign.py::RenderedPolicyTests.test_claude_settings_deny_the_tools_the_profile_names; test_hw_release.py::TemplateDenyTests.test_a_session_built_from_the_template_denies_the_tracker_and_wiki_write_tools -->
+- **A worker brought back by a restart keeps its rules and guards.** After herdr, the terminal or the Mac restarts,
+  herdr would resume an agent with none of the flags a worker started with. Herdwright tells it to resume nothing in a
+  worker's pane; the watcher, or `start`, then starts the worker again in a new pane as `spawn` did (rules, hooks,
+  permission mode, model, effort, environment; on OpenCode a new private server whose guard is proven again), on the
+  same conversation, with its worktree as it was. Nothing prompts it before. One that cannot be started is stopped,
+  named once, and its session closed with the worktree kept. In a worktree of Herdwright itself, a worker resumed
+  bare is not given the coordinator's manual or start.
+  <!-- test: test_hw_restore.py::RestartTests.test_spawn_tells_the_runner_to_resume_nothing; test_hw_restore.py::RestartTests.test_a_claude_worker_comes_back_with_its_whole_kit_and_conversation; test_hw_restore.py::RestartTests.test_an_opencode_worker_comes_back_with_its_guard_and_session; test_hw_restore.py::RestartTests.test_a_bare_resume_is_stopped_and_restarted; test_hw_restore.py::RestartTests.test_a_command_refused_before_is_refused_after; test_hw_restore.py::RestartTests.test_a_process_that_kept_its_kit_is_left_running; test_hw_restore.py::RestartTests.test_a_restart_that_fails_leaves_nothing_running_and_says_so_once; test_hw_restore.py::RestartTests.test_a_pane_in_another_folder_is_left_alone; test_hw_restore.py::RestartTests.test_the_resume_question_keeps_the_full_conversation; test_hw_restore.py::PromptTests.test_prompt_and_relay_refuse_a_worker_not_yet_restarted; test_hw_restore.py::PromptTests.test_an_unread_answer_reaches_only_the_restarted_worker; test_hw_restore.py::StartTests.test_start_restarts_and_names_them_in_one_line; test_hw_restore.py::StartTests.test_a_read_only_start_restarts_nothing; test_hw_restore.py::StartTests.test_a_linked_worktree_without_a_profile_gets_no_start_or_manual -->
 - **One coordinator per profile**: a second session cannot take the profile's lock silently.
   <!-- test: test_e2e_loop.py::Lock.test_a_second_coordinator_cannot_take_the_lock_silently -->
 - **Work that stands still is noticed.** Nothing moved for 15 minutes (no new event or question, no task or session
