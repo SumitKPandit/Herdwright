@@ -132,7 +132,7 @@ def plan_file_problem(repo, head, sha):
     on the added lines: `<path>:<line>`, never the value."""
     options = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "-U0"]
     command = ["git", "-C", str(repo), "-c", "core.quotePath=false", "diff", *options, head, sha, "--", hwlib.CHANGE_FOLDERS]
-    diff = hwlib.run_bounded(command, errors="replace")  # a plan file need not be UTF-8
+    diff = hwlib.run_bounded(command)
     if not diff.ok:
         return (
             f"the pass on record ran on {head[:10]}, which cannot be compared here, so the plan files added since are not "
