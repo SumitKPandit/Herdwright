@@ -226,8 +226,9 @@ Rule: each look reads a session's unread reports (`reports`, saved by `hw-employ
 state; a report wins and the screen only adds what it lacks (`block_known`). A QUESTION or BLOCKED reported this turn
 makes the screen's next block of that kind, with no more items, its copy, whatever its words (`status_copy`: workers
 summarise the report, the screen drops code marks and wraps); a turn end clears it, and a report read after its turn was
-settled counts for no turn (it would swallow the next turn's block). DONE is not paired: only its screen
-copy carries Follow-ups and Learnings (T370); `record_block` keeps Follow-ups and Learnings as `follow-ups` and `learnings` events `S<sid>: <text>` ("none", "None.", "-", "N/A" are not kept) and the
+settled counts for no turn (it would swallow the next turn's block). DONE is not paired; `report done` saves its
+Follow-ups and Learnings as records after it (`report_blocks` joins them). A `waiting` report is the wait itself
+(`log_wait`): its turn is no lapse. `record_block` keeps Follow-ups and Learnings as `follow-ups` and `learnings` events `S<sid>: <text>` ("none", "None.", "-", "N/A" are not kept) and the
 Summary on `sessions.summary` (T375). Every agent's state is taken once at the top of a look
 (`live_agents`) and its screen is read later, so before judging an idle/done turn from the screen the look takes
 the state again: if `state_change_seq` moved during the screen reads, it judges nothing and leaves the change to the

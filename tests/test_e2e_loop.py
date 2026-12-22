@@ -516,7 +516,7 @@ class Watch(LoopCase):
             BRANCH,
             turns=[
                 [
-                    {"report": ["done", "Added the greeting", "--pr", "none", "--qa", "ran the page"]},
+                    {"report": ["done", "Added the greeting", "--pr", "none", "--qa", "ran the page", "--follow-ups", "none", "--learnings", "none"]},
                     {
                         "block": "DONE",
                         "text": "Summary: Added a greeting to the home page\nPR: not raised\nQA: ran the page, saw hello\nLearnings: run make before the tests",

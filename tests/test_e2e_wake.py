@@ -259,7 +259,7 @@ class WhoIsWoken(DaemonCase):
     def test_a_finished_builds_done_wakes_nobody_once_review_and_qa_started(self):
         self.taken_care_of([])
 
-    REPORTED = {"report": ["done", "Added the greeting", "--pr", "none", "--qa", "ran the page"]}
+    REPORTED = {"report": ["done", "Added the greeting", "--pr", "none", "--qa", "ran the page", "--follow-ups", "none", "--learnings", "none"]}
 
     def test_a_done_whose_report_came_first_keeps_its_learnings_and_follow_ups(self):
         """The order a worker's rules give: `report done`, which holds neither, then the block (QA S1699)."""

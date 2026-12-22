@@ -190,15 +190,27 @@ class ReportTests(ProfileCase):
 
     def test_a_report_is_saved_for_the_session_of_this_pane(self):
         self.assertEqual(run("report", "needs-decision", "Red or blue?", "Round or square?")[0], 0)
-        self.assertEqual(run("report", "done", "built", "--pr", "none", "--qa", "ran it")[0], 0)
+        done = ("done", "built", "--pr", "none", "--qa", "ran it", "--follow-ups", "docs", "--learnings", "none")
+        self.assertEqual(run("report", *done)[0], 0)
+        self.assertEqual(run("report", "waiting", "the suite")[0], 0)
         self.assertEqual(
             self.saved(),
-            [(1, "needs-decision", "Red or blue?", None, None), (1, "needs-decision", "Round or square?", None, None), (1, "done", "built", "none", "ran it")],
+            [
+                (1, "needs-decision", "Red or blue?", None, None),
+                (1, "needs-decision", "Round or square?", None, None),
+                (1, "done", "built", "none", "ran it"),
+                (1, "follow-ups", "docs", None, None),
+                (1, "learnings", "none", None, None),
+                (1, "waiting", "the suite", None, None),
+            ],
         )
 
     def test_a_report_it_cannot_use_is_refused_with_the_reason_and_not_saved(self):
         done = ("done", "built", "--pr", "none", "--qa", "ran it")
         for argv, said in (
+            (("learnings", "x"), "needs-decision"),  # a note comes with `done` only
+            (("waiting",), "text"),
+            (("waiting", "the suite", "--learnings", "x"), "only `done`"),
             (("finished", "built"), "needs-decision"),  # names the kinds there are
             (("blocked",), "text"),
             (("blocked", "  "), "text"),
@@ -213,6 +225,28 @@ class ReportTests(ProfileCase):
             with self.subTest(argv=argv):
                 code, _, err = run("report", *argv)
                 self.assertEqual((code, said in err), (1, True), err)
+        self.assertEqual(self.saved(), [])
+
+    def test_done_takes_follow_ups_and_learnings_and_refuses_without_them(self):
+        done = ("done", "built", "--pr", "none", "--qa", "ran it")
+        for given in ((), ("--follow-ups", "x"), ("--learnings", "y"), ("--follow-ups", "x", "--learnings", " ")):
+            code, _, err = run("report", *done, *given)
+            self.assertEqual((code, "--follow-ups and --learnings" in err), (1, True), err)
+        self.assertEqual(self.saved(), [])
+        for follow_ups, learnings in (("docs left", "run it alone"), ("none", "none")):
+            self.assertEqual(run("report", *done, "--follow-ups", follow_ups, "--learnings", learnings)[0], 0)
+        z = _load.load("hw")
+        with emp.database() as conn:
+            session = conn.execute("SELECT * FROM sessions").fetchone()
+            for block in z.report_blocks(conn.execute("SELECT * FROM reports ORDER BY id").fetchall()):
+                z.keep_notes(conn, session, block)
+            notes = [tuple(r) for r in conn.execute("SELECT kind, text FROM events WHERE kind IN ('follow-ups','learnings') ORDER BY id")]
+        self.assertEqual(notes, [("follow-ups", "S1: docs left"), ("learnings", "S1: run it alone")])
+
+    def test_blocked_and_waiting_take_one_text(self):
+        for kind in ("blocked", "waiting"):
+            code, _, err = run("report", kind, "a", "b", "c")
+            self.assertEqual((code, "one pair of quotes" in err), (1, True), err)
         self.assertEqual(self.saved(), [])
 
     def test_a_worker_reports_only_for_its_own_session(self):

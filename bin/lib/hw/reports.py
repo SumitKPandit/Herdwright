@@ -8,6 +8,7 @@ MESSAGE_START = re.compile(rf"^\s*({hwagents.screen_patterns('message_start')})"
 INPUT_BOX = re.compile(rf"^({hwagents.screen_patterns('input_box')})")  # with the footer under it, all the screen shows after a turn's end
 BLOCK_MAX_LINES = 80  # a marker with more text than this after it is old output, not a final report
 DONE_FIELDS = ("Summary", "Branch", "PR", "QA", "Follow-ups", "Learnings")
+NOTE_FIELDS = {"follow-ups": "Follow-ups", "learnings": "Learnings"}  # a report's kind, a DONE's field, an event's kind
 NO_QA = re.compile(r"^\W*(none|n/?a|not (run|done|tested)|skipped|no qa|-)?\W*$", re.I)
 # A PR URL named in prose (the Summary): only a GitHub PR URL counts there (the shape bin/hw-pr
 # validates), or any https link in the summary would be registered as the task's PR. The PR: field
@@ -78,9 +79,13 @@ def report_blocks(reports):
     for r in reports:
         if r["kind"] == "blocked":
             out.append({"kind": "BLOCKED", "items": [r["text"]], "fields": {}, "text": r["text"]})
+        elif r["kind"] == "waiting":
+            out.append({"kind": "WAITING", "items": [], "fields": {}, "text": r["text"]})
         elif r["kind"] == "done":
             fields = {"Summary": r["text"], "PR": r["pr"] or "", "QA": r["qa"] or ""}
             out.append({"kind": "DONE", "items": [], "fields": fields, "text": r["text"]})
+        elif r["kind"] in NOTE_FIELDS and out and out[-1]["kind"] == "DONE":  # saved right after its `done`
+            out[-1]["fields"][NOTE_FIELDS[r["kind"]]] = r["text"]
     return out
 
 
@@ -95,6 +100,11 @@ def status_events(conn, s, alerts, events, turn_open=True):
             seen = alerts.setdefault(s["id"], {})
             seen["nudges"] = 0
             seen.pop("lapse", None)
+            if block["kind"] == "WAITING":  # nothing to tell: held until the stall limit (health_events)
+                seen["reported_wait"] = turn_open
+                log_wait(conn, s, seen, block["text"])
+                continue
+            seen.pop("waiting", None)
             report = report_block(conn, s, block, asked_again(conn, s, block, seen, from_status=True), alerts)
             if turn_open and block["kind"] in ("QUESTION", "BLOCKED"):  # this turn's asking, for status_copy
                 asked = seen.setdefault("status_asked", {})
@@ -106,6 +116,11 @@ def status_events(conn, s, alerts, events, turn_open=True):
     except Exception:
         conn.rollback()
         raise
+
+
+def log_wait(conn, s, seen, text):
+    seen["waiting"] = " ".join(text.split())
+    log_event(conn, s["task_id"], "waiting", f"S{s['id']} waiting: {seen['waiting']}")
 
 
 def same_words(text):
@@ -222,7 +237,7 @@ def keep_notes(conn, s, block):
     called for a screen block already recorded from a `done` report, which holds neither."""
     if block["kind"] != "DONE":
         return
-    for kind, field in (("follow-ups", "Follow-ups"), ("learnings", "Learnings")):
+    for kind, field in NOTE_FIELDS.items():
         said = block["fields"].get(field, "").strip()
         if said.rstrip(".").lower() in ("", "none", "-", "n/a"):
             continue
@@ -312,11 +327,14 @@ def settle_turn(conn, s, screen, alerts, line, seq, recent, said):
     seen = alerts.setdefault(s["id"], {})
     asked = seen.pop("status_asked", {})  # a turn end closes the turn's asking
     block = parse_block(recent or screen)
+    if seen.pop("reported_wait", False):
+        seen.pop("lapse", None)
+        return None
     wait = turn_wait(s, block, said)
     if wait and wait["fingerprint"] != seen.get("dead_wait"):  # this turn's wait, whatever its words
         seen.pop("lapse", None)
-        seen["block"], seen["nudges"], seen["waiting"] = wait["fingerprint"], 0, " ".join(wait["text"].split())
-        log_event(conn, s["task_id"], "waiting", f"S{s['id']} waiting: {seen['waiting']}")
+        seen["block"], seen["nudges"] = wait["fingerprint"], 0
+        log_wait(conn, s, seen, wait["text"])
         return None
     seen.pop("waiting", None)  # this turn did not end with a wait: an old one still on screen is over
     if block and block["kind"] != "WAITING" and seen.get("block") != block["fingerprint"]:

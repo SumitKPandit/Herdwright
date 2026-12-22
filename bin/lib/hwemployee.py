@@ -153,10 +153,10 @@ def hat_charter(hat):
 
 # ---------------------------------------------------------------- report
 
-REPORT_KINDS = ("needs-decision", "blocked", "done")
+REPORT_KINDS = ("needs-decision", "blocked", "waiting", "done")
 
 
-def report(conn, sid, kind, texts, pr=None, qa=None):
+def report(conn, sid, kind, texts, pr=None, qa=None, follow_ups=None, learnings=None):
     """Save what session `sid` reports, one record per text, for the watcher to act on. A report it cannot use is
     refused with the reason, and nothing is saved."""
     texts = [t.strip() for t in texts]
@@ -165,18 +165,23 @@ def report(conn, sid, kind, texts, pr=None, qa=None):
         problem = f"the kind is one of {', '.join(REPORT_KINDS)}, not {kind!r}"
     elif not texts or not all(texts):
         problem = "the report needs its text, and no text may be empty"
+    elif kind != "needs-decision" and len(texts) > 1:
+        problem = f"`{kind}` takes one text: put it in one pair of quotes"
     elif kind != "done":
-        problem = None if pr is None and qa is None else "only `done` takes --pr and --qa"
-    elif len(texts) > 1:
-        problem = "`done` takes one text, the summary: put it in one pair of quotes"
+        problem = None if pr is qa is follow_ups is learnings is None else "only `done` takes --pr, --qa, --follow-ups and --learnings"
     elif not re.fullmatch(r"none|https?://\S+", pr or ""):
         problem = f"`done` needs --pr with the pull request's URL or `none`, not {pr!r}"
     elif not (qa or "").strip():
         problem = "`done` needs --qa: what you verified and how"
+    elif not ((follow_ups or "").strip() and (learnings or "").strip()):
+        problem = "`done` needs --follow-ups and --learnings: what is left, and what a future engineer would want, or `none`"
     if problem:
         raise FinishRefused(problem)
     at = datetime.now().strftime("%Y-%m-%d %H:%M")
-    conn.executemany("INSERT INTO reports(session_id, kind, text, pr, qa, at) VALUES (?,?,?,?,?,?)", [(sid, kind, t, pr, qa, at) for t in texts])
+    rows = [(sid, kind, t, pr, qa, at) for t in texts]
+    if kind == "done":  # its notes are records of their own, after it
+        rows += [(sid, note, said.strip(), None, None, at) for note, said in (("follow-ups", follow_ups), ("learnings", learnings))]
+    conn.executemany("INSERT INTO reports(session_id, kind, text, pr, qa, at) VALUES (?,?,?,?,?,?)", rows)
 
 
 # ---------------------------------------------------------------- finish

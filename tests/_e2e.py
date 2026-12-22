@@ -52,7 +52,7 @@ def done(summary, qa, pr="not raised", branch="task/demo"):
     """Acts of a worker reporting it is done: `report done`, then the HW:DONE block."""
     url = pr if pr.startswith("http") else "none"
     return [
-        {"report": ["done", summary, "--pr", url, "--qa", qa]},
+        {"report": ["done", summary, "--pr", url, "--qa", qa, "--follow-ups", "none", "--learnings", "none"]},
         {"block": "DONE", "text": f"Summary: {summary}\nBranch: {branch}  Commits: abc1234\nPR: {pr}\nQA: {qa}\nFollow-ups: none\nLearnings: none"},
     ]
 

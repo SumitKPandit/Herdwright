@@ -5,8 +5,9 @@ Usage
   hw-employee skill list|show <name> [--hat H]   print a skill (the hat's, then the shared ones; the hat defaults to $HW_HAT;
       in an AI-DLC worktree, $HW_WORKTREE, the lifecycle skills the hat follows there)
   hw-employee hats                               the hats and the problems, if any, in their manifests
-  hw-employee report needs-decision "<question>"... | blocked "<what you need>" |
+  hw-employee report needs-decision "<question>"... | blocked "<what you need>" | waiting "<what you wait on>" |
                      done "<summary>" --pr <url|none> --qa "<what you verified and how>"
+                          --follow-ups "<what is left|none>" --learnings "<facts about the repo|none>"
       save what this session reports, for Herdwright's watcher to act on; a report it cannot use is refused with the
       reason. A session reports only for itself (known from its herdr pane).
   hw-employee finish [--verdict clean|blockers] [--draft FILE] [--remove-untracked] [--as-hw --session S<id>]
@@ -71,7 +72,7 @@ def cmd_finish(args):
 
 def cmd_report(args):
     with emp.database() as conn:
-        emp.report(conn, emp.target_session(conn), args.kind, args.text, args.pr, args.qa)
+        emp.report(conn, emp.target_session(conn), args.kind, args.text, args.pr, args.qa, args.follow_ups, args.learnings)
     print(f"saved: {args.kind}")
 
 
@@ -116,6 +117,8 @@ def build_parser():
     s.add_argument("text", nargs="*")
     s.add_argument("--pr")
     s.add_argument("--qa")
+    s.add_argument("--follow-ups")
+    s.add_argument("--learnings")
     s = add("answers", cmd_answers)
     s.add_argument("--task", action="store_true")
     s = add("finish", cmd_finish)

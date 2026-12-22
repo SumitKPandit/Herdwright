@@ -1933,7 +1933,9 @@ class HwTests(unittest.TestCase):
         conn, _, alerts = self.reported(("blocked", "need a login"))
         self.assertEqual(self.questions(conn), ["BLOCKED: need a login"])
         self.assertEqual(self.look_at_reports(conn, alerts), [])
-        _load.report(self.root, "done", "Added the label", "--pr", "https://github.com/o/r/pull/3", "--qa", "ran it")
+        _load.report(
+            self.root, "done", "Added the label", "--pr", "https://github.com/o/r/pull/3", "--qa", "ran it", "--follow-ups", "none", "--learnings", "none"
+        )
         (event,) = self.look_at_reports(conn, alerts)
         for part in ("report: HW:DONE", "Added the label", "ran it"):
             self.assertIn(part, event)
@@ -2000,6 +2002,23 @@ class HwTests(unittest.TestCase):
         look(3, "HW:QUESTION\n1. Should the button be red or blue?\n")
         look(5, "HW:QUESTION\n1. Round or square corners?\n")  # the next turn asks only on its screen
         self.assertIn("Round or square corners?", self.questions(self.z.db()))
+
+    def test_a_reported_wait_is_logged_once_and_neither_nudged_nor_told(self):
+        conn = self.reporting()
+        _load.report(self.root, "waiting", "the full\nsuite")
+        alerts = {}
+        self.assertEqual(self.look_at_reports(conn, alerts), [])
+        self.assertEqual(self.turn("⏺ Started the run." + self.INPUT_BOX, alerts, 4), (None, None, []))
+        self.assertEqual(self.look_at_reports(conn, alerts), [])
+        self.assertEqual(self.waits_logged(), ["S1 waiting: the full suite"])
+        conn.execute("UPDATE sessions SET created_at='2000-01-01 00:00'")
+        s = conn.execute("SELECT * FROM sessions").fetchone()
+        with patch.object(self.z, "output_files_since", return_value=0), patch.object(self.z, "note_session_id"):
+            (stall,) = self.z.health_events(conn, s, None, "idle", alerts)
+            self.assertIn("STALL: waiting on the full suite, ", stall)
+            self.assertEqual(self.z.health_events(conn, s, None, "idle", alerts), [])
+        self.assertEqual(self.turn("⏺ The run passed." + self.INPUT_BOX, alerts, 5)[1][0], "nudge")  # a turn with no report
+        self.assertNotIn("waiting", alerts[1])
 
     def test_watch_tells_a_report_while_the_worker_works(self):
         self.reporting()

@@ -141,7 +141,7 @@ class StopGuardTests(AssignDb):
     def report_done(self):
         with patch.object(emp, "target_session", lambda *a, **k: 1):
             self.assertEqual(run("report", "needs-decision", "x")[0], 0)
-            self.assertEqual(run("report", "done", "built", "--pr", "none", "--qa", "ran it")[0], 0)
+            self.assertEqual(run("report", "done", "built", "--pr", "none", "--qa", "ran it", "--follow-ups", "none", "--learnings", "none")[0], 0)
 
     def test_a_turn_that_reported_done_without_finish_is_blocked_and_after_finish_it_is_not(self):
         self.seed("build")
