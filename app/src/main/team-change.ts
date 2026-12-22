@@ -50,6 +50,10 @@ function argumentsFor(change: TeamChange, pictures: PictureKeeper): string[] | n
       else if (word(value)) flags.push(`--${key}`, value);
       else return null;
     }
+    if (change.skills !== undefined) {
+      if (!Array.isArray(change.skills) || !change.skills.every(word)) return null;
+      flags.push(...(change.skills.length ? ["--skills", change.skills.join(",")] : ["--clear", "skills"]));
+    }
     const voice = voiceAndFace(change, pictures);
     if (voice === null) return null;
     flags.push(...voice);

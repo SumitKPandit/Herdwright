@@ -7,7 +7,8 @@ export const WORDS = {
   reading: "Reading the settings…",
   cannotRead: "The settings could not be read.",
   tryAgain: "Try again",
-  groups: { team: "Team", levels: "Levels", models: "Models", goAheads: "Go-aheads", sessions: "Sessions" },
+  groups: { team: "Team", levels: "Levels", models: "Models", goAheads: "Go-aheads", sessions: "Sessions", skills: "Skills" },
+  advanced: "Advanced",
   teamMode: {
     label: "Team mode",
     hint: "Each step of a new task goes to a free teammate who fits. Off: Herdwright's workers as always. Tasks already running finish the way they started.",
@@ -30,7 +31,7 @@ export const WORDS = {
     rolesLegend: "Roles",
     rolesHint: "Pick any mix. At least one.",
     seniorityLegend: "Seniority",
-    levelSets: (level: string, sets: string) => `Level ${level} sets ${sets}. Change what the levels set in Settings, Levels.`,
+    levelSets: (level: string, sets: string) => `Level ${level} sets ${sets}. Change what the levels set in Settings, Advanced, Levels.`,
     nameLabel: "Name",
     proposedHint: "Proposed from the built-in list: change it, or",
     suggest: "Suggest another",
@@ -42,7 +43,7 @@ export const WORDS = {
     sameAs: (level: string, value: string) => `Same as ${level}: ${value}`,
     notInList: "not in the list",
     followsLevel: (level: string) =>
-      `This teammate follows the level: when you change what ${level} sets in Settings, Levels, they follow, unless you set their own here.`,
+      `This teammate follows the level: when you change what ${level} sets in Settings, Advanced, Levels, they follow, unless you set their own here.`,
     noEffort: "This runtime sets the effort from the level.",
     roleNote: (name: string) => `A step ${name} has open carries on; the new roles apply to the steps after it.`,
     fromLevel: (level: string) => `from ${level}`,
@@ -68,6 +69,11 @@ export const WORDS = {
     useDrawn: "Use the drawn face",
     ownPicture: "Her own picture is used. It is cropped square and kept as a small picture.",
     faceChoice: (n: number) => `Face ${n}`,
+  },
+  skills: {
+    intro: "Extra skills from your own skills folder that a teammate may use. What her work needs, and the repository's own skills, come on their own.",
+    noneToAdd: "No skills of yours are installed that a teammate could add.",
+    kept: (names: string) => `also kept: ${names}`,
   },
   levels: {
     intro: "The model and effort each seniority sets. The models are the runtime's own list; the effort follows the model.",

@@ -110,6 +110,7 @@ export type TeamList = {
   all_roles_word: string;
   trait_names: string[]; // T505: the voice traits the dialog offers, and how many a teammate may have
   max_traits: number;
+  user_skills: string[]; // T508: the skills installed at user level that no hat follows: what a teammate's skills may add
 };
 export type SettingsRead = { state: SettingsState; team: TeamList } | { problem: string };
 /** The answer to a change: the new state, or the command's own words for why it was refused. */
@@ -130,7 +131,7 @@ export type VoiceAndFace = { traits?: string[]; face?: number; faceImage?: strin
  * missing key is left as it is and a null model or effort is cleared (the teammate follows their level again). */
 export type TeamChange =
   | ({ action: "add"; name: string; colour: string; seniority: string; roles: string[]; model?: string; effort?: string } & VoiceAndFace)
-  | ({ action: "edit"; slug: string; name?: string; colour?: string; roles?: string[]; seniority?: string; model?: string | null; effort?: string | null } & {
+  | ({ action: "edit"; slug: string; name?: string; colour?: string; roles?: string[]; seniority?: string; model?: string | null; effort?: string | null; skills?: string[] } & { // an empty list of skills clears the line
       [K in keyof VoiceAndFace]?:
         VoiceAndFace[K] | null; // null clears: no traits, the letter again, no own picture
     })

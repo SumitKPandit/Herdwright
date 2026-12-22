@@ -790,7 +790,7 @@ test("a group opens its detail and the list names current values", () => {
   const g = seen.settingsGroups;
   assert.deepEqual(
     g.first.map(([id]: [string]) => id),
-    ["team", "levels", "models", "go-aheads", "sessions"],
+    ["team", "models", "go-aheads", "sessions", "skills"], // Levels is under the Advanced fold, not in this list
   );
   assert.match(g.first.find(([id]: [string]) => id === "sessions")[1], /12 at once/);
   assert.deepEqual([g.opened, g.sessions, g.back], [["team"], ["sessions"], ["go-aheads"]]);
@@ -1007,6 +1007,31 @@ test("setting a level through the real page is one configure --level command", (
     { setting: "model", level: "junior", value: "claude-opus-5-5" },
     { setting: "effort", level: "junior", value: "high" }, // the effort follows the model, as in Models (the same pair of changes)
   ]);
+});
+
+// T508: the Settings page's Skills group and its Advanced fold, in the real window
+test("a skill ticked for a teammate is saved", () => {
+  const k = seen.skillsSave;
+  assert.deepEqual(k.boxes, ["hallmark", "notes", "sketch"], "the user-level skills no hat follows, each a box");
+  assert.deepEqual(k.sent, [{ action: "edit", slug: "maya", skills: ["hallmark", "notes"] }], "one team edit, with her whole list");
+  assert.deepEqual([k.maya, k.ben], [["hallmark", "notes"], []], "the read after the save shows it; Ben has none ticked");
+  assert.equal(k.kept, "also kept: plan-change", "a name in his file that is not offered stays, with no box");
+  assert.equal(k.status, "Saved");
+});
+
+test("the Advanced fold starts collapsed and Levels shows only after opening it", () => {
+  const f = seen.advancedFold;
+  assert.deepEqual(f.closed.listed, ["team", "models", "go-aheads", "sessions", "skills"]);
+  assert.deepEqual([f.closed.open, f.closed.summary, f.closed.levelsShown, f.closed.pane], [false, "Advanced", false, false]);
+  assert.deepEqual([f.opened.open, f.opened.levelsShown, f.opened.listed.length], [true, true, 5]);
+  assert.deepEqual([f.pane, f.current], [true, "true"]);
+});
+
+test("the Advanced fold stays open across a redraw", () => {
+  const k = seen.advancedKept;
+  assert.deepEqual([k.open, k.current, k.pane], [true, "true", true], "a saved Levels edit redraws the page and keeps the fold and Levels");
+  assert.equal(k.sent.length, 2, "the save did send its changes before that read");
+  assert.ok(k.reads >= 2, "and the page read again after it");
 });
 
 test("a level the runtime refuses opens the page, says why, and can be corrected there (T496)", () => {

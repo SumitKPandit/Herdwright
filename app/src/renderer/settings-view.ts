@@ -13,6 +13,7 @@ export class SettingsView {
   private readonly model = new SettingsModel();
   private readonly roster = new RosterView(() => void this.read(false));
   private group = "team";
+  private foldOpen = false; // the Advanced fold under the group list
   private visible = false;
   private loaded = false; // the commands answered: until then, and after a failed read, no value is shown as current
   private problem: string | null = null;
@@ -74,12 +75,24 @@ export class SettingsView {
     if (!this.loaded) return;
     const groups = this.model.groups();
     if (!groups.some((g) => g.id === this.group)) this.group = groups[0].id;
-    const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.field : undefined;
+    const at = document.activeElement instanceof HTMLElement ? document.activeElement.dataset : {};
+    const list = element("ul");
+    list.append(...groups.filter((g) => !g.advanced).map((g) => this.groupLink(g)));
+    const advanced = groups.filter((g) => g.advanced);
+    byId("settings-groups").replaceChildren(list, ...(advanced.length ? [this.fold(advanced)] : []));
+    byId("settings-detail").replaceChildren(...groups.map((g) => this.pane(g)));
+    if (at.field) byId("settings-detail").querySelector<HTMLElement>(`[data-field="${at.field}"]${at.skill ? `[data-skill="${at.skill}"]` : ""}`)?.focus();
+  }
+
+  /** The groups that are overrides, behind a collapsed fold; its open state is kept across redraws. */
+  private fold(groups: GroupShown[]): HTMLDetailsElement {
+    const fold = element("details", "fold");
+    fold.open = this.foldOpen;
+    fold.addEventListener("toggle", () => (this.foldOpen = fold.open));
     const list = element("ul");
     list.append(...groups.map((g) => this.groupLink(g)));
-    byId("settings-groups").replaceChildren(list);
-    byId("settings-detail").replaceChildren(...groups.map((g) => this.pane(g)));
-    if (focused) byId("settings-detail").querySelector<HTMLElement>(`[data-field="${focused}"]`)?.focus();
+    fold.append(element("summary", undefined, WORDS.advanced), list);
+    return fold;
   }
 
   private groupLink(group: GroupShown): HTMLLIElement {
@@ -111,6 +124,7 @@ export class SettingsView {
         this.modelsTable(group, WORDS.levels.columns, LEVEL_COLUMNS, "Model and effort for each level"),
         element("p", "note", WORDS.levels.note),
       );
+    else if (group.id === "skills") pane.append(...this.skillRows(group));
     else for (const row of group.rows) pane.append(this.setting(row));
     pane.append(this.saveBar(group));
     return pane;
@@ -130,6 +144,49 @@ export class SettingsView {
     for (const field of row.fields) control.append(this.control(field, label.id));
     wrap.append(what, control);
     return wrap;
+  }
+
+  /** A row per teammate: a box for each skill offered, then the names kept from her file, which have no box. */
+  private skillRows(group: GroupShown): HTMLElement[] {
+    const offered = group.rows.some((row) => row.fields[0].options.some((o) => o.listed));
+    return [
+      element("p", "intro", WORDS.skills.intro),
+      ...(group.rows.length ? [] : [element("p", "note", WORDS.teammates.none)]),
+      ...(group.rows.length && !offered ? [element("p", "note", WORDS.skills.noneToAdd)] : []),
+      ...group.rows.map((row) => {
+        const field = row.fields[0];
+        const wrap = element("div", "setting");
+        const label = element("span", "label", row.label);
+        label.id = `label-${row.id}`;
+        const what = element("div", "what");
+        what.append(label);
+        const control = element("div", "ctl skills");
+        const held = field.value as string[];
+        for (const option of field.options.filter((o) => o.listed)) {
+          const name = element("label", "skill");
+          const box = element("input", "box");
+          box.type = "checkbox";
+          box.checked = held.includes(option.value!);
+          box.disabled = field.off;
+          box.dataset.field = field.id;
+          box.dataset.skill = option.value!;
+          box.addEventListener("change", () => {
+            this.model.edit(field.id, field.options.map((o) => o.value!).filter((v) => (v === option.value ? box.checked : held.includes(v))));
+            this.draw();
+          });
+          name.append(box, option.label);
+          control.append(name);
+        }
+        const kept = field.options.filter((o) => !o.listed).map((o) => o.label);
+        if (kept.length) {
+          const note = element("span", "kept", WORDS.skills.kept(kept.join(", ")));
+          note.dataset.kept = row.id;
+          control.append(note);
+        }
+        wrap.append(what, control);
+        return wrap;
+      }),
+    ];
   }
 
   private modelsIntro(): HTMLElement {
@@ -260,7 +317,7 @@ export class SettingsView {
   }
 
   private async save(group: string): Promise<void> {
-    await this.model.save(group, (change) => api.changeSetting(change));
+    await this.model.save(group, (change) => ("action" in change ? api.changeTeam(change) : api.changeSetting(change)));
     this.draw();
     // `draw` rebuilds the visible status line, so a screen reader hears this one region, which is never rebuilt
     byId("settings-live").textContent = this.model.groups().find((g) => g.id === group)?.status ?? "";

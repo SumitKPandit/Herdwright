@@ -2,7 +2,7 @@
 TEAM_USAGE = (
     "usage: hw team list [--json] | check | pick T<id> <hat> | pin T<id> <hat> <name> | unpin T<id> <hat> | pins [--json] | propose [--json] [--not <name>]… | "
     "add --name N --colour #rrggbb --seniority S --roles R [--model M] [--effort E] [--traits T] [--face N] [--face-image FILE] | "
-    "edit <name> [--name N] [--colour #rrggbb] [--roles R] [--seniority S] [--model M | --clear model] [--effort E | --clear effort] | "
+    "edit <name> [--name N] [--colour #rrggbb] [--roles R] [--seniority S] [--skills A,B | --clear skills] [--model M | --clear model] [--effort E | --clear effort] | "
     "    [--traits T | --clear traits] [--face N | --clear face] [--face-image FILE | --clear face-image] | "
     "remove <name> | rehire <name> | fold <name>"
 )
@@ -11,12 +11,13 @@ EDIT_FLAGS = {
     "--colour": "colour",
     "--roles": "roles",
     "--seniority": "seniority",
+    "--skills": "skills",
     "--model": "model",
     "--effort": "effort",
     "--traits": "traits",
     "--face": "face",
 }
-CLEARABLE = ("model", "effort", "traits", "face", "face-image")
+CLEARABLE = ("model", "effort", "skills", "traits", "face", "face-image")
 
 
 def cmd_team(args):
@@ -118,6 +119,7 @@ def team_list(as_json=False):
                     "former": gone,
                     "roles": list(emp.hat_names()),
                     "all_roles_word": hwteam.ALL_ROLES,
+                    "user_skills": emp.user_level_skills(),
                     "trait_names": list(hwvoice.TRAITS),
                     "max_traits": hwvoice.MAX_TRAITS,
                 }

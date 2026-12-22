@@ -518,3 +518,9 @@ Find all: `grep -rn "level_own_read\|level_own_choice\|level_problems\|team_swee
 Checked by: `tests/test_hw_team_hiring.py`, `tests/test_hw_configure.py: ConfigureLevelsTests, StaleLevelTests`,
 `tests/test_hw_team_spawn.py: LevelFollowTests`, `app/test/roster-model.test.ts`, `levels.test.ts`, `team-change.test.ts`,
 `app/test/window-checks.ts` (the real dialogs)
+
+## The Skills group and the Advanced fold of the Settings page (T508)
+Rule: a teammate's own `skills:` line is set only by `bin/hw team edit <handle> --skills a,b` (`--clear skills` empties it; a name's shape is the only check, as in `teammate_from_text`). The page offers only `team list --json`'s `user_skills`: folders with a `SKILL.md` in `hwlib.USER_SKILLS` less every skill a hat follows (`hwemployee.user_level_skills`, from `skill_names()` and `AIDLC_HAT_SKILLS`); hat skills and a repository's own are never offered. A name in her file that is not offered is kept, shown as "also kept", written back unchanged. Levels moved into a collapsed Advanced fold under the group list (`GroupDefinition.advanced`); the roster dialog's own "Advanced" override is a different thing.
+Lives in: `bin/lib/hw/team.py` (`EDIT_FLAGS`, `CLEARABLE`, `user_skills`), `bin/lib/hwroster.py: amend` (`list_text`), `bin/lib/hwemployee.py: user_level_skills`; the app: `team-change.ts` (`skills` of an edit), `settings-model.ts` (`skillsRows`, `SKILLS`, `Apply` takes a team change too), `settings-view.ts` (`skillRows`, `fold`), `settings-words.ts`, `app.css`.
+Find all: `grep -rn "user_skills\|user_level_skills\|skillsRows\|foldOpen" bin app/src docs`
+Checked by: `tests/test_hw_team_hiring.py: EditSkillsTests`, `tests/test_hw_team.py: TeamListAsJson`, `app/test/skills-group.test.ts`, `team-change.test.ts`, `settings-model.test.ts`, `app/test/window-checks.ts` (`skillsSave`, `advancedFold`, `advancedKept`)

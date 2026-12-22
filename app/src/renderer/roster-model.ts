@@ -72,7 +72,7 @@ const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 const steps = (open: Teammate["open_steps"]) => open.map((s) => `the ${s.hat} of T${s.task}`).join(" and ");
 
 export class RosterModel {
-  private team: TeamList = { teammates: [], problems: [], former: [], roles: [], all_roles_word: "", trait_names: [], max_traits: 0 };
+  private team: TeamList = { teammates: [], problems: [], former: [], roles: [], all_roles_word: "", trait_names: [], max_traits: 0, user_skills: [] };
   private state!: SettingsState;
   private models: ModelChoice[] = [];
   private open: Open | null = null;

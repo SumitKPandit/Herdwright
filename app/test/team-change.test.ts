@@ -60,6 +60,23 @@ test("a refusal is the command's sentence, less the hw: it starts with", async (
   assert.match(("problem" in (await changeTeam(FOLDER, { action: "remove", slug: "ben" }, silent.d)) && "found") || "", /found/);
 });
 
+test("an edit of skills is one command", async () => {
+  const run = deps(said("ok\n"));
+  await changeTeam(FOLDER, { action: "edit", slug: "ben", skills: ["a", "b"] }, run.d);
+  await changeTeam(FOLDER, { action: "edit", slug: "ben", skills: [] }, run.d);
+  assert.deepEqual(
+    run.calls.map((c) => c.args),
+    [
+      ["team", "edit", "ben", "--skills", "a,b"],
+      ["team", "edit", "ben", "--clear", "skills"],
+    ],
+  );
+  for (const skills of [["not a word"], ["--x"], "a"] as unknown as string[][]) {
+    assert.deepEqual(await changeTeam(FOLDER, { action: "edit", slug: "ben", skills }, run.d), { problem: "That is not a change the Settings page can make." });
+  }
+  assert.equal(run.calls.length, 2); // a skill that is not a word never reaches the command
+});
+
 test("an edit sends only what changed", async () => {
   const run = deps(said("ben changed: roles\n"));
   await changeTeam(FOLDER, { action: "edit", slug: "ben", roles: ["plan", "qa"] }, run.d);

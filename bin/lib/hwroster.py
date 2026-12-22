@@ -134,9 +134,9 @@ def check_text(text, slug, runtime):
     return mate
 
 
-def roles_text(roles):
-    """The `roles:` value for the words of a `--roles` list ("build,review" or "all")."""
-    return ", ".join(dict.fromkeys(w.strip() for w in roles.split(",") if w.strip()))
+def list_text(words):
+    """The header value for a comma list of words (`--roles build,review`, `--skills plan-change,hallmark`), each once."""
+    return ", ".join(dict.fromkeys(w.strip() for w in words.split(",") if w.strip()))
 
 
 def check_one_line(values):
@@ -262,7 +262,7 @@ def hire(profile, runtime, name, colour, seniority, roles, model="", effort="", 
     without follows their level). Returns the Teammate."""
     name = check_name(profile, name, adding=True)
     slug = hwteam.slug_for(name)
-    fields = {"name": name, "colour": check_colour(colour), "seniority": seniority, "roles": roles_text(roles), "status": "active"}
+    fields = {"name": name, "colour": check_colour(colour), "seniority": seniority, "roles": list_text(roles), "status": "active"}
     fields |= {"model": model, "effort": effort}
     ids = checked(hwvoice.check_traits, traits) if traits is not None else []
     fields |= {"traits": ", ".join(ids), "face": str(checked(hwface.check_face, face)) if face is not None else ""}
@@ -318,7 +318,9 @@ def amend(profile, runtime, slug, changes, picture=None, drop_picture=False):
     if "colour" in changes:
         changes["colour"] = check_colour(changes["colour"])
     if "roles" in changes:
-        changes["roles"] = roles_text(changes["roles"])
+        changes["roles"] = list_text(changes["roles"])
+    if changes.get("skills") is not None:
+        changes["skills"] = list_text(changes["skills"])
     if "traits" in changes and mate.voice_card and not mate.traits:
         raise RosterError(f"{mate.name}'s voice card is written by hand: edit team/{slug}.md to change it")
     ids = []

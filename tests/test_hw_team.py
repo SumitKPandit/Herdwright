@@ -8,6 +8,7 @@ from unittest.mock import patch
 import _load  # noqa: F401  (puts bin/lib on sys.path)
 
 import hwemployee as emp
+import hwlib
 import hwteam
 import hwvoice
 from test_hw_assign import AssignCase
@@ -528,6 +529,22 @@ class TeamListAsJson(TeamCase):
         skills = {m["slug"]: m["skills"] for m in self.listed()["teammates"]}
         self.assertEqual(skills, {"ben": [], "maya": ["plan-change", "implement-change"]})
 
+    def test_the_user_level_skills_are_listed_without_the_ones_a_hat_follows(self):
+        """T508: the Skills group offers what the user installed that no hat follows, never a repository's own skill."""
+        user = self.root / "user-skills"
+        for name in ("hallmark", "plan-change", "raise-pr", "verify-change"):
+            (user / name).mkdir(parents=True)
+            (user / name / "SKILL.md").write_text("x")
+        (user / "not-a-skill").mkdir()
+        repo = self.root / "repo" / ".claude" / "skills" / "repo-only"
+        repo.mkdir(parents=True)
+        (repo / "SKILL.md").write_text("x")
+        self.teammate("maya")
+        with patch.object(hwlib, "USER_SKILLS", user):
+            self.assertEqual(self.listed()["user_skills"], ["hallmark"])
+        with patch.object(hwlib, "USER_SKILLS", self.root / "nowhere"):
+            self.assertEqual(self.listed()["user_skills"], [])
+
     def test_the_list_names_the_word_for_all_roles(self):
         """T497: the app copies no team word, so the list says which word means every role."""
         self.teammate("maya")
@@ -537,7 +554,7 @@ class TeamListAsJson(TeamCase):
         self.assertEqual(
             self.listed(),
             {"teammates": [], "problems": [], "level_problems": [], "former": [], "roles": list(emp.hat_names()), "all_roles_word": hwteam.ALL_ROLES}
-            | {"trait_names": list(hwvoice.TRAITS), "max_traits": hwvoice.MAX_TRAITS},  # T505
+            | {"trait_names": list(hwvoice.TRAITS), "max_traits": hwvoice.MAX_TRAITS, "user_skills": []},  # T505; T508 (the test home holds no user-level skills)
         )
         self.assertFalse((self.profile / "team").exists())
 

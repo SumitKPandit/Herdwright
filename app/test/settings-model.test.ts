@@ -61,7 +61,11 @@ test("the groups and their settings, in order", () => {
   const model = loaded();
   assert.deepEqual(
     model.groups().map((g) => g.id),
-    ["team", "levels", "models", "go-aheads", "sessions"],
+    ["team", "models", "go-aheads", "sessions", "skills", "levels"],
+  );
+  assert.deepEqual(
+    model.groups().filter((g) => g.advanced).map((g) => g.id),
+    ["levels"], // only Levels sits in the Advanced fold
   );
   const ids = (id: string) => group(model, id).rows.flatMap((r) => r.fields.map((f) => f.id));
   assert.deepEqual(ids("team"), ["team-mode"]);
@@ -78,8 +82,8 @@ test("the groups and their settings, in order", () => {
   assert.equal(field(model, "model:all").value, "opus");
   assert.equal(field(model, "effort:all").value, "high");
   const every = model.groups().flatMap((g) => g.rows.flatMap((r) => r.fields.map((f) => f.id)));
-  assert.equal(new Set(every).size, 1 + 6 + 14 + 4 + 1); // each setting once: team mode, 3 levels of model and effort, 7 rows of model and effort, 4 go-aheads, the limit
-  assert.equal(every.length, 26);
+  assert.equal(new Set(every).size, 1 + 6 + 14 + 4 + 1 + 1); // each setting once: team mode, 3 levels of model and effort, 7 rows of model and effort, 4 go-aheads, the limit, one teammate's skills
+  assert.equal(every.length, 27);
 });
 
 test("a row for every session and each step; an unset step uses the every-session value", () => {
@@ -108,18 +112,18 @@ test("team mode off and no teammate files", () => {
 });
 
 test("a group added to the list shows without touching the others", () => {
-  const extra = { id: "skills", title: "Skills", summary: () => "none yet", rows: () => [] };
+  const extra = { id: "extra", title: "Extra", summary: () => "none yet", rows: () => [] };
   const model = loaded(stateWith(), MODELS, TEAM, [...GROUPS, extra]);
   assert.deepEqual(
     model.groups().map((g) => g.id),
-    ["team", "levels", "models", "go-aheads", "sessions", "skills"],
+    ["team", "models", "go-aheads", "sessions", "skills", "levels", "extra"],
   );
-  assert.equal(group(model, "skills").summary, "none yet");
+  assert.equal(group(model, "extra").summary, "none yet");
   assert.deepEqual(
     loaded()
       .groups()
       .map((g) => g.id),
-    ["team", "levels", "models", "go-aheads", "sessions"],
+    ["team", "models", "go-aheads", "sessions", "skills", "levels"],
   );
   assert.match(group(model, "sessions").summary, /12/);
 });

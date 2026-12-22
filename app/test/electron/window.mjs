@@ -93,8 +93,14 @@ const SETTINGS = {
     { slug: "ben", name: "Ben", colour: "orange", seniority: "mid", roles: ["review"], status: "active", model: "claude-opus-5-5", effort: "high", ...OWN, tokens_this_month: BEN_MONTH, level_model: "claude-opus-5-5", level_effort: "high" },
     { slug: "iris", name: "Iris", colour: "notacolour", seniority: "mid", roles: ["plan"], status: "paused", model: null, effort: null, ...OWN, level_model: "claude-opus-5-5", level_effort: "high" }],
     problems: [], former: [], roles: ["analyst", "build", "plan", "qa", "review"], all_roles_word: "all",
-    trait_names: ["warm", "dry", "direct", "concise", "curious", "careful", "encouraging", "playful"], max_traits: 3 },
+    trait_names: ["warm", "dry", "direct", "concise", "curious", "careful", "encouraging", "playful"], max_traits: 3,
+    user_skills: ["hallmark", "notes", "sketch"] }, // T508: installed at user level, no hat follows them
 };
+// T508: Maya has one offered skill; Ben's file names plan-change, a hat's, which is kept and not offered
+const SKILLS = { ...SETTINGS, team: { ...SETTINGS.team, teammates: [
+  { ...SETTINGS.team.teammates[0], skills: ["hallmark"] },
+  { ...SETTINGS.team.teammates[1], skills: ["plan-change"] },
+  SETTINGS.team.teammates[2]] } };
 // T489: a team with a teammate on a step, one who is leaving, one idle and a former teammate
 const BUSY_TEAM = { ...SETTINGS.team, teammates: [
   { ...SETTINGS.team.teammates[1], open_steps: [{ task: 21, hat: "build" }], seniority: "mid", model: null, effort: null },
@@ -122,6 +128,8 @@ const openTeam = [["press", "#team-rows .row"]];
 const WORDS = "Claude Code keeps the effort 'max' for one session only, never as a setting";
 const openSettings = [["press", "#settings-open"]];
 const openGroup = (group) => [...openSettings, ["press", `#settings-groups [data-group='${group}']`]];
+// T508: Levels sits in the collapsed Advanced fold under the group list: press the fold, then Levels
+const openLevels = [...openSettings, ["press", "#settings-groups .fold summary"], ["press", "#settings-groups [data-group='levels']"]];
 
 /** Each scenario: what the board and the coordinator say, then a probe (page script) whose value is the result. */
 const SCENARIOS = {
@@ -340,10 +348,13 @@ const SCENARIOS = {
   rosterRemoveLastModeOff: { settings: { ...SETTINGS, team: LAST_TEAM, state: { ...SETTINGS.state, team_mode: false } }, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-remove='maya']"]], probe: "probe.roster()" },
   rosterFormer: { settings: { ...SETTINGS, team: BUSY_TEAM }, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-rehire='zoe']"]], probe: "probe.roster()" },
   rosterNobody: { settings: { ...SETTINGS, team: { ...SETTINGS.team, teammates: [], former: [] }, state: { ...SETTINGS.state, team_mode: false } }, choices: CHOICES, events: [idle], input: [...openSettings, ["press", "[data-add]"]], probe: "probe.roster()" },
-  levelsSet: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openGroup("levels"), ["tabTo", "[data-field='level-model:junior']"], ["type", "Opus"], ["press", ".pane:not([hidden]) [data-save]"]], probe: "probe.levels()" },
-  levelsStale: { settings: STALE_LEVEL, choices: CHOICES, events: [idle], input: openGroup("levels"), probe: "probe.levelsStale()" },
-  levelsStaleFixed: { settings: STALE_LEVEL, choices: CHOICES, events: [idle], input: [...openGroup("levels"), ["tabTo", "[data-field='level-effort:mid']"], ["type", "high"], ["press", ".pane:not([hidden]) [data-save]"]], probe: "probe.levelsStale()" },
-  levelsOpen: { settings: SETTINGS, choices: CHOICES, events: [idle], input: openGroup("levels"), probe: "probe.levels()" },
+  levelsSet: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openLevels, ["tabTo", "[data-field='level-model:junior']"], ["type", "Opus"], ["press", ".pane:not([hidden]) [data-save]"]], probe: "probe.levels()" },
+  levelsStale: { settings: STALE_LEVEL, choices: CHOICES, events: [idle], input: openLevels, probe: "probe.levelsStale()" },
+  levelsStaleFixed: { settings: STALE_LEVEL, choices: CHOICES, events: [idle], input: [...openLevels, ["tabTo", "[data-field='level-effort:mid']"], ["type", "high"], ["press", ".pane:not([hidden]) [data-save]"]], probe: "probe.levelsStale()" },
+  skillsSave: { settings: SKILLS, events: [idle], input: [...openGroup("skills"), ["press", "[data-field='skills:maya'][data-skill='notes']"], ["press", ".pane:not([hidden]) [data-save]"]], probe: "probe.skillsSave()" },
+  advancedFold: { settings: SETTINGS, choices: CHOICES, events: [idle], input: openSettings, probe: "probe.advancedFold()" },
+  advancedKept: { settings: SETTINGS, choices: CHOICES, events: [idle], input: [...openLevels, ["tabTo", "[data-field='level-model:junior']"], ["type", "Opus"], ["press", ".pane:not([hidden]) [data-save]"]], probe: "probe.advancedKept()" },
+  levelsOpen: { settings: SETTINGS, choices: CHOICES, events: [idle], input: openLevels, probe: "probe.levels()" },
   settingsCannotRead: { settings: { problem: "no profile: run `bin/hw first-run`" }, events: [idle], input: openSettings, probe: "probe.settingsCannotRead()" },
   settingsReadAfterSave: { settings: SETTINGS, events: [idle], input: openGroup("go-aheads"), probe: "probe.settingsReadAfterSave()" },
   settingsLabels: { settings: SETTINGS, choices: CHOICES, events: [idle], input: openGroup("models"), probe: "probe.settingsLabels()" },
@@ -439,9 +450,10 @@ const STUB = `(() => {
       if (change.action === "add") team.teammates.push({ slug: change.name.toLowerCase(), name: change.name, colour: change.colour, seniority: change.seniority,
         roles: change.roles[0] === "all" ? team.roles : change.roles, status: "active", model: change.model ?? null, effort: change.effort ?? null, open_steps: [], last_active: false, skills: [], tokens_this_month: null, traits: [], face: null, face_image: null, card_by_hand: false, level_model: null, level_effort: null });
       if (change.action === "edit" && change.roles) mate.roles = change.roles;
+      if (change.action === "edit" && change.skills) mate.skills = change.skills;
       if (change.action === "remove") { team.teammates = team.teammates.filter((m) => m.slug !== change.slug); team.former.push({ slug: mate.slug, name: mate.name, colour: mate.colour, seniority: mate.seniority }); }
       if (change.action === "rehire") { const back = team.former.find((f) => f.slug === change.slug); team.former = team.former.filter((f) => f !== back);
-        team.teammates.push({ ...back, roles: team.roles, status: "active", model: null, effort: null, open_steps: [], last_active: false, level_model: null, level_effort: null }); }
+        team.teammates.push({ ...back, roles: team.roles, status: "active", model: null, effort: null, open_steps: [], last_active: false, skills: [], level_model: null, level_effort: null }); }
       return { done: "done" };
     },
     readPins: async () => ({ pins: structuredClone(window.PINS) }),
@@ -939,7 +951,7 @@ const PROBE = `window.probe = (() => {
       return { typed, changes: window.changes };
     },
     settingsGroups: async () => {
-      const list = () => $$("#settings-groups button").map((b) => [b.dataset.group, b.querySelector(".meta")?.textContent.trim() ?? "", b.getAttribute("aria-current") === "true"]);
+      const list = () => $$("#settings-groups > ul button").map((b) => [b.dataset.group, b.querySelector(".meta")?.textContent.trim() ?? "", b.getAttribute("aria-current") === "true"]);
       const first = list();
       const panes = () => $$("#settings-detail .pane").filter(shown).map((p) => p.dataset.group);
       const opened = panes();
@@ -992,6 +1004,27 @@ const PROBE = `window.probe = (() => {
       return { shown: Boolean(pane && shown(pane)), note: pane?.querySelector("p.note")?.textContent.trim() ?? null, rows: $$(".pane[data-group='levels'] .mt-name").map((n) => n.textContent.trim()),
         tags: ["junior", "mid", "senior"].map((l) => [field("level-model:" + l)?.tagName, field("level-effort:" + l)?.tagName]), junior: [field("level-model:junior")?.value, field("level-effort:junior")?.value],
         sent: window.changes, status: pane?.querySelector("[data-status]")?.textContent.trim() ?? null };
+    },
+    skillsSave: async () => {
+      await sleep(300);
+      const ticked = (slug) => $$("[data-field='skills:" + slug + "'][data-skill]").filter((b) => b.checked).map((b) => b.dataset.skill);
+      return { maya: ticked("maya"), ben: ticked("ben"), boxes: $$("[data-field='skills:maya'][data-skill]").map((b) => b.dataset.skill), kept: $("[data-kept='ben']")?.textContent.trim() ?? null,
+        sent: window.teamChanges, status: $(".pane[data-group='skills'] [data-status]")?.textContent.trim() ?? null, reads: window.reads };
+    },
+    advancedFold: async () => {
+      const listed = () => $$("#settings-groups > ul button").map((b) => b.dataset.group), fold = $("#settings-groups .fold"), levels = () => $("#settings-groups [data-group='levels']");
+      const closed = { listed: listed(), open: fold.open, summary: fold.querySelector("summary").textContent.trim(), levelsShown: levels().checkVisibility(), pane: shown($(".pane[data-group='levels']")) };
+      fold.querySelector("summary").click();
+      await sleep(100);
+      const opened = { open: fold.open, levelsShown: levels().checkVisibility(), listed: listed() };
+      levels().click();
+      await sleep(100);
+      return { closed, opened, pane: shown($(".pane[data-group='levels']")), current: levels().getAttribute("aria-current") };
+    },
+    advancedKept: async () => {
+      await sleep(300);
+      const levels = $("#settings-groups [data-group='levels']");
+      return { open: $("#settings-groups .fold").open, current: levels?.getAttribute("aria-current") ?? null, pane: shown($(".pane[data-group='levels']")), sent: window.changes, reads: window.reads };
     },
     levelsStale: async () => {
       await sleep(200);

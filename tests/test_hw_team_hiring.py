@@ -256,6 +256,37 @@ class EditTeammateTests(HiringCase):
         self.assertEqual(self.header("maya")["colour"], "#7a5af8")
 
 
+class EditSkillsTests(HiringCase):
+    """T508: the Settings page's Skills group writes a teammate's `skills:` line through `team edit --skills`."""
+
+    def test_an_edit_writes_only_the_skills_line_and_clear_empties_it(self):
+        self.teammate("maya", voice="You are warm.", skills="plan-change", seniority="senior")
+        before = (self.team_dir / "maya.md").read_text()
+        self.team_command("edit", "maya", "--skills", "plan-change,implement-change")
+        after = (self.team_dir / "maya.md").read_text()
+        self.assertEqual(after, before.replace("skills: plan-change\n", "skills: plan-change, implement-change\n"))
+        self.assertEqual(self.listed()["teammates"][0]["skills"], ["plan-change", "implement-change"])
+        self.team_command("edit", "maya", "--clear", "skills")
+        self.assertNotIn("skills", self.header("maya"))
+        self.assertEqual(self.listed()["teammates"][0]["skills"], [])
+
+    def test_each_refused_skills_edit_says_why_and_changes_nothing(self):
+        self.teammate("maya")
+        self.teammate("ben", status="leaving")
+        self.assertIn("skill Plan Change is not a skill name", self.refusal("edit", "maya", "--skills", "Plan Change"))
+        self.assertIn("leaving", self.refusal("edit", "ben", "--skills", "plan-change"))
+        self.assertIn("skills", self.refusal("edit", "maya", "--skills", "a", "--clear", "skills"))
+
+    def test_an_edit_of_another_flag_keeps_the_skills_line(self):
+        self.teammate("maya", skills="plan-change, implement-change")
+        self.team_command("edit", "maya", "--name", "Mia", "--seniority", "senior")
+        self.assertEqual(self.header("maya")["skills"], "plan-change, implement-change")
+
+    def test_clear_still_refuses_a_key_that_is_not_one_it_takes(self):
+        self.teammate("maya")
+        self.assertIn("--clear takes", self.refusal("edit", "maya", "--clear", "colour"))
+
+
 class RemoveTeammateTests(HiringCase):
     def test_an_idle_teammate_is_archived_with_their_memory_at_once(self):
         self.teammate("maya")
