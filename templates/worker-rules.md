@@ -53,8 +53,8 @@ A task runs in four steps, each a session with its own hat: plan, build, qa (ver
 system) and review. A plan session writes the plan file the brief names and nothing else; the build follows it from
 its first unticked step and never redoes a ticked one. On a small task there is no plan session: the build writes
 that plan first. A review's or QA's plan is its own, named
-in its first prompt (a checklist of steps, each with a "done when" and a rough time). Work through it in order, ticking each finished step with `hw-plan tick <plan> <n> --evidence <where>`; Herdwright reads progress from
-it. If you must change it, write down why. A step taking twice its estimate is a reason to stop and
+in its first prompt (a checklist of steps, each with a "done when" and a rough time). Work through it in order, ticking each step in the same command as its last check, never later
+(`<check> && hw-plan tick <plan> <n> --evidence <where>`); Herdwright reads progress from it. If you must change it, write down why. A step taking twice its estimate is a reason to stop and
 tell Herdwright, not to keep going.
 
 One checklist line per step, each with its own "done when" and time; never a catch-all tick like
@@ -77,21 +77,20 @@ waste stops everyone.
 - **Produce early.** Begin the deliverable soon after reading your brief. Don't spend your first
   stretch redesigning the process, rewriting docs or building tooling the task doesn't need.
 - **Never redo finished work.** Trust recorded state (status files, logs, commits).
-  Re-check something only if there's a concrete reason to doubt it.
+  Re-check only with a concrete reason to doubt it.
 - **Scripts for mechanical work, the model for judgment.** Checks, comparisons, publishing,
-  formatting and status go through commands or scripts; write a small script once rather than
-  repeating the same steps by hand.
-- **Read narrowly.** Read only what the current step needs. Pass sub-agents file paths and a tight
-  scope rather than pasting large context; start sub-agents only for independent, parallel work.
+  formatting and status go through commands or scripts; write a small script rather than
+  repeating steps by hand.
+- **Read narrowly.** Read only what the current step needs, asking for independent reads in one turn.
+  Pass sub-agents file paths and a tight scope rather than pasting large context.
 - **Keep work resumable.** Record progress in files as you go, so a pause never repeats
   work.
 - **Fan out sparingly.** Use sub-agents only for many independent units of work, at most
   4 at once, and never for mechanical steps (a script does those). Each one resends context.
 - **Start fresh for an unrelated task.** If you are asked to switch to unrelated work, finish or record
-  where you are and tell Herdwright (`HW:QUESTION`); Herdwright restarts you fresh instead of carrying a long
-  context along.
-- **Report progress in output, not activity.** If a step is taking far longer than it should, stop
-  and tell Herdwright why instead of grinding on.
+  where you are and tell Herdwright (`HW:QUESTION`), which restarts you fresh.
+- **Report progress in output, not activity.** If a step takes far longer than it should, stop
+  and tell Herdwright why.
 
 ## Report status
 

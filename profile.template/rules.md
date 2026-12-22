@@ -4,7 +4,9 @@
      Only what is specific to this user: formats, tools, reviewers, base branches, team habits.
      {{HW_HOME}} and {{PROFILE}} are replaced with absolute paths at spawn time.
      A section only some hats need: on the line after its `## ` heading, an HTML comment `hats: build qa`
-     (just that, nothing else on the line); only those hats load it. A section without it goes to every hat. -->
+     (just that, nothing else on the line); only those hats load it. A section without it goes to every hat.
+     A section that does not apply to some repositories: on the next line (after `hats:`, if any), a comment
+     `not in: <repo> <repo>`, with their names in config/projects.json; workers there do not load it. -->
 
 ## Branches
 - <format, e.g. `<worktype>/<ticket-id>-<short-description>`; where worktype comes from>

@@ -38,18 +38,24 @@ def worker_deny_tools():
     return deny_tools if isinstance(deny_tools, list) else []
 
 
-def worker_connectors_off(hat):
-    """The connectors a session of `hat` starts without: each name in `worker.connectors` of the profile's
-    config/settings.json (a connector as Claude Code lists it, and the hats that keep it) whose list lacks the hat.
-    A connector the profile does not name stays on; [] when the profile sets none, or a malformed shape."""
+def worker_connectors_off(hat, repo=None):
+    """The connectors a session of `hat` on `repo` starts without. `worker.connectors` of the profile's
+    config/settings.json maps a connector, as Claude Code lists it, to the hats that keep it, or to
+    {"hats": [...], "not_in": [<repo>, ...]}, either key optional: off when the hats lack the hat or `not_in` has the
+    repo. A connector the profile does not name stays on; a missing or malformed value turns nothing off."""
     worker = hwlib.settings().get("worker")
     connectors = worker.get("connectors") if isinstance(worker, dict) else None
     if not isinstance(connectors, dict):
         return []
-    return [name for name, hats in connectors.items() if isinstance(hats, list) and hat not in hats]
+    off = []
+    for name, rule in connectors.items():
+        hats, not_in = (rule.get("hats"), rule.get("not_in")) if isinstance(rule, dict) else (rule, None)
+        if (isinstance(hats, list) and hat not in hats) or (isinstance(not_in, list) and repo in not_in):
+            off.append(name)
+    return off
 
 
-def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None, plan=None):
+def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None, plan=None, repo=None):
     """What a hat session starts with, written under profile/.cache/hats/: the rules (worker rules and the hat's
     charter) and the hat's deny policy (bin/hw-deny as a Claude hook, or as an OpenCode plugin when `runtime` is
     opencode). Returns the kit for claude_launch or start_opencode, plus the env that identifies the session to its
@@ -59,7 +65,7 @@ def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_p
     out = PROFILE_DIR / ".cache" / "hats"
     out.mkdir(parents=True, exist_ok=True)
     kit = {"rules": out / f"{agent}-rules.md"}
-    rules = worker_rules_text(hat) + "\n\n" + emp.hat_charter(hat)
+    rules = worker_rules_text(hat, repo) + "\n\n" + emp.hat_charter(hat)
     if hat in emp.AIDLC_HAT_SKILLS and hwlib.aidlc_skills(worktree):  # the lifecycle skills, held to Herdwright's contract
         rules += "\n" + (HW_HOME / "templates" / "aidlc-layer.md").read_text()
     kit["rules"].write_text(rules)
@@ -85,7 +91,7 @@ def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_p
         kit["opencode_server"] = private_server(config_dir / "server.log")
         env += [f"OPENCODE_CONFIG_DIR={config_dir}", f"OPENCODE_PASSWORD={kit['opencode_server']['password']}"]
     else:
-        kit["connectors_off"] = worker_connectors_off(hat)
+        kit["connectors_off"] = worker_connectors_off(hat, repo)
         kit["claude_settings"] = out / f"{agent}-settings.json"
         kit["claude_settings"].write_text(
             json.dumps(hwdeny.claude_settings(HW_HOME, CLAUDE_TOOLS_OFF + deny_tools, [c for c in kit["connectors_off"] if c != CLAUDE_IN_CHROME]), indent=2)
@@ -523,7 +529,7 @@ def cmd_spawn(args):
 
     # 2. herdr workspace + agent CLI
     require_lock()
-    kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch, analyst_paths, plan)
+    kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch, analyst_paths, plan, kv["repo"])
     label = f"T{tid} {t['ticket'] or ''} {kv['repo']}".strip()
     ws = herdr_json(["workspace", "create", "--cwd", str(worktree), "--label", label, "--no-focus", *[a for e in env for a in ("--env", e)]])["result"]
     ws_id, pane_id = ws["workspace"]["workspace_id"], ws["root_pane"]["pane_id"]

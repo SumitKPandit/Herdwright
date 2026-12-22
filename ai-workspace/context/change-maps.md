@@ -59,14 +59,14 @@ Checked by: `tests/test_hw_coordinator.py: StartTests, KitTests`, `tests/test_hw
 Rule: a worker loads core rules, the profile sections for its hat and its charter before its brief; the rest is in
 skills it reads on demand (T350). A pre-rename profile's old names in `rules.md` (`{{ZED_HOME}}`, `ZED_*`, `ZED:`,
 `zed-*`) render under the current names in the kit; `rules.md` itself is left as written. A profile `## ` section with `<!-- hats: ... -->` on its next line loads only for
-those hats. The PR checklist is in build's `raise-pr` skill; the helper scripts are in the shared `helpers` skill
+those hats; `<!-- not in: <repo> ... -->`, there or on the line after, keeps it from workers on those repositories. The PR checklist is in build's `raise-pr` skill; the helper scripts are in the shared `helpers` skill
 (review, qa) and in `raise-pr` (build). A charter stays under 150 words (`hwemployee.validate_manifest`).
 Lives in: `bin/lib/hw/tasks.py: worker_rules_text, hat_kit` — the kit; `bin/lib/hwlib.py: profile_rules_for` — the filter;
 `templates/worker-rules.md`, `templates/hats/<hat>/hat.md`, `templates/hats/build/skills/raise-pr/SKILL.md`,
 `templates/skills/helpers/SKILL.md`; skill lists `templates/hats/<hat>/capabilities.json` and
 `bin/lib/hwemployee.py: AIDLC_HAT_SKILLS`; `profile.template/rules.md` — the marker's note; the user's map of
 sections to hats: `profile/bin/check-worker-rules` (profile).
-Find all: `grep -rln "profile_rules_for\|worker_rules_text\|hats: " bin templates profile.template`
+Find all: `grep -rln "profile_rules_for\|worker_rules_text\|hats: \|not in: " bin templates profile.template`
 Checked by: `tests/test_hw_worker_rules.py`, `tests/test_hw_worker_skills.py`, `profile/bin/check-worker-rules`
 
 ## What a Claude worker starts with
@@ -75,8 +75,8 @@ Rule: every call re-reads the start, so a worker starts with only what its hat u
 `--append-system-prompt-file`; the first prompt names no rules file. Seven built-in tools are denied in its settings
 file, `Skill` among them, which takes the skill list along: `Skill` denied without `Workflow` makes Claude Code put
 the workflow reference into `Workflow`'s schema. So the first prompt names the hat's skills and the folder names
-under the worktree's `hwlib.REPO_SKILL_FOLDERS` (not the lifecycle skills). A connector is left out per hat by
-`worker.connectors` of the profile (`deniedMcpServers`; denying its tools would leave its manual in the start); the
+under the worktree's `hwlib.REPO_SKILL_FOLDERS` (not the lifecycle skills). A connector is left out per hat, and per
+repository (`not_in`), by `worker.connectors` of the profile (`deniedMcpServers`; denying its tools would leave its manual in the start); the
 one name core knows is `Claude in Chrome` (`--no-chrome`). With `claude-artifacts` off Claude Code offers larger
 built-in `Artifact` tools, which the profile then denies in `worker.deny_tools`. OpenCode workers are not changed.
 Lives in: `bin/lib/hw/spawn.py: CLAUDE_TOOLS_OFF, CLAUDE_IN_CHROME, claude_launch, worker_connectors_off, hat_kit, cmd_spawn,

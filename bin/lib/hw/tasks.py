@@ -480,13 +480,13 @@ def slugify(s, n=40):
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:n].strip("-")
 
 
-def worker_rules_text(hat):
-    """Core worker rules + the profile's rules.md sections for `hat`, with {{HW_HOME}} / {{PROFILE}} filled in.
+def worker_rules_text(hat, repo=None):
+    """Core worker rules + the profile's rules.md sections for `hat` on `repo`, with {{HW_HOME}} / {{PROFILE}} filled in.
     A profile from before the rename still writes {{ZED_HOME}}, `ZED_*`, `ZED:` markers and `zed-*` helpers
     (issue #13): render those under the current names, leaving rules.md itself as written."""
     text = CORE_WORKER_RULES.read_text()
     if PROFILE_RULES.exists():
-        text += "\n\n" + hwlib.profile_rules_for(hat, PROFILE_RULES.read_text())
+        text += "\n\n" + hwlib.profile_rules_for(hat, PROFILE_RULES.read_text(), repo)
     text = re.sub(r"\bZED_", "HW_", text)
     text = re.sub(r"\bZED:", "HW:", text)
     text = re.sub(r"\bbin/zed\b", "bin/hw", text)

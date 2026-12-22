@@ -52,6 +52,10 @@ class DecideTests(unittest.TestCase):
         self.assertIn("denied", self.bash("review", f"rm {self.wt}/src/a.py"))
         self.assertIn("denied", self.bash("review", "sed -i s/a/b/ src/a.py"))
 
+    def test_every_hat_may_tick_its_plan_in_the_command_of_the_steps_last_check(self):
+        for hat in self.manifests:
+            self.assertIsNone(self.bash(hat, "git log -1 && hw-plan tick plan.md 1 --evidence out.log"), hat)
+
     def test_only_build_edits_the_worktree_and_the_profile_config(self):
         self.assertIsNone(self.call("build", "Edit", file_path=str(self.wt / "src" / "a.py")))
         config = str(self.profile / "config" / "projects.json")

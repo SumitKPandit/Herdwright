@@ -52,6 +52,8 @@ CORE_RULES = [
     ("Time and tokens come out of the user's plan", ALL),
     ("append one line per event to your status file", ALL),
     ("Every turn you take resends your whole context", ALL),
+    ("asking for independent reads in one turn", ALL),
+    ("in the same command as its last check, never later", ALL),
     ("A review or QA session runs only plain command lines", ALL),
     ("put every clone, download and temporary file there and nowhere else", ALL),
     ("Commit only on your own branch. Never push to, commit to, or rebase base/release/deploy branches", ALL),
@@ -167,6 +169,16 @@ class ProfileScopeTests(KitCase):
         self.assertIn("## Never\n- push to main", review)
         self.assertNotIn("story/<ticket>", review)
         self.assertNotIn("<!-- hats:", build + review)
+
+    def test_the_marker_that_keeps_a_section_out_of_a_repository_never_reaches_a_worker(self):
+        (self.profile / "rules.md").write_text(
+            "# Rules\n\n## Never\n<!-- not in: api zed -->\n- push to main\n\n## Branches\n<!-- hats: build -->\n<!-- not in: api -->\n- story/<ticket>\n"
+        )
+        build, review = self.kit_text("build"), self.kit_text("review")  # no repository: nothing is left out
+        self.assertIn("## Never\n- push to main", build)
+        self.assertIn("## Branches\n- story/<ticket>", build)
+        self.assertNotIn("story/<ticket>", review)
+        self.assertNotIn("<!-- not in:", build + review)
 
 
 FIRST_RUN_RULES = HOME / "templates" / "first-run-rules.md"

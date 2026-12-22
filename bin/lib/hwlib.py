@@ -572,15 +572,20 @@ STEP_TESTS = re.compile(r"\bTests:\s*\S", re.I)
 STEP_EVIDENCE = re.compile(r"\bEvidence:\s*\S", re.I)
 
 
-RULES_HATS_MARKER = re.compile(r"^(## [^\n]*\n)<!-- hats: ([^>]*?) -->\n", re.M)
+RULES_SCOPE_MARKERS = re.compile(r"^(## [^\n]*\n)(?:<!-- hats: ([^>]*?) -->\n)?(?:<!-- not in: ([^>]*?) -->\n)?", re.M)
 
 
-def profile_rules_for(hat, text):
-    """The profile's rules.md as a session of `hat` loads it: a `## ` section whose next line is
-    `<!-- hats: build qa -->` only for the hats it names, without that line; an unmarked section for every hat (T350)."""
-    sections = re.split(r"(?m)^(?=## )", text)
-    kept = [s for s in sections if (m := RULES_HATS_MARKER.match(s)) is None or hat in m.group(2).split()]
-    return RULES_HATS_MARKER.sub(r"\1", "".join(kept))
+def profile_rules_for(hat, text, repo=None):
+    """The profile's rules.md as a session of `hat` on `repo` loads it. A `## ` section may open with
+    `<!-- hats: build qa -->` (only those hats load it, T350), then `<!-- not in: api web -->` (not loaded on those
+    repositories, T539); the marker lines never reach a worker, and an unmarked section is for every session."""
+    kept = []
+    for section in re.split(r"(?m)^(?=## )", text):
+        marked = RULES_SCOPE_MARKERS.match(section)
+        hats, not_in = (marked.group(2), marked.group(3)) if marked else (None, None)
+        if (hats is None or hat in hats.split()) and (not_in is None or repo not in not_in.split()):
+            kept.append(section)
+    return RULES_SCOPE_MARKERS.sub(r"\1", "".join(kept))
 
 
 def plan_section(text, title):

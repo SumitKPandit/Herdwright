@@ -518,6 +518,14 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
   Code offers those in its place, and they are larger.
   <!-- test: test_hw_assign.py::RenderedPolicyTests.test_a_connector_is_on_only_for_the_hats_the_profile_names; test_hw_assign.py::RenderedPolicyTests.test_a_profile_that_names_no_connector_turns_none_off -->
   <!-- note: the Artifact replacement and the sizes were measured on Claude Code 2.1.348, not tested -->
+- **A connector can be off in the repositories you name.** In place of the list of hats, give
+  `{"hats": [...], "not_in": [...]}`, either key on its own too: `not_in` lists repositories, by their names in
+  `config/projects.json`, whose workers start without the connector.
+  <!-- test: test_hw_assign.py::RepoScopeTests.test_a_connector_is_off_in_the_repositories_the_profile_names -->
+- **A section of your `rules.md` can be left out.** On the line after its `## ` heading, `<!-- hats: build qa -->`
+  gives it to those hats only; `<!-- not in: api web -->`, on that line or the one after, keeps it from workers on
+  those repositories, on Claude Code and OpenCode alike. Workers never see the comments.
+  <!-- test: test_hw_worker_rules.py::ProfileScopeTests.test_a_scoped_section_reaches_only_its_hats; test_hw_worker_rules.py::ProfileScopeTests.test_the_marker_that_keeps_a_section_out_of_a_repository_never_reaches_a_worker; test_hw_assign.py::RepoScopeTests.test_a_rules_section_stays_out_of_the_repositories_it_names -->
 - **What the coordinator hands to you to run.** Its guard lets it write in Herdwright's folder, your profile and the
   temp directory only, and run nothing but git reads in your project repositories; changing a project is a worker's
   job. Two things follow that it cannot do and gives you as a command to type yourself (with `!` in its prompt):

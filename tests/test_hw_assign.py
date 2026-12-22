@@ -1281,6 +1281,52 @@ class RenderedPolicyTests(AssignCase):
         self.assertEqual(json.loads(kit["claude_settings"].read_text())["permissions"]["deny"], CORE_TOOLS_OFF + tools)
 
 
+class RepoScopeTests(AssignCase):
+    """What a worker starts with on a repository the profile leaves a connector or a rules section out of (T539)."""
+
+    def setUp(self):
+        super().setUp()
+        web = self.root / "web"
+        hwlib.git(self.root, "clone", "-q", str(self.repo), str(web))
+        repos = {"api": {"path": str(self.repo), "dev_base": "main"}, "web": {"path": str(web), "dev_base": "main"}}
+        (self.profile / "config" / "projects.json").write_text(json.dumps({"worktree_root": str(self.wt_root), "repos": repos}))
+
+    def kit_file(self, repo, hat, name):
+        """The text of the `name` file (rules.md, settings.json) a worker of `hat` spawned on `repo` started with."""
+        branch = self.branch if repo == "api" else "story/abc-20-web"
+        sid = self.z.cmd_spawn(["20", f"repo={repo}", "base=main", f"branch={branch}", f"brief={self.brief}", f"hat={hat}"])
+        text = (self.profile / ".cache" / "hats" / f"{self.session(sid)['agent']}-{name}").read_text()
+        self.finish(sid, None if hat == "build" else "clean")
+        return text
+
+    def test_a_connector_is_off_in_the_repositories_the_profile_names(self):
+        connectors = {
+            "pages": {"not_in": ["api"]},
+            "designs": {"hats": ["build"], "not_in": ["api"]},
+            "broken": {"hats": "build", "not_in": "api"},
+        }
+        (self.profile / "config" / "settings.json").write_text(json.dumps({"worker": {"connectors": connectors}}))
+        off = {}
+        for repo in ("api", "web"):
+            for hat in ("build", "review"):
+                settings = json.loads(self.kit_file(repo, hat, "settings.json"))
+                off[repo, hat] = [s["serverName"] for s in settings.get("deniedMcpServers", [])]
+        self.assertEqual(
+            off,
+            {
+                ("api", "build"): ["pages", "designs"],
+                ("api", "review"): ["pages", "designs"],
+                ("web", "build"): [],
+                ("web", "review"): ["designs"],
+            },
+        )
+
+    def test_a_rules_section_stays_out_of_the_repositories_it_names(self):
+        (self.profile / "rules.md").write_text("# Rules\n\n## Deploy\n<!-- not in: api zed -->\n- ship by hand\n")
+        self.assertNotIn("ship by hand", self.kit_file("api", "build", "rules.md"))
+        self.assertIn("## Deploy\n- ship by hand", self.kit_file("web", "build", "rules.md"))
+
+
 class PlainWorkerTests(AssignCase):
     """Existing behaviour to protect (plan T522): what a worker's spawn, its end and its answers do."""
 
