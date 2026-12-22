@@ -359,9 +359,9 @@ class SearchTests(MemoryCase):
             self.topic(f"topic-{n}", f"Topic {n}", f"Routine note {n} about the release train and standups.")
         self.topic("pen-test-email", "Pen-test email", "The testers asked for staging access; the user said: only after the 20th.")
         self.search("warm")  # builds the index once
-        started = time.monotonic()
+        started = time.process_time()  # this process's own work: a busy machine does not add to it
         hits = self.search("pen-test", "staging")
-        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertLess(time.process_time() - started, 1.0)
         self.assertTrue(hits[0].startswith("pen-test-email: Pen-test email"), hits[:3])
 
     def test_the_index_follows_the_files(self):

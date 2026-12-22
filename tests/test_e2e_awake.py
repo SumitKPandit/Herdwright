@@ -89,7 +89,7 @@ class Hold(LoopCase):
         return [self.w.started(f"{BRANCH}-{n}", turns=BUSY) for n in range(count)]
 
     def hold_started(self, count=1):
-        self.w.wait_for(f"{count} hold(s) to start", lambda: len(self.starts()) >= count, timeout=4)
+        self.w.wait_for(f"{count} hold(s) to start", lambda: len(self.starts()) >= count)
 
     def end(self, session, status="finished"):
         """The session is no longer running: what the watcher does when a worker's DONE is read."""
@@ -128,7 +128,7 @@ class Hold(LoopCase):
         watcher = self.watcher(options=once)
         self.hold_started()
         self.w.advance(asks["agent"])  # the first worker asks: the watcher has an event and returns
-        watcher.communicate(timeout=30)
+        self.w.output(watcher)
         self.assertEqual((self.ended(), self.holds()), (1, []))  # the hold went with it, before the watcher was gone
         again = self.watcher(options=once)  # the Stop hook arms the next one: the other worker still runs
         self.hold_started(2)
@@ -142,7 +142,7 @@ class Hold(LoopCase):
         self.w.watch_state_changes(3, running=watcher)
         self.assertEqual(self.ended(), 0)  # one still runs
         self.end(second["session"])
-        self.w.wait_for("the hold to end", lambda: self.ended() == 1 and not self.holds(), timeout=5)
+        self.w.wait_for("the hold to end", lambda: self.ended() == 1 and not self.holds())
         self.w.stop(watcher)
 
     def test_a_new_running_session_after_a_release_holds_again(self):
@@ -150,7 +150,7 @@ class Hold(LoopCase):
         watcher = self.watcher()
         self.hold_started()
         self.end(first["session"])
-        self.w.wait_for("the hold to end", lambda: self.ended() == 1, timeout=5)
+        self.w.wait_for("the hold to end", lambda: self.ended() == 1)
         self.w.started(f"{BRANCH}-again", turns=BUSY)
         self.hold_started(2)
         self.w.stop(watcher)
@@ -173,7 +173,7 @@ class Hold(LoopCase):
         watcher = self.watcher()
         self.hold_started()
         self.w.hw("lock", "acquire", "--take-over", coordinator=other)  # the lock is lost: the watcher exits 3
-        out, _ = watcher.communicate(timeout=30)
+        out = self.w.output(watcher)
         self.assertEqual(watcher.returncode, 3, out)
         self.assertEqual((self.ended(), self.holds()), (1, []))  # not left for `-w` to notice
 
@@ -184,7 +184,7 @@ class Hold(LoopCase):
                 watcher = self.watcher()
                 self.hold_started(number)
                 watcher.send_signal(sig)
-                watcher.communicate(timeout=30)
+                self.w.output(watcher)
                 self.assertEqual((self.ended(), self.holds()), (number, []))
 
     def test_a_killed_watcher_leaves_no_hold_behind(self):
@@ -192,8 +192,8 @@ class Hold(LoopCase):
         watcher = self.watcher()
         self.hold_started()
         watcher.kill()  # nothing runs in it: only `-w` can end the hold
-        watcher.communicate(timeout=30)
-        self.w.wait_for("the hold to end by itself", lambda: not self.holds(), timeout=2)
+        self.w.output(watcher)
+        self.w.wait_for("the hold to end by itself", lambda: not self.holds())
 
     def test_no_hold_tool_runs_everything_else_and_says_so_once(self):
         self.w.without("caffeinate")

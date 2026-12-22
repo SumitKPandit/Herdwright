@@ -3,12 +3,14 @@ server answers, without `bin/hw`.
 These pin the behaviour the end-to-end tests in test_e2e_loop.py stand on, and the parts of the fakes they do not use
 yet (a prompt left unsent in the input box, an agent CLI that quits)."""
 
+import ast
 import base64
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -316,16 +318,59 @@ class RunHw(unittest.TestCase):
         self.assertEqual(written, [])
 
 
+class Waits(FakeCase):
+    """How the end-to-end tests wait: a limit only catches a hang, so it counts time without progress."""
+
+    def test_looks_that_keep_coming_are_not_a_hang(self):
+        state, over = self.w.profile / ".cache" / "watch-state.json", threading.Event()
+        state.parent.mkdir(parents=True, exist_ok=True)
+
+        def look():
+            while not over.wait(0.3):
+                state.write_text(f"{time.time()}")
+
+        looking = threading.Thread(target=look)
+        looking.start()
+        self.addCleanup(looking.join)
+        self.addCleanup(over.set)
+        self.w.watch_state_changes(10, timeout=1.5)  # 3 s for all ten, never 1.5 s without one
+
+    def test_no_end_to_end_wait_sets_a_limit_of_its_own(self):
+        limit_from = {"wait_for": 3, "watch_state_changes": 3, "watch_once": 1, "communicate": 2}  # positional arguments
+        own = []
+        for path in sorted((HOME / "tests").glob("test_e2e_*.py")):
+            tree = ast.parse(path.read_text())
+            above = "test_looks_that_keep_coming_are_not_a_hang"  # the one test about a limit
+            exempt = {node for f in ast.walk(tree) if getattr(f, "name", "") == above for node in ast.walk(f)}
+            for call in ast.walk(tree):
+                name = getattr(getattr(call, "func", None), "attr", "")
+                if name in limit_from and call not in exempt:
+                    if len(call.args) >= limit_from[name] or any(k.arg == "timeout" for k in call.keywords):
+                        own.append(f"{path.name}:{call.lineno} {name}")
+        self.assertEqual(own, [])
+
+
 class Watcher(LoopCase):
     """In the fake world the long-lived watcher `start` arms looks often, so tests that wait for its looks wait little."""
 
     RUNTIME = "opencode"
 
-    def test_the_watcher_start_arms_looks_at_least_twice_within_a_second(self):
+    def test_the_watcher_start_arms_looks_sooner_than_the_users_interval(self):
         self.w.daemon = True
         self.w.start()
         self.w.watch_state_changes(1)  # its first look
-        self.w.watch_state_changes(2, timeout=1)
+        gaps = []
+        for _ in range(5):
+            began = time.monotonic()
+            self.w.watch_state_changes(1)
+            gaps.append(time.monotonic() - began)
+        self.assertLess(min(gaps), 1.5)  # the smallest: a busy machine delays some looks, the user's 3 s delays all
+
+    def test_a_watcher_that_reports_nothing_fails_the_wait_within_the_limit(self):
+        real = self.w.hw
+        self.w.hw = lambda *args, **kw: real(*args, **kw | {"timeout": 1})  # the limit, short for this test
+        with self.assertRaisesRegex(AssertionError, "the watcher reported nothing"):
+            self.w.watch_once()  # no worker: it has nothing to say and never returns
 
     def test_a_watcher_the_test_stops_leaves_no_herdr_call_of_its_own_running(self):
         """`watch_ticks` stopped its watcher mid-tick on a busy machine and the watcher's `herdr pane get` ran on,

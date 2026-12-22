@@ -45,9 +45,10 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
 
 ## Run and test
 `cd tests && python3 -B run_parallel.py` (docs/reference.md "Tests"): each test class in its own process, 5 at a time (`--jobs N`
-for more), slowest first by the seconds kept in `tests/.timings.json` (gitignored). One run at a time per machine: a second
-run waits on an flock on the temp folder's `herdwright-test-run.slot` (`HW_TEST_RUN_SLOT` overrides; `RunnerTests`
-sets it so nested runs don't wait on the outer one). Recorded passes and `--rerun`: change-maps.md "Core PR gate". Unit tests load scripts with
+for more), slowest first by the seconds kept in `tests/.timings.json` (gitignored). Runs can overlap: a class runs while
+it holds one of `--jobs` flock slot files (`<temp>/herdwright-test-run.slot.<n>`, `HW_TEST_RUN_SLOT` names another base;
+`RunnerTests` sets it so nested runs don't wait on the outer one; `tests/run_parallel.py: class_slot`), so runs together
+run no more classes than one alone. Recorded passes and `--rerun`: change-maps.md "Core PR gate". Unit tests load scripts with
 `tests/_load.py`, which also points `hwlib.USER_SKILLS` at a folder that does not exist, so installed skills never make
 a test repo AI-DLC.
 End-to-end tests start the real `bin/hw` through `tests/fakes/run_hw.py`, which keeps `bin/hw` and `bin/lib` compiled in
@@ -60,6 +61,8 @@ and outlives the world; `tests/test_hw.py: HwTests` and `tests/test_hw_assign.py
 `FAKE_HW_PROGRAM`, as `tests/test_hw_rename.py: OldNamesInACheckout` does); a world file `herdr-busy` makes new panes busy and `herdr-slow`
 makes every call slow (`tests/fakes/bin/herdr`). Git in a world and in `tests/real_shell.py` runs its auto-maintenance in the foreground
 (`maintenance.autoDetach=false`): a detached one outlives its command and writes into the folder while the test removes it.
+Every end-to-end wait has one limit, `_e2e.HANG_SECONDS`, which only catches a hang (`watch_state_changes` counts it from
+the last look); no test passes a limit of its own (`tests/test_e2e_fakes.py: Waits`).
 `tests/test_real_claude.py` runs the real `claude` (SessionStart hook, the saved model, an `asyncRewake` Stop hook) in a
 scratch folder and is skipped when `claude` is not logged in.
 For the same reason a watcher a test stops (`World.stop`, `stop_watcher`) is ended with its whole process group, and `World.end_servers` ends each worker pane's fake OpenCode server (a session of its own) and waits

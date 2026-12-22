@@ -69,7 +69,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from _e2e import BASE, FILL, HOME, MODELS, REPO, RUN_HW, LoopCase, ask, done, per_runtime, store
+from _e2e import BASE, FILL, HANG_SECONDS, HOME, MODELS, REPO, RUN_HW, LoopCase, ask, done, per_runtime, store
 
 BRANCH = "task/demo"
 FINISH = {"run": ["{bin}/hw-employee", "finish"]}
@@ -748,7 +748,7 @@ class Lock(LoopCase):
         self.addCleanup(watcher.kill)
         self.w.watch_state_changes(1)
         self.w.hw("lock", "acquire", "--take-over", coordinator=self.other)
-        out, _ = watcher.communicate(timeout=20)
+        out = self.w.output(watcher)
         self.assertEqual(watcher.returncode, 3)
         self.assertIn("LOCK LOST: another session took over as Herdwright", out)
 
@@ -1023,7 +1023,7 @@ class FirstRun(LoopCase):
             env=self.env,
             capture_output=True,
             text=True,
-            timeout=90,
+            timeout=HANG_SECONDS,
             cwd=self.w.root,
         )
         self.assertEqual(r.returncode, 0, f"bin/hw {' '.join(args)}\n{r.stdout}{r.stderr}")

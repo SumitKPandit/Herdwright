@@ -33,6 +33,8 @@ REPO = "demo"
 PYCACHE = tempfile.mkdtemp(prefix="hw-test-pycache-")  # where run_hw.py keeps bin/hw compiled, for this test run only
 atexit.register(shutil.rmtree, PYCACHE, True)
 BASE = "main"
+# The one limit of every end-to-end wait: it only catches a hang, so a busy machine never reaches it.
+HANG_SECONDS = 120
 RUNTIMES = {"claude": "OnClaude", "opencode": "OnOpenCode"}  # what a test class is called for each (per_runtime)
 # never inherited from the shell that runs the tests: a worker session carries all of these
 FOREIGN = ("HW_", "ZED_", "CLAUDE", "OPENCODE", "HERDR", "GIT_", "FAKE_")  # ZED_: HW_ before the rename; `start` names them
@@ -189,7 +191,7 @@ class World:
             self.case.assertEqual(r.returncode, 0, f"git {' '.join(args)}\n{r.stdout}{r.stderr}")
         return r
 
-    def hw(self, *args, coordinator=None, check=True, timeout=90):
+    def hw(self, *args, coordinator=None, check=True, timeout=HANG_SECONDS):
         """Run `bin/hw <args>` as a coordinator session. With check, a failure fails the test with the output."""
         r = subprocess.run([*RUN_HW, *args], env=self.env(coordinator), capture_output=True, text=True, timeout=timeout, cwd=self.root)
         if check:
@@ -210,7 +212,7 @@ class World:
         """End the profile's watcher, if one runs, and wait until it is gone. The daemon `start` leaves leads a
         process group of its own: the whole group is ended, so no child of it still writes into the world's folder
         when the folder is removed."""
-        pid, deadline = self.watcher_pid(), time.time() + 10
+        pid, deadline = self.watcher_pid(), time.time() + HANG_SECONDS
         while pid and self.watcher_pid() == pid:
             try:
                 os.kill(pid, sig)
@@ -242,7 +244,7 @@ class World:
         for group in groups:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(group, signal.SIGTERM)
-        self.wait_for("the servers of the world to end", lambda: not any(map(self.group_alive, groups)), timeout=10)
+        self.wait_for("the servers of the world to end", lambda: not any(map(self.group_alive, groups)))
 
     def coordinator(self, name):
         """A coordinator session in its own pane of the fake herdr, mid-turn (it is the one running the commands).
@@ -265,9 +267,9 @@ class World:
                 env=self.env({}) | {"FAKE_AGENT_PANE": pane, "OPENCODE_PASSWORD": server["password"]},
             )
             self.servers[name] = job
-            self.case.addCleanup(job.wait, 10)
+            self.case.addCleanup(job.wait, HANG_SECONDS)
             self.case.addCleanup(job.terminate)
-            deadline = time.time() + 10
+            deadline = time.time() + HANG_SECONDS
             while "server" not in store.read(self.herdr)["panes"][pane]:
                 self.case.assertLess(time.time(), deadline, "the fake OpenCode server did not come up")
                 time.sleep(0.02)
@@ -344,12 +346,13 @@ class World:
         """`bin/hw watch --once`: returns when the watcher has something for the coordinator (the process result).
         A watcher with nothing to say never returns: that fails the test at the time limit."""
         try:
-            return self.hw("watch", "--once", "0.05", timeout=30)
+            return self.hw("watch", "--once", "0.05")
         except subprocess.TimeoutExpired as e:
             self.case.fail(f"the watcher reported nothing in {e.timeout} s; it printed:\n{e.stdout or ''}{e.stderr or ''}")
 
-    def watch_state_changes(self, count, running=None, timeout=30):
-        """Wait until the watcher has finished `count` more looks at the sessions (it saves its state after each)."""
+    def watch_state_changes(self, count, running=None, timeout=HANG_SECONDS):
+        """Wait until the watcher has finished `count` more looks at the sessions (it saves its state after each).
+        The limit is for the time without a look, not for all of them: looks that keep coming are not a hang."""
         state = self.profile / ".cache" / "watch-state.json"
         stamp = lambda: state.stat().st_mtime_ns if state.exists() else 0  # noqa: E731
         seen, last, deadline = 0, stamp(), time.time() + timeout
@@ -357,7 +360,7 @@ class World:
             self.case.assertLess(time.time(), deadline, "the watcher did not look in time")
             time.sleep(0.02)
             if stamp() != last:
-                seen, last = seen + 1, stamp()
+                seen, last, deadline = seen + 1, stamp(), time.time() + timeout
 
     def watch_ticks(self, ticks=3, coordinator=None):
         """Let a watcher look at every session `ticks` times, then stop it. Returns what it printed."""
@@ -386,9 +389,13 @@ class World:
         (T409). Returns what it printed."""
         with contextlib.suppress(ProcessLookupError):
             os.killpg(watcher.pid, signal.SIGTERM)
-        out, _ = watcher.communicate(timeout=10)
-        self.wait_for("the watcher's processes to end", lambda: not self.group_alive(watcher.pid), timeout=10)
+        out = self.output(watcher)
+        self.wait_for("the watcher's processes to end", lambda: not self.group_alive(watcher.pid))
         return out
+
+    def output(self, watcher):
+        """What `watcher` printed, once it has ended."""
+        return watcher.communicate(timeout=HANG_SECONDS)[0]
 
     def processes(self, program=""):
         """The processes still running that this world started (they carry its folder in their environment) and whose
@@ -407,11 +414,11 @@ class World:
     def ack_all(self):
         self.hw("ack", "--all")
 
-    def wait_for(self, what, test, timeout=30):
-        """Wait until `test()` is true (for what a background watcher does); fails with `what` at the time limit."""
-        deadline = time.time() + timeout
+    def wait_for(self, what, test):
+        """Wait until `test()` is true (for what a background watcher does); fails with `what` at the hang limit."""
+        deadline = time.time() + HANG_SECONDS
         while not test():
-            self.case.assertLess(time.time(), deadline, f"waited {timeout} s for {what}")
+            self.case.assertLess(time.time(), deadline, f"waited {HANG_SECONDS} s for {what}")
             time.sleep(0.05)
 
     def age_wakes(self, seconds=600):
