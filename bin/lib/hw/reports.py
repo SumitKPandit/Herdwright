@@ -562,17 +562,19 @@ def mark_shown(q, e):
     e["shown_at"], e["due_turn"] = time.time(), q["turn"] + (2 if q["running"] else 1)
 
 
-def queue_add(lines):
-    """Append actionable events to the queue; returns them as `[E<id>] text` lines."""
+def queue_add(lines, pending=False):
+    """Append actionable events to the queue; returns them as `[E<id>] text` lines. `pending`: Herdwright was not woken
+    with them yet (the long-lived watcher on Claude Code): whoever does it calls queue_delivered, and no turn's end
+    retires one before that."""
     out = []
     with wake_queue() as q:
         for text in lines:
-            e = {"id": q["next"], "ts": now(), "text": text, "shown": 1, "acked": False}
+            e = {"id": q["next"], "ts": now(), "text": text, "shown": 1, "acked": False} | ({"pending": True} if pending else {})
             mark_shown(q, e)
             q["events"].append(e)
             out.append(f"[E{q['next']}] {text}")
             q["next"] += 1
-        q["running"] = q["running"] or bool(lines)
+        q["running"] = q["running"] or bool(lines and not pending)
     return out
 
 
@@ -594,10 +596,10 @@ def queue_end_turn(ack=False):
 
 
 def due_by_turn(q, e):
-    return q["turn"] >= e.get("due_turn", 0)  # an event from before turns were counted is due at once
+    return not e.get("pending") and q["turn"] >= e.get("due_turn", 0)  # an event from before turns were counted is due at once
 
 
-def queue_represent(due=due_by_turn):
+def queue_represent(due=due_by_turn, pending=False):
     """Un-acked events to show again (a handling turn that crashed, hit a limit or forgot never acked them), read
     under the queue's lock at the moment of the call, so an ack that landed before it wins. `due(q, e)` decides which:
     by Herdwright's turns (Claude Code, see wake_queue) or by its OpenCode session (due_by_reply). Each is shown at most
@@ -607,8 +609,32 @@ def queue_represent(due=due_by_turn):
         for e in again:
             e["shown"] += 1
             mark_shown(q, e)
-        q["running"] = q["running"] or bool(again)
-        return [f"[E{e['id']}] (again, un-acked since {e['ts']}) {e['text']}" for e in again]
+            if pending:
+                e["pending"] = True
+        q["running"] = q["running"] or bool(again and not pending)
+        return [event_line(e) for e in again]
+
+
+def event_line(e):
+    """A queued event as Herdwright is shown it."""
+    again = f"(again, un-acked since {e['ts']}) " if e["shown"] > 1 else ""
+    return f"[E{e['id']}] {again}{e['text']}"
+
+
+def queue_undelivered():
+    return [e for e in queue_pending() if e.get("pending")]
+
+
+def queue_delivered(events, via):
+    """Herdwright was woken with `events` (`via` the turn-end hook, or typed into its pane): a turn runs from here on."""
+    ids = {e["id"] for e in events}
+    with wake_queue() as q:
+        for e in q["events"]:
+            if e["id"] in ids:
+                e.pop("pending", None)
+                e["wake"] = {"via": via, "at": now()}
+                mark_shown(q, e)
+        q["running"] = True
 
 
 def due_by_reply(record):

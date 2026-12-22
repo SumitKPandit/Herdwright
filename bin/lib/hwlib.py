@@ -5,15 +5,19 @@ Each script puts this folder on sys.path itself and imports what it needs.
 Nothing here touches the task DB for writing; the scripts are read-only unless they say otherwise.
 """
 
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
 import re
 import sqlite3
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HW_HOME = Path(__file__).resolve().parent.parent.parent
@@ -1006,3 +1010,77 @@ def finish_tick_only(worktree, path):
         return bool(step) and (Path(worktree) / path).read_text() == head.stdout.replace(step["line"], step["line"].replace("[ ]", "[x]", 1), 1)
     except (OSError, UnicodeDecodeError):
         return False
+
+
+def flock_held(path):
+    """Whether a live process holds the flock on `path` (made if it is not there)."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
+def lock_holder(profile):
+    """The session that is this profile's Herdwright, as its lock file names it (None with no lock)."""
+    lock = read_json(Path(profile) / ".cache" / "hw.lock", {}) or {}
+    return lock.get("agent_session") or lock.get("claude_session") or lock.get("pid")
+
+
+def ensure_keeper(profile, command=None):
+    """Have the keeper of this profile's watcher run (`bin/hw watch --keep`), for its lock holder: `start` and every
+    hook of the holder call this. Returns True, or "replaced" when the keeper of an earlier holder was ended for it
+    (its watcher ends by itself once it sees the lock is lost). It waits only for that keeper to go."""
+    cache = Path(profile) / ".cache"
+    path, replaced = cache / "keeper.lock", False
+    if flock_held(path):
+        record = read_json(path, {})
+        if not record or record.get("holder") == lock_holder(profile):  # none written yet: one is starting
+            return True
+        with contextlib.suppress(OSError, KeyError):
+            os.kill(record["pid"], signal.SIGTERM)
+        for _ in range(40):
+            if not flock_held(path):
+                break
+            time.sleep(0.05)
+        replaced = True
+    command = command or [sys.executable, str(HW_HOME / "bin" / "hw"), "watch", "--keep"]
+    with open(cache / "watch.log", "a") as log:  # in a session of its own: it outlives the hook that starts it
+        subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    return "replaced" if replaced else True
+
+
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+STYLE = re.compile(r"\x1b\[([0-9;]*)m")
+
+
+def without_dim(line):
+    """The text of a terminal line that is not drawn dim."""
+    kept, dim, at = [], False, 0
+    for style in STYLE.finditer(line):
+        if not dim:
+            kept.append(line[at : style.start()])
+        at = style.end()
+        codes = [int(c) for c in style[1].split(";") if c] or [0]
+        while codes:
+            code = codes.pop(0)
+            if code in (38, 48):  # a colour, and the numbers that are part of it
+                del codes[: 4 if codes[:1] == [2] else 2]
+            elif code in (0, 2, 22):
+                dim = code == 2
+    if not dim:
+        kept.append(line[at:])
+    return ANSI.sub("", "".join(kept))
+
+
+def input_box_is_empty(screen):
+    """Whether Claude Code's input box, on a `herdr agent read --format ansi` screen, holds nothing the user typed: its
+    prompt mark alone between the box's two rules, with at most dim suggestion text. Anything else is not empty: typed
+    text, more lines, `!` mode, a menu or dialog in the box's place."""
+    lines = screen.split("\n")
+    rules = [i for i, line in enumerate(lines) if ANSI.sub("", line).startswith("───")]
+    if len(rules) < 2:
+        return False
+    return [without_dim(line).strip() for line in lines[rules[-2] + 1 : rules[-1]]] == ["❯"]

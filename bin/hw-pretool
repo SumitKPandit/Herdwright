@@ -48,6 +48,7 @@ Test a payload:  echo '<json>' | hw-pretool --explain
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -357,7 +358,8 @@ def main(argv=None):
     ap.add_argument("--explain", action="store_true", help="print the decision in words instead of hook JSON")
     a = ap.parse_args(argv)
     try:
-        reason = decide(json.load(sys.stdin), allow_subagents=a.allow_subagents)
+        payload = json.load(sys.stdin)
+        reason = decide(payload, allow_subagents=a.allow_subagents)
     except Exception:  # an unreadable payload passes: a guard bug outside a shell command must never brick the coordinator
         return 0
     if a.explain:
@@ -368,6 +370,9 @@ def main(argv=None):
                 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": f"hw-pretool: {reason}"}}
             )
         )
+    if isinstance(payload, dict) and payload.get("session_id") and payload.get("session_id") == lock_holder_session():
+        with contextlib.suppress(Exception):  # a watcher that cannot start must not stop the coordinator's tools
+            hwlib.ensure_keeper(hwlib.PROFILE_DIR)
     return 0
 
 

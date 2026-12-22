@@ -11,7 +11,7 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
   exits 0 either way (read its text or `status --json`: `server.running`); `herdr server` stays in the foreground and a
   second one refuses; only `--session <name>` gives a separate socket (seen on 0.9.5, T441).
 - Claude Code or OpenCode, the runtime of the coordinator and its workers (`runtime` in the profile's `config/settings.json`): `bin/lib/hw/spawn.py` (`claude_launch`, `start_opencode`).
-- `caffeinate` (macOS): only `bin/lib/hwawake.py` runs it. The watcher (`cmd_watch`) asks `Awake.keep(any session `running`)` at every look; the hold is `caffeinate -i -w <watcher pid>`, so it ends with the watcher even on `kill -9`, and `Awake` also ends it at exit, SIGTERM and SIGHUP. No tool or another system: one "KEEP AWAKE" event, told once (`alerts["keep_awake"]`). `tests/_load.py` replaces `Awake.keep` so no unit test holds the real computer awake; the e2e world has a fake `tests/fakes/bin/caffeinate` (`World.without` takes the tool away).
+- `caffeinate` (macOS): only `bin/lib/hwawake.py` runs it. The watcher's keeper (`keep_watcher`) asks `Awake.keep` at every look, wanted while `hold_wanted` (a session `running`, or the coordinator's pane `working`) and 60 s after; the hold is `caffeinate -i -w <keeper pid>`, so it ends with the keeper even on `kill -9` (a watcher run by hand holds for itself), and `Awake` also ends it at exit, SIGTERM and SIGHUP. No tool or another system: one "KEEP AWAKE" event, told once (`alerts["keep_awake"]`). `tests/_load.py` replaces `Awake.keep` so no unit test holds the real computer awake; the e2e world has a fake `tests/fakes/bin/caffeinate` (`World.without` takes the tool away).
 - GitHub through `gh`: `bin/lib/hwpr.py`, `bin/hw-pr`. git: `bin/lib/hwlib.py` (`git`), `bin/hw-guard`.
 - The profile (`profile/`, or `HW_PROFILE_DIR`): the user's data, DB `db/hw.db`, briefs and config. Not core: it is
   never committed to `main`.
@@ -50,7 +50,8 @@ Recorded passes and `--rerun`: change-maps.md "Core PR gate". Unit tests load sc
 a test repo AI-DLC.
 End-to-end tests start the real `bin/hw` through `tests/fakes/run_hw.py`, which keeps `bin/hw` and `bin/lib` compiled in
 a per-run folder outside the repo (`_e2e.PYCACHE`) and makes the long-lived watcher look every 0.1 s instead of the
-user's 3 s (`bin/lib/hw/doctor.py: WATCH_SECONDS`); a test needing 3 s sets `World.watch_seconds`. It also makes `spawn` give up on a
+user's 3 s (`bin/lib/hw/doctor.py: WATCH_SECONDS`), shortens the keeper's, the typed wake's and the turn-end hook's
+waits; a test needing 3 s sets `World.watch_seconds`. It also makes `spawn` give up on a
 busy pane shell after 2 s instead of 30 s (`bin/lib/hw/spawn.py: PANE_SHELL_SECONDS`) and skips the 1.5 s pause before an OpenCode
 start (`bin/lib/hw/spawn.py: SPAWN_SHELL_SECONDS`) and replaces `board_line`, so `start` starts no board server (a real one holds a port
 and outlives the world; `tests/test_hw.py: HwTests` and `tests/test_hw_assign.py: AssignCase` stub it the same way,

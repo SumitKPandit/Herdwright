@@ -936,7 +936,7 @@ class WatcherAndStartTests(AssignCase):
             self.z.cmd_start([])
         self.assertEqual(labels, ["sessions out of step with the DB (hw-crew)", "core commits not on main yet (hw-core-sync)", "git guard (hw-guard)"])
 
-    def test_start_leaves_arming_the_watcher_to_the_stop_hook(self):
+    def test_start_has_the_watcher_run_whatever_the_stop_hook_does(self):
         self.spawn("build")  # a tracked session
         (self.profile / "config" / "settings.json").write_text(json.dumps({"runtime": "claude"}))
         event = {"id": 1, "ts": "2026-12-18 07:00", "text": "S1 asks"}
@@ -947,10 +947,11 @@ class WatcherAndStartTests(AssignCase):
             patch.object(self.z, "watcher_alive", return_value=None),
             patch.object(self.z, "queue_pending", return_value=[event]),
             patch.object(self.z, "script_findings", return_value=[]),
+            patch.object(self.z, "arm_watcher", return_value=4321),
         ):
             self.z.cmd_start([])
         out = self.output.getvalue()
-        self.assertIn("watcher: NOT RUNNING; the Stop hook arms it at the end of this turn\n", out)
+        self.assertIn("watcher: was NOT RUNNING; started now, pid 4321\n", out)
         self.assertIn("Un-acked wake events (handle them; the Stop hook retires each once a turn that read it ends):", out)
         self.assertNotIn("watch --once", out)
         self.assertNotIn("bin/hw ack", out)
@@ -1207,7 +1208,7 @@ class OpenCodeTests(AssignCase):
             "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) VALUES (20,'api','main','b','/w','a','running','x','x')"
         )
         self.conn.commit()
-        armed = []  # a Claude Herdwright relies on its Stop hooks: start does not arm (an OpenCode one: test_hw_coordinator)
+        armed = []  # only the session that holds the lock has a watcher run
         with (
             patch.object(self.z, "holds_lock", return_value=True),
             patch.object(self.z, "cmd_lock"),
@@ -1215,11 +1216,15 @@ class OpenCodeTests(AssignCase):
             patch.object(self.z, "queue_pending", return_value=[]),
             patch.object(self.z, "script_findings", return_value=[]),
             patch.object(self.z, "watcher_alive", return_value=None),
-            patch.object(self.z, "arm_watcher", side_effect=lambda: armed.append(1)),
+            patch.object(self.z, "arm_watcher", side_effect=lambda: armed.append(1) or 4321),
         ):
             self.z.cmd_start([])
-        self.assertEqual(armed, [])
-        self.assertIn("watcher: NOT RUNNING; the Stop hook arms it at the end of this turn", self.output.getvalue())
+            self.assertEqual(armed, [1])
+            self.assertIn("watcher: was NOT RUNNING; started now, pid 4321", self.output.getvalue())
+            with patch.object(self.z, "holds_lock", return_value=False):
+                self.z.cmd_start([])
+        self.assertEqual(armed, [1])
+        self.assertIn("watcher: NOT RUNNING\n", self.output.getvalue())
 
 
 class RenderedPolicyTests(AssignCase):

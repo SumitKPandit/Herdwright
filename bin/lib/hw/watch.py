@@ -4,20 +4,30 @@ def cmd_watch(args):
       watch            under the Monitor tool: prints events until stopped
       watch --once     exits after the first event(s) and remembers what it has reported, so a re-armed watch only
                        reports new changes (Claude Code: the Stop hook re-arms it after every turn)
-      watch --daemon   OpenCode, which has no such hook: one long-lived process, started by `start`. For every new
-                       event, and for one still un-acked after a turn of the coordinator's session has ended with it
-                       (due_by_reply), it wakes the coordinator's session through its server (wake_coordinator) and
-                       keeps the receipt on the event. It ends when the coordinator's server is gone.
+      watch --daemon   the long-lived watcher, which `start` and the hooks have run (under `watch --keep`, keep_watcher).
+                       On OpenCode, for every new event, and for one still un-acked after a turn of the coordinator's
+                       session has ended with it (due_by_reply), it wakes that session through its server
+                       (wake_coordinator) and keeps the receipt on the event; it ends when that server is gone. On
+                       Claude Code it queues: the turn-end hook that waits (wait_for_events) wakes Herdwright, and with
+                       none waiting it types into the pane (deliver_to_pane). It also looks for work that stands still
+                       (standing_check).
+      watch --keep     the keeper of the long-lived watcher.
     One watcher per profile. Exits (3) when this session loses the Herdwright lock."""
     once, daemon = "--once" in args, "--daemon" in args
     until_idle = "--exit-when-idle" in args  # the Stop hook's watcher gives up when no work is tracked any more
     idle_ticks, tracked = 0, True
     rest = [a for a in args if not a.startswith("--")]
     interval = float(rest[0]) if rest else WATCH_SECONDS
+    if "--keep" in args:
+        return keep_watcher(interval)
+    kept = "--kept" in args  # a keeper runs this one: it holds the computer awake, and starts this one again
+    program = program_stamp() if kept else None
     db().close()
     require_lock()
-    record, pane = (coordinator_record(), me()["pane"]) if daemon else (None, None)
-    if daemon and not record:
+    holder = hwlib.lock_holder(PROFILE_DIR) if kept else None
+    claude = daemon and install_runtime() == "claude"
+    record, pane = (None if claude else coordinator_record(), me()["pane"]) if daemon else (None, None)
+    if daemon and not (claude or record):
         die("`watch --daemon` wakes an OpenCode coordinator through its server: it runs in a session opened by `bin/hw coordinator`")
     if not claim_watcher():
         print(f"WATCH_ALREADY_RUNNING pid {watcher_alive()}: one watcher is enough; it will wake Herdwright.", flush=True)
@@ -38,37 +48,33 @@ def cmd_watch(args):
     awake = hwawake.Awake()
     while True:
         if not holds_lock():
-            h = read_lock()
-            lost = (
-                "LOCK LOST: "
-                + (
-                    "the lock file is corrupt, so who holds it is unknown"
-                    if h and h.get("corrupt")
-                    else f"another session took over as Herdwright ({describe(h)})"
-                    if h
-                    else "the Herdwright lock was released"
-                )
-                + ". Stop acting as Herdwright: no watcher, relaying or commits; read-only from now on."
-            )
+            lost = lock_lost_line()
             print(lost, flush=True)
-            if daemon and server_alive(record):
+            if record and server_alive(record):
                 wake_coordinator(record, pane, [lost])
             sys.exit(3)
+        if holder and hwlib.lock_holder(PROFILE_DIR) != holder:  # a new session in the same pane still looks like the holder
+            print("a new session is Herdwright: this watcher ends and its keeper starts another", flush=True)
+            sys.exit(3)
         start_closed_work_check()  # a session left open for days has no start to do it
-        if daemon and not server_alive(record):
+        if record and not server_alive(record):
             print("COORDINATOR GONE: its OpenCode server has stopped, so there is no session to wake. The watcher ends.", flush=True)
             return False
         events, conn, cut = cut, None, []
+        live, active = {}, False
         try:
             conn = db()
             sessions = conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user')").fetchall()
             open_prs = conn.execute(OPEN_PRS).fetchall()
             tracked = bool(sessions or open_prs)
-            # only a running session holds the computer awake: one waiting for the user does no work, an open PR none
-            if (why_not := awake.keep(any(s["status"] == "running" for s in sessions))) and not alerts.get("keep_awake"):
+            live = live_agents()
+            if kept:  # the keeper holds it, and leaves why it cannot
+                why_not = AWAKE_PROBLEM_PATH.read_text() if AWAKE_PROBLEM_PATH.exists() else None
+            else:
+                why_not = awake.keep(hold_wanted(conn, live))
+            if why_not and not alerts.get("keep_awake"):
                 alerts["keep_awake"] = True  # told once, kept across runs
                 events.append(f"KEEP AWAKE: the computer cannot be held awake here ({why_not}), so it may sleep while workers run")
-            live = live_agents()
             idle = set()  # sessions whose turn has ended at this look: the conductor may replace a handed-over build
             if time.monotonic() - token_refreshed >= TOKEN_REFRESH_SECONDS and tokens_wanted(sessions):
                 token_index(refresh=True)
@@ -97,6 +103,7 @@ def cmd_watch(args):
                             line = None  # gone_events tells it once the agent stays gone
                         if line and state != "gone":
                             screen = read_screen(s["agent"])
+                            login_check(screen, s, sessions, alerts)
                             if state == "blocked":
                                 prompt = prompt_summary(screen)
                                 if hwgates.may_auto_approve(s) and auto_approve(conn, s, screen, alerts):
@@ -146,6 +153,9 @@ def cmd_watch(args):
                 at_work=finished_at_work(conn),
                 free=lambda: slot_free(conn),
             )
+            if daemon:
+                events += standing_check(conn, live, alerts)
+                active = tracked or bool(conn.execute("SELECT 1 FROM tasks WHERE status='active'").fetchone())
             first = False
             conn.commit()
             conn.close()
@@ -153,14 +163,20 @@ def cmd_watch(args):
             print(f"watch error: {e}", file=sys.stderr, flush=True)
             if conn:
                 conn.close()  # rolls its work back now: a traceback can keep it alive, and with it the write lock
-        shown = queue_add(events) + (queue_represent(due_by_reply(record)) if daemon else [])
+        shown = queue_add(events, pending=claude)
+        shown += queue_represent(due_by_reply(record) if record else due_by_turn, pending=claude) if daemon else []
         # What this look has seen is saved as soon as its events are queued, before the wake (a call that can take
         # long): a watcher stopped in between would have its successor read the same reports and raise them again.
         write_state(WATCH_STATE_PATH, prev)
         write_state(alerts_path, alerts)
         for line in shown:
             print(line, flush=True)
-        if daemon and shown:
+        if claude:
+            try:
+                deliver_to_pane(pane, live, active, alerts)
+            except Exception as e:
+                print(f"watch error: {e}", file=sys.stderr, flush=True)
+        if record and shown:
             receipt = wake_coordinator(record, pane, shown)
             queue_receipt(shown, receipt)
             print(f"woke the coordinator: {json.dumps(receipt)}", flush=True)
@@ -169,7 +185,160 @@ def cmd_watch(args):
         idle_ticks = 0 if tracked else idle_ticks + 1
         if until_idle and idle_ticks >= 5:
             return False
+        if kept and program_stamp() != program:
+            print("the program changed (a merge or an update): the keeper starts this watcher again", flush=True)
+            sys.exit(5)
         time.sleep(interval)
+
+
+def program_stamp():
+    """When the newest file of the program changed."""
+    return max((p.stat().st_mtime for p in PROGRAM_DIR.rglob("*") if "__pycache__" not in p.parts and p.is_file()), default=0)
+
+
+def lock_lost_line():
+    h = read_lock()
+    why = (
+        "the lock file is corrupt, so who holds it is unknown"
+        if h and h.get("corrupt")
+        else f"another session took over as Herdwright ({describe(h)})"
+        if h
+        else "the Herdwright lock was released"
+    )
+    return f"LOCK LOST: {why}. Stop acting as Herdwright: no watcher, relaying or commits; read-only from now on."
+
+
+def hold_wanted(conn, live):
+    """Whether there is work to hold the computer awake for: a worker is at work, or the coordinator is in a turn."""
+    return bool(
+        conn.execute("SELECT 1 FROM sessions WHERE status='running'").fetchone()
+        or (live.get(os.environ.get("HERDR_PANE_ID")) or {}).get("agent_status") == "working"
+    )
+
+
+PANE_IDLE_SECONDS = 30  # how long the coordinator's pane is idle before anything is typed into it
+BOX_HELD_SECONDS = 15 * 60  # an unsent text or a dialog that keeps a wake out this long is the user's to know of
+
+
+def deliver_to_pane(pane, live, active, alerts, now=None):
+    """The long-lived watcher's wake on Claude Code for when no turn-end hook waits (a turn that died ran none): type
+    the undelivered events into the coordinator's `pane` once it has been idle PANE_IDLE_SECONDS with an empty input
+    box, while there is work (`active`). Unsent text or an open dialog is never typed over; after BOX_HELD_SECONDS of
+    it the user is notified, once."""
+    now = time.time() if now is None else now
+    seen = alerts.setdefault("pane", {})
+    events, status = queue_undelivered(), (live.get(pane) or {}).get("agent_status")
+    if not (events and active) or hwlib.flock_held(WAITER_LOCK_PATH) or status not in ("idle", "done", "blocked"):
+        seen.clear()
+        return
+    if status == "blocked":
+        seen.pop("idle_since", None)
+    else:
+        if now - seen.setdefault("idle_since", now) < PANE_IDLE_SECONDS:
+            return
+        screen = hwrunner.read_screen(pane, ansi=True)
+        if screen.returncode == 0 and hwlib.input_box_is_empty(screen.stdout):
+            if (live_agents().get(pane) or {}).get("agent_status") not in ("idle", "done"):  # it changed since this look began
+                return
+            if hwrunner.prompt(pane, "\n".join([WAKE_HEADING, *map(event_line, events)])).returncode == 0:
+                queue_delivered(events, "pane")
+                seen.clear()
+            return
+    if now - seen.setdefault("held_since", now) >= BOX_HELD_SECONDS and not seen.get("told"):
+        seen["told"] = hwrunner.notify(
+            "Herdwright cannot wake its coordinator", f"{len(events)} event(s) wait: its input box holds unsent text, or a dialog is open"
+        )
+
+
+STANDING_SECONDS = 15 * 60  # work that stands still this long wakes Herdwright, and as long again after, the user
+BACKGROUND_WORK_SECONDS = 30 * 60  # a background run (HW:WAITING) counts as work this long: one can hang for ever
+STANDING_NAMED = 5  # the most tasks a standing-work line names, so it stays readable as a notification
+
+
+def standing_check(conn, live, alerts, now=None):
+    """Work that stands still: no worker is working, or on a background run under BACKGROUND_WORK_SECONDS, and an active
+    task has nothing waiting on the user. After STANDING_SECONDS in which nothing moved (no new event or question, no
+    change of a task's or a session's state) Herdwright is woken with the returned line; after as long again the user is
+    notified. Once each, until something moves."""
+    now = time.time() if now is None else now
+    state = alerts.setdefault("standing", {})
+    tasks = conn.execute("SELECT * FROM tasks ORDER BY id").fetchall()
+    on_user = {item["task"] for item in needs_input(conn, tasks)}
+    standing = [t for t in tasks if t["status"] == "active" and f"T{t['id']}" not in on_user]
+    busy, seen, runs = False, [], {}
+    for s in conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user') ORDER BY id").fetchall():
+        a = live.get(s["pane_id"]) or {}
+        status = a.get("agent_status")
+        seen.append([s["id"], s["status"], status, a.get("state_change_seq")])
+        if status == "working":
+            busy = True
+        elif status in ("idle", "done") and (alerts.get(s["id"]) or {}).get("waiting"):
+            since = runs[str(s["id"])] = state.get("runs", {}).get(str(s["id"]), now)
+            busy = busy or now - since < BACKGROUND_WORK_SECONDS
+    mark = [
+        conn.execute("SELECT MAX(id) FROM events").fetchone()[0],
+        conn.execute("SELECT MAX(id) FROM questions").fetchone()[0],
+        [[t["id"], t["status"]] for t in tasks],
+        seen,
+    ]
+    if busy or not standing or state.get("mark") != mark:
+        state.clear()
+        state.update(mark=mark, since=now, runs=runs)
+        return []
+    state["runs"] = runs
+    names = ", ".join(f"T{t['id']} {t['title']}" for t in standing[:STANDING_NAMED])
+    if "woken" not in state:
+        if now - state["since"] < STANDING_SECONDS:
+            return []
+        state["woken"] = now
+        return [f"STANDING: nothing has moved for {STANDING_SECONDS // 60} min and no worker is at work: {names}. Take each one's next step, or park it."]
+    if "told" not in state and now - state["woken"] >= STANDING_SECONDS and hwrunner.notify("Herdwright: work stands still", names):
+        state["told"] = True
+    return []
+
+
+def wait_for_events():
+    """The turn-end hook's side of the wake (Claude Code): wait until the long-lived watcher has queued something, print
+    it and return True, so the hook's reminder wakes Herdwright with it. One waits at a time. False once no work has
+    been tracked for a few looks."""
+    WAITER_LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(WAITER_LOCK_PATH, "a") as waiter:
+        try:
+            fcntl.flock(waiter, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        idle = 0
+        while True:
+            if not holds_lock():
+                print(lock_lost_line(), flush=True)
+                return True
+            if events := queue_undelivered():
+                print("\n".join(map(event_line, events)), flush=True)
+                queue_delivered(events, "hook")
+                return True
+            idle = 0 if has_tracked_work() else idle + 1
+            if idle >= 5:
+                return False
+            ensure_watcher()
+            time.sleep(WATCH_SECONDS)
+
+
+# the line as Claude Code draws it, with its mark; anywhere else on a line it is someone quoting it
+LOGIN_EXPIRED = re.compile(r"^\W*(?:API Error: )?Login reached its time limit · Please run /login", re.M)
+LOGIN_TAIL_LINES = 12  # where the line stands while it is why the session stopped, the input box under it
+
+
+def login_check(screen, s, sessions, alerts):
+    """Notify the user when a worker's screen shows the login has expired: the coordinator, on the same login, cannot
+    act. Once per expiry: not again until a session that showed it has ended a turn without it."""
+    seen = alerts.setdefault(s["id"], {})
+    if LOGIN_EXPIRED.search("\n".join(screen.strip().splitlines()[-LOGIN_TAIL_LINES:])):
+        told = any((alerts.get(o["id"]) or {}).get("login_expired") for o in sessions)
+        if told or hwrunner.notify("Claude login expired: run /login", f"S{s['id']} T{s['task_id']} {s['agent']} stopped on it"):
+            seen["login_expired"] = True
+    elif seen.get("login_expired"):
+        for o in sessions:
+            (alerts.get(o["id"]) or {}).pop("login_expired", None)
 
 
 PROMPT_LINE = re.compile(r"(\?\s*$|^\s*(Read|Bash|Edit|Write|Fetch|Update|Agent|Skill)\(|Dangerous|^\s*❯?\s*\d\.\s)")
@@ -399,9 +568,10 @@ def cmd_hook(args):
     only while sessions are tracked, so read-only sessions are untouched.
       session-start  (SessionStart) session start as a mechanism: see session_start_hook.
       arm         (Stop, asyncRewake) counts the turn that ended (tracked work or not) and retires the events it had in
-                  front of it (queue_end_turn), then runs the watcher inside the hook: re-arming takes no model turn. It exits
-                  2, which wakes Herdwright with the events on stderr, only when there are events (or the lock is lost).
-                  One watcher at a time; it gives up quietly when no work is tracked any more.
+                  front of it (queue_end_turn), then waits for the long-lived watcher's next event (wait_for_events): that
+                  takes no model turn. It exits 2, which wakes Herdwright with the events on stderr, only when there are
+                  events (or the lock is lost). One waits at a time; it gives up quietly when no work is tracked any more.
+      Every one of the first three has the long-lived watcher run (ensure_watcher), and so do `start` and hw-pretool.
       stop-guard  (Stop) blocks ending a turn with tracked work and no live watcher, once per stop (stop_hook_active),
                   and leaves the stamp that lets the coordinator arm one itself (hwlib.stop_guard_asked_path).
       turn-start  (UserPromptSubmit) records that a turn of Herdwright is running, and tells a terminal coordinator
@@ -416,6 +586,7 @@ def cmd_hook(args):
             return
         if mode == "turn-start":
             if holds_lock():
+                ensure_watcher()
                 queue_turn_started()
                 remember_prompt(data)
                 if notice := compaction_notice(data):
@@ -423,6 +594,7 @@ def cmd_hook(args):
             return
         if not holds_lock():
             return
+        ensure_watcher()
         if mode == "arm":
             remember_reply(data)
             queue_end_turn(ack=True)  # every turn of Herdwright counts, with work tracked or not; its events are retired
@@ -447,13 +619,8 @@ def cmd_hook(args):
         ARM_STAMP_PATH.parent.mkdir(parents=True, exist_ok=True)
         ARM_STAMP_PATH.touch()
         armed_at = time.time()
-        if watcher_alive():
-            return
-        try:
-            with contextlib.redirect_stdout(sys.stderr):
-                woke = cmd_watch(["--once", "--exit-when-idle"])
-        except SystemExit as e:  # 3: lock lost (the message is already on stderr); 4: another watcher won the race
-            woke = e.code == 3
+        with contextlib.redirect_stdout(sys.stderr):
+            woke = wait_for_events()
         if woke:
             time.sleep(max(0, ARM_MIN_SECONDS - (time.time() - armed_at)))
             sys.exit(2)

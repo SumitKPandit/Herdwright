@@ -142,6 +142,7 @@ class World:
         self.script_path = self.root / "agent-script.json"
         self.coordinators, self.servers, self.daemon, self.path = {}, {}, False, None  # path: set by `without`
         self.watch_seconds = None  # the long-lived watcher's interval when not the fake world's 0.1 s (run_hw.py)
+        self.program_dir = None  # the folder whose changes restart the watcher, when not the checkout's `bin`
         case.addCleanup(self.stop_watcher)
         for d in (self.profile / "config", self.herdr, self.root / "home"):
             d.mkdir(parents=True)
@@ -170,6 +171,7 @@ class World:
             FAKE_AGENT_SCRIPT=str(self.script_path),
             **({} if self.daemon else {"FAKE_NO_WATCHER": "1"}),
             **({"FAKE_WATCH_SECONDS": str(self.watch_seconds)} if self.watch_seconds else {}),
+            **({"FAKE_PROGRAM_DIR": str(self.program_dir)} if self.program_dir else {}),
             **({"PATH": self.path} if self.path else {}),
         ) | (coordinator or getattr(self, "me", {}))
 
@@ -209,9 +211,18 @@ class World:
         return pid
 
     def stop_watcher(self, sig=signal.SIGTERM):
-        """End the profile's watcher, if one runs, and wait until it is gone. The daemon `start` leaves leads a
-        process group of its own: the whole group is ended, so no child of it still writes into the world's folder
-        when the folder is removed."""
+        """End the profile's watcher and its keeper, if they run, and wait until they are gone. The keeper `start`
+        leaves leads a process group of its own, the watcher in it: the whole group is ended, so no child of it still
+        writes into the world's folder when the folder is removed. The keeper first, or it starts the watcher again."""
+        with contextlib.suppress(OSError, ValueError, KeyError):
+            keeper = json.loads((self.profile / ".cache" / "keeper.lock").read_text())["pid"]
+
+            def ended():  # signalled until it is gone, as the watcher below: one signal was once not enough
+                with contextlib.suppress(OSError):
+                    os.killpg(keeper, sig)
+                return not self.group_alive(keeper)
+
+            self.wait_for("the keeper's processes to end", ended)
         pid, deadline = self.watcher_pid(), time.time() + HANG_SECONDS
         while pid and self.watcher_pid() == pid:
             try:

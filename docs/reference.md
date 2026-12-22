@@ -92,10 +92,11 @@ assistant, not a team server: one profile, one coordinator.
   <!-- test: test_e2e_loop.py::Merge.test_a_merge_waits_for_a_clean_review_and_qa; test_hooks.py::ReferenceTransaction.test_unreviewed_work_is_not_merged; test_hooks.py::ReferenceTransaction.test_work_that_changed_after_its_verdicts_is_not_merged; test_hooks.py::ReferenceTransaction.test_the_users_override_is_logged; test_hw_gates.py::MergeGateTests.test_a_commit_of_only_plan_files_keeps_review_and_qa; test_hw_gates.py::MergeGateTests.test_other_files_in_a_change_folder_are_code; test_hw_gates.py::CoreTreeTests.test_plan_files_are_left_out_in_any_repository; test_hw_finish.py::FinishTests.test_a_plan_file_commit_does_not_refuse_a_verdict -->
 - **Standing go-aheads**, each on until you switch it off with `bin/hw configure`: once review and QA of a task in
   Herdwright's own checkout are clean, the watcher merges its branch through `bin/hw merge` (`--auto-merge`) and
-  carries its core commits to your local `main` with `bin/hw-core-sync --apply`, never pushing (`--core-sync-after-merge`);
+  carries its core commits to your local `main` with `bin/hw-core-sync --apply`, never pushing (`--core-sync-after-merge`).
+  A full-suite pass recorded after the verdicts merges it too;
   a refused merge or a stopped sync is told to the coordinator once. The task's finished note says in one
   "Without you:" line what was approved, merged or carried without you.
-  <!-- test: test_hw_conductor.py::AutomaticMergeTests.test_a_task_with_clean_review_and_qa_is_merged_by_the_conductor; test_hw_conductor.py::AutomaticMergeTests.test_a_clean_task_is_merged_and_its_core_commit_reaches_main; test_hw_conductor.py::AutomaticMergeTests.test_no_merge_while_review_or_qa_is_not_clean; test_hw_conductor.py::AutomaticMergeTests.test_a_refused_automatic_merge_wakes_once; test_hw_conductor.py::AutomaticMergeTests.test_only_a_branch_of_herdwrights_checkout_on_its_branch_is_merged; test_hw_conductor.py::AutomaticMergeTests.test_with_the_automatic_merge_off_the_conductor_merges_nothing; test_hw_conductor.py::AutomaticMergeTests.test_a_core_sync_that_stops_wakes_once; test_hw_conductor.py::AutomaticMergeTests.test_with_core_sync_after_merge_off_nothing_goes_to_main; test_hw_configure.py::OnClaudeCode.test_each_standing_go_ahead_switches_off_and_on_alone; test_hw_ready.py::ReadyMessageTests.test_the_ready_message_says_in_one_line_what_went_without_the_user -->
+  <!-- test: test_hw_conductor.py::AutomaticMergeTests.test_a_task_with_clean_review_and_qa_is_merged_by_the_conductor; test_hw_conductor.py::AutomaticMergeTests.test_a_suite_pass_recorded_after_the_verdicts_merges; test_hw_conductor.py::AutomaticMergeTests.test_a_clean_task_is_merged_and_its_core_commit_reaches_main; test_hw_conductor.py::AutomaticMergeTests.test_no_merge_while_review_or_qa_is_not_clean; test_hw_conductor.py::AutomaticMergeTests.test_a_refused_automatic_merge_wakes_once; test_hw_conductor.py::AutomaticMergeTests.test_only_a_branch_of_herdwrights_checkout_on_its_branch_is_merged; test_hw_conductor.py::AutomaticMergeTests.test_with_the_automatic_merge_off_the_conductor_merges_nothing; test_hw_conductor.py::AutomaticMergeTests.test_a_core_sync_that_stops_wakes_once; test_hw_conductor.py::AutomaticMergeTests.test_with_core_sync_after_merge_off_nothing_goes_to_main; test_hw_configure.py::OnClaudeCode.test_each_standing_go_ahead_switches_off_and_on_alone; test_hw_ready.py::ReadyMessageTests.test_the_ready_message_says_in_one_line_what_went_without_the_user -->
 - **A worker that reports done without QA is flagged**, and a session is closed and its worktree removed only when its
   work has landed. The plan's last line, which `hw-employee finish` ticks after the build's last commit, is no work: a
   merged worktree whose only uncommitted change is that tick is removed; any other change still keeps it.
@@ -112,12 +113,20 @@ assistant, not a team server: one profile, one coordinator.
   <!-- test: test_hw_deny.py::DecideTests.test_outward_commands_are_denied_by_prefix_whatever_the_program_path_or_env; test_hw_assign.py::RenderedPolicyTests.test_claude_settings_deny_the_tools_the_profile_names; test_hw_release.py::TemplateDenyTests.test_a_session_built_from_the_template_denies_the_tracker_and_wiki_write_tools -->
 - **One coordinator per profile**: a second session cannot take the profile's lock silently.
   <!-- test: test_e2e_loop.py::Lock.test_a_second_coordinator_cannot_take_the_lock_silently -->
-- **The computer is held awake while a worker session runs, and let go when none does.** The watcher keeps `caffeinate -i`
-  going for as long as a session is running (a session waiting for you, or an open PR alone, does not count) and ends it
-  with the last running session. It ends with the watcher however that ends, `kill -9` included. Only macOS is covered;
+- **Work that stands still is noticed.** Nothing moved for 15 minutes (no new event or question, no task or session
+  changed state), no worker is working or has been on a background run for under 30 minutes, and an active task has
+  nothing waiting on you: the watcher wakes the coordinator with those tasks. 15 minutes later you get one
+  notification. An expired Claude login, seen on a worker's screen, is notified at once. Notifications go through
+  herdr (`[ui.toast] delivery` in its config); one herdr does not show, as with no client attached, is not counted as
+  told.
+  <!-- test: test_hw_standing.py::StandingTests.test_standing_work_wakes_once_then_notifies_once; test_hw_standing.py::StandingTests.test_a_background_run_past_30_minutes_is_no_longer_work; test_hw_standing.py::StandingTests.test_a_move_restarts_the_clock; test_hw_standing.py::StandingTests.test_a_long_run_or_a_wait_on_the_user_raises_nothing; test_hw_standing.py::StandingTests.test_a_restarted_watcher_does_not_wake_twice; test_hw_standing.py::StandingTests.test_an_expired_login_is_told_once_per_expiry; test_hw_standing.py::StandingTests.test_a_notification_herdr_did_not_show_is_asked_again; test_e2e_watcher.py::ClaudeWatcher.test_an_expired_login_notifies_the_user_at_once -->
+- **The computer is held awake while there is work, and let go when there is none.** Work is a running worker session
+  or a coordinator in a turn in its herdr pane; a session waiting for you, or an open PR alone, is none. The watcher's
+  keeper holds `caffeinate -i` and lets go 60 seconds after the last work, so a watcher that exits, is killed or starts
+  again leaves no gap, and the hold ends with the keeper however that ends, `kill -9` included. Only macOS is covered;
   with no `caffeinate` everything else runs and you are told once. It stops idle sleep only: closing the lid on battery,
-  a manual Sleep, a flat battery, or no watcher alive still pause the work, so after a wake run `check-workers`.
-  <!-- test: test_e2e_awake.py::Hold.test_a_running_session_starts_one_hold_bound_to_the_watcher; test_e2e_awake.py::Hold.test_the_hold_ends_when_the_last_running_session_ends; test_e2e_awake.py::Hold.test_a_session_waiting_for_the_user_and_an_open_pr_do_not_hold; test_e2e_awake.py::Hold.test_a_killed_watcher_leaves_no_hold_behind; test_e2e_awake.py::Hold.test_no_hold_tool_runs_everything_else_and_says_so_once -->
+  a manual Sleep, a flat battery, or no keeper alive still pause the work, so after a wake run `check-workers`.
+  <!-- test: test_e2e_watcher.py::ClaudeWatcher.test_the_hold_survives_a_wake_of_the_coordinator; test_e2e_watcher.py::ClaudeWatcher.test_a_watcher_restart_leaves_no_gap_in_the_hold; test_e2e_watcher.py::ClaudeWatcher.test_a_coordinator_turn_with_no_worker_holds_it; test_e2e_watcher.py::ClaudeWatcher.test_an_idle_herdwright_releases_the_hold; test_e2e_watcher.py::ClaudeWatcher.test_a_computer_that_cannot_be_held_is_told_once; test_e2e_awake.py::Hold.test_a_session_waiting_for_the_user_and_an_open_pr_do_not_hold; test_e2e_awake.py::Hold.test_a_killed_watcher_leaves_no_hold_behind; test_e2e_awake.py::Hold.test_no_hold_tool_runs_everything_else_and_says_so_once -->
 
 The coordinator's manual (`manual.md`) also tells the model to ask instead of assuming, to show you the exact text
 before anything goes to a tracker, wiki, chat or PR comment, and to write down what you teach it. Those are instructions
@@ -479,13 +488,22 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
 
 ## On Claude Code
 
-- **The watcher is armed by hooks, not by the model.** A hook at the end of each of the coordinator's turns runs the
-  watcher inside the hook while sessions are tracked, which costs no model turn, and wakes the coordinator only for
-  an event that needs it; the same hook retires the events the turn that ended had in front of it, so the coordinator
-  acknowledges none by hand. The coordinator may not start a watcher itself: only when a second hook refuses the end
-  of a turn that would leave tracked sessions without one does it start one, once, in the background
-  (`bin/hw watch --once`).
-  <!-- test: test_hw.py::HwTests.test_arm_hook_wakes_only_on_events_and_only_when_it_may; test_hw.py::HwTests.test_stop_guard_blocks_a_blind_turn_end_once; test_hw.py::HwTests.test_an_event_is_retired_when_the_turn_it_was_shown_to_ends; test_hw_pretool.py::PretoolTests.test_the_coordinator_does_not_arm_the_watcher_the_stop_hook_arms; test_hw_pretool.py::PretoolTests.test_the_coordinator_arms_the_watcher_when_the_stop_guard_asks -->
+- **The watcher is run by hooks and `start`, not by the model.** One long-lived watcher runs outside the
+  coordinator's session, under a small keeper that starts it again when it dies, when its code changes and for a new
+  coordinator session; `start` and every hook of the coordinator start whichever of the two is missing. A hook at the
+  end of each turn waits for the watcher's next event, which costs no model turn, and wakes the coordinator with it;
+  the same hook retires the events the turn that ended had in front of it, so the coordinator acknowledges none by
+  hand. The coordinator may not start a watcher itself: only when a second hook refuses the end of a turn that would
+  leave tracked sessions without one does it start one, once, in the background (`bin/hw watch --once`).
+  <!-- test: test_e2e_watcher.py::ClaudeWatcher.test_session_start_and_a_turn_end_leave_a_detached_watcher; test_e2e_watcher.py::ClaudeWatcher.test_a_killed_watcher_comes_back_by_itself; test_e2e_watcher.py::ClaudeWatcher.test_any_hook_of_the_holder_restarts_what_is_missing; test_e2e_watcher.py::ClaudeWatcher.test_a_new_holder_replaces_the_earlier_holders_watcher; test_e2e_watcher.py::ClaudeWatcher.test_a_new_session_in_the_same_pane_gets_a_watcher_of_its_own; test_e2e_watcher.py::ClaudeWatcher.test_a_changed_program_restarts_the_watcher; test_e2e_watcher.py::ClaudeWatcher.test_a_waiting_hook_wakes_and_types_nothing; test_hw.py::HwTests.test_arm_hook_wakes_only_on_events_and_only_when_it_may; test_hw.py::HwTests.test_stop_guard_blocks_a_blind_turn_end_once; test_hw.py::HwTests.test_an_event_is_retired_when_the_turn_it_was_shown_to_ends; test_hw_pretool.py::PretoolTests.test_the_coordinator_does_not_arm_the_watcher_the_stop_hook_arms; test_hw_pretool.py::PretoolTests.test_the_coordinator_arms_the_watcher_when_the_stop_guard_asks -->
+- **With no hook waiting, the wake is typed into the coordinator's pane.** A turn that died (the computer slept, an API
+  error) runs no hook. The watcher then types the event into the coordinator's herdr pane, only once it has been idle
+  30 seconds with an empty input box; unsent text or an open dialog is never typed over, and after 15 minutes of that
+  you are notified. A coordinator outside herdr is not typed into. This, and the restarts above against the installed
+  `claude`, is checked by `tests/smoke_watcher.py`, which is not part of the default test run because it needs a live
+  herdr and starts model turns: `cd tests && python3 -B -m unittest -v smoke_watcher`.
+  <!-- test: test_e2e_watcher.py::ClaudeWatcher.test_with_no_hook_waiting_the_wake_is_typed_into_the_pane; test_e2e_watcher.py::ClaudeWatcher.test_unsent_text_or_a_dialog_is_never_typed_over; test_e2e_watcher.py::ClaudeWatcher.test_nothing_is_typed_into_a_working_coordinator; test_hw_standing.py::StandingTests.test_only_an_empty_input_box_may_be_typed_into; test_hw_standing.py::StandingTests.test_a_box_held_for_15_minutes_notifies_once -->
+  <!-- smoke: smoke_watcher.py::WatcherSmoke.test_the_watcher_of_a_real_coordinator -->
 - **A database the hooks cannot read stops the turn once.** The second hook then refuses the end of the turn with the
   database's plain line (once per stop, so it never loops), so the coordinator tells you; the end-of-turn hook reports
   it without waking the coordinator.
@@ -571,14 +589,15 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
   tool call. The coordinator's own session has the tool-call check only, because its server's shell is your own (`!`
   in the TUI).
   <!-- test: test_hw_deny.py::OpenCodePluginTests.test_a_shell_the_server_starts_for_any_caller_is_checked_and_never_holds_the_password -->
-- OpenCode has no hook that runs when a turn ends, so the watcher is one long-lived process, started by `start` and,
-  if it died, started again by `start` and by `spawn`. For each event that needs the coordinator it prompts the
+- OpenCode has no hook that runs when a turn ends, so the watcher itself wakes the coordinator. It is started by
+  `start`, and if it died, again by its keeper, or by `start` and by `spawn`. For each event that needs the coordinator it prompts the
   coordinator's session through its server and keeps the id of the admitted message as a receipt; when that call fails
   it types the prompt into the coordinator's herdr pane. The coordinator retires each event it handled with
   `bin/hw ack E<id>`; an event left un-acked is sent again, three times at most. The
   watcher ends when the coordinator loses the profile lock or its server stops.
   <!-- test: test_e2e_wake.py::Wake.test_an_idle_coordinator_is_woken_through_its_server_and_the_receipt_is_kept; test_e2e_wake.py::Wake.test_when_the_server_refuses_the_wake_is_typed_into_the_pane; test_e2e_wake.py::Wake.test_an_event_left_unacked_wakes_again_three_times_at_most; test_e2e_wake.py::Wake.test_one_watcher_per_profile; test_e2e_wake.py::Wake.test_the_watcher_stops_when_its_coordinator_loses_the_lock; test_e2e_wake.py::Wake.test_the_watcher_ends_with_the_coordinators_server; test_e2e_wake.py::Hold.test_a_watcher_that_died_is_started_again_by_start_and_spawn -->
-- Not covered: a watcher that is killed while the coordinator is idle stays down until the next `start` or `spawn`; a
+- Not covered: a watcher and its keeper both killed while the coordinator is idle stay down until the next `start` or
+  `spawn`; a
   wake that arrives while a turn is running is admitted to the session's inbox, and how OpenCode then orders it was
   not tested. An OpenCode worker has no turn-end guard: the watcher reports a worker that says done with an
   incomplete plan.

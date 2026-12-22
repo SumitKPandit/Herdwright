@@ -8,14 +8,15 @@ Three things differ from the shipped program: `spawn` waits 2 s instead of 30 s 
 (PANE_SHELL_SECONDS), so a test of a shell that never becomes free waits little; it gives no pause to a new pane's
 shell before an OpenCode start (SPAWN_SHELL_SECONDS), as a pane of the fake herdr has no shell to wait for; and the
 long-lived watcher `start` arms looks every 0.1 s instead of 3 s (WATCH_SECONDS), so a test waiting for its looks
-waits little. Every other wait is the product's own.
+waits little. The waits of the watcher and its keeper (the turn-end hook's least time, an idle pane, a wake on its way, a
+restart) are short too. Every other wait is the product's own.
 
 `start` starts no board server: a real one would hold a port on this machine and outlive the world (tests/test_hw_board.py
 starts and stops its own).
 
 FAKE_HW_PROGRAM runs another checkout's `bin/hw` the same way (a test's throwaway copy of this one).
 
-With FAKE_NO_WATCHER set, `start` and `spawn` on OpenCode start no long-lived watcher: a test that is not about that
+With FAKE_NO_WATCHER set, `start`, `spawn` and the hooks start no long-lived watcher: a test that is not about that
 watcher looks through one of its own, and a profile has one watcher at a time. Starting it and stopping it again
 would let it look first, and be stopped half-way through reporting what it saw.
 """
@@ -38,7 +39,15 @@ loader.exec_module(hw)
 hw.PANE_SHELL_SECONDS = 2  # still above the 1 s a test's two busy answers take
 hw.SPAWN_SHELL_SECONDS = 0
 hw.WATCH_SECONDS = float(os.environ.get("FAKE_WATCH_SECONDS", 0.1))  # a test that needs the user's 3 s says so
+hw.ARM_MIN_SECONDS = 0  # the turn-end hook need not outwait a Stop phase here
+hw.PANE_IDLE_SECONDS = 0.5
+hw.HOLD_LINGER_SECONDS = 3
+hw.KEEPER_RESTART_SECONDS = 0.5
+hw.PROGRAM = [sys.executable, __file__]  # what the keeper and the hooks start the watcher with: these waits
+if os.environ.get("FAKE_PROGRAM_DIR"):
+    hw.PROGRAM_DIR = Path(os.environ["FAKE_PROGRAM_DIR"])
 hw.board_line = lambda: "board: (not started in the fake world)"  # a real one would hold a port and outlive the world
 if os.environ.get("FAKE_NO_WATCHER"):
     hw.arm_watcher = lambda: None
+    hw.hwlib.ensure_keeper = lambda *a, **k: False
 hw.main(sys.argv[1:])

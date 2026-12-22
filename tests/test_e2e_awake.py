@@ -62,7 +62,12 @@ class Protect(LoopCase):
 
 
 class Hold(LoopCase):
-    """The watcher holds the computer awake (`caffeinate -i -w <its pid>`) while a session is `running`."""
+    """A watcher run by hand holds the computer awake (`caffeinate -i -w <its pid>`) while a session is `running` or the
+    coordinator is in a turn (here it rests; the turn's case: test_e2e_watcher.py)."""
+
+    def setUp(self):
+        super().setUp()
+        self.w.rest()
 
     def watcher(self, options=()):
         """A watcher, stopped at the end of the test even when the test fails before it stops it."""

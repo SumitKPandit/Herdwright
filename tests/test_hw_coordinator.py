@@ -420,7 +420,7 @@ class StartTests(CoordinatorCase):
             patch.object(self.z, "live_agents", return_value={}),
             patch.object(self.z, "watcher_alive", return_value=watcher),
             patch.object(self.z.hwlib, "git", side_effect=git),
-            patch.object(self.z, "arm_watcher", side_effect=lambda: self.armed.append(1) or (4321 if comes_up else None)),
+            patch.object(self.z, "arm_watcher", side_effect=lambda: self.armed.append(1) or ((watcher or 4321) if comes_up else None)),
             patch.object(self.z, "pane_session", return_value=herdr_session),
             patch.object(self.z, "script_findings", return_value=[]),
             patch.object(self.z, "hook_input", return_value=said or {}),
@@ -441,12 +441,12 @@ class StartTests(CoordinatorCase):
         log.write_text("x" * 100 + "é\nwhy the last watcher ended\n")
         with (
             patch.object(self.z, "WATCH_LOG_BYTES", 58),
-            patch.object(self.z.subprocess, "Popen") as popen,
+            patch.object(self.z.hwlib, "ensure_keeper", return_value=True) as ensured,
             patch.object(self.z, "watcher_alive", return_value=4321),
         ):
             self.assertEqual(self.z.arm_watcher(), 4321)
             self.assertEqual(log.read_text(), "why the last watcher ended\n")  # the whole lines in the last half of the limit
-            self.assertEqual(popen.call_args.args[0][-3:], ["watch", "--daemon", "3.0"])  # a user's watcher looks every 3 s
+            self.assertEqual(ensured.call_args.args[1][-3:], ["watch", "--keep", "3.0"])  # a user's watcher looks every 3 s
             log.write_text("short\n")
             self.z.arm_watcher()
             self.assertEqual(log.read_text(), "short\n")
@@ -454,17 +454,20 @@ class StartTests(CoordinatorCase):
     def test_the_watcher_is_reported_by_its_pid_not_the_moment_it_holds_the_lock_before_writing_it(self):
         """T394: `claim_watcher` takes the lock, then writes its pid file; a look in between sees -1 (busy machine)."""
         (self.profile / ".cache").mkdir(parents=True, exist_ok=True)
-        with patch.object(self.z.subprocess, "Popen"), patch.object(self.z.time, "sleep"), patch.object(self.z, "watcher_alive", side_effect=[None, -1, 4321]):
+        with (
+            patch.object(self.z.hwlib, "ensure_keeper", return_value=True),
+            patch.object(self.z.time, "sleep"),
+            patch.object(self.z, "watcher_alive", side_effect=[None, -1, 4321]),
+        ):
             self.assertEqual(self.z.arm_watcher(), 4321)
 
     def test_start_starts_the_long_lived_watcher_when_none_runs_and_says_so(self):
-        """OpenCode has no Stop hook to re-arm a watcher: `start` is what starts it, with or without tracked work."""
+        """`start` is what starts it, with or without tracked work, and has its keeper run when it is already there."""
         self.proven()
         self.start()
         self.assertEqual(self.armed, [1])
         self.assertIn("watcher: was NOT RUNNING; started now, pid 4321", self.output.getvalue())
         self.start(watcher=77)
-        self.assertEqual(self.armed, [1])  # one is enough
         self.assertIn("watcher: alive, pid 77", self.output.getvalue())
         self.start(comes_up=False)
         self.assertIn(f"watcher: NOT RUNNING and it did not start: read {self.profile / '.cache' / 'watch.log'}", self.output.getvalue())

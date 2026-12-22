@@ -317,6 +317,24 @@ def merge_clean(conn, cli, sync, home, tid, mine):
     return []
 
 
+def passed_since(conn, mine):
+    """The active tasks whose review and QA sessions are all closed, when a suite pass was recorded or that set changed
+    since the last look: a pass recorded after their verdicts closes no session, so nothing else would merge them."""
+    passes = hwgates.suite_stamp("x").parent
+    stamps = passes.stat().st_mtime_ns if passes.exists() else 0
+    tasks = [
+        r[0]
+        for r in conn.execute(
+            "SELECT t.id FROM tasks t JOIN sessions s ON s.task_id=t.id AND s.hat IN ('review','qa') WHERE t.status='active' "
+            "GROUP BY t.id HAVING SUM(s.status!='closed')=0 ORDER BY t.id"
+        )
+    ]
+    if mine.get("passed") == [stamps, tasks]:
+        return []
+    mine["passed"] = [stamps, tasks]
+    return tasks
+
+
 def tick(conn, alerts, cli, clock=time.time, idle=frozenset(), at_work=frozenset(), free=lambda: False, sync=None, home=hwlib.HW_HOME):
     """One conductor pass for the watcher. Replaces each handed-over build whose turn ended (idle: the ids of sessions
     idle or done at this look) with a fresh one (replace_handed_over). Closes finished sessions that ran `finish`
@@ -352,7 +370,7 @@ def tick(conn, alerts, cli, clock=time.time, idle=frozenset(), at_work=frozenset
     if (closed or waiting_for_slot(conn) and free()) and not held_answers(conn, idle):
         wakes += start_waiting(conn, cli, closed)
     wakes += [line for s in builds if (line := start_review_and_qa(conn, cli, s))]
-    for tid in checked:
+    for tid in checked + [t for t in passed_since(conn, mine) if t not in checked]:
         wakes += merge_clean(conn, cli, sync or core_sync_in(home), home, tid, mine)
     live = {str(s["id"]) for s in waiting}
     for sid in [k for k in told if k not in live | {str(s["id"]) for s in done}]:  # closed by hand, or working again

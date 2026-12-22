@@ -710,6 +710,23 @@ class AutomaticMergeTests(ConductorCase):
         self.assertEqual(self.tick(cli), [])
         self.assertEqual(self.merges(cli), [["merge", self.branch]])
 
+    def test_a_suite_pass_recorded_after_the_verdicts_merges(self):
+        """T548: T527 had clean review and QA, then its pass was recorded, and no session closed after it."""
+        self.verdict("review", suite=False)
+        self.verdict("qa", suite=False)
+        cli = self.cli()
+        self.tick(cli)
+        self.assertEqual(self.tick(cli), [])
+        self.assertEqual((self.merges(cli), cli.words()), ([], ["close", "close"]))
+        stamp_suite(hwlib.core_tree(self.worktree), self.head())
+        for status in ("parked", "cancelled"):
+            self.conn.execute("UPDATE tasks SET status=? WHERE id=20", (status,))
+            self.tick(cli)
+            self.assertEqual(self.merges(cli), [], status)
+        self.conn.execute("UPDATE tasks SET status='active' WHERE id=20")
+        self.assertEqual(self.tick(cli), [])
+        self.assertEqual(self.merges(cli), [["merge", self.branch]])
+
     def test_no_merge_while_review_or_qa_is_not_clean(self):
         self.verdict("review", "blockers")
         self.verdict("qa")

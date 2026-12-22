@@ -1060,17 +1060,17 @@ class HwTests(unittest.TestCase):
         with (
             patch.object(self.z, "hook_input", return_value=data or {}),
             patch.object(self.z, "holds_lock", return_value=lock),
-            patch.object(self.z, "has_tracked_work", return_value=tracked),
+            patch.object(self.z, "has_tracked_work", **({"side_effect": tracked} if isinstance(tracked, list) else {"return_value": tracked})),
             patch.object(self.z, "watcher_alive", return_value=watcher),
-            patch.object(self.z, "cmd_watch", side_effect=watch or (lambda args: False)) as cmd_watch,
+            patch.object(self.z, "wait_for_events", side_effect=watch or (lambda: False)) as waited,
             patch.object(self.z, "GUARD_WAIT", 0),
             patch.object(self.z, "ARM_MIN_SECONDS", 0),
         ):
             try:
                 self.z.cmd_hook([mode])
             except SystemExit as e:
-                return e.code, cmd_watch
-            return 0, cmd_watch
+                return e.code, waited
+            return 0, waited
 
     def test_stop_guard_blocks_a_blind_turn_end_once(self):
         self.assertEqual(self.hook("stop-guard")[0], 2)
@@ -1086,16 +1086,17 @@ class HwTests(unittest.TestCase):
         self.assertEqual(self.hook("stop-guard", tracked=False)[0], 0)
 
     def test_arm_hook_wakes_only_on_events_and_only_when_it_may(self):
-        code, cmd_watch = self.hook("arm", watch=lambda args: True)
+        code, waited = self.hook("arm", watch=lambda: True)
         self.assertEqual(code, 2)
-        self.assertEqual(cmd_watch.call_args.args[0], ["--once", "--exit-when-idle"])
-        self.assertEqual(self.hook("arm", watch=lambda args: False)[0], 0)  # went idle: no wake
-        self.assertEqual(self.hook("arm", watch=lambda args: sys.exit(3))[0], 2)  # lock lost: tell Herdwright
-        self.assertEqual(self.hook("arm", watch=lambda args: sys.exit(4))[0], 0)  # lost the race to another watcher
-        for kw in ({"lock": False}, {"tracked": False}, {"watcher": 123}):
-            code, cmd_watch = self.hook("arm", **kw)
+        waited.assert_called_once_with()
+        self.assertEqual(self.hook("arm", watch=lambda: False)[0], 0)  # went idle, or another one waits: no wake
+        for kw in ({"lock": False}, {"tracked": False}):
+            code, waited = self.hook("arm", **kw)
             self.assertEqual(code, 0)
-            cmd_watch.assert_not_called()
+            waited.assert_not_called()
+        with patch.object(self.z, "holds_lock", return_value=False):  # the lock is lost while it waits: tell Herdwright
+            self.assertTrue(self.z.wait_for_events())
+        self.assertIn("LOCK LOST", self.output.getvalue())
 
     # an event is shown again by Herdwright's turns, not at a watcher's start or by a timer
 
@@ -1105,16 +1106,11 @@ class HwTests(unittest.TestCase):
         return self.hook("arm", **kw)[0]
 
     def stop_with_the_real_watcher(self):
-        """A Stop whose arm hook runs the real one-shot watcher (no worker tracked, so it goes idle at once): where
-        an earlier version showed un-acked events again, at the watcher's start."""
-        real = self.z.cmd_watch
-        with (
-            patch.object(self.z, "require_lock"),
-            patch.object(self.z, "claim_watcher", return_value=True),
-            patch.object(self.z, "live_agents", return_value={}),
-            patch.object(self.z.time, "sleep"),
-        ):
-            return self.hook("arm", watch=real)[0]
+        """A Stop whose arm hook really waits (no work tracked any more once it does, so it leaves at once): where an
+        earlier version showed un-acked events again, at the watcher's start."""
+        real = self.z.wait_for_events
+        with patch.object(self.z.time, "sleep"):
+            return self.hook("arm", watch=real, tracked=[True] + [False] * 5)[0]
 
     def shown_again(self):
         return re.findall(r"\[E(\d+)\] \(again", self.output.getvalue())
@@ -1207,9 +1203,9 @@ class HwTests(unittest.TestCase):
                 self.z.cmd_ack(["E1"])
 
         with patch.object(self.z.time, "sleep", side_effect=ack_meanwhile):
-            code, cmd_watch = self.hook("arm")
+            code, waited = self.hook("arm")
         self.assertEqual((code, self.shown_again()), (0, []))
-        cmd_watch.assert_called_once()  # nothing to show again: the hook arms the watcher as usual
+        waited.assert_called_once()  # nothing to show again: the hook waits as usual
 
     def test_turn_start_marks_a_turn_only_for_the_lock_holder_and_an_old_queue_counts_its_first_stop(self):
         self.z.WAKE_QUEUE_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -1410,7 +1406,7 @@ class HwTests(unittest.TestCase):
         self.assertIn(f"hw: the task database {self.z.DB_PATH} cannot be read: file is not a database", self.output.getvalue())
 
     def test_broken_hook_never_blocks(self):
-        code, _ = self.hook("arm", watch=lambda args: 1 / 0)
+        code, _ = self.hook("arm", watch=lambda: 1 / 0)
         self.assertEqual(code, 1)
 
     def test_a_watcher_being_started_never_shows_a_half_written_pid_file(self):

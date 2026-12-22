@@ -343,16 +343,26 @@ HERDWRIGHT_DECISIONS_HEADING` — recording; `bin/lib/hwemployee.py: answers` �
 Find all: `grep -rn "answered_by\|HERDWRIGHT_ANSWER\|answerer\|answer_line" bin`
 Checked by: `tests/test_hw_coordinator.py: RelayTests`
 
-## Watcher arming and acks on Claude Code (T477)
-Rule: the Stop hook arms the watcher and, at a turn's end, retires the events that turn had in front of it (one
-delivered mid-turn waits for the turn that reads it); the coordinator never runs `bin/hw watch` itself unless the
-stop-guard just asked, once. OpenCode keeps acking by hand (`WAKE_HEADING`, `due_by_reply`).
-Lives in: `bin/lib/hw/reports.py: queue_end_turn, due_by_turn` — the ack; `bin/lib/hw/watch.py: cmd_hook` — arm and
-stop-guard (its stamp `hwlib.stop_guard_asked_path`); `bin/hw-pretool: watcher_problem` — the refusal;
-`bin/lib/hw/configure.py: cmd_start, cmd_help` — the watcher and un-acked lines; `manual.md` "Watch";
-`.claude/skills/check-workers/SKILL.md` step 3; `docs/reference.md` "On Claude Code".
-Find all: `grep -rn "queue_end_turn\|stop_guard_asked_path\|watcher_problem\|bin/hw ack" bin manual.md docs .claude`
-Checked by: `tests/test_hw.py: HwTests`, `tests/test_hw_pretool.py: PretoolTests`, `tests/test_hw_assign.py: WatcherAndStartTests`
+## The long-lived watcher, waking and acks (T477, T548)
+Rule: one watcher per profile runs outside the coordinator's session, under its keeper (`watch --keep`); `start`, every
+`bin/hw hook` mode and `hw-pretool` start whichever is missing. On Claude Code it queues an event as `pending`: the
+turn-end hook (`hook arm`, holding `waiter.lock`) delivers it, else the watcher types it into the pane, only into an
+empty input box. A turn's end retires the events that turn had in front of it; the coordinator never runs `bin/hw watch`
+itself unless the stop-guard just asked, once. OpenCode wakes from the watcher and acks by hand (`WAKE_HEADING`,
+`due_by_reply`). The keeper holds the computer awake (`hold_wanted`), not the watcher.
+Claude Code facts (v2.1.355, seen on a throwaway herdr session): a turn that ends in an API error runs `StopFailure`,
+not `Stop`; `/compact` runs no `Stop` and leaves async hooks alive; exiting ends them; `/clear` and a new start give the
+same pane a new session id. `herdr agent prompt` submits whatever is already typed, refuses a `blocked` agent and
+accepts an `idle` one with a menu open; `herdr notification show` answers `shown: false` with no client attached.
+Lives in: `bin/lib/hwlib.py: ensure_keeper, flock_held, input_box_is_empty`; `bin/lib/hw/doctor.py: ensure_watcher,
+keep_watcher, arm_watcher`; `bin/lib/hw/watch.py: cmd_watch, hold_wanted, deliver_to_pane, standing_check,
+wait_for_events, login_check, cmd_hook`; `bin/lib/hw/reports.py: queue_add, queue_delivered, queue_end_turn,
+due_by_turn`; `bin/hw-pretool: main, watcher_problem`; `bin/lib/hw/configure.py: cmd_start, cmd_help`;
+`bin/lib/hwrunner.py: notify`; `manual.md` "Watch"; `.claude/skills/check-workers/SKILL.md` step 3;
+`docs/reference.md` "On Claude Code".
+Find all: `grep -rn "ensure_keeper\|ensure_watcher\|queue_delivered\|queue_end_turn\|stop_guard_asked_path\|watcher_problem\|bin/hw ack" bin manual.md docs .claude`
+Checked by: `tests/test_e2e_watcher.py: ClaudeWatcher`, `tests/test_hw_standing.py: StandingTests`, `tests/test_e2e_wake.py`,
+`tests/test_hw.py: HwTests`, `tests/test_hw_pretool.py: PretoolTests`, `tests/smoke_watcher.py` (real `claude`, by hand)
 
 ## Where a task branch starts (T477)
 Rule: a new branch starts at from= when given, else at the newer of `origin/<base>` and the local `<base>` (origin's

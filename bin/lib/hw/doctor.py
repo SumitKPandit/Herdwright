@@ -220,20 +220,69 @@ WATCH_SECONDS = 3.0  # how often a watcher looks at the sessions unless it is to
 WATCH_LOG_BYTES = 1_000_000  # the long-lived watcher's log is cut back to its last half of this when it has grown past it
 
 
+PROGRAM = [sys.executable, str(HW_HOME / "bin" / "hw")]  # what the keeper and the watcher are started with
+PROGRAM_DIR = HW_HOME / "bin"  # a change in it starts the watcher again, with the new code
+KEEPER_RESTART_SECONDS = 5.0  # the least time between two starts of the watcher
+HOLD_LINGER_SECONDS = 60  # held this long after the last work: a worker's end to the turn its wake starts is no work
+
+
+def ensure_watcher():
+    """Have the long-lived watcher run, through its keeper: see hwlib.ensure_keeper. It never fails its caller."""
+    try:
+        return hwlib.ensure_keeper(PROFILE_DIR, [*PROGRAM, "watch", "--keep", str(WATCH_SECONDS)])
+    except OSError as e:
+        print(f"hw: the watcher could not be started: {e}", file=sys.stderr)
+        return False
+
+
+def keep_watcher(interval):
+    """`watch --keep`: the small process that has the long-lived watcher run and holds the computer awake while there is
+    work (hold_wanted), so neither ends with a watcher. It starts `watch --daemon --kept` again when that was killed or
+    its program changed, and ends when the lock is lost or the coordinator is gone. One per profile."""
+    path = PROFILE_DIR / ".cache" / "keeper.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(path, "a")  # held, and so open, as long as this process runs
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return
+    lock.truncate(0)
+    lock.write(json.dumps({"pid": os.getpid(), "holder": hwlib.lock_holder(PROFILE_DIR)}))
+    lock.flush()
+    AWAKE_PROBLEM_PATH.unlink(missing_ok=True)
+    awake, child, started, worked = hwawake.Awake(), None, float("-inf"), float("-inf")
+    while holds_lock():
+        if child and child.poll() is not None:
+            if child.returncode in (0, 3):  # its coordinator is gone, or the lock is
+                return
+            child = None
+        if not child and not watcher_alive() and time.monotonic() - started >= KEEPER_RESTART_SECONDS:
+            child, started = subprocess.Popen([*PROGRAM, "watch", "--daemon", "--kept", str(interval)]), time.monotonic()
+        try:
+            with contextlib.closing(db()) as conn:
+                if hold_wanted(conn, live_agents()):
+                    worked = time.monotonic()
+            if why_not := awake.keep(time.monotonic() - worked < HOLD_LINGER_SECONDS):
+                AWAKE_PROBLEM_PATH.write_text(why_not)
+        except Exception as e:  # one bad look must not end the keeper
+            print(f"keeper: {e}", file=sys.stderr, flush=True)
+        time.sleep(interval)
+
+
 def arm_watcher():
-    """Start the detached long-lived watcher of an OpenCode coordinator (`watch --daemon`) for this profile and return
-    its pid once it holds the watcher lock (or None). What it prints is in the profile's .cache/watch.log, which keeps
-    what the watcher before this one said last (why it ended) and does not grow for ever."""
+    """Have the long-lived watcher and its keeper run, and return the watcher's pid once it holds the watcher lock (or
+    None). What they print is in the profile's .cache/watch.log, which keeps what the watcher before this one said last
+    (why it ended) and does not grow for ever."""
     path = PROFILE_DIR / ".cache" / "watch.log"
     if path.exists() and path.stat().st_size > WATCH_LOG_BYTES:
         kept = path.read_bytes()[-WATCH_LOG_BYTES // 2 :]
         path.write_bytes(kept.partition(b"\n")[2] or kept)  # from its first whole line
-    with open(path, "a") as log:
-        subprocess.Popen(
-            [sys.executable, str(HW_HOME / "bin" / "hw"), "watch", "--daemon", str(WATCH_SECONDS)], stdout=log, stderr=subprocess.STDOUT, start_new_session=True
-        )
-    for _ in range(20):
+    before = watcher_alive()
+    if not (kept := ensure_watcher()):
+        return before
+    for _ in range(40):  # a replaced holder's watcher ends at its next look, and the new one starts after that
         time.sleep(0.25)
-        if (pid := watcher_alive()) and pid > 0:  # -1: it holds the lock but has not written its pid yet (T394)
+        # -1: it holds the lock but has not written its pid yet (T394); a replaced holder's watcher is still on its way out
+        if (pid := watcher_alive()) and pid > 0 and not (kept == "replaced" and pid == before):
             return pid
     return None

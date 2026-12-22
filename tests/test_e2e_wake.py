@@ -1,6 +1,6 @@
 """Wake and hold on OpenCode, end to end: the real `bin/hw` with its long-lived watcher (`watch --daemon`, started by
-`start` and `spawn`) against the fake herdr and the fake OpenCode server and TUI (tests/fakes/). Claude Code wakes its
-coordinator through Stop hooks instead (tests/test_hooks.py).
+`start` and `spawn`) against the fake herdr and the fake OpenCode server and TUI (tests/fakes/). On Claude Code a turn-end
+hook wakes the coordinator instead (tests/test_e2e_watcher.py).
 
 | Claim                                                                  | Test                                                              |
 |------------------------------------------------------------------------|-------------------------------------------------------------------|
