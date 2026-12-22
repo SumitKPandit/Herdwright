@@ -241,52 +241,6 @@ class FindingsInTheFirstPromptTests(assign.AssignCase):
             self.assertIn(said, rule)
 
 
-class HandoverTests(assign.AssignCase):
-    """T392: a build near its context limit records its hand-over note with `hw-employee handover`."""
-
-    def note(self, sid, text="# Where I am\nStep 3 half done: tests written, code not yet.\n"):
-        path = hwlib.handover_note(20, sid)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-        return path
-
-    def handovers(self):
-        return self.conn.execute("SELECT text FROM events WHERE task_id=20 AND kind='handover'").fetchall()
-
-    def test_a_handover_records_the_note_and_the_uncommitted_files(self):
-        sid = self.spawn("build")
-        (self.worktree / "guard.py").write_text("def require_role(user): return True\n")
-        (self.worktree / "new_test.py").write_text("# half written\n")
-        before = hwlib.git(self.worktree, "status", "--porcelain").stdout
-        note = self.note(sid)
-        lines = emp.handover(sid)
-        self.assertEqual([r["text"] for r in self.handovers()], [f"S{sid} handed over: note {note}"])
-        text = note.read_text()
-        self.assertIn("Step 3 half done", text)
-        self.assertIn("guard.py", text)
-        self.assertIn("new_test.py", text)
-        self.assertEqual(hwlib.git(self.worktree, "status", "--porcelain").stdout, before)
-        self.assertIn("HW:WAITING", "\n".join(lines))
-
-    def test_a_handover_without_a_note_is_refused(self):
-        sid = self.spawn("build")
-        with self.assertRaises(emp.FinishRefused) as e:
-            emp.handover(sid)
-        self.assertIn(str(hwlib.handover_note(20, sid)), str(e.exception))
-        self.note(sid, "  \n")
-        with self.assertRaises(emp.FinishRefused):
-            emp.handover(sid)
-        self.assertEqual(self.handovers(), [])
-
-    def test_only_a_build_hands_over(self):
-        sid = self.spawn("review")
-        self.note(sid)
-        with self.assertRaises(emp.FinishRefused) as e:
-            emp.handover(sid)
-        self.assertIn("build", str(e.exception))
-        self.assertEqual(self.handovers(), [])
-
-
 if __name__ == "__main__":
     unittest.main()
 

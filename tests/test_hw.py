@@ -1255,51 +1255,14 @@ class HwTests(unittest.TestCase):
         with self.z.wake_queue() as q:
             self.assertTrue(q["running"])
 
-    def test_turn_start_is_silent_below_the_compaction_size_and_without_the_lock(self):
-        before = self.output.getvalue()
-        for lock in (True, False):
-            self.assertEqual(self.hook("turn-start", lock=lock)[0], 0)
-        self.assertEqual(self.output.getvalue(), before)
-
-    def told_at_turn_start(self, context, **kw):
-        """What `hook turn-start` prints for a session whose transcript's last model call held `context` tokens."""
+    def test_a_turn_start_never_tells_the_coordinator_its_context_size(self):
+        """T534: the coordinator's session is left to the user."""
         path = self.root / "coordinator.jsonl"
-        with path.open("a") as fh:
-            fh.write(
-                json.dumps(
-                    {
-                        "type": "assistant",
-                        "timestamp": "2026-12-16T10:00:00Z",
-                        "message": {"id": f"msg_{fh.tell()}", "usage": {"input_tokens": 10, "cache_read_input_tokens": context - 10}},
-                    }
-                )
-                + "\n"
-            )
+        usage = {"input_tokens": 10, "cache_read_input_tokens": 500_000}
+        path.write_text(json.dumps({"type": "assistant", "timestamp": "2026-12-22T10:00:00Z", "message": {"id": "msg_1", "usage": usage}}) + "\n")
         before = len(self.output.getvalue())
-        with patch.dict(os.environ):
-            os.environ.update(kw.pop("env", {}))
-            self.hook("turn-start", data={"transcript_path": str(path)}, **kw)
-        said = self.output.getvalue()[before:]  # warnings of other code land here too
-        return "".join(line for line in said.splitlines(keepends=True) if "context" in line)
-
-    def test_in_a_terminal_the_coordinator_is_told_once_when_its_context_reaches_the_compaction_level(self):
-        """T448: no program can compact a terminal session, so the coordinator tells the user."""
-        self.assertEqual(self.told_at_turn_start(99_999), "")
-        told = self.told_at_turn_start(100_000)
-        for part in ("100,000 tokens", "tell the user to type /compact"):
-            self.assertIn(part, told)
-        self.assertEqual(told.count("\n"), 1)
-        self.assertEqual(self.told_at_turn_start(120_000), "")  # once
-        self.assertEqual(self.told_at_turn_start(30_000), "")  # compacted since
-        self.assertIn("101,000 tokens", self.told_at_turn_start(101_000))  # and grown past it again
-
-    def test_a_session_without_the_lock_and_a_level_of_0_are_told_nothing(self):
-        self.assertEqual(self.told_at_turn_start(150_000, lock=False), "")
-        self.enterContext(patch.object(self.z.hwlib, "PROFILE_DIR", self.root))  # as start_digest does
-        (self.root / "config").mkdir(exist_ok=True)
-        (self.root / "config" / "settings.json").write_text(json.dumps({"coordinator_compact_tokens": 0}))
-        self.assertEqual(self.told_at_turn_start(150_000), "")
-        self.hook("turn-start", data={"transcript_path": str(self.root / "gone.jsonl")})  # no transcript: nothing, no failure
+        self.assertEqual(self.hook("turn-start", data={"transcript_path": str(path)})[0], 0)
+        self.assertNotIn("context", self.output.getvalue()[before:])
 
     def test_start_lists_every_unacked_event_at_once(self):
         self.z.queue_turn_started()

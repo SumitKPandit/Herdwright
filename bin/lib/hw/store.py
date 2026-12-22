@@ -20,7 +20,6 @@ WAITER_LOCK_PATH = PROFILE_DIR / ".cache" / "waiter.lock"  # held by the turn-en
 AWAKE_PROBLEM_PATH = PROFILE_DIR / ".cache" / "awake-problem"  # why the keeper cannot hold the computer awake
 CLOSED_WORK_STAMP_PATH = PROFILE_DIR / ".cache" / "closed-work-check.stamp"  # the day the closed-work check last started
 ARM_STAMP_PATH = PROFILE_DIR / ".cache" / "hook-arm.stamp"  # touched by the Stop hook's arm step on every firing
-COMPACTION_TOLD_PATH = PROFILE_DIR / ".cache" / "compaction-told"  # a terminal coordinator was told its context reached the level
 
 RUNTIMES = ("claude", "opencode")  # an install runs on one of them, Herdwright and its workers alike: install_runtime()
 RUNTIME_NAMES = {"claude": "Claude Code", "opencode": "OpenCode"}

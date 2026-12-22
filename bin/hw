@@ -50,6 +50,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import hwawake  # noqa: E402
+import hwcompact  # noqa: E402
 import hwconductor  # noqa: E402
 import hwdeny  # noqa: E402
 import hwemployee as emp  # noqa: E402

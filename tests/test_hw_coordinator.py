@@ -156,17 +156,6 @@ class RuntimeTests(CoordinatorCase):
         self.assertEqual(json.loads(path.read_text()), template | {"runtime": "opencode"})  # onboarding keeps the files already there
 
 
-class CompactionLevelTests(CoordinatorCase):
-    """T448: the context size at which the coordinator's session is compacted is the profile's to set."""
-
-    def test_the_level_is_100k_tokens_unless_the_profile_sets_it_and_0_switches_it_off(self):
-        self.assertEqual(self.z.compaction_level(), 100_000)
-        settings = self.profile / "config" / "settings.json"
-        for stored, level in ((150_000, 150_000), ("120000", 120_000), (0, 0)):
-            settings.write_text(json.dumps({"coordinator_compact_tokens": stored}))
-            self.assertEqual(self.z.compaction_level(), level)
-
-
 class ModelQuestionTests(CoordinatorCase):
     """On OpenCode `coordinator` asks once for the model: a session its server creates without one runs the server's
     own pick, not the user's."""

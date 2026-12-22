@@ -34,15 +34,16 @@ Find all: `grep -rn "claude_session_id\|note_session_id\|brief_names_session\|na
 Checked by: `tests/test_hw_history.py: IndexTests`, `tests/test_hw_tokens.py: SessionIdTests`,
 `tests/test_hw_assign.py: SpawnTests.test_the_first_prompt_names_the_session_in_the_words_the_history_reader_matches`
 
-## Per-session token checks in the watcher
-Rule: the watcher checks a build's tokens on each look against the hand-over level (`handover_check`): it prompts a
-working session once and keeps what it did in the `alerts` dict.
-Lives in: `bin/lib/hw/watch.py: health_events` — calls it; `tokens_wanted` — when the index is refreshed; `handover_level`,
-`HANDOVER_TOKENS`, `HANDOVER_IGNORED`; `bin/lib/hwemployee.py: handover`; `bin/lib/hwconductor.py: handed_over_sessions,
-replace_handed_over` (needs the watcher's `idle` set); `bin/lib/hw/sessions.py: hat_intro` — the fresh build's note line.
-Find all: `grep -rn "handover" bin`
-Checked by: `tests/test_hw_tokens.py`, `tests/test_hw_handover.py`, `tests/test_hw_employee.py: HandoverTests`,
-`tests/test_hw_conductor.py: HandoverTests`
+## A worker is compacted in place
+Rule: at `worker_compact_tokens` (200,000; 67,000 at least; "off") each agent compacts a worker itself; no program
+drives it. Claude Code: `autoCompactWindow` = size + 33,000 and a SessionStart `compact` hook that says to read the
+brief and plan again. OpenCode: a plugin says the same after `session.compaction.ended` and writes `blocked:` on
+`.failed`; after the canary, `opencode.json` gets `compaction.buffer` = the smaller of the model's input and context
+limits, less the size. The watcher says once when a context is still 25,000 past the size.
+Lives in: `bin/lib/hwcompact.py`; `bin/lib/hw/spawn.py: hat_kit, start_opencode`; `bin/lib/hw/tasks.py: tokens_wanted,
+compaction_check`; `bin/lib/hw/watch.py: health_events`
+Checked by: `tests/test_hw_compaction.py`, `tests/test_compaction_real.py` (the installed `claude` and `opencode`
+against a fake model server: run it after either is updated)
 
 ## The coordinator's always-loaded context
 Rule: the coordinator, and no worker, gets `manual.md`, `profile.md`, `lessons.md` and `memory/index.md` at every session start; together
@@ -161,14 +162,6 @@ Lives in: `bin/lib/hwlib.py`; `bin/lib/hw/configure.py: cmd_configure, GO_AHEADS
 Tell: `AGENTS.md` (Core directive 1), `manual.md`, `docs/reference.md`, `templates/aidlc-layer.md`
 Checked by: `tests/test_hw_conductor.py: AutomaticMergeTests`, `tests/test_hw_assign.py: FourStepTests`,
 `tests/test_hw_configure.py`, `tests/test_hw_ready.py`
-
-## The coordinator is told to compact its conversation
-Rule: at `compaction_level()` tokens (`coordinator_compact_tokens`, 100,000 when absent, 0 = off) a Claude Code
-coordinator that holds the lock is told once by `hook turn-start` to ask the user for `/compact` (`compaction_notice`,
-mark file `.cache/compaction-told`; OpenCode has no such hook). `render_brief` names plans awaiting approval and queued
-spawns for the start after it.
-Lives in: `bin/lib/hw/tasks.py: compaction_level, compaction_notice, render_brief`
-Checked by: `tests/test_hw_coordinator.py: CompactionLevelTests, StartTests`, `tests/test_hw.py: HwTests` (turn-start)
 
 ## A worker's turn end, as the watcher reports it
 Rule: each look reads a session's status file first, then judges its herdr state; a status-file report wins and the

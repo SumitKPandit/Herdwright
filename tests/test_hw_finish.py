@@ -1089,7 +1089,7 @@ class FinishTests(AssignDb):
         code, out, err = self.finish(session=sid)
         self.assertEqual((code, err), (0, ""), out)
         self.assertIn("  blockers answered: 1", out.splitlines())
-        # a build that handed over wrote no `finish` event: the round is not over, its successor answers both
+        # a build that never finished wrote no `finish` event: the round is not over, its successor answers both
         self.blocked(one, tid=21)  # S5
         self.fix_build("Close S5#1. Evidence: test_a", tid=21)  # S6 never finished
         self.blocked(one, tid=21)  # S7

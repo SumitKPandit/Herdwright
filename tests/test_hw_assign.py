@@ -977,6 +977,7 @@ class FakeOpenCodeServer:
 
     def __init__(self, case, guard="live", up=True, model=None):
         self.case, self.guard, self.up, self.model, self.calls = case, guard, up, model, []
+        self.models, self.on_brief = [], None  # GET /api/model's answer; called when a brief is admitted
 
     def __call__(self, server, method, path, body=None, timeout=30):
         self.calls.append((method, path, body))
@@ -987,7 +988,11 @@ class FakeOpenCodeServer:
             asked = body.get("model") and {"variant": "default"} | body["model"]  # no variant asked for: OpenCode names its own
             return {"id": "ses_test1"} | ({"model": self.model or asked} if self.model or asked else {})
         if path.endswith("/prompt"):
+            if self.on_brief and "engineering worker" in body["text"]:
+                self.on_brief()
             return {"id": f"msg_{len(self.calls)}"}
+        if path == "/model":
+            return self.models
         if path.endswith("/message"):
             command = re.search(r"hw-(deny|pretool)-canary \w+", self.prompts()[0]).group(0)
             if self.guard == "silent":

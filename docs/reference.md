@@ -407,16 +407,18 @@ runtimes' transcripts, which reads a transcript again only when it changed. No f
   output and its re-reads of one file in characters, each with the fix that would have saved most. The tokens of a
   single result are not recorded, so they are named "not measured", never estimated; no file path or text is printed.
   <!-- test: test_hw_insights.py::TokenRowTests.test_starts_sum_each_sessions_first_call; test_hw_insights.py::TokenRowTests.test_cache_reads_against_new_input; test_hw_insights.py::TokenRowTests.test_rows_are_largest_first_within_their_unit; test_hw_insights.py::CharacterRowTests.test_long_output_is_counted_in_characters; test_hw_insights.py::CharacterRowTests.test_rereads_count_read_and_shell_reads_of_one_path; test_hw_insights.py::NotMeasuredTests.test_unmeasured_figures_are_named_not_guessed; test_hw_insights.py::FixTests.test_each_fix_names_its_figure; test_hw_insights.py::FixTests.test_no_content_path_or_secret_in_the_output -->
-- **A build that runs out of context hands over by itself.** When a working build's context (the size of the last
-  call of its own transcript, sub-agents apart; Claude Code and OpenCode) reaches the hand-over level, the watcher tells
-  it once to write its note at `profile/briefs/T<id>-handover-S<n>.md`, run `hw-employee handover` (it appends the
-  files left uncommitted and records a `handover` event) and end its turn with HW:WAITING. Once its turn has ended the
-  watcher closes it keeping the worktree, uncommitted files included, and starts a fresh build there with the same
-  arguments, whose first prompt says to read the note first. A build past the level by 50k more that has not handed
-  over wakes the coordinator once, and so does a fresh build that does not start (its reason; one with no slot waits
-  in the queue). The level is `"handover_tokens"` in `config/settings.json`: 300000 when absent, `"off"` for none.
-  Plan, review, QA and analyst sessions are not asked.
-  <!-- test: test_hw_handover.py::AskTests.test_a_build_past_the_level_is_asked_once; test_hw_handover.py::AskTests.test_below_the_level_nothing_is_asked; test_hw_handover.py::AskTests.test_a_build_is_asked_only_once; test_hw_handover.py::AskTests.test_other_hats_are_not_asked; test_hw_handover.py::AskTests.test_the_level_off_asks_nothing; test_hw_handover.py::AskTests.test_the_index_is_refreshed_while_a_build_runs; test_hw_handover.py::AskTests.test_an_ignored_ask_wakes_the_coordinator_once; test_hw_handover.py::PromptTests.test_the_fresh_build_is_told_to_read_the_note; test_hw_history.py::ContextTests.test_context_is_the_last_call_of_the_own_transcript; test_hw_history.py::ContextTests.test_opencode_context_is_its_last_assistant_row; test_hw_employee.py::HandoverTests.test_a_handover_records_the_note_and_the_uncommitted_files; test_hw_employee.py::HandoverTests.test_a_handover_without_a_note_is_refused; test_hw_employee.py::HandoverTests.test_only_a_build_hands_over; test_hw_conductor.py::HandoverTests.test_a_handed_over_build_is_closed_and_a_fresh_one_spawned; test_hw_conductor.py::HandoverTests.test_a_build_still_working_is_left_alone; test_hw_conductor.py::HandoverTests.test_a_refused_fresh_spawn_wakes_once; test_hw_conductor.py::HandoverTests.test_a_fresh_spawn_with_no_slot_is_queued; test_hw_conductor.py::HandoverTests.test_uncommitted_files_survive_the_handover -->
+- **A worker's context is compacted in place.** At 200,000 tokens each worker, of every step, is compacted by its own
+  agent's auto-compaction, between two model steps of its turn: no tool call is cut, background runs survive, its rules
+  and guards stay, and it is told to read its brief and plan again and carries on. The size is `"worker_compact_tokens"`
+  in `config/settings.json`: 67000 at least, `"off"` for none of Herdwright's (the agent's own default applies). Claude
+  Code compacts below the size on a model whose window is smaller (at 167,000 on a 200,000 window), and OpenCode keeps
+  its own default on a model that takes no more than the size.
+  <!-- test: test_compaction_real.py::RealClaudeCode.test_a_worker_past_the_size_is_compacted_in_its_turn_and_goes_on; test_compaction_real.py::RealClaudeCode.test_below_the_size_nothing_is_compacted; test_compaction_real.py::RealOpenCode.test_a_worker_past_the_size_is_compacted_in_its_turn_and_goes_on; test_hw_compaction.py::KitTests.test_a_claude_worker_of_every_hat_starts_with_the_window_and_the_reread_hook; test_hw_compaction.py::OpenCodeKitTests.test_the_buffer_is_the_models_window_less_the_size; test_hw_compaction.py::OpenCodeKitTests.test_a_small_or_unknown_model_keeps_opencodes_default; test_hw_compaction.py::LevelTests.test_the_size_is_the_default_the_profiles_number_the_floor_or_off -->
+  <!-- note: that a Claude Code model with a 200,000 window compacts at 167,000 is Claude Code's behaviour, not tested -->
+- **A compaction that does not work is told once.** A worker whose context is still 25,000 tokens or more past the size
+  wakes the coordinator with one line; an OpenCode compaction that fails ends the worker's turn and is written to its
+  status file as `blocked:`, which the coordinator reads.
+  <!-- test: test_hw_compaction.py::WatcherTests.test_a_session_still_past_the_size_is_reported_once; test_hw_compaction.py::WatcherTests.test_under_the_size_off_or_external_nothing_is_said; test_hw_compaction.py::WatcherTests.test_the_figures_are_refreshed_while_any_session_runs_and_the_size_is_on; test_compaction_real.py::RealOpenCode.test_a_failed_compaction_is_written_to_the_status_file_once; test_hw_history.py::ContextTests.test_context_is_the_last_call_of_the_own_transcript; test_hw_history.py::ContextTests.test_opencode_context_is_its_last_assistant_row -->
 
 ## What the guards are, and what they are not
 
@@ -580,11 +582,10 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
 - **What needs you, one at a time.** Ask what needs you and the coordinator brings the oldest item (`bin/hw next`): a
   question, a plan to approve with its task's open questions, or a PR with its link. Your answer goes back verbatim.
   <!-- test: test_hw.py::HwTests.test_next_brings_the_oldest_question_as_a_block; test_hw.py::HwTests.test_next_brings_a_plan_with_its_open_questions_and_an_approve_block; test_hw.py::HwTests.test_next_brings_a_pr_with_its_link; test_hw.py::HwTests.test_next_says_when_nothing_needs_you -->
-- **The coordinator's conversation is kept small.** No program can compact a terminal session, so once it holds 100,000
-  tokens the coordinator is told once to ask you to type `/compact`. A session's start after a compaction names every
-  open thread again: questions, plans awaiting your approval, spawns waiting for a slot. The size is
-  `"coordinator_compact_tokens"` in `config/settings.json`; 0 switches it off.
-  <!-- test: test_hw_coordinator.py::CompactionLevelTests.test_the_level_is_100k_tokens_unless_the_profile_sets_it_and_0_switches_it_off; test_hw_coordinator.py::StartTests.test_the_start_after_a_compaction_names_every_open_thread; test_hw.py::HwTests.test_in_a_terminal_the_coordinator_is_told_once_when_its_context_reaches_the_compaction_level -->
+- **The coordinator's conversation is yours to manage.** Herdwright neither compacts it nor reminds you to. A session's
+  start after a compaction names every open thread again: questions, plans awaiting your approval, spawns waiting for a
+  slot.
+  <!-- test: test_hw_coordinator.py::StartTests.test_the_start_after_a_compaction_names_every_open_thread; test_hw.py::HwTests.test_a_turn_start_never_tells_the_coordinator_its_context_size -->
 
 ## On OpenCode
 
@@ -795,6 +796,12 @@ binary files are not scanned, and a push by URL instead of a remote name scans t
 
 ## Upgrading
 
+- **The hand-over is gone (December 2026).** A build is no longer replaced by a fresh one when its context grows: every
+  worker is compacted in place. `hw-employee handover` is refused. `handover_tokens` and `coordinator_compact_tokens`
+  are ignored and left where they are, as are old hand-over notes and events. A build that had handed over and was not
+  yet replaced: close it with `bin/hw close S<n> keep-worktree` and spawn it again. Workers started before the upgrade
+  have no size set; the coordinator is told when one passes it. You are no longer asked to type `/compact`.
+  <!-- test: test_hw_compaction.py::RemovedTests.test_only_the_upgrade_note_names_the_hand_over; test_hw_compaction.py::OldProfileTests.test_a_profile_from_the_hand_over_opens_and_keeps_its_data -->
 - **Teammates and levels are gone (December 2026).** Every worker is a plain worker, named by its step and task
   (`build-t12`), and `max sessions` alone limits how many run; with none set there is no limit
   (`bin/hw configure --max-sessions <n>`). `bin/hw team`, `bin/hw chat`, `hw-employee say|chat`, `spawn teammate=`,

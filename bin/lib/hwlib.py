@@ -752,18 +752,6 @@ def reader_plan_name(hat, task_id, sid):
     return f"T{task_id}-{hat}-S{sid}-plan.md"
 
 
-def handover_note(task_id, sid):
-    """Where a build hands over (T392): its note to the fresh build, in the profile beside findings drafts. Tactical,
-    so never in the repo."""
-    return PROFILE_DIR / "briefs" / f"T{task_id}-handover-S{sid}.md"
-
-
-def handed_over(conn, sid):
-    """The text of session `sid`'s `handover` event (`hw-employee handover`), or None."""
-    row = conn.execute("SELECT text FROM events WHERE kind='handover' AND text LIKE ? ORDER BY id DESC", (f"S{sid} %",)).fetchone()
-    return row[0] if row else None
-
-
 PLAN_HAT = "plan"  # writes the plan a build follows, and nothing else
 # How much of the four steps (plan, build, qa, review) a task runs: `normal` all four, `small` without the plan
 # session (its build writes the plan itself). A task with no size is from before the four steps and runs as small.

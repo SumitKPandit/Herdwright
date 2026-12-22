@@ -5,74 +5,23 @@ TASK_FIELDS = ("title", "ticket", "worktype", "description", "status", "size")
 TOKEN_REFRESH_SECONDS = 60  # the watcher brings the token index up to date at most this often, only when tokens_wanted
 
 
-HANDOVER_TOKENS = 300_000  # default hand-over level (T392 D1): above every non-build peak, below where builds ran out
-HANDOVER_IGNORED = 50_000  # past the level by this much without a hand-over: the coordinator is woken (T392 D5)
-
-
-def handover_level():
-    """The context size at which a build is asked to hand over: `handover_tokens` in the profile's settings (a number,
-    or "off": None), HANDOVER_TOKENS when absent."""
-    value = hwlib.settings().get("handover_tokens", HANDOVER_TOKENS)
-    return None if value == "off" else int(value)
-
-
-COMPACT_TOKENS = 100_000  # default size at which the coordinator's own session is compacted (T448: the user, Q1294)
-
-
-def compaction_level():
-    """The context size, in tokens, at which the coordinator's session is compacted (the coordinator is
-    told: `hook turn-start`): `coordinator_compact_tokens` in the profile's settings, COMPACT_TOKENS
-    when absent; 0 switches it off."""
-    return int(hwlib.settings().get("coordinator_compact_tokens", COMPACT_TOKENS))
-
-
 def tokens_wanted(sessions):
-    """Whether the watcher needs fresh token figures: a build runs while hand-over is on."""
-    return any(s["hat"] == "build" and handover_level() for s in sessions)
+    """Whether the watcher needs fresh token figures: a session runs while workers are compacted at a size."""
+    return bool(sessions) and hwcompact.size() is not None
 
 
-def handover_check(conn, s, state, alerts):
-    """The watcher's hand-over check for one live build (T392): once its context (the last call of its own transcript)
-    reaches the level and it is working, it is told once to write its note and run `hw-employee handover`; one that
-    is past the level by HANDOVER_IGNORED without handing over returns one line for the coordinator, once."""
-    level = handover_level()
-    if s["hat"] != "build" or not level or hwlib.handed_over(conn, s["id"]):
+def compaction_check(s, alerts):
+    """One line for the coordinator, once, when a live worker's context (the last call of its own transcript) is still
+    well past the size at which its agent compacts it: the compaction failed or did not bring it down."""
+    level = hwcompact.size()
+    if not level or s["external"]:
         return None
     context = (token_index()["sessions"].get(f"S{s['id']}") or {}).get("context")
-    if not context or context < level:
-        return None
     seen = alerts.setdefault(s["id"], {})
-    if not seen.get("handover_asked"):
-        if state != "working":
-            return None
-        seen["handover_asked"] = context
-        note = hwlib.handover_note(s["task_id"], s["id"])
-        try:
-            ok, error = prompt_worker(
-                s["agent"],
-                (
-                    f"Your context is {history.compact(context)} tokens, past the hand-over level of {history.compact(level)}: "
-                    "hand over to a fresh session now. Stop at a safe point in your current plan step and tick what is done; "
-                    f"write your hand-over note at {note} (where you are, what is half done, what the next session must do "
-                    f"first, anything it must not redo); run `{HW_HOME}/bin/hw-employee handover`; then end your turn with "
-                    "HW:WAITING (hand-over). Herdwright then closes this session keeping the worktree, uncommitted files "
-                    "included, and starts a fresh build there that reads your note."
-                ),
-            )
-        except (Exception, SystemExit) as e:
-            ok, error = False, f"{type(e).__name__}: {e}"
-        log_event(
-            conn,
-            s["task_id"],
-            "handover-asked",
-            f"S{s['id']} asked to hand over at {history.compact(context)} "
-            f"context (level {history.compact(level)})" + ("" if ok else f" (the prompt failed: {error.strip()[:200]})"),
-        )
+    if not context or context < level + hwcompact.SLACK or seen.get("compaction_told"):
         return None
-    if context >= level + HANDOVER_IGNORED and not seen.get("handover_woken"):
-        seen["handover_woken"] = True
-        return f"asked to hand over at {history.compact(seen['handover_asked'])} context and has not: now at {history.compact(context)}; check its screen"
-    return None
+    seen["compaction_told"] = True
+    return f"context is {history.compact(context)}, past the {history.compact(level)} at which it is compacted: check its screen"
 
 
 def task_field_problem(key, value):

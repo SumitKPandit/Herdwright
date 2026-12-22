@@ -143,7 +143,7 @@ class ListedAndShownTests(unittest.TestCase):
 
 
 class FirstPromptTests(assign.AssignCase):
-    """`bin/hw spawn` on each runtime, with herdr and the OpenCode server stubbed: the brief handover names the skills."""
+    """`bin/hw spawn` on each runtime, with herdr and the OpenCode server stubbed: the first prompt names the skills."""
 
     def assert_names_the_skills(self, hat, prompt):
         self.assertIn(f"You wear the {hat} hat. Skills load when they apply (`hw-employee skill show <name>`): {', '.join(SKILLS[hat])}. ", prompt, hat)

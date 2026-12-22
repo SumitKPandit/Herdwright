@@ -55,11 +55,11 @@ def worker_connectors_off(hat, repo=None):
     return off
 
 
-def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None, plan=None, repo=None):
+def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None, plan=None, brief=None, repo=None):
     """What a hat session starts with, written under profile/.cache/hats/: the rules (worker rules and the hat's
-    charter) and the hat's deny policy (bin/hw-deny as a Claude hook, or as an OpenCode plugin when `runtime` is
-    opencode). Returns the kit for claude_launch or start_opencode, plus the env that identifies the session to its
-    hooks and scripts.
+    charter), the hat's deny policy (bin/hw-deny as a Claude hook, or as an OpenCode plugin when `runtime` is
+    opencode) and what compacts its context in place (hwcompact), which names its `brief` and `plan`. Returns the kit
+    for claude_launch or start_opencode, plus the env that identifies the session to its hooks and scripts.
     OpenCode: the kit's directory is the OPENCODE_CONFIG_DIR of the worker's own server. Its AGENTS.md (the rules) is
     loaded as OpenCode's global instruction file, next to the repository's own AGENTS.md, which is never touched."""
     out = PROFILE_DIR / ".cache" / "hats"
@@ -85,16 +85,25 @@ def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_p
         identity["HW_PLAN"] = writes[0]  # an AI-DLC plan session's guard lets it write its plan and the context (hwdeny)
     env = [f"{k}={v}" for k, v in (identity | hwlib.NO_BYTECODE).items()]  # no `__pycache__/` from a worker's test runs
     deny_tools = worker_deny_tools()
+    status = STATUS_DIR / f"S{sid}.log"
+    reread = hwcompact.reread(brief, plan, status)
     if runtime == "opencode":
         config_dir = hwdeny.opencode_plugin(out / f"{agent}-opencode", HW_HOME, identity, deny_tools)
         (config_dir / "AGENTS.md").write_text(rules + "\n\n" + OPENCODE_RULES_NOTE)
+        hwcompact.opencode_plugin(config_dir, reread, status)
+        kit["opencode_config"] = config_dir
         kit["opencode_server"] = private_server(config_dir / "server.log")
         env += [f"OPENCODE_CONFIG_DIR={config_dir}", f"OPENCODE_PASSWORD={kit['opencode_server']['password']}"]
     else:
         kit["connectors_off"] = worker_connectors_off(hat, repo)
         kit["claude_settings"] = out / f"{agent}-settings.json"
         kit["claude_settings"].write_text(
-            json.dumps(hwdeny.claude_settings(HW_HOME, CLAUDE_TOOLS_OFF + deny_tools, [c for c in kit["connectors_off"] if c != CLAUDE_IN_CHROME]), indent=2)
+            json.dumps(
+                hwcompact.claude_settings(
+                    hwdeny.claude_settings(HW_HOME, CLAUDE_TOOLS_OFF + deny_tools, [c for c in kit["connectors_off"] if c != CLAUDE_IN_CHROME]), reread
+                ),
+                indent=2,
+            )
             + "\n"
         )
     return kit, env
@@ -201,6 +210,7 @@ def start_opencode(agent, pane_id, worktree, kit, model, variant):
         session, problem = opencode_session(server, worktree, agent, model, variant)
         if problem or (problem := opencode_canary(server, session)):
             return session, problem
+        hwcompact.opencode_buffer(kit["opencode_config"], opencode_api(server, "GET", "/model"), model)  # before its brief
     except (OSError, ValueError, KeyError, TypeError) as e:
         return session, f"its OpenCode server at {server['url']} failed ({type(e).__name__}: {e}); its log: {server['log']}"
     r = hwrunner.start_opencode(agent, pane_id, OPENCODE_START_TIMEOUT_MS, ["--server", server["url"], "--auto", "--session", session])
@@ -529,7 +539,7 @@ def cmd_spawn(args):
 
     # 2. herdr workspace + agent CLI
     require_lock()
-    kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch, analyst_paths, plan, kv["repo"])
+    kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch, analyst_paths, plan, brief, kv["repo"])
     label = f"T{tid} {t['ticket'] or ''} {kv['repo']}".strip()
     ws = herdr_json(["workspace", "create", "--cwd", str(worktree), "--label", label, "--no-focus", *[a for e in env for a in ("--env", e)]])["result"]
     ws_id, pane_id = ws["workspace"]["workspace_id"], ws["root_pane"]["pane_id"]

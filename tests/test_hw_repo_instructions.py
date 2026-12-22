@@ -392,13 +392,13 @@ class LaunchTests(AssignCase):
         self.assertEqual([cli[i + 1] for i, a in enumerate(cli) if a == "--add-dir"], [str(self.profile)])
         self.assertIn("--append-system-prompt-file", cli)  # the worker rules are added to the prompt, not put in its place
 
-    def test_the_per_session_settings_only_add_the_deny_list_and_hooks(self):
+    def test_the_per_session_settings_only_add_the_deny_list_hooks_and_compaction(self):
         kit, _ = self.z.hat_kit("build", 7, "build-t20", self.worktree)
         cli = self.z.claude_launch("build-t20", None, None, kit)
         settings = json.loads(Path(cli[cli.index("--settings") + 1]).read_text())
-        self.assertEqual(sorted(settings), ["hooks", "permissions"])
+        self.assertEqual(sorted(settings), ["autoCompactEnabled", "autoCompactWindow", "hooks", "permissions"])
         self.assertEqual(sorted(settings["permissions"]), ["deny"])  # no allow list, no mode: the repo's own stay
-        self.assertEqual(sorted(settings["hooks"]), ["PreToolUse", "Stop"])
+        self.assertEqual(sorted(settings["hooks"]), ["PreToolUse", "SessionStart", "Stop"])
         self.assertFalse(str(kit["claude_settings"]).startswith(str(self.worktree)))  # the repo's .claude/ is untouched
         self.assertEqual(list(self.worktree.glob(".claude/*")), [])
 

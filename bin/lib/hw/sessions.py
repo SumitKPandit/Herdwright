@@ -8,8 +8,7 @@ ANSWER_BLOCKERS = (
 
 def hat_intro(conn, hat, tid, plan=None, analyst_paths=None, worktree=None):
     """The hat's paragraph of the first prompt: the hat, its skills, a review's or QA's own plan file, the task's plan
-    for a plan session to write and for a build to follow from its first unticked step (never a ticked one again), the
-    hand-over note of the build it replaces (T392), and the findings drafts earlier sessions on this task left (a fix or
+    for a plan session to write and for a build to follow from its first unticked step (never a ticked one again), and the findings drafts earlier sessions on this task left (a fix or
     a re-review starts from them, not from anyone's memory of the work), and for a build the blockers it answers, by name."""
     text = (
         f"You wear the {hat} hat. "
@@ -33,12 +32,9 @@ def hat_intro(conn, hat, tid, plan=None, analyst_paths=None, worktree=None):
             f"{analyst_paths['evidence']}. You change nothing else. "
         )
     if hat == "build" and plan and (steps := hwlib.read_steps(plan)):
-        text += plan_handover(plan, steps)
+        text += plan_to_follow(plan, steps)
     if hat == "build" and plan:
         text += hwlib.plan_records_line(conn, tid, plan)
-    last = hat == "build" and conn.execute("SELECT id FROM sessions WHERE task_id=? AND hat='build' AND status='closed' ORDER BY id DESC", (tid,)).fetchone()
-    if last and hwlib.handed_over(conn, last["id"]):
-        text += f"S{last['id']} handed over to you: read its hand-over note {hwlib.handover_note(tid, last['id'])} first, then continue where it says. "
     if earlier := len(hwlib.task_answers(conn, tid, None)):  # this session's row is not written yet: all are earlier
         text += (
             f"The user answered {earlier} question{'s' if earlier > 1 else ''} of earlier sessions on this task: read "
@@ -72,7 +68,7 @@ def repo_skills_line(worktree):
     )
 
 
-def plan_handover(plan, steps):
+def plan_to_follow(plan, steps):
     """What a build is told about a plan that is already written: follow it, and where to continue."""
     done, nxt = sum(s["done"] for s in steps), hwlib.first_open_step(steps)
     text = f"The plan is written: {plan}. Follow it and tick it; do not write another. "

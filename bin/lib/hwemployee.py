@@ -219,29 +219,6 @@ def answers(session, today=None, task=False):
     return [hwlib.answer_line(q) for q in taken] or ["no new answers"]
 
 
-def handover(session):
-    """Record a build's hand-over (T392): its note (hwlib.handover_note) must be written; the files left uncommitted
-    (`git status --porcelain`) are appended to it, nothing in the worktree changes, and a `handover` event names the
-    note, so the conductor replaces the session with a fresh build once its turn ends. Returns the report lines."""
-    sid = session_number(session)
-    with database() as conn:
-        s = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
-        if not s or s["hat"] != "build":
-            raise FinishRefused(f"S{sid} is not a build session: only a build hands over")
-        note = hwlib.handover_note(s["task_id"], sid)
-        if not note.is_file() or not note.read_text().strip():
-            raise FinishRefused(f"write your hand-over note at {note} first: where you are, what is half done, what the next session must do first")
-        status = hwlib.git(s["worktree"], "status", "--porcelain")
-        left = status.stdout.rstrip() if status.returncode == 0 else f"(git status failed: {status.stderr.strip()})"
-        with note.open("a") as fh:
-            fh.write(f"\n## Uncommitted in {s['worktree']} at hand-over (git status --porcelain)\n\n" + (f"```\n{left}\n```\n" if left else "nothing\n"))
-        conn.execute(
-            "INSERT INTO events(task_id, ts, kind, text) VALUES (?,?,?,?)",
-            (s["task_id"], datetime.now().strftime("%Y-%m-%d %H:%M"), "handover", f"S{sid} handed over: note {note}"),
-        )
-    return [f"handed over S{sid} (T{s['task_id']}): note {note}", "  end your turn now with HW:WAITING (hand-over); a fresh build continues from your note"]
-
-
 def place_draft(draft, tid, hat, sid):
     """Copy a findings draft to profile/briefs/T<task>-<hat>-S<session>-findings.md (where a review/qa hat may write
     it, and where whoever fixes looks) unless it is already there; returns the path the record should name."""
@@ -405,7 +382,7 @@ BLOCKERS_EVENT = re.compile(r"S(\d+) \S+ blockers: (.+)", re.S)  # a `findings` 
 
 def blockers_to_answer(conn, tid):
     """The blockers the task's next build answers: [(name, the start of its finding)] of every findings file recorded with `blockers`
-    since the task's last finished build (one that handed over wrote no `finish` event, so it ends no round). A
+    since the task's last finished build (a build that never finished wrote no `finish` event, so it ends no round). A
     blocker's name is S<session>#<n>, the n-th of that session's file; a file in which none can be read, or that is
     gone, is one blocker named S<session>."""
     last = conn.execute("SELECT MAX(id) FROM events WHERE task_id=? AND kind='finish' AND text LIKE 'S% build'", (tid,)).fetchone()[0] or 0
