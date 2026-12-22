@@ -565,7 +565,7 @@ class UpgradedTeamTests(ConductorCase):
         had_a_teammate(self.conn, sid, "maya")
         self.assertEqual(
             hwconductor.fresh_session_args(self.session(sid), "build"),
-            ["20", "repo=api", "base=main", f"branch={self.branch}", f"brief={self.brief}", "hat=build"],
+            ["20", "repo=api", "base=main", f"branch={self.branch}", f"brief={self.brief}", "hat=build", "runtime=claude"],
         )
 
     def test_a_step_queued_before_the_upgrade_starts_as_a_workers_and_one_naming_a_teammate_is_refused_once(self):
