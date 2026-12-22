@@ -370,18 +370,21 @@ def ask(folder, choice):
 def conversation(session, wake):
     """The turns of one of its sessions, from its database: [(when, in ms; what was said to it; its last reply or "")],
     without the startup check and the watcher's wakes (prompts that start with `wake`). A wake sent while a turn runs
-    is part of that turn. Raises sqlite3.Error when the database cannot be read."""
+    is part of that turn, and what is said after it goes below the reply. Raises sqlite3.Error when the database cannot be read."""
     with contextlib.closing(sqlite3.connect(f"file:{default_store()}?mode=ro", uri=True)) as conn:
         rows = conn.execute(
             "SELECT type, data FROM session_message WHERE session_id=? AND type IN ('user','assistant','idle') ORDER BY seq", (session,)
         ).fetchall()
-    turns, running = [], False
+    turns, running, woken = [], False, False
     for kind, data in rows:
         d = json.loads(data)
-        if kind == "user" and not (running and d["text"].startswith(wake)):
+        if kind == "user" and running and d["text"].startswith(wake):
+            woken = True
+        elif kind == "user":
             turns.append([d["time"]["created"], d["text"], ""])
+            woken = False
         elif turns and (text := "\n".join(c["text"] for c in d.get("content") or [] if c.get("type") == "text")):
-            turns[-1][2] = text
+            turns[-1][2] = f"{turns[-1][2]}\n\n{text}" if woken and turns[-1][2] else text
         running = kind != "idle"
     return [turn for turn in turns if not turn[1].startswith((_CANARY_PROMPT, wake))]
 

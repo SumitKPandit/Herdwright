@@ -676,8 +676,8 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
   variant: every tool denied, the session stored archived. Not kept: a session you open yourself inside the TUI. A
   compacted session is not pointed back to its conversation. On either agent, a fold that fails loses nothing and is
   named at the next `start`. A wake that arrives while a turn is running is answered within that turn (seen on OpenCode
-  v2.2.7), and memory keeps that turn's reply.
-  <!-- test: test_memory.py::ServedConversationTests.test_the_next_start_folds_the_earlier_conversation; test_memory.py::ServedConversationTests.test_a_wake_during_a_running_turn_keeps_the_reply_to_the_user; test_memory.py::FoldAgentTests.test_a_fold_on_opencode_runs_opencode_and_never_claude_code; test_memory.py::FoldThatCannotRunTests.test_a_fold_that_cannot_run_is_said_once_at_the_next_start; test_hw_coordinator.py::OpenTests.test_opening_the_coordinator_marks_its_session_to_be_remembered -->
+  v2.2.7); memory keeps the turn's reply, with anything said after the wake below it.
+  <!-- test: test_memory.py::ServedConversationTests.test_the_next_start_folds_the_earlier_conversation; test_memory.py::ServedConversationTests.test_a_wake_at_any_moment_keeps_the_reply_to_the_user; test_memory.py::FoldAgentTests.test_a_fold_on_opencode_runs_opencode_and_never_claude_code; test_memory.py::FoldThatCannotRunTests.test_a_fold_that_cannot_run_is_said_once_at_the_next_start; test_hw_coordinator.py::OpenTests.test_opening_the_coordinator_marks_its_session_to_be_remembered -->
 - OpenCode has no hook that runs when a turn ends, so the watcher itself wakes the coordinator. It is started by
   `start`, and if it died, again by its keeper, or by `start` and by `spawn`. For each event that needs the coordinator it prompts the
   coordinator's session through its server and keeps the id of the admitted message as a receipt; when that call fails

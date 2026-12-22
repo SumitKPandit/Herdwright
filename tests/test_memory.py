@@ -9,10 +9,10 @@ on by hand, from tests/, after `opencode` is updated:
 
 import json
 import os
-import re
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -626,26 +626,21 @@ class ServedConversationTests(MemoryCase):
         )
         self.assertFalse(self.mark.exists())
 
-    def test_a_wake_during_a_running_turn_keeps_the_reply_to_the_user(self):
-        wake = said(self.z.WAKE_HEADING + "\n[E1] S3 finished")
-        idle = ("idle", {"outcome": "succeeded"})
-        opencode_store(
-            self.root / "data",
-            "ses_old",
-            [
-                said("Draft a reply"),
-                replied({"type": "tool", "name": "shell"}),
-                wake,
-                replied("Here is the draft."),
-                idle,
-                wake,
-                replied("Woken: S3 finished"),
-                idle,
-            ],
-        )
-        self.next_start()
-        ((_, text),) = self.folded
-        self.assertEqual(re.findall(r"(?m)^(?!## ).+$", text), ["Draft a reply", "Here is the draft."])
+    def test_a_wake_at_any_moment_keeps_the_reply_to_the_user(self):
+        ask, wake, idle = said("Draft a reply"), said(self.z.WAKE_HEADING + "\n[E1] S3 finished"), ("idle", {"outcome": "succeeded"})
+        tool, answer, woken = replied({"type": "tool", "name": "shell"}), replied("Answer"), replied("Woken")
+        moments = {
+            "before any text": ([ask, wake, answer, idle], ["Answer"]),
+            "during a tool call": ([ask, tool, wake, answer, idle], ["Answer"]),
+            "while the answer streams": ([ask, answer, wake, woken, idle], ["Answer\n\nWoken"]),
+            "after idle": ([ask, answer, idle, wake, woken, idle], ["Answer"]),
+            "twice in one turn": ([ask, answer, wake, woken, wake, tool, woken, idle], ["Answer\n\nWoken\n\nWoken"]),
+            "before the next turn": ([ask, answer, wake, woken, idle, said("Thanks"), replied("Looking."), answer, idle], ["Answer\n\nWoken", "Answer"]),
+        }
+        for moment, (rows, replies) in moments.items():
+            with self.subTest(moment), patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / moment)}):
+                opencode_store(self.root / moment, "ses_old", rows)
+                self.assertEqual([reply for _, _, reply in hwopencode.conversation("ses_old", self.z.WAKE_HEADING)], replies)
 
     def test_a_session_with_nothing_said_leaves_nothing_to_fold(self):
         opencode_store(self.root / "data", "ses_old", [said(self.z.WAKE_HEADING), replied("ok")])
@@ -768,8 +763,8 @@ class RealOpenCodeFold(MemoryCase):
         deadline = time.monotonic() + 30
         while not model.requests or model.steps:  # the shell call is under way
             self.assertLess(time.monotonic(), deadline, model.requests)
-            time.sleep(0.2)
-        time.sleep(1)
+            threading.Event().wait(0.2)  # AssignCase patches time.sleep
+        threading.Event().wait(1)
         hwopencode.prompt_coordinator(server, session, self.z.WAKE_HEADING + "\n[E1] S3 finished")
         hwopencode._api(server, "POST", f"/experimental/session/{session}/wait", timeout=60)
         ((_, asked, reply),) = hwopencode.conversation(session, self.z.WAKE_HEADING)
