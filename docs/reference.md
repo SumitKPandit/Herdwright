@@ -831,6 +831,10 @@ and time out. To run one module or class, or the whole suite in one
 process, use `python3 -B -m unittest -v <module[.Class]>` or `python3 -B -m unittest discover -v`.
 <!-- test: test_run_parallel.py::RunnerTests.test_a_failing_class_fails_the_run_and_its_failure_is_printed; test_run_parallel.py::RunnerTests.test_a_module_that_fails_to_import_fails_the_run -->
 
+A class still running after 900 s (`--limit`) fails the run by name, with what it had printed: the processes its run
+started are stopped, no others, and its slot is freed.
+<!-- test: test_run_parallel.py::RunnerTests.test_a_class_past_the_time_limit_fails_by_name_and_only_its_processes_are_stopped -->
+
 Several runs can run at once: they share the machine's class slots, 5 by default (`--jobs`), so together they run no
 more classes at a time than one run alone. A run whose slots are all held prints `waiting for one of the 5 class
 slots: other test runs hold them` and takes the next one that frees. A killed run frees its slots at once, a left-over

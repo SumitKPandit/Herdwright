@@ -29,7 +29,16 @@ class ScratchTests(unittest.TestCase):
         self.clean = tree(self.s.top)
 
     def test_a_case_that_changed_the_folder_never_leaks_into_the_next(self):
-        for line in ("echo y > x", "chmod 000 sub", "rm afile", "ln -sfn afile link", "touch ../repo/new && git -C ../repo add new", "chmod 600 .", "chmod u-w ..", "rm -rf ../../top"):
+        for line in (
+            "echo y > x",
+            "chmod 000 sub",
+            "rm afile",
+            "ln -sfn afile link",
+            "touch ../repo/new && git -C ../repo add new",
+            "chmod 600 .",
+            "chmod u-w ..",
+            "rm -rf ../../top",
+        ):
             with self.subTest(line):
                 self.s.reaches(line, "bash")
                 self.assertEqual(tree(self.s.top), self.clean)

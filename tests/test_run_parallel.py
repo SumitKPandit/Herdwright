@@ -104,6 +104,39 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("FAILED test_crash.Crashes", out)
 
+    def test_a_class_past_the_time_limit_fails_by_name_and_only_its_processes_are_stopped(self):
+        folder = self.folder(PASSING)
+        marks = folder / "started"
+        (folder / "test_hang.py").write_text(
+            textwrap.dedent(f"""
+            import os, subprocess, time, unittest
+            class Hangs(unittest.TestCase):
+                def test_never_ends_in_time(self):
+                    own = subprocess.Popen(["/bin/sleep", "60"], start_new_session=True)  # a session of its own
+                    bare = subprocess.Popen(["/bin/sleep", "60"], env={{}})  # an environment of its own
+                    with open({str(marks)!r}, "w") as f:
+                        f.write(f"{{os.getpid()}} {{own.pid}} {{bare.pid}}")
+                    time.sleep(60)
+            """)
+        )
+        bystander = subprocess.Popen(["/bin/sleep", "60"])  # not of the run: it must live on
+        self.addCleanup(bystander.wait)
+        self.addCleanup(bystander.kill)
+        # one slot: the classes after test_hang.Hangs run only if its slot is freed
+        code, out = self.run_runner(folder, "--jobs", "1", "--limit", "10")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAILED test_hang.Hangs", out)
+        self.assertIn("still running after 10 s: stopped", out)
+        self.assertIn("test_never_ends_in_time", out)  # what it had printed
+        self.assertIn("ok test_two.Third", out)
+        self.assertEqual(self.total(out), 4)
+        self.assertIsNone(bystander.poll(), "a process the run did not start was stopped")
+        for pid in map(int, marks.read_text().split()):
+            deadline = time.monotonic() + 30
+            while subprocess.run(["/bin/ps", "-p", str(pid)], capture_output=True).returncode == 0:
+                self.assertLess(time.monotonic(), deadline, f"process {pid} of the stopped class lives on")
+                time.sleep(0.05)
+
     def test_a_folder_with_no_test_classes_fails_the_run(self):
         folder = self.folder({"helper.py": "VALUE = 1\n"})
         code, out = self.run_runner(folder)

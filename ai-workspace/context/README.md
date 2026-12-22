@@ -48,7 +48,9 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
 for more), slowest first by the seconds kept in `tests/.timings.json` (gitignored). Runs can overlap: a class runs while
 it holds one of `--jobs` flock slot files (`<temp>/herdwright-test-run.slot.<n>`, `HW_TEST_RUN_SLOT` names another base;
 `RunnerTests` sets it so nested runs don't wait on the outer one; `tests/run_parallel.py: class_slot`), so runs together
-run no more classes than one alone. Recorded passes and `--rerun`: change-maps.md "Core PR gate". Unit tests load scripts with
+run no more classes than one alone. A class past `CLASS_LIMIT_SECONDS` (900 s, `--limit`) is stopped and fails; its
+processes are found by an environment mark and their parents (`tests/run_parallel.py: started_by`, macOS `ps -E`).
+Recorded passes and `--rerun`: change-maps.md "Core PR gate". Unit tests load scripts with
 `tests/_load.py`, which also points `hwlib.USER_SKILLS` at a folder that does not exist, so installed skills never make
 a test repo AI-DLC.
 End-to-end tests start the real `bin/hw` through `tests/fakes/run_hw.py`, which keeps `bin/hw` and `bin/lib` compiled in

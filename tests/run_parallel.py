@@ -1,11 +1,13 @@
 """Run every test class in this folder, each in its own process, several at a time, slowest first.
 
-Usage: cd tests && python3 -B run_parallel.py [--jobs N] [--rerun]
+Usage: cd tests && python3 -B run_parallel.py [--jobs N] [--rerun] [--limit SECONDS]
 
 Each class runs as `python3 -B -m unittest -v <module.Class>` (a module that does not import runs as `<module>`, so
 its import error is shown). The run fails when it finds no class, or any class fails or ends without a unittest
 summary; each failing class's output is printed in full. Each class's seconds are kept in .timings.json (not
 committed) to order the next run: classes with no record first, then the slowest.
+
+A class still running after the limit fails by name: the processes its run started are stopped and its slot is freed.
 
 In a Herdwright checkout's tests/, a pass counts once per state of the code (`hwlib.core_tree`: plan files and the
 profile do not count). A run of a clean checkout in which every class passed is recorded in the profile's cache; while
@@ -26,12 +28,14 @@ import fcntl
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import uuid
 from pathlib import Path
 
 # this file's own library, not the tested checkout's: `bin/hw gate suite` runs this runner in another checkout's tests/
@@ -40,6 +44,9 @@ import hwgates  # noqa: E402
 import hwlib  # noqa: E402
 
 DEFAULT_JOBS = 5  # also the machine's class slots: 5 stayed green three times, 6 timed out load-sensitive tests (T449 plan, Q1380)
+# Over five times the slowest class measured (166 s: PretoolTests at a mean load of 48, T526), so a busy machine does not
+# reach it; and half of the time CI gives the whole suite.
+CLASS_LIMIT_SECONDS = 900
 TIMINGS = Path(".timings.json")
 SUMMARY = re.compile(r"^Ran (\d+) tests? in ", re.M)
 
@@ -68,16 +75,49 @@ def slowest_first(units, timings):
     return sorted(units, key=lambda unit: (unit in timings, -timings.get(unit, 0)))
 
 
-def run_unit(unit):
+def started_by(pid, mark):
+    """`pid`, its descendants and every process that carries `mark` in its environment: what a class's run started."""
+    # shortcut: macOS `ps -E`; a process that lost its parent and was given a new environment is not found
+    ps = subprocess.run(["/bin/ps", "-E", "-ww", "-axo", "pid,ppid,command"], capture_output=True, text=True, errors="replace")
+    rows = [row for row in (line.split(None, 2) for line in ps.stdout.splitlines()[1:]) if len(row) == 3]
+    found = {pid} | {int(child) for child, _, command in rows if mark in command.split()}
+    while more := {int(child) for child, parent, _ in rows if int(parent) in found} - found:
+        found |= more
+    return found
+
+
+def stop(pid, mark):
+    for _ in range(2):  # the second look finds what was started while the first was stopping
+        for found in started_by(pid, mark):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(found, signal.SIGKILL)
+
+
+def run_unit(unit, limit):
     started = time.monotonic()
-    r = subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", unit], capture_output=True, text=True)
-    output = r.stdout + r.stderr
+    mark = f"TEST_CLASS_{uuid.uuid4().hex}"  # not an HW_ name: the tests drop those from what they start
+    # files, not pipes: a process that outlives its class would hold a pipe open and the run would wait for it
+    with tempfile.TemporaryFile("w+", errors="replace") as out, tempfile.TemporaryFile("w+", errors="replace") as err:
+        child = subprocess.Popen([sys.executable, "-B", "-m", "unittest", "-v", unit], stdout=out, stderr=err, env={**os.environ, mark: "1"})
+        try:
+            child.wait(limit)
+            why = ""
+        except subprocess.TimeoutExpired:
+            stop(child.pid, f"{mark}=1")
+            child.wait()
+            why = f"still running after {limit} s: stopped"
+        out.seek(0)
+        err.seek(0)
+        output = out.read() + err.read()
     summary = SUMMARY.search(output)
+    if not (why or summary):
+        why = "no unittest summary: it crashed or did not import"
     return {
         "unit": unit,
-        "passed": r.returncode == 0 and summary is not None,
+        "passed": child.returncode == 0 and not why,
         "tests": int(summary.group(1)) if summary else 0,
         "seconds": round(time.monotonic() - started, 1),
+        "why": why,
         "output": output,
     }
 
@@ -168,7 +208,7 @@ def not_about_the_commit(root, tree):
     return None
 
 
-def run_recorded(root, jobs, rerun):
+def run_recorded(root, jobs, rerun, limit):
     """The exit code for a Herdwright checkout: of the pass on record for its code, else of a run of its tests. A run
     about the checkout's commit records a pass, or drops the record on a failure."""
     # before discovery: a test module's import of _load drops HW_SESSION from this process
@@ -187,7 +227,7 @@ def run_recorded(root, jobs, rerun):
                     continue  # the checkout changed while this run waited
                 if (code := reused(root, tree, head, tools)) is not None:
                     return code
-            code, tests = run_all(jobs)
+            code, tests = run_all(jobs, limit)
             if code:
                 if not reason:
                     hwgates.suite_stamp(tree).unlink(missing_ok=True)
@@ -206,15 +246,16 @@ def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--jobs", type=int, default=DEFAULT_JOBS, help=f"classes run at once (default {DEFAULT_JOBS})")
     parser.add_argument("--rerun", action="store_true", help="run even when a pass of this code is on record")
+    parser.add_argument("--limit", type=int, default=CLASS_LIMIT_SECONDS, help=f"seconds a class may run (default {CLASS_LIMIT_SECONDS})")
     args = parser.parse_args(argv)
-    if args.jobs < 1:
-        parser.error("--jobs must be at least 1")
+    if args.jobs < 1 or args.limit < 1:
+        parser.error("--jobs and --limit must be at least 1")
     if root := herdwright_checkout():
-        return run_recorded(root, args.jobs, args.rerun)
-    return run_all(args.jobs)[0]
+        return run_recorded(root, args.jobs, args.rerun, args.limit)
+    return run_all(args.jobs, args.limit)[0]
 
 
-def run_all(jobs):
+def run_all(jobs, limit):
     started = time.monotonic()
     units = slowest_first(runnable_units(Path.cwd()), read_timings())
     if not units:
@@ -224,7 +265,7 @@ def run_all(jobs):
 
     def in_a_slot(unit):
         with class_slot(jobs, told):
-            return run_unit(unit)
+            return run_unit(unit, limit)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         for result in pool.map(in_a_slot, units):
@@ -233,11 +274,7 @@ def run_all(jobs):
     TIMINGS.write_text(json.dumps({r["unit"]: r["seconds"] for r in results}, indent=1, sort_keys=True) + "\n")
     failed = [r for r in results if not r["passed"]]
     for r in failed:
-        print(
-            f"\n{'=' * 70}\nFAILED {r['unit']}"
-            + ("" if r["tests"] else " (no unittest summary: it crashed or did not import)")
-            + f"\n{'=' * 70}\n{r['output']}"
-        )
+        print(f"\n{'=' * 70}\nFAILED {r['unit']}" + (f" ({r['why']})" if r["why"] else "") + f"\n{'=' * 70}\n{r['output']}")
     tests = sum(r["tests"] for r in results)
     print(f"\nran {tests} tests in {len(results)} classes, {jobs} at a time, in {round(time.monotonic() - started)} s")
     print("FAILED: " + ", ".join(r["unit"] for r in failed) if failed else "OK")
