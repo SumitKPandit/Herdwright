@@ -2,6 +2,7 @@
 each agent's kit so that happens at the size, and so the worker reads its brief and plan again afterwards."""
 
 import json
+import math
 import shlex
 from pathlib import Path
 
@@ -15,41 +16,53 @@ SLACK = 25_000  # a context this far past the size was not brought down
 
 def size():
     """The context size, in tokens, at which a worker is compacted: `worker_compact_tokens` in the profile's settings
-    (a number, FLOOR at least, or "off": None), SIZE when absent."""
+    (a number, FLOOR at least, or "off" in any letter case: None), SIZE when it is absent or anything else."""
     value = hwlib.settings().get("worker_compact_tokens", SIZE)
-    return None if value == "off" else max(int(value), FLOOR)
+    if str(value).lower() == "off":
+        return None
+    number = type(value) is int or (type(value) is float and math.isfinite(value))
+    return max(int(value), FLOOR) if number else SIZE
 
 
 def reread(brief, plan, status):
-    """What a worker is told after its context was compacted."""
-    return (
+    """The shell command that says, after a compaction, what the worker is told: its plan's step lines as the file has
+    them then (none for a missing plan), and the line that sends it back to its brief and plan."""
+    text = (
         f"Your context was compacted. Carry on where you were; do not start over. First read your brief ({brief})"
         + (f" and your plan ({plan})" if plan else "")
         + " again, and check the plan's ticks against the work: tick any step that is finished but unticked, and never "
         f"redo a ticked one. Your status file is still {status}."
     )
+    # shortcut: each step line is cut to 150 characters, as Claude Code puts hook output over 10,000 in a file instead;
+    # a plan of more than some 60 steps needs a cap on the whole.
+    steps = f"grep -E '^[[:space:]]*- \\[[ xX]\\]' {shlex.quote(str(plan))} 2>/dev/null | cut -c1-150; " if plan else ""
+    return steps + f"printf '%s\\n' {shlex.quote(text)}"
 
 
-def claude_settings(settings, text):
-    """`settings` (hwdeny.claude_settings) with the window, and the SessionStart hook that says `text` after a
-    compaction. The hook stays with the size off: Claude Code may still compact of its own."""
-    hook = {"type": "command", "command": f"printf '%s\\n' {shlex.quote(text)}", "timeout": 10}
+def claude_settings(settings, command):
+    """`settings` (hwdeny.claude_settings) with the window, and the SessionStart hook that runs `command` (reread) after
+    a compaction. The hook stays with the size off: Claude Code may still compact of its own."""
+    hook = {"type": "command", "command": command, "timeout": 10}
     settings["hooks"]["SessionStart"] = [{"matcher": "compact", "hooks": [hook]}]
     if level := size():
         settings |= {"autoCompactWindow": level + RESERVE, "autoCompactEnabled": True}
     return settings
 
 
-def opencode_plugin(config_dir, text, status):
-    """A V2 plugin in the worker's config folder: it says `text` to a session that was compacted, and writes one
-    `blocked:` line to the status file when a compaction fails, which ends the worker's turn."""
+def opencode_plugin(config_dir, command, status):
+    """A V2 plugin in the worker's config folder: it says what `command` (reread) prints to the worker's session after a
+    compaction, and writes one `blocked:` line to the status file when a compaction fails, which ends the worker's turn.
+    A sub-agent's session (it has a parent) is left alone. Also removes the buffer an earlier worker of the folder was
+    given, before the server reads it."""
+    (Path(config_dir) / "opencode.json").unlink(missing_ok=True)
     Path(status).parent.mkdir(parents=True, exist_ok=True)
     plugin = Path(config_dir) / "plugins" / "hw-compaction" / "index.js"
     plugin.parent.mkdir(parents=True, exist_ok=True)
     plugin.write_text(f"""import {{ Plugin }} from "@opencode/plugin";
 import {{ appendFileSync }} from "node:fs";
+import {{ spawnSync }} from "node:child_process";
 
-const TEXT = {json.dumps(text)};
+const COMMAND = {json.dumps(command)};
 const STATUS = {json.dumps(str(status))};
 
 export default Plugin.define({{
@@ -58,8 +71,11 @@ export default Plugin.define({{
     let told = false;
     const listen = async () => {{
       for await (const event of ctx.event.subscribe({{ types: ["session.compaction.ended", "session.compaction.failed"] }})) {{
+        const session = await ctx.session.get({{ sessionID: event.data.sessionID }});
+        if (session.parentID) continue;
         if (event.type === "session.compaction.ended") {{
-          await ctx.session.synthetic({{ sessionID: event.data.sessionID, text: TEXT }});
+          const text = spawnSync("sh", ["-c", COMMAND], {{ encoding: "utf-8" }}).stdout;
+          await ctx.session.synthetic({{ sessionID: event.data.sessionID, text }});
         }} else if (!told) {{
           told = true;
           const why = String(event.data.error?.message ?? "no reason given").replace(/\\s+/g, " ").slice(0, 300);

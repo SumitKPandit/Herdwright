@@ -119,7 +119,12 @@ class FakeModel:
             text = "\n".join(f"## {h}\n- {SUMMARY}" for h in HEADINGS) if summary else text
         delta = {"role": "assistant", "content": text}
         if call:
-            tool = {"index": 0, "id": f"call_{time.monotonic_ns()}", "type": "function", "function": {"name": "shell", "arguments": json.dumps(call)}}
+            tool = {
+                "index": 0,
+                "id": f"call_{time.monotonic_ns()}",
+                "type": "function",
+                "function": {"name": "subagent" if "agent" in call else "shell", "arguments": json.dumps(call)},
+            }
             delta = {"role": "assistant", "tool_calls": [tool]}
         done = {"index": 0, "delta": {}, "finish_reason": "tool_calls" if call else "stop"}
         chunk = {"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "fake-tools"}
@@ -142,6 +147,8 @@ class WorkerCase(ProfileCase):
         self.work, self.brief = self.root / "work", self.root / "brief.md"
         subprocess.run(["git", "init", "-q", str(self.work)], check=True)
         self.brief.write_text("# Brief\n")
+        self.plan = self.root / "plan.md"
+        self.plan.write_text("- [x] 1. done\n- [ ] 2. STEP-LINE\n")
         scratch = tempfile.TemporaryDirectory(prefix="hw-compaction-")  # outside the profile, which the guard keeps too
         self.addCleanup(scratch.cleanup)
         self.done = Path(scratch.name).resolve() / "background.txt"
@@ -161,7 +168,7 @@ class WorkerCase(ProfileCase):
     def assert_went_on(self, model):
         after = model.after_compaction()
         self.assertTrue(after, [kind for kind, _ in model.requests])
-        for part in (SUMMARY, "Carry on where you were", str(self.brief), "# You are a Herdwright worker"):
+        for part in (SUMMARY, "- [ ] 2. STEP-LINE", "Carry on where you were", str(self.brief), "# You are a Herdwright worker"):
             self.assertIn(part, json.dumps(after[0]))
         results = json.dumps(after)
         self.assertIn("hw-deny: writing forbidden.txt", results)  # still refused, with the guard's reason
@@ -173,7 +180,7 @@ class WorkerCase(ProfileCase):
 class RealClaudeCode(WorkerCase):
     def run_claude(self, big):
         model = FakeModel(self, self.steps(big, "run_in_background"))
-        kit, env = self.z.hat_kit("review", 7, "review-t20", self.work, brief=self.brief)
+        kit, env = self.z.hat_kit("review", 7, "review-t20", self.work, brief=self.brief, plan=self.plan)
         launch = self.z.claude_launch("review-t20", "claude-sonnet-5-6", None, kit)
         assert launch[:2] == ["--permission-mode", "auto"]
         run_env = self.environment(env) | {
@@ -198,10 +205,10 @@ class RealClaudeCode(WorkerCase):
 
 @unittest.skipUnless(switched_on("opencode"), "switched on by hand (see above), with `opencode` installed")
 class RealOpenCode(WorkerCase):
-    def run_opencode(self, refuse_summary=False):
+    def run_opencode(self, refuse_summary=False, steps=None):
         """spawn's own start of the worker (server, session, canary, buffer), the pane stood in by a process here, then
         its brief. Returns (the model, the session's messages)."""
-        model = FakeModel(self, self.steps(SIZE + 5000, "background"), refuse_summary)
+        model = FakeModel(self, steps or self.steps(SIZE + 5000, "background"), refuse_summary)
         home = self.root / "opencode-home"
         home.mkdir()
         limit = {"context": 400_000, "input": 400_000, "output": 8000}
@@ -211,7 +218,7 @@ class RealOpenCode(WorkerCase):
             "models": {"fake-tools": {"capabilities": {"tools": True}, "limit": limit}},
         }
         (self.work / "opencode.json").write_text(json.dumps({"providers": {"fake": provider}}))  # the repository's own config
-        kit, env = self.z.hat_kit("review", 7, "review-t20", self.work, "opencode", brief=self.brief)
+        kit, env = self.z.hat_kit("review", 7, "review-t20", self.work, "opencode", brief=self.brief, plan=self.plan)
         run_env = self.environment(env) | {"HOME": str(home)} | {f"XDG_{n}_HOME": str(home / n.lower()) for n in ("CONFIG", "DATA", "STATE", "CACHE")}
 
         def run_in_pane(pane, command):
@@ -234,6 +241,17 @@ class RealOpenCode(WorkerCase):
         model, messages = self.run_opencode()
         self.assert_went_on(model)
         self.assertEqual([m.get("type") for m in messages].count("compaction"), 1)
+
+    def test_a_sub_agents_compaction_is_not_told_to_reread(self):
+        model, _ = self.run_opencode(
+            steps=[
+                ({"agent": "general", "description": "Read much", "prompt": "Read much."}, 4000),
+                ({"command": "echo CHILD"}, SIZE + 5000),  # the sub-agent's own context
+                ({"command": "sleep 5"}, 4000),  # still the sub-agent: a line sent to it would be in the call after
+            ]
+        )
+        self.assertTrue(model.after_compaction())
+        self.assertNotIn("Carry on where you were", json.dumps([request for _, request in model.requests]))
 
     def test_a_failed_compaction_is_written_to_the_status_file_once(self):
         self.run_opencode(refuse_summary=True)

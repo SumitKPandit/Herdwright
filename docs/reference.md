@@ -409,16 +409,22 @@ runtimes' transcripts, which reads a transcript again only when it changed. No f
   <!-- test: test_hw_insights.py::TokenRowTests.test_starts_sum_each_sessions_first_call; test_hw_insights.py::TokenRowTests.test_cache_reads_against_new_input; test_hw_insights.py::TokenRowTests.test_rows_are_largest_first_within_their_unit; test_hw_insights.py::CharacterRowTests.test_long_output_is_counted_in_characters; test_hw_insights.py::CharacterRowTests.test_rereads_count_read_and_shell_reads_of_one_path; test_hw_insights.py::NotMeasuredTests.test_unmeasured_figures_are_named_not_guessed; test_hw_insights.py::FixTests.test_each_fix_names_its_figure; test_hw_insights.py::FixTests.test_no_content_path_or_secret_in_the_output -->
 - **A worker's context is compacted in place.** At 200,000 tokens each worker, of every step, is compacted by its own
   agent's auto-compaction, between two model steps of its turn: no tool call is cut, background runs survive, its rules
-  and guards stay, and it is told to read its brief and plan again and carries on. The size is `"worker_compact_tokens"`
-  in `config/settings.json`: 67000 at least, `"off"` for none of Herdwright's (the agent's own default applies). Claude
-  Code compacts below the size on a model whose window is smaller (at 167,000 on a 200,000 window), and OpenCode keeps
-  its own default on a model that takes no more than the size.
-  <!-- test: test_hw_compaction.py::KitTests.test_a_claude_worker_of_every_hat_starts_with_the_window_and_the_reread_hook; test_hw_compaction.py::OpenCodeKitTests.test_the_buffer_is_the_models_window_less_the_size; test_hw_compaction.py::OpenCodeKitTests.test_a_small_or_unknown_model_keeps_opencodes_default; test_hw_compaction.py::LevelTests.test_the_size_is_the_default_the_profiles_number_the_floor_or_off -->
+  and guards stay, and it carries on. The message it gets then holds its plan's step lines, ticked and open, as the file
+  has them at that moment (each cut to 150 characters), and asks it to read its brief and plan again. That is asked, not
+  forced, and on OpenCode the message arrives one model step late. The size is `"worker_compact_tokens"` in
+  `config/settings.json`: 67000 at least, `"off"` (in any letter case) for none of Herdwright's (the agent's own default
+  applies); anything else that is not a number means 200000. Claude Code compacts below the size on a model whose window
+  is smaller (at 167,000 on a 200,000 window), and OpenCode keeps its own default on a model that takes no more than the
+  size. A repository's own `opencode.json` with `compaction.auto` false switches its OpenCode workers' compaction off.
+  <!-- test: test_hw_compaction.py::KitTests.test_a_claude_worker_of_every_hat_starts_with_the_window_and_the_reread_hook; test_hw_compaction.py::OpenCodeKitTests.test_the_buffer_is_the_models_window_less_the_size; test_hw_compaction.py::OpenCodeKitTests.test_a_small_or_unknown_model_keeps_opencodes_default; test_hw_compaction.py::LevelTests.test_the_size_is_the_default_the_profiles_number_the_floor_or_off; test_hw_compaction.py::LevelTests.test_a_value_that_is_no_size_is_the_default_and_off_is_off_in_any_case; test_hw_compaction.py::RereadTests.test_the_message_carries_the_plans_step_lines_as_the_file_has_them_then; test_hw_compaction.py::RereadTests.test_a_missing_plan_leaves_the_rest_of_the_message -->
   <!-- note: what the installed agents do at the size is checked by tests/test_compaction_real.py, switched on by hand; a
-       Claude Code model with a 200,000 window compacting at 167,000 is Claude Code's behaviour, not tested -->
+       Claude Code model with a 200,000 window compacting at 167,000 is Claude Code's behaviour, not tested, nor is
+       the repository's compaction.auto false, which OpenCode decides; a sub-agent getting no message is checked there -->
 - **A compaction that does not work is told once.** A worker whose context is still 25,000 tokens or more past the size
   wakes the coordinator with one line; an OpenCode compaction that fails ends the worker's turn and is written to its
-  status file as `blocked:`, which the coordinator reads.
+  status file as `blocked:`, which the coordinator reads. Two cases are not told: a compaction that fails in Claude Code
+  on a 200,000 window, whose context cannot get that far past the size, and OpenCode compacting at every step when what
+  is left after it lies between the size and 25,000 past it.
   <!-- test: test_hw_compaction.py::WatcherTests.test_a_session_still_past_the_size_is_reported_once; test_hw_compaction.py::WatcherTests.test_under_the_size_off_or_external_nothing_is_said; test_hw_compaction.py::WatcherTests.test_the_figures_are_refreshed_while_any_session_runs_and_the_size_is_on; test_hw_history.py::ContextTests.test_context_is_the_last_call_of_the_own_transcript; test_hw_history.py::ContextTests.test_opencode_context_is_its_last_assistant_row -->
 
 ## What the guards are, and what they are not

@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import _load  # noqa: F401  (drops a worker session's HW_* variables; puts bin/lib on sys.path)
 
+import hwcompact
 import hwdeny
 import hwlib
 from _e2e import World
@@ -71,6 +72,37 @@ class LevelTests(AssignCase):
             self.assertEqual("autoCompactEnabled" in settings, window is not None, value)
             self.assertIn("SessionStart", settings["hooks"], value)  # an agent that compacts of its own is still told
 
+    def test_a_value_that_is_no_size_is_the_default_and_off_is_off_in_any_case(self):
+        for value, level in (("200k", 200_000), ("150000", 200_000), (True, 200_000), (float("inf"), 200_000), ([1], 200_000), ("Off", None), ("OFF", None)):
+            set_level(self.profile, value)
+            self.assertEqual(hwcompact.size(), level, value)
+        (self.profile / "config" / "settings.json").write_text('{"worker_compact_tokens": null}')
+        self.assertEqual(hwcompact.size(), 200_000)
+
+
+class RereadTests(AssignCase):
+    def said(self, plan):
+        kit, _ = self.z.hat_kit("build", 7, "build-t20", self.worktree, brief=self.brief, plan=plan)
+        command = json.loads(kit["claude_settings"].read_text())["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        return subprocess.run(command, shell=True, capture_output=True, text=True, check=True).stdout
+
+    def test_the_message_carries_the_plans_step_lines_as_the_file_has_them_then(self):
+        plan = self.profile / "briefs" / "it's a plan.md"
+        plan.parent.mkdir(exist_ok=True)
+        kit, _ = self.z.hat_kit("build", 7, "build-t20", self.worktree, brief=self.brief, plan=plan)
+        command = json.loads(kit["claude_settings"].read_text())["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        plan.write_text(f"# Plan\n- [x] 1. done {'x' * 400}\n   Verify: nothing\n- [ ] 2. next\n")  # written after spawn
+        said = subprocess.run(command, shell=True, capture_output=True, text=True, check=True).stdout
+        first, second, line = said.splitlines()
+        self.assertTrue(first.startswith("- [x] 1. done") and len(first) == 150, first)  # cut: hook output is capped
+        self.assertEqual(second, "- [ ] 2. next")
+        self.assertIn(f"read your brief ({self.brief})", line)
+
+    def test_a_missing_plan_leaves_the_rest_of_the_message(self):
+        for plan in (self.profile / "briefs" / "none.md", None):
+            (line,) = self.said(plan).splitlines()
+            self.assertTrue(line.startswith("Your context was compacted."), line)
+
 
 class OpenCodeKitTests(AssignCase):
     def setUp(self):
@@ -98,11 +130,20 @@ class OpenCodeKitTests(AssignCase):
 
     def test_a_small_or_unknown_model_keeps_opencodes_default(self):
         for models in ([("acme", "base", {"context": 200_000})], [("acme", "base", {"context": 1_000_000, "input": 128_000})], []):
-            self.config.unlink(missing_ok=True)
-            self.start(*models)
-            self.assertFalse(self.config.exists(), models)
-            self.conn.execute("UPDATE sessions SET status='closed'")
-            self.conn.commit()
+            self.after_an_earlier_worker(*models)
+
+    def test_off_leaves_no_earlier_workers_buffer(self):
+        set_level(self.profile, "off")
+        self.after_an_earlier_worker(("acme", "base", {"context": 400_000}))
+
+    def after_an_earlier_worker(self, *models):
+        """The config folder is the next worker's of this step on this task, too."""
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_text('{"compaction": {"auto": true, "buffer": 200000}}')
+        self.start(*models)
+        self.assertFalse(self.config.exists(), models)
+        self.conn.execute("UPDATE sessions SET status='closed'")
+        self.conn.commit()
 
 
 class WatcherTests(ProfileCase):
