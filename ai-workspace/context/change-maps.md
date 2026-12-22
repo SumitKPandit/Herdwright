@@ -351,6 +351,15 @@ Lives in: `bin/lib/hw/status.py: BOARD_COLUMNS, HAT_COLUMNS, NOT_STARTED, DONE_C
 Find all: `grep -n "HAT_COLUMNS\|BOARD_COLUMNS" bin/hw bin/lib/hw/*.py`
 Checked by: `tests/test_hw_board.py: BoardColumnTests`
 
+## Board weekly figure
+Rule: the header shows the median price-weighted tokens (`input + 2×cache_write + 0.05×cache_read + 5×output`) per done
+task, this ISO week and last by `tasks.updated_at`, with the count; a task with no session, or a session without tokens
+in its `spend` record, is left out. The server composes the whole line; the page only draws it.
+Lives in: `bin/lib/hw/status.py: TOKEN_WEIGHTS, weekly_line` — the rule; `board/index.html: draw` — the line and its
+hover title; `bin/lib/hw/board.py: board_code` — a running board is replaced when `bin/hw`, `hwlib.py` or a part
+changes (in a part `__file__` is `bin/hw`); `docs/reference.md`, "The board".
+Checked by: `tests/test_hw_board.py: WeeklyFigureTests, BoardPageTests, BoardStartTests`
+
 ## Worktree setup recipe
 A repo's `"setup"` in `projects.json` (a shell command, or `{"cmd", "timeout"}`; `""` = asked, none needed) runs once in
 each worktree spawn creates, after the git guard and before the workspace, with `HW_REPO_PATH` and `HW_TASK`. A failure
