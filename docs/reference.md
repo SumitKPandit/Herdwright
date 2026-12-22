@@ -423,10 +423,12 @@ runtimes' transcripts, which reads a transcript again only when it changed. No f
        the repository's compaction.auto false, which OpenCode decides; a sub-agent getting no message is checked there -->
 - **A compaction that does not work is told once.** A worker whose context is still 25,000 tokens or more past the size
   wakes the coordinator with one line; an OpenCode compaction that fails ends the worker's turn and is written to its
-  status file as `blocked:`, which the coordinator reads. Two cases are not told: a compaction that fails in Claude Code
-  on a 200,000 window, whose context cannot get that far past the size, and OpenCode compacting at every step when what
-  is left after it lies between the size and 25,000 past it.
+  status file as `blocked:`, which the coordinator reads. Three cases are not told: a compaction that fails in Claude Code
+  on a 200,000 window, whose context cannot get that far past the size; Claude Code's "Autocompact is thrashing" stop,
+  which ends the worker's turn with its context read as 0; and OpenCode compacting at every step when what is left after
+  it lies between the size and 25,000 past it.
   <!-- test: test_hw_compaction.py::WatcherTests.test_a_session_still_past_the_size_is_reported_once; test_hw_compaction.py::WatcherTests.test_under_the_size_off_or_external_nothing_is_said; test_hw_compaction.py::WatcherTests.test_the_figures_are_refreshed_while_any_session_runs_and_the_size_is_on; test_hw_history.py::ContextTests.test_context_is_the_last_call_of_the_own_transcript; test_hw_history.py::ContextTests.test_opencode_context_is_its_last_assistant_row -->
+  <!-- note: the thrashing stop is Claude Code's behaviour, seen with 2.1.355 on a fake model server, not tested -->
 
 ## What the guards are, and what they are not
 
