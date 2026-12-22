@@ -675,8 +675,9 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
   without the startup check and the watcher's wakes, and folds them with `opencode run` on the coordinator's model and
   variant: every tool denied, the session stored archived. Not kept: a session you open yourself inside the TUI. A
   compacted session is not pointed back to its conversation. On either agent, a fold that fails loses nothing and is
-  named at the next `start`.
-  <!-- test: test_memory.py::ServedConversationTests.test_the_next_start_folds_the_earlier_conversation; test_memory.py::FoldAgentTests.test_a_fold_on_opencode_runs_opencode_and_never_claude_code; test_memory.py::FoldThatCannotRunTests.test_a_fold_that_cannot_run_is_said_once_at_the_next_start; test_hw_coordinator.py::OpenTests.test_opening_the_coordinator_marks_its_session_to_be_remembered -->
+  named at the next `start`. A wake that arrives while a turn is running is answered within that turn (seen on OpenCode
+  v2.2.7), and memory keeps that turn's reply.
+  <!-- test: test_memory.py::ServedConversationTests.test_the_next_start_folds_the_earlier_conversation; test_memory.py::ServedConversationTests.test_a_wake_during_a_running_turn_keeps_the_reply_to_the_user; test_memory.py::FoldAgentTests.test_a_fold_on_opencode_runs_opencode_and_never_claude_code; test_memory.py::FoldThatCannotRunTests.test_a_fold_that_cannot_run_is_said_once_at_the_next_start; test_hw_coordinator.py::OpenTests.test_opening_the_coordinator_marks_its_session_to_be_remembered -->
 - OpenCode has no hook that runs when a turn ends, so the watcher itself wakes the coordinator. It is started by
   `start`, and if it died, again by its keeper, or by `start` and by `spawn`. For each event that needs the coordinator it prompts the
   coordinator's session through its server and keeps the id of the admitted message as a receipt; when that call fails
@@ -685,10 +686,8 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
   watcher ends when the coordinator loses the profile lock, its pane runs another session or its server stops.
   <!-- test: test_e2e_wake.py::Wake.test_an_idle_coordinator_is_woken_through_its_server_and_the_receipt_is_kept; test_e2e_wake.py::Wake.test_when_the_server_refuses_the_wake_is_typed_into_the_pane; test_e2e_wake.py::Wake.test_an_event_left_unacked_wakes_again_three_times_at_most; test_e2e_wake.py::Wake.test_one_watcher_per_profile; test_e2e_wake.py::Wake.test_the_watcher_stops_when_its_coordinator_loses_the_lock; test_e2e_wake.py::Wake.test_the_watcher_ends_with_the_coordinators_server; test_e2e_wake.py::Hold.test_a_watcher_that_died_is_started_again_by_start_and_spawn; test_e2e_wake.py::Hold.test_the_guard_of_a_tool_call_leaves_no_keeper_that_blocks_start -->
 - Not covered: a watcher and its keeper both killed while the coordinator is idle stay down until the next `start` or
-  `spawn`; a
-  wake that arrives while a turn is running is admitted to the session's inbox, and how OpenCode then orders it was
-  not tested. An OpenCode worker has no turn-end guard: the watcher reports a worker that says done with an
-  incomplete plan.
+  `spawn`. An
+  OpenCode worker has no turn-end guard: the watcher reports a worker that says done with an incomplete plan.
   <!-- note: what is not covered -->
   <!-- test: test_hw_assign.py::WatcherAndStartTests.test_a_done_with_an_incomplete_plan_is_reported_and_a_raise_pr_step_is_not -->
 - An OpenCode worker reads the repository's `AGENTS.md` files and skills (`.opencode/skills`, `.claude/skills`); it

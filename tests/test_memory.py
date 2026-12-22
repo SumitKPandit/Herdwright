@@ -9,7 +9,9 @@ on by hand, from tests/, after `opencode` is updated:
 
 import json
 import os
+import re
 import sqlite3
+import subprocess
 import sys
 import time
 import unittest
@@ -527,6 +529,7 @@ class FoldThatCannotRunTests(StandInCase):
             ("no model", {}, {}, "no model is set for OpenCode"),
             ("a failed call", None, {"code": 1, "stderr": "\x1b[91mError: \x1b[0mthe provider said no"}, "exited 1: Error: the provider said no"),
             ("an empty answer", None, {"answer": ""}, "answered nothing"),
+            ("an answer that is a list", None, {"answer": "[]"}, "'list' object has no attribute 'get'"),
         ):
             with self.subTest(case):
                 (self.profile / "config" / "opencode.json").write_text(json.dumps({"model": "acme/base"} if config is None else config))
@@ -606,6 +609,7 @@ class ServedConversationTests(MemoryCase):
                 replied("Let me look.", {"type": "tool", "name": "read"}),
                 replied("Here is the draft: ..."),
                 replied({"type": "tool", "name": "shell"}),
+                ("idle", {"outcome": "succeeded"}),
                 said(self.z.WAKE_HEADING + "\n[E1] S3 finished"),
                 replied("Woken: S3 finished"),
                 said("Thanks"),
@@ -622,6 +626,27 @@ class ServedConversationTests(MemoryCase):
         )
         self.assertFalse(self.mark.exists())
 
+    def test_a_wake_during_a_running_turn_keeps_the_reply_to_the_user(self):
+        wake = said(self.z.WAKE_HEADING + "\n[E1] S3 finished")
+        idle = ("idle", {"outcome": "succeeded"})
+        opencode_store(
+            self.root / "data",
+            "ses_old",
+            [
+                said("Draft a reply"),
+                replied({"type": "tool", "name": "shell"}),
+                wake,
+                replied("Here is the draft."),
+                idle,
+                wake,
+                replied("Woken: S3 finished"),
+                idle,
+            ],
+        )
+        self.next_start()
+        ((_, text),) = self.folded
+        self.assertEqual(re.findall(r"(?m)^(?!## ).+$", text), ["Draft a reply", "Here is the draft."])
+
     def test_a_session_with_nothing_said_leaves_nothing_to_fold(self):
         opencode_store(self.root / "data", "ses_old", [said(self.z.WAKE_HEADING), replied("ok")])
         self.next_start()
@@ -637,6 +662,9 @@ class ServedConversationTests(MemoryCase):
         self.next_start()
         self.assertTrue(self.mark.exists())
         self.assertIn("memory: the conversation of ses_old could not be read", self.output.getvalue())
+
+
+REAL_API, REAL_POPEN = hwopencode._api, subprocess.Popen  # before CoordinatorCase stands a fake server in for both
 
 
 class FoldModel(test_compaction_real.FakeModel):
@@ -671,6 +699,7 @@ class RealOpenCodeFold(MemoryCase):
             "settings": {"baseURL": f"{model.url}/v1"},
             "models": {"fake-tools": {"capabilities": {"tools": True}, "limit": {"context": 400_000, "output": 8000}}},
         }
+        self.provider = provider
         real_ask = hwopencode.ask
 
         def ask(folder, choice):  # the fold's config folder is its only one: the fake provider goes in there
@@ -704,7 +733,7 @@ class RealOpenCodeFold(MemoryCase):
         conn = sqlite3.connect(hwopencode.default_store())
         ((session, archived),) = conn.execute("SELECT id, time_archived FROM session_v2").fetchall()
         conn.close()
-        ((_, asked, reply),) = hwopencode.conversation(session)
+        ((_, asked, reply),) = hwopencode.conversation(session, self.z.WAKE_HEADING)
         self.assertIn("staging access", (self.long / "pen-test-email.md").read_text())
         self.assertFalse(path.exists())
         self.assertNotIn("shell", model.requests[0])
@@ -712,6 +741,39 @@ class RealOpenCodeFold(MemoryCase):
         self.assertIsNotNone(archived)
         self.assertIn("only after the 20th", asked)
         self.assertEqual(reply, StandInCase.ANSWER)
+
+    def test_a_wake_sent_to_a_running_turn_keeps_the_reply_to_the_user(self):
+        model = FoldModel(self, ["sleep 6"])
+        home = self.scratch_opencode(model)
+        self.enterContext(patch.object(hwopencode, "_api", REAL_API))
+        self.enterContext(patch.object(hwopencode, "_SERVER_SECONDS", 60))
+        config = json.loads((self.profile / "config" / "opencode.json").read_text())
+        (project := self.root / "project").mkdir()
+        allow = [{"action": "*", "resource": "*", "effect": "allow"}]
+        (project / "opencode.json").write_text(json.dumps({"providers": {"fake": self.provider}, "permissions": allow}))
+        server = hwopencode._private_server(self.root / "server.log")
+        with open(server["log"], "w") as log:
+            process = REAL_POPEN(
+                ["opencode", "serve", "--hostname", "127.0.0.1", "--port", server["url"].rsplit(":", 1)[1]],
+                env=os.environ | {"OPENCODE_PASSWORD": server["password"], "HOME": str(home)},
+                cwd=project,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+        self.addCleanup(process.wait, 15)
+        self.addCleanup(process.terminate)
+        session, problem = hwopencode._session(server, project, "hw", config["model"], None)
+        self.assertEqual(problem, "")
+        hwopencode.prompt_coordinator(server, session, "Draft a reply")
+        deadline = time.monotonic() + 30
+        while not model.requests or model.steps:  # the shell call is under way
+            self.assertLess(time.monotonic(), deadline, model.requests)
+            time.sleep(0.2)
+        time.sleep(1)
+        hwopencode.prompt_coordinator(server, session, self.z.WAKE_HEADING + "\n[E1] S3 finished")
+        hwopencode._api(server, "POST", f"/experimental/session/{session}/wait", timeout=60)
+        ((_, asked, reply),) = hwopencode.conversation(session, self.z.WAKE_HEADING)
+        self.assertEqual((asked, reply), ("Draft a reply", StandInCase.ANSWER))
 
     def test_a_refused_fold_names_the_reason_from_inside_the_coordinators_shell(self):
         model = FoldModel(self, [])

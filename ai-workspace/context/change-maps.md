@@ -416,7 +416,8 @@ condense_forgotten_topics, use_record` (from `bin/lib/hw/configure.py: cmd_start
 has a third start-file hook.
 OpenCode runs no hook that keeps a turn: `bin/lib/hw/board.py: open_coordinator` leaves a mark (`served_mark`) and the
 next `start` writes the short-term file from the agent's database (`memory.py: keep_served_conversations`;
-`bin/lib/hwopencode.py: conversation`, `None` for Claude Code).
+`bin/lib/hwopencode.py: conversation`, `None` for Claude Code; a wake sent while a turn runs is part of that turn,
+which the database's `idle` rows tell).
 A fold asks the install's agent (`memory.py: ask_model`, each adapter's `ask`); no tool, hook or listed session may come
 of it. Why one failed is kept in `fold_failed_file` and said by the next `start`. After an OpenCode update run
 `tests/test_memory.py: RealOpenCodeFold`.

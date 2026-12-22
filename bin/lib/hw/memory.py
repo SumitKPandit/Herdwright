@@ -63,14 +63,12 @@ def keep_served_conversations():
         if own and mark.stem == own.stem:
             continue
         try:
-            turns = hwagents.of_session(mark.stem).conversation(mark.stem)
+            turns = hwagents.of_session(mark.stem).conversation(mark.stem, WAKE_HEADING)
         except (sqlite3.Error, ValueError, KeyError, TypeError) as e:
             problems.append(f"memory: the conversation of {mark.stem} could not be read ({e}); tried again at the next start")
             continue
         text = ""
         for created, said, reply in turns:
-            if said.startswith(WAKE_HEADING):
-                continue
             when = f"{datetime.fromtimestamp(created / 1000):%Y-%m-%d %H:%M}"
             text += turn_entry("User", when, said) + (turn_entry("Coordinator", when, reply) if reply else "")
         if text:
@@ -126,8 +124,9 @@ def fold_model(conversation):
 
 
 def ask_model(prompt):
-    """The answer of the install's agent to `prompt`, on the coordinator's choice of model, run as a worker
-    (HW_SESSION) in an empty folder so no coordinator start or memory hook runs in it."""
+    """The answer of the install's agent to `prompt`, run as a worker (HW_SESSION) in an empty folder so no coordinator
+    start or memory hook runs in it. OpenCode answers on the coordinator's choice of model, Claude Code on the user's
+    default."""
     adapter = hwagents.AGENTS[install_runtime()]
     with tempfile.TemporaryDirectory() as folder:
         command, env = adapter.ask(folder, lambda: step_choice(adapter.KEY, COORDINATOR))

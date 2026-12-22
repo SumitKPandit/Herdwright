@@ -367,19 +367,23 @@ def ask(folder, choice):
     return command, {"OPENCODE_CONFIG_DIR": str(folder), "OPENCODE_PRINT_LOGS": "0"}
 
 
-def conversation(session):
+def conversation(session, wake):
     """The turns of one of its sessions, from its database: [(when, in ms; what was said to it; its last reply or "")],
-    without the startup check. Raises sqlite3.Error when the database cannot be read."""
+    without the startup check and the watcher's wakes (prompts that start with `wake`). A wake sent while a turn runs
+    is part of that turn. Raises sqlite3.Error when the database cannot be read."""
     with contextlib.closing(sqlite3.connect(f"file:{default_store()}?mode=ro", uri=True)) as conn:
-        rows = conn.execute("SELECT type, data FROM session_message WHERE session_id=? AND type IN ('user','assistant') ORDER BY seq", (session,)).fetchall()
-    turns = []
+        rows = conn.execute(
+            "SELECT type, data FROM session_message WHERE session_id=? AND type IN ('user','assistant','idle') ORDER BY seq", (session,)
+        ).fetchall()
+    turns, running = [], False
     for kind, data in rows:
         d = json.loads(data)
-        if kind == "user":
+        if kind == "user" and not (running and d["text"].startswith(wake)):
             turns.append([d["time"]["created"], d["text"], ""])
         elif turns and (text := "\n".join(c["text"] for c in d.get("content") or [] if c.get("type") == "text")):
             turns[-1][2] = text
-    return [turn for turn in turns if not turn[1].startswith(_CANARY_PROMPT)]
+        running = kind != "idle"
+    return [turn for turn in turns if not turn[1].startswith((_CANARY_PROMPT, wake))]
 
 
 def _ms_iso(ms):
