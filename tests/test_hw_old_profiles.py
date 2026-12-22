@@ -291,8 +291,8 @@ class NoTeamAddedTests(SavedProfileCase):
 
     def test_an_old_profile_gains_no_team_column_table_file_or_setting(self):
         self.run_all(READS)
-        # terminal_id (T533) is the one column added since these profiles were saved
-        self.assertEqual(self.columns()["sessions"], [*self.saved_columns["sessions"], "terminal_id"], self.TAG)
+        # the columns added since these profiles were saved: terminal_id (T533), leftover_accepted (T537)
+        self.assertEqual(self.columns()["sessions"], [*self.saved_columns["sessions"], "leftover_accepted", "terminal_id"], self.TAG)
         conn = sqlite3.connect(self.database)
         self.assertEqual(conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 'team_chat%'").fetchall(), [])
         conn.close()
