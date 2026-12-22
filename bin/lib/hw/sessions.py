@@ -8,8 +8,9 @@ ANSWER_BLOCKERS = (
 
 def hat_intro(conn, hat, tid, plan=None, analyst_paths=None, worktree=None):
     """The hat's paragraph of the first prompt: the hat, its skills, a review's or QA's own plan file, the task's plan
-    for a plan session to write and for a build to follow from its first unticked step (never a ticked one again), and the findings drafts earlier sessions on this task left (a fix or
-    a re-review starts from them, not from anyone's memory of the work), and for a build the blockers it answers, by name."""
+    for a plan session to write and for a build to follow from its first unticked step (never a ticked one again), and
+    the findings drafts earlier sessions on this task left (a fix or a re-review starts from them, not from anyone's
+    memory of the work), and for a build the blockers it answers, by name."""
     text = (
         f"You wear the {hat} hat. "
         f"Skills load when they apply (`hw-employee skill show <name>`): {', '.join(emp.hat_skills(hat, worktree))}. "
