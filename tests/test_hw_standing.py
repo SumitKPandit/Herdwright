@@ -6,6 +6,7 @@ that runs these: test_e2e_watcher.py.
 | The login item goes when a session works again or is closed  | test_the_login_item_goes_when_a_session_works_again           |
 | A login mark stored before it kept the time still lists      | test_a_login_mark_stored_as_true_still_lists                  |
 | Only an empty input box may be typed into                    | test_only_an_empty_input_box_may_be_typed_into                |
+| A worker's box is read on both runtimes, wrapping aside      | test_a_workers_input_box_is_read_on_both_runtimes             |
 | A box held for 15 minutes notifies once                      | test_a_box_held_for_15_minutes_notifies_once                  |
 | Standing work wakes once and notifies nobody                 | test_standing_work_wakes_once_and_notifies_nobody             |
 | A background run past 30 minutes is no longer work           | test_a_background_run_past_30_minutes_is_no_longer_work       |
@@ -183,6 +184,27 @@ class StandingTests(AssignCase):
         self.conn.commit()
         self.assertEqual(len(self.z.needs_input(self.conn)), 2)
         self.assertEqual(len(self.logins(self.conn)), 1)
+
+    def test_a_workers_input_box_is_read_on_both_runtimes(self):
+        """The boxes as Claude Code 2.1.356 and OpenCode 2.2.7 drew them with pasted text in them (2026-12-23)."""
+
+        def opencode(*typed):
+            footer = ["┃", *typed, "┃", "┃  Build · Some Model · xhigh", "╹▀▀▀▀▀▀▀▀▀▀", "/…/work  shift+tab agents  ctrl+p commands"]
+            return "\n".join(["     done", "  ┃  an earlier prompt", "", *(f"   {line}" for line in footer)])
+
+        shown = {
+            ("claude", screen("❯\xa0Answer to Q1: Blue, the blue of", "  the sky.", "  Continue.")): "AnswertoQ1:Blue,theblueofthesky.Continue.",
+            ("claude", screen("❯\xa0[Pasted text #1 +14 lines]")): "[Pastedtext#1+14lines]",
+            ("claude", EMPTY): "",
+            ("claude", "a dialog, no box"): None,
+            ("opencode", opencode("┃  Answer to Q1: Blue.", "┃  Continue.")): "AnswertoQ1:Blue.Continue.",
+            ("opencode", opencode("┃  [Pasted ~15 lines]")): "[Pasted~15lines]",
+            ("opencode", opencode("┃")): "",
+            ("opencode", "a dialog, no box"): None,
+        }
+        for (runtime, text), held in shown.items():
+            with self.subTest(runtime=runtime, held=held):
+                self.assertEqual(hwlib.input_box_text(text, runtime), held)
 
     def test_only_an_empty_input_box_may_be_typed_into(self):
         empty = {

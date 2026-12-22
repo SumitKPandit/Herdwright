@@ -460,27 +460,37 @@ def deliver_answers(conn, s, seq, alerts):
     at the same moment is not sent as well. Returns an event line when the prompt did not go through, whichever way it
     failed (herdr refusing ends `prompt_worker` with `die`): the claim is given back at once, so the answers stay
     recorded and unread, and are not tried again until the worker's state changes.
-    A claim is saved with the state number it was sent at (`answers_sending`): one still there was made by a watcher that
-    stopped before it saved how the prompt went."""
+    A claim is saved with the state number and text it was sent with (`answers_sending`): one still there was made by a
+    watcher that stopped before it saved how the prompt went. With no turn since, a box holding exactly that text is
+    submitted and an empty one typed into; anything else is left alone and said."""
     seen = alerts.setdefault(s["id"], {})
     if sending := seen.pop("answers_sending", None):
         ids = ", ".join(f"Q{n}" for n in sending["ids"])
+        stopped = f"S{s['id']} T{s['task_id']} {s['agent']} · the watcher stopped while it sent the answers to {ids}"
         if sending["seq"] != seq:  # it has run since: typed again, it could get them twice
             resume_session(conn, s["id"])
+            return f"{stopped}, and the worker's state has changed since: they were not typed again; check they arrived (read its screen)"
+        text = "".join(sending["text"].split())
+        box = hwlib.input_box_text(hwrunner.read_screen(s["agent"], ansi=True).stdout, session_runtime(s))
+        if box == text:  # typed and not submitted
+            try:
+                hwrunner.send_keys(s["agent"], "enter")
+                submitted = started_since(s["agent"], seq, 10)
+            except SystemExit:  # herdr refused
+                submitted = False
+            if submitted:
+                resume_session(conn, s["id"])
+                log_event(conn, s["task_id"], "prompt", f"S{s['id']} answers it had not read, submitted by the watcher after a restart: {ids}")
+                return None
+        if box and text not in box and "[Pasted" not in box:  # only other text: the answers were never typed
+            seen["answers_failed"] = seq
+            unclaim_answers(conn, sending["ids"])
             return (
-                f"S{s['id']} T{s['task_id']} {s['agent']} · the watcher stopped while it sent the answers to {ids}, and the worker's "
-                "state has changed since: they were not typed again; check they arrived (read its screen)"
+                f"{stopped}; its input box holds other text, so nothing was typed or submitted: they stay recorded for `hw-employee answers`; read its screen"
             )
-        try:
-            hwrunner.send_keys(s["agent"], "enter")  # typed and not submitted; on an empty box this does nothing
-            submitted = started_since(s["agent"], seq, 10)
-        except SystemExit:  # herdr refused: the prompt below finds that out and says it
-            submitted = False
-        if submitted:
-            resume_session(conn, s["id"])
-            log_event(conn, s["task_id"], "prompt", f"S{s['id']} answers it had not read, submitted by the watcher after a restart: {ids}")
-            return None
-        unclaim_answers(conn, sending["ids"])
+        if box != "":
+            return f"{stopped}; its input box may hold them unsent, so nothing was typed: read its screen and press Enter only if they are there"
+        unclaim_answers(conn, sending["ids"])  # an empty box and no turn since: they were never typed
     if seen.get("answers_failed") == seq:
         return None
     if s["status"] == "waiting_user" and not slot_free(conn):
@@ -488,11 +498,12 @@ def deliver_answers(conn, s, seq, alerts):
     taken = hwlib.take_answers(conn, s["id"], now())
     if not taken:
         return None
-    seen["answers_sending"] = {"seq": seq, "ids": [q["id"] for q in taken]}
+    text = "\n".join(hwlib.answer_line(q) for q in taken) + "\nContinue."
+    seen["answers_sending"] = {"seq": seq, "ids": [q["id"] for q in taken], "text": text}
     conn.commit()  # the claim is visible to the worker's own `hw-employee answers` before the prompt is on its way
     ids = ", ".join(f"Q{q['id']}" for q in taken)
     try:
-        ok, error = prompt_worker(s["agent"], "\n".join(hwlib.answer_line(q) for q in taken) + "\nContinue.")
+        ok, error = prompt_worker(s["agent"], text)
     except (Exception, SystemExit) as e:
         ok, error = False, "herdr refused (its reason is in the watcher's output)" if isinstance(e, SystemExit) else f"{type(e).__name__}: {e}"
     del seen["answers_sending"]  # saved by the caller, with the outcome

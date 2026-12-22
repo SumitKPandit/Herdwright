@@ -253,6 +253,35 @@ class ReviewAndQaAfterBuildTests(ConductorCase):
         self.assertIn(f"S{sid} T20 finished but close failed: hw: herdr is not running", wake[0])
         self.assertIn("its review and QA start once the close succeeds; after a close by hand, spawn them", wake[0])
 
+    def test_each_of_two_builds_of_a_task_gets_its_own_review_and_qa(self):
+        """What started or waits for the first build does not count for a second one on another repo or branch (S2215)."""
+        _, second = self.finished_build(), self.finished_build()
+        self.conn.execute("UPDATE sessions SET repo='web', branch='story/web' WHERE id=?", (second,))
+        self.conn.commit()
+        cli = self.cli()
+
+        def records(args):
+            """As the real spawn does: the first build's review waits for a slot, every other one records its session."""
+            rc, out = cli(args)
+            if args[0] == "spawn":
+                kv = dict(a.split("=", 1) for a in args[2:])
+                if kv["repo"] == "api" and kv["hat"] == "review":
+                    queued = hwconductor.queue_text(kv["hat"], args[1:])
+                    self.conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (20,'x','queued',?)", (queued,))
+                    rc = 75
+                else:
+                    self.conn.execute(
+                        "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,created_at,updated_at) "
+                        "VALUES (20,?,'main',?,'w','a','running',?,'x','x')",
+                        (kv["repo"], kv["branch"], kv["hat"]),
+                    )
+                self.conn.commit()
+            return rc, out
+
+        hwconductor.tick(self.conn, self.alerts, records, clock=lambda: self.clock[0])
+        started = [(c[2], c[-1]) for c in self.spawns(cli)]
+        self.assertEqual(started, [(f"repo={repo}", f"hat={hat}") for repo in ("api", "web") for hat in ("review", "qa")])
+
     def test_a_build_closed_by_hand_gets_no_checks(self):
         sid = self.finished_build()
         self.conn.execute("UPDATE sessions SET status='closed' WHERE id=?", (sid,))

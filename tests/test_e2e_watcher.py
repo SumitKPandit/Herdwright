@@ -30,18 +30,22 @@ watcher and the keeper, against the fake herdr, agent CLI and `caffeinate` (test
 | A computer that cannot be held is told once                          | ClaudeWatcher.test_a_computer_that_cannot_be_held_is_told_once        |
 | An answer claimed by a killed watcher and never typed is sent once   | KilledWatcher.test_an_answer_claimed_but_never_typed_is_sent_once     |
 | One left unsent in the input box is submitted once                   | KilledWatcher.test_an_answer_left_in_the_box_is_submitted_once        |
+| Other text in the box is neither submitted nor typed over            | KilledWatcher.test_an_answer_is_not_typed_over_other_unsent_text      |
+| A paste that cannot be read is left for the coordinator              | KilledWatcher.test_a_paste_the_watcher_cannot_read_is_left_for_the_coordinator |
 | One already submitted is not typed again, and the coordinator is told| KilledWatcher.test_a_submitted_answer_is_not_typed_again              |
 | A build closed before a kill still gets its review and QA            | KilledWatcher.test_review_and_qa_start_after_a_kill_that_followed_the_|
 |                                                                      | close                                                                 |
 | Only the one that had not started is started                         | KilledWatcher.test_only_the_missing_qa_is_started                     |
 | A spawn that outlived its watcher is not started twice               | KilledWatcher.test_a_review_still_starting_is_not_started_twice       |
 | A gone session closed before a kill is told once                     | KilledWatcher.test_a_gone_session_closed_before_a_kill_wakes_once     |
-| Two spawns at once take different session numbers                    | KilledWatcher.test_two_spawns_at_once_take_different_session_numbers  |
+| Two spawns at once take different session numbers, and git takes turns | KilledWatcher.test_two_spawns_at_once_take_different_session_numbers |
+| Two spawns of one task are judged one after the other                | KilledWatcher.test_two_spawns_of_one_task_at_once_do_not_share_its_worktree |
 """
 
 import contextlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import time
@@ -51,6 +55,16 @@ from _e2e import HANG_SECONDS, HW, REPO, RUN_HW, LoopCase, ask, done, store
 from test_e2e_loop import FINISH, PLANNED, WAIT
 
 BRANCH = "task/demo"
+# git locks the repo's config while it makes a worktree and branch: a second writer at the same moment fails (S2216)
+GIT_ONE_AT_A_TIME = """#!/bin/sh
+case "$3 $4" in
+"worktree add"|"branch --unset-upstream"|"config extensions.worktreeConfig")
+  mkdir '{mark}' 2>/dev/null || {{ echo "error: could not lock config file .git/config: File exists" >&2; exit 255; }}
+  if [ "$3" = worktree ]; then sleep 1; fi
+  '{git}' "$@"; code=$?; rmdir '{mark}'; exit $code ;;
+esac
+exec '{git}' "$@"
+"""
 BUSY = [[{"pause": True}]]  # a worker whose turn does not end: its session stays `running`
 ASKS = [[{"pause": True}, *ask("Red or blue?")]]  # it asks when the test lets it go on
 HEADING = "Watcher events for Herdwright. Handle each one, then retire it with `bin/hw ack E<id>`:"
@@ -484,6 +498,30 @@ class KilledWatcher(LoopCase):
         (line,) = self.wakes_with("answers to Q1")
         self.assertIn("check they arrived", line)
 
+    def killed_before_typing(self, *box):
+        """A watcher killed after it claimed the answer and before it typed it; then the worker's box holds `box`."""
+        s = self.answered()
+        self.killed_at("before:prompt_worker")
+        with store.locked(self.w.herdr) as state:
+            state["panes"][s["pane"]]["agent"]["box"] = [RULE, *box, RULE]
+        self.w.watch_ticks(3)
+        self.w.watch_ticks(3)
+        agent = self.w.agent(s["agent"])
+        self.assertEqual((self.sent(s), agent["keys"]), ([], []))
+        (line,) = self.wakes_with("answers to Q1")
+        (question,) = self.w.rows("SELECT delivered_at FROM questions")
+        return line, question["delivered_at"]
+
+    def test_an_answer_is_not_typed_over_other_unsent_text(self):
+        line, delivered = self.killed_before_typing("❯\xa0half a message")
+        self.assertIn("holds other text", line)
+        self.assertIsNone(delivered)  # still to be read
+
+    def test_a_paste_the_watcher_cannot_read_is_left_for_the_coordinator(self):
+        line, delivered = self.killed_before_typing("❯\xa0[Pasted text #1 +1 lines]")
+        self.assertIn("press Enter only if", line)
+        self.assertIsNotNone(delivered)  # it may be in the box: not handed out a second time
+
     # ------------------------------------------------------------ review and QA
 
     def finished_build(self):
@@ -523,11 +561,12 @@ class KilledWatcher(LoopCase):
         self.w.wait_for("the review to be starting", holding.exists)
         first.kill()  # the watcher alone: its `spawn` runs on
         first.wait(HANG_SECONDS)
+        first.stdout.close()
         second = self.watcher()
-        self.w.watch_state_changes(5, running=second)
-        self.assertEqual(self.checks(), ["qa"])
+        self.w.watch_state_changes(5, running=second)  # it goes on looking: QA waits for the task's lock, not the watcher
+        self.assertEqual(self.checks(), [])
         holding.unlink()
-        self.w.wait_for("the first watcher's review", lambda: "review" in self.checks())
+        self.w.wait_for("both checks", lambda: self.checks() == ["qa", "review"])
         self.w.watch_state_changes(5, running=second)
         self.w.stop(second)
         self.assertEqual(self.checks(), ["qa", "review"])
@@ -546,20 +585,36 @@ class KilledWatcher(LoopCase):
 
     # ------------------------------------------------------------ two spawns
 
-    def test_two_spawns_at_once_take_different_session_numbers(self):
+    def at_once(self, *spawns):
+        """`hw spawn` of each (task, branch, hat) at once, slow enough that they overlap; each one's exit and output."""
         projects = self.w.profile / "config" / "projects.json"
         config = json.loads(projects.read_text())
-        config["repos"][REPO]["setup"] = "sleep 3"  # both have read their number before either records a session
+        config["repos"][REPO]["setup"] = "sleep 3"  # each has made its checks before any records a session
         projects.write_text(json.dumps(config))
-        spawns = []
-        for branch in ("task/one", "task/two"):
-            tid = self.w.task()
-            brief = self.w.brief(tid, branch)
-            args = ["spawn", f"T{tid}", f"repo={REPO}", "base=main", f"branch={branch}", f"brief={brief}"]
-            spawns.append(subprocess.Popen([*RUN_HW, *args], env=self.w.env(), cwd=self.w.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
-        said = [self.w.output(p) for p in spawns]
-        self.assertEqual([p.returncode for p in spawns], [0, 0], said)
+        tools = self.w.root / "git-one-at-a-time"
+        tools.mkdir()
+        (tools / "git").write_text(GIT_ONE_AT_A_TIME.format(git=shutil.which("git"), mark=tools / "writing"))
+        (tools / "git").chmod(0o755)
+        env = self.w.env()
+        env["PATH"] = f"{tools}{os.pathsep}{env['PATH']}"
+        running = []
+        for tid, branch, hat in spawns:
+            args = ["spawn", f"T{tid}", f"repo={REPO}", "base=main", f"branch={branch}", f"brief={self.w.brief(tid, branch)}", f"hat={hat}"]
+            running.append(subprocess.Popen([*RUN_HW, *args], env=env, cwd=self.w.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
+        said = [self.w.output(p) for p in running]
+        return [p.returncode for p in running], said
+
+    def test_two_spawns_at_once_take_different_session_numbers(self):
+        codes, said = self.at_once((self.w.task(), "task/one", "build"), (self.w.task(), "task/two", "build"))
+        self.assertEqual(codes, [0, 0], said)
         self.assertEqual(len({r["id"] for r in self.w.rows("SELECT id FROM sessions")}), 2)
+
+    def test_two_spawns_of_one_task_at_once_do_not_share_its_worktree(self):
+        """The second waits for the first one's session, then is judged against it (S2215)."""
+        tid = self.w.task()
+        codes, said = self.at_once((tid, BRANCH, "build"), (tid, BRANCH, "plan"))
+        self.assertEqual(sorted(codes), [0, 1], said)
+        self.assertIn("one writer per worktree", said[codes.index(1)])
 
 
 if __name__ == "__main__":

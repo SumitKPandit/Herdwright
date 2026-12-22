@@ -1063,11 +1063,11 @@ def flock_held(path):
     return False
 
 
-def spawn_lock_path(conn, task_id, hat):
-    """Flocked by `bin/hw spawn` until task `task_id`'s `hat` session is recorded, so that nothing starts a second one
-    meanwhile; beside the database `conn` is open on."""
+def spawn_lock_path(conn, task_id):
+    """Flocked by `bin/hw spawn` from its checks until task `task_id`'s session is recorded, so that another spawn of the
+    task is judged against that session; beside the database `conn` is open on."""
     database = Path(conn.execute("PRAGMA database_list").fetchone()[2])
-    return database.parent.parent / ".cache" / f"spawn-T{task_id}-{hat}.lock"
+    return database.parent.parent / ".cache" / f"spawn-T{task_id}.lock"
 
 
 def lock_holder(profile):
@@ -1122,12 +1122,28 @@ def without_dim(line):
     return ANSI.sub("", "".join(kept))
 
 
+def _claude_box(screen):
+    """The lines of Claude Code's input box (between its two rules), dim suggestion text taken out; [] with no box."""
+    lines = screen.split("\n")
+    rules = [i for i, line in enumerate(lines) if ANSI.sub("", line).startswith("───")]
+    return [without_dim(line).strip() for line in lines[rules[-2] + 1 : rules[-1]]] if len(rules) >= 2 else []
+
+
+def input_box_text(screen, runtime):
+    """What a worker's input box holds on a `herdr agent read --format ansi` screen, without any whitespace (wrapping
+    does not then matter); None when no box is drawn. A long paste shows only as a `[Pasted …]` mark."""
+    if runtime == "claude":
+        box = _claude_box(screen)
+        return "".join("".join(box).split())[1:] if box and box[0].startswith("❯") else None
+    lines = [ANSI.sub("", line).strip() for line in screen.split("\n")]  # OpenCode: barred lines over a `╹▀` ruler
+    start = end = max((i for i, line in enumerate(lines) if line.startswith("╹▀")), default=0)
+    while start and lines[start - 1].startswith("┃"):
+        start -= 1
+    return "".join("".join(line[1:].split()) for line in lines[start : end - 1]) if start < end else None  # the last names the model
+
+
 def input_box_is_empty(screen):
     """Whether Claude Code's input box, on a `herdr agent read --format ansi` screen, holds nothing the user typed: its
     prompt mark alone between the box's two rules, with at most dim suggestion text. Anything else is not empty: typed
     text, more lines, `!` mode, a menu or dialog in the box's place."""
-    lines = screen.split("\n")
-    rules = [i for i, line in enumerate(lines) if ANSI.sub("", line).startswith("───")]
-    if len(rules) < 2:
-        return False
-    return [without_dim(line).strip() for line in lines[rules[-2] + 1 : rules[-1]]] == ["❯"]
+    return _claude_box(screen) == ["❯"]

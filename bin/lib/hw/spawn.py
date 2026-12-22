@@ -465,14 +465,17 @@ def cmd_spawn(args):
         die(f"runtime={runtime} is not supported: {' or '.join(RUNTIMES)}")
     if runtime == "opencode" and "effort" in kv:
         die("runtime=opencode takes no effort=: set \"variant\" in the profile's config/opencode.json")
+    try:
+        hat_kind = emp.load_manifest(hat)["kind"]  # an unknown hat is refused before it names a lock file
+    except emp.HatError as e:
+        die(f"refused: {e}")
     spawning = None
     if hat != "analyst":  # two analysts of a task may run; the conductor starts none
-        lock_path = hwlib.spawn_lock_path(conn, tid, hat)
+        lock_path = hwlib.spawn_lock_path(conn, tid)
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         spawning = open(lock_path, "a")  # held until the session is recorded, or this command ends
         fcntl.flock(spawning, fcntl.LOCK_EX)
     try:
-        hat_kind = emp.load_manifest(hat)["kind"]
         sid = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM sessions").fetchone()[0]  # for the checks; reserved below
         place = repo_path if p.get("worktrees") is False else worktree_path(kv["repo"], kv["branch"])
         plan = session_plan_path(hat, tid, sid, kv["repo"], brief, place)
@@ -520,6 +523,11 @@ def cmd_spawn(args):
 
     # 1. worktree (projects with "worktrees": false, e.g. plain doc folders, run in place)
     created = False
+    if p.get("worktrees") is not False:  # git locks the repo's config while it writes a worktree or branch: one spawn at a time
+        repo_lock = hwlib.spawn_lock_path(conn, tid).with_name(f"worktree-{kv['repo']}.lock")
+        repo_lock.parent.mkdir(parents=True, exist_ok=True)
+        making = open(repo_lock, "a")
+        fcntl.flock(making, fcntl.LOCK_EX)
     if p.get("worktrees") is False:
         worktree = repo_path
     elif worktree.exists():
@@ -558,6 +566,7 @@ def cmd_spawn(args):
         )
         if guard.returncode and "already pointing" not in guard.stderr:  # a reused worktree keeps its guard
             die(f"could not install the git guard in {worktree}; no worker started:\n{guard.stderr.strip() or guard.stdout.strip()}")
+        making.close()  # the recipe may take minutes, and writes no git config
         if failure := setup_worktree(p, repo_path, worktree, tid, created):
             log_event(conn, tid, "spawn", f"{agent} on {kv['repo']} {kv['branch']} ({worktree}); {failure.splitlines()[0]}")
             touch_task(conn, tid)

@@ -79,12 +79,13 @@ def start_review_and_qa(conn, cli, s, hats):
     itself. One already started or queued (by a watcher killed before it saved that, or by hand) is left alone. Returns a
     wake line naming each one that did not start (or None), and the hats to look at again: a `spawn` of theirs still runs."""
     said, again = [], []
-    queued = {hat for tid, hat, _ in waiting_for_slot(conn) if tid == s["task_id"]}
+    build = [f"repo={s['repo']}", f"branch={s['branch']}"]  # a task may have builds elsewhere: theirs do not count
+    queued = {hat for tid, hat, text in waiting_for_slot(conn) if tid == s["task_id"] and set(build) <= set(_queued_args(text))}
     for hat in hats:
-        started = "SELECT 1 FROM sessions WHERE task_id=? AND hat=? AND id>? AND status!='failed'"
-        if hat in queued or conn.execute(started, (s["task_id"], hat, s["id"])).fetchone():
+        started = "SELECT 1 FROM sessions WHERE task_id=? AND repo=? AND branch=? AND hat=? AND id>? AND status!='failed'"
+        if hat in queued or conn.execute(started, (s["task_id"], s["repo"], s["branch"], hat, s["id"])).fetchone():
             continue
-        if hwlib.flock_held(hwlib.spawn_lock_path(conn, s["task_id"], hat)):
+        if hwlib.flock_held(hwlib.spawn_lock_path(conn, s["task_id"])):
             again.append(hat)
             continue
         args = [str(s["task_id"]), f"repo={s['repo']}", f"base={s['base']}", f"branch={s['branch']}", f"brief={s['brief']}", f"hat={hat}"]
@@ -118,13 +119,17 @@ def _fingerprint(args):
     return f"brief {digest}; branch {tip}"
 
 
+def _queued_args(text):
+    """The spawn arguments a `queued` event holds (none: queued without them)."""
+    return shlex.split(text.split(QUEUED_AS, 1)[1].rsplit("; brief ", 1)[0]) if QUEUED_AS in text else []
+
+
 def queued_spawn(text):
     """A `queued` event's spawn arguments and None, or None and why it must not start: queued without its arguments,
     or its brief or branch changed since."""
     if QUEUED_AS not in text:
         return None, "it was queued without its spawn arguments; spawn it again by hand"
-    command, then = text.split(QUEUED_AS, 1)[1].rsplit("; brief ", 1)
-    args = shlex.split(command)
+    then, args = text.rsplit("; brief ", 1)[1], _queued_args(text)
     (brief_then, branch_then), (brief_now, branch_now) = ("brief " + then).split("; "), _fingerprint(args).split("; ")
     if brief_now != brief_then:
         return None, "its brief changed since it was queued; spawn it again by hand if it still should start"

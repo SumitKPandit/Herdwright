@@ -273,6 +273,10 @@ class SpawnTests(AssignCase):
     def test_an_unknown_hat_is_refused(self):
         self.refused("juggle", "unknown hat")
 
+    def test_an_unknown_hat_is_refused_before_it_names_a_lock_file(self):
+        self.refused("x/y", "unknown hat")
+        self.assertEqual(list((self.profile / ".cache").glob("spawn-*")), [])
+
     def test_a_review_session_is_measured_by_its_own_plan_and_hw_plan_t_id_reads_the_build_plan(self):
         build_plan = self.profile / "briefs" / "T20-api-plan.md"
         build_plan.parent.mkdir(exist_ok=True)

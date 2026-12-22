@@ -145,8 +145,10 @@ def agent(args):
             screen = screen[-store.VISIBLE_LINES :]
         if lines := option(args, "--lines"):
             screen = screen[-int(lines) :]
-        if option(args, "--format") == "ansi":  # the input box under the screen: empty, or what a test put there
-            screen = found["agent"]["screen"][-store.VISIBLE_LINES :] + found["agent"].get("box", ["─" * 40, "❯\xa0", "─" * 40])
+        if option(args, "--format") == "ansi":  # the input box under the screen: the unsent text, or what a test put there
+            typed = (found["agent"]["unsent"] or "").split("\n")
+            box = ["─" * 40, "❯\xa0" + typed[0], *("  " + line for line in typed[1:]), "─" * 40]
+            screen = found["agent"]["screen"][-store.VISIBLE_LINES :] + found["agent"].get("box", box)
         print("\n".join(screen))
         return 0
     if sub == "prompt":
