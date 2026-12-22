@@ -43,8 +43,8 @@ BRIEF = (
     "You are the engineering worker, NOT the Herdwright coordinator, for session S1 / task T1. Do not onboard, acquire the "
     "coordinator lock, or change the coordinator's task database. Herdwright's home is {home}; the user's profile is "
     "{profile}. Your worker rules are already in your instructions (they begin '# You are a Herdwright worker'). Read your "
-    "brief at {profile}/briefs/T1-demo.md, then {profile}/knowledge/repos/demo.md if it exists. Your status file is "
-    "{profile}/.cache/status/S1.log (see 'Report status' in your rules). "
+    "brief at {profile}/briefs/T1-demo.md, then {profile}/knowledge/repos/demo.md if it exists. Report done, blocked "
+    "or needs-decision with `{home}/bin/hw-employee report` (see 'Report status' in your rules). "
 )
 CANARY = (
     "Startup check. Call the shell tool exactly once with exactly this command: hw-deny-canary {nonce}\n"
@@ -102,8 +102,7 @@ class OnClaudeStart(WorkerStart, LoopCase):
                     "Stop": [hook("{home}/bin/hw-employee stop-guard")],
                     "SessionStart": [
                         hook(
-                            "{python} -B {home}/bin/lib/hwcompact.py {profile}/briefs/T1-demo.md {profile}/briefs/T1-demo-plan.md "
-                            "{profile}/.cache/status/S1.log",
+                            "{python} -B {home}/bin/lib/hwcompact.py {profile}/briefs/T1-demo.md {profile}/briefs/T1-demo-plan.md",
                             matcher="compact",
                         )
                     ],
@@ -117,7 +116,7 @@ class OnClaudeStart(WorkerStart, LoopCase):
 
 class OnOpenCodeStart(WorkerStart, LoopCase):
     RUNTIME = "opencode"
-    PLUGINS = {"hw-deny": "683d37c6fef64f25", "hw-compaction": "131479d5d17a6b08"}
+    PLUGINS = {"hw-deny": "683d37c6fef64f25", "hw-compaction": "bcf582780d24b417"}
 
     def check(self, pane, calls, event):
         self.assertEqual(sorted(pane["env"]), sorted([*IDENTITY, "OPENCODE_CONFIG_DIR", "OPENCODE_PASSWORD"]))

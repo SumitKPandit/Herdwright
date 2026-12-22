@@ -11,6 +11,7 @@ import shlex
 import socket
 import sqlite3
 import subprocess
+import sys
 import time
 import urllib.request
 
@@ -86,13 +87,13 @@ SCREEN = {
 }
 
 
-def prepare(kit, agent, *, rules, identity, deny_tools, reread, status, repo):
+def prepare(kit, agent, *, rules, identity, deny_tools, reread, repo):
     """Write the config folder of the worker's own server into `kit`; returns the env its pane needs for it. Its
     AGENTS.md (the rules) is loaded as OpenCode's global instruction file, next to the repository's own AGENTS.md,
     which is never touched."""
     config_dir = _guard_plugin(kit["rules"].parent / f"{agent}-opencode", kit["home"], identity, deny_tools)
     (config_dir / "AGENTS.md").write_text(rules + "\n\n" + _RULES_NOTE)
-    _compaction_plugin(config_dir, reread, status)
+    _compaction_plugin(config_dir, reread)
     kit["opencode_config"] = config_dir
     kit["opencode_server"] = _private_server(config_dir / "server.log")
     kit["server_log"] = kit["opencode_server"]["log"]
@@ -274,21 +275,20 @@ export default Plugin.define({{
     return pathlib.Path(directory)
 
 
-def _compaction_plugin(config_dir, command, status):
+def _compaction_plugin(config_dir, command):
     """A V2 plugin in the worker's config folder: it says what `command` (hwcompact.reread) prints to the worker's session after a
-    compaction, and writes one `blocked:` line to the status file when a compaction fails, which ends the worker's turn.
+    compaction, and reports `blocked` when a compaction fails, which ends the worker's turn.
     A sub-agent's session (it has a parent) is left alone. Also removes the buffer an earlier worker of the folder was
     given, before the server reads it."""
     (pathlib.Path(config_dir) / "opencode.json").unlink(missing_ok=True)
-    pathlib.Path(status).parent.mkdir(parents=True, exist_ok=True)
     plugin = pathlib.Path(config_dir) / "plugins" / "hw-compaction" / "index.js"
     plugin.parent.mkdir(parents=True, exist_ok=True)
+    report = [sys.executable, "-B", str(hwlib.HW_HOME / "bin" / "hw-employee"), "report", "blocked"]
     plugin.write_text(f"""import {{ Plugin }} from "@opencode/plugin";
-import {{ appendFileSync }} from "node:fs";
 import {{ spawnSync }} from "node:child_process";
 
 const COMMAND = {json.dumps(command)};
-const STATUS = {json.dumps(str(status))};
+const REPORT = {json.dumps(report)};
 
 export default Plugin.define({{
   id: "hw.compaction",
@@ -304,7 +304,9 @@ export default Plugin.define({{
         }} else if (!told) {{
           told = true;
           const why = String(event.data.error?.message ?? "no reason given").replace(/\\s+/g, " ").slice(0, 300);
-          appendFileSync(STATUS, `blocked: OpenCode could not compact this worker's context, so its turn ended: ${{why}}\\n`);
+          const what = `OpenCode could not compact this worker's context, so its turn ended: ${{why}}`;
+          const reported = spawnSync(REPORT[0], [...REPORT.slice(1), what], {{ encoding: "utf-8" }});
+          if (reported.status !== 0) console.error("hw-compaction could not report", reported.stderr);
         }}
       }}
     }};

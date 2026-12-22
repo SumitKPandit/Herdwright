@@ -289,8 +289,17 @@ def cmd_spawn(args):
     if adapter.NO_EFFORT and "effort" in kv:
         die(adapter.NO_EFFORT)
     try:
-        hat_kind = emp.load_manifest(hat)["kind"]
-        sid = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM sessions").fetchone()[0]  # the session's env names it
+        hat_kind = emp.load_manifest(hat)["kind"]  # an unknown hat is refused before it names a lock file
+    except emp.HatError as e:
+        die(f"refused: {e}")
+    spawning = None
+    if hat != "analyst":  # two analysts of a task may run; the conductor starts none
+        lock_path = hwlib.spawn_lock_path(conn, tid)
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        spawning = open(lock_path, "a")  # held until the session is recorded, or this command ends
+        fcntl.flock(spawning, fcntl.LOCK_EX)
+    try:
+        sid = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM sessions").fetchone()[0]  # for the checks; reserved below
         place = repo_path if p.get("worktrees") is False else worktree_path(kv["repo"], kv["branch"])
         plan = session_plan_path(hat, tid, sid, kv["repo"], brief, place)
         if problem := plan_place_problem(hat, plan, place, place if place.exists() else repo_path):
@@ -322,6 +331,8 @@ def cmd_spawn(args):
     if adapter.NO_MODEL and not model:
         die(adapter.NO_MODEL)
 
+    sid = reserve_session_number(conn)  # the session's env names it; taken only by a spawn that goes ahead
+    plan = session_plan_path(hat, tid, sid, kv["repo"], brief, place)
     agent = kv.get("name") or f"{hat}-t{tid}"
     if "name" not in kv and conn.execute("SELECT 1 FROM sessions WHERE agent=? AND status!='closed'", (agent,)).fetchone():
         agent = f"{agent}-{sid}"  # an earlier session of the same name is still open (finished, not yet closed)
@@ -331,6 +342,11 @@ def cmd_spawn(args):
 
     # 1. worktree (projects with "worktrees": false, e.g. plain doc folders, run in place)
     created = False
+    if p.get("worktrees") is not False:  # git locks the repo's config while it writes a worktree or branch: one spawn at a time
+        repo_lock = hwlib.spawn_lock_path(conn, tid).with_name(f"worktree-{kv['repo']}.lock")
+        repo_lock.parent.mkdir(parents=True, exist_ok=True)
+        making = open(repo_lock, "a")
+        fcntl.flock(making, fcntl.LOCK_EX)
     if p.get("worktrees") is False:
         worktree = repo_path
     elif worktree.exists():
@@ -369,6 +385,7 @@ def cmd_spawn(args):
         )
         if guard.returncode and "already pointing" not in guard.stderr:  # a reused worktree keeps its guard
             die(f"could not install the git guard in {worktree}; no worker started:\n{guard.stderr.strip() or guard.stdout.strip()}")
+        making.close()  # the recipe may take minutes, and writes no git config
         if failure := setup_worktree(p, repo_path, worktree, tid, created):
             log_event(conn, tid, "spawn", f"{agent} on {kv['repo']} {kv['branch']} ({worktree}); {failure.splitlines()[0]}")
             touch_task(conn, tid)
@@ -447,6 +464,8 @@ def cmd_spawn(args):
     )
     touch_task(conn, tid)
     conn.commit()
+    if spawning:
+        spawning.close()
     write_status(conn)
     if failure:
         die(

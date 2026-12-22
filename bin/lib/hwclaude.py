@@ -167,7 +167,7 @@ def _settings_file(folder, agent):
     return folder / f"{agent}-settings.json"
 
 
-def prepare(kit, agent, *, rules, identity, deny_tools, reread, status, repo):
+def prepare(kit, agent, *, rules, identity, deny_tools, reread, repo):
     """Write what a worker starts with besides its rules file into `kit`; returns the env its pane needs for it."""
     kit["connectors_off"] = _connectors_off(identity["HW_HAT"], repo)
     kit["claude_settings"] = _settings_file(kit["rules"].parent, agent)
