@@ -4,6 +4,7 @@ test_compaction_real."""
 
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -81,22 +82,43 @@ class LevelTests(AssignCase):
 
 
 class RereadTests(AssignCase):
-    def said(self, plan):
-        kit, _ = self.z.hat_kit("build", 7, "build-t20", self.worktree, brief=self.brief, plan=plan)
-        command = json.loads(kit["claude_settings"].read_text())["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-        return subprocess.run(command, shell=True, capture_output=True, text=True, check=True).stdout
+    def command(self, plan, runtime="claude"):
+        """What the kit of a build runs after a compaction: the SessionStart hook's command, or the plugin's."""
+        kit, _ = self.z.hat_kit("build", 7, "build-t20", self.worktree, runtime, brief=self.brief, plan=plan)
+        if runtime == "claude":
+            return json.loads(kit["claude_settings"].read_text())["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        plugin = (kit["opencode_config"] / "plugins" / "hw-compaction" / "index.js").read_text()
+        return json.loads(re.search(r"^const COMMAND = (.*);$", plugin, re.M)[1])
 
-    def test_the_message_carries_the_plans_step_lines_as_the_file_has_them_then(self):
+    def run_command(self, command):
+        return subprocess.run(command, shell=True, capture_output=True, encoding="utf-8", check=True).stdout
+
+    def said(self, plan):
+        return self.run_command(self.command(plan))
+
+    def test_the_message_asks_first_and_carries_the_open_steps_as_the_file_has_them_then(self):
         plan = self.profile / "briefs" / "it's a plan.md"
         plan.parent.mkdir(exist_ok=True)
-        kit, _ = self.z.hat_kit("build", 7, "build-t20", self.worktree, brief=self.brief, plan=plan)
-        command = json.loads(kit["claude_settings"].read_text())["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-        plan.write_text(f"# Plan\n- [x] 1. done {'x' * 400}\n   Verify: nothing\n- [ ] 2. next\n")  # written after spawn
-        said = subprocess.run(command, shell=True, capture_output=True, text=True, check=True).stdout
-        first, second, line = said.splitlines()
-        self.assertTrue(first.startswith("- [x] 1. done") and len(first) == 150, first)  # cut: hook output is capped
-        self.assertEqual(second, "- [ ] 2. next")
-        self.assertIn(f"read your brief ({self.brief})", line)
+        command = self.command(plan)
+        plan.write_text(f"# Plan\n- [x] 1. done\n   Verify: nothing\n\n- [ ] 2. next {'x' * 400}\n")  # written after spawn
+        ask, count, step = self.run_command(command).splitlines()
+        self.assertIn(f"read your brief ({self.brief})", ask)
+        self.assertIn("already ticked: 1.", count)
+        self.assertTrue(step.startswith("- [ ] 2. next") and len(step) == 150, step)
+
+    def test_a_long_plan_is_cut_at_8000_characters_on_both_agents(self):
+        plan = self.profile / "briefs" / "long.md"
+        plan.parent.mkdir(exist_ok=True)
+        plan.write_text("".join(f"- [{'x' if n <= 30 else ' '}] {n}. {'é' * 200}\n" for n in range(1, 131)), encoding="utf-8")
+        said = self.said(plan)
+        ask, count, first, *_, last = said.splitlines()
+        self.assertTrue(7_800 < len(said) <= 8_000, len(said))  # characters, not bytes
+        self.assertTrue(ask.startswith("Your context was compacted.") and "read your brief" in ask, ask)
+        self.assertIn("already ticked: 30.", count)
+        self.assertTrue(first.startswith("- [ ] 31."), first)
+        self.assertNotIn("- [x]", said)
+        self.assertIn(f"the plan file holds the rest ({plan})", last)
+        self.assertEqual(self.run_command(self.command(plan, "opencode")), said)
 
     def test_a_missing_plan_leaves_the_rest_of_the_message(self):
         for plan in (self.profile / "briefs" / "none.md", None):

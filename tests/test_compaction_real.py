@@ -148,7 +148,8 @@ class WorkerCase(ProfileCase):
         subprocess.run(["git", "init", "-q", str(self.work)], check=True)
         self.brief.write_text("# Brief\n")
         self.plan = self.root / "plan.md"
-        self.plan.write_text("- [x] 1. done\n- [ ] 2. STEP-LINE\n")
+        long = "".join(f"- [ ] {n}. {'later ' * 40}\n" for n in range(3, 90))  # past what an agent takes whole from a hook
+        self.plan.write_text("- [x] 1. done\n- [ ] 2. STEP-LINE\n" + long)
         scratch = tempfile.TemporaryDirectory(prefix="hw-compaction-")  # outside the profile, which the guard keeps too
         self.addCleanup(scratch.cleanup)
         self.done = Path(scratch.name).resolve() / "background.txt"
@@ -168,7 +169,14 @@ class WorkerCase(ProfileCase):
     def assert_went_on(self, model):
         after = model.after_compaction()
         self.assertTrue(after, [kind for kind, _ in model.requests])
-        for part in (SUMMARY, "- [ ] 2. STEP-LINE", "Carry on where you were", str(self.brief), "# You are a Herdwright worker"):
+        for part in (
+            SUMMARY,
+            "- [ ] 2. STEP-LINE",
+            "Carry on where you were",
+            str(self.brief),
+            "the plan file holds the rest",
+            "# You are a Herdwright worker",
+        ):
             self.assertIn(part, json.dumps(after[0]))
         results = json.dumps(after)
         self.assertIn("hw-deny: writing forbidden.txt", results)  # still refused, with the guard's reason

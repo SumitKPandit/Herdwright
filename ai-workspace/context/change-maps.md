@@ -37,7 +37,8 @@ Checked by: `tests/test_hw_history.py: IndexTests`, `tests/test_hw_tokens.py: Se
 ## A worker is compacted in place
 Rule: at `worker_compact_tokens` (200,000; 67,000 at least; "off") each agent compacts a worker itself; no program
 drives it. Claude Code: `autoCompactWindow` = size + 33,000 and a SessionStart `compact` hook that runs one command
-(`hwcompact.reread`: the plan's step lines, then "read your brief and plan again"). OpenCode: a plugin runs the same
+(`hwcompact.reread`, which runs `hwcompact.message`: "read your brief and plan again" first, then the ticked count and
+the open step lines, cut at 8,000 characters as Claude Code puts hook output over 10,000 in a file). OpenCode: a plugin runs the same
 command after `session.compaction.ended` (not for a sub-agent's session) and writes `blocked:` on
 `.failed`; after the canary, `opencode.json` gets `compaction.buffer` = the smaller of the model's input and context
 limits, less the size. The watcher says once when a context is still 25,000 past the size.

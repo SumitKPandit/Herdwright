@@ -4,6 +4,7 @@ each agent's kit so that happens at the size, and so the worker reads its brief 
 import json
 import math
 import shlex
+import sys
 from pathlib import Path
 
 import hwlib
@@ -12,6 +13,7 @@ SIZE = 200_000  # `worker_compact_tokens` when the profile sets none (Q1548)
 FLOOR = 67_000  # Claude Code takes no window under 100,000 tokens ...
 RESERVE = 33_000  # ... and compacts this far under the window it is given
 SLACK = 25_000  # a context this far past the size was not brought down
+LIMIT = 8_000  # characters of the message: Claude Code puts hook output over 10,000 in a file and shows a preview
 
 
 def size():
@@ -25,18 +27,31 @@ def size():
 
 
 def reread(brief, plan, status):
-    """The shell command that says, after a compaction, what the worker is told: its plan's step lines as the file has
-    them then (none for a missing plan), and the line that sends it back to its brief and plan."""
-    text = (
+    """The shell command that says, after a compaction, what the worker is told (message), with the plan read then."""
+    return shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), str(brief), str(plan or ""), str(status)])
+
+
+def message(brief, plan, status):
+    """The line that sends the worker back to its brief and plan, then the plan's ticked count and open step lines (none
+    for a missing plan), cut at LIMIT characters."""
+    said = (
         f"Your context was compacted. Carry on where you were; do not start over. First read your brief ({brief})"
         + (f" and your plan ({plan})" if plan else "")
         + " again, and check the plan's ticks against the work: tick any step that is finished but unticked, and never "
-        f"redo a ticked one. Your status file is still {status}."
+        f"redo a ticked one. Your status file is still {status}.\n"
     )
-    # shortcut: each step line is cut to 150 characters, as Claude Code puts hook output over 10,000 in a file instead;
-    # a plan of more than some 60 steps needs a cap on the whole.
-    steps = f"grep -E '^[[:space:]]*- \\[[ xX]\\]' {shlex.quote(str(plan))} 2>/dev/null | cut -c1-150; " if plan else ""
-    return steps + f"printf '%s\\n' {shlex.quote(text)}"
+    try:
+        steps = hwlib.parse_plan_steps(Path(plan).read_text(encoding="utf-8", errors="replace")) if plan else []
+    except OSError:
+        steps = []
+    if steps:
+        still = [step["line"].strip() for step in steps if not step["done"]]
+        said += f"Steps of your plan already ticked: {len(steps) - len(still)}. " + ("Still open:\n" if still else "None is open.\n")
+        said += "".join(f"{line[:150]}\n" for line in still)
+    if len(said) > LIMIT:
+        more = f"\n(Cut here: the plan file holds the rest ({plan}).)\n"
+        said = said[: LIMIT - len(more)].rsplit("\n", 1)[0] + more
+    return said
 
 
 def claude_settings(settings, command):
@@ -99,3 +114,7 @@ def opencode_buffer(config_dir, models, model):
     if (level := size()) and window > level:
         config = {"compaction": {"auto": True, "buffer": window - level}}
         (Path(config_dir) / "opencode.json").write_text(json.dumps(config, indent=2) + "\n")
+
+
+if __name__ == "__main__":  # what `reread` runs
+    sys.stdout.buffer.write(message(*sys.argv[1:]).encode("utf-8", errors="replace"))
