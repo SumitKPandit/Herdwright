@@ -54,6 +54,7 @@ import os
 import re
 import secrets
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -416,14 +417,26 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
         conn.commit()
         conn.close()
 
+    def wakes(self):
+        """The wake queue's events, with the receipt of those that have one."""
+        with contextlib.closing(sqlite3.connect(self.profile / "db" / "hw.db")) as conn:
+            conn.row_factory = sqlite3.Row
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='wake_events'").fetchone():
+                return []
+            events = [dict(r) for r in conn.execute("SELECT * FROM wake_events ORDER BY id")]
+        for e in events:
+            if receipt := e.pop("wake"):
+                e["wake"] = json.loads(receipt)
+        return events
+
     def woken(self, session, seen):
         """Wait for the watcher's receipt on the queued event and for the turn its prompt started to end. Returns (the
         event, the user message with the watcher's text); an assistant message has followed it."""
-        queue, deadline = self.profile / ".cache" / "wake-queue.json", time.monotonic() + 90
-        while not (queue.exists() and any("wake" in e for e in json.loads(queue.read_text())["events"])):
+        deadline = time.monotonic() + 90
+        while not any("wake" in e for e in self.wakes()):
             self.assertLess(time.monotonic(), deadline, (self.profile / ".cache" / "watch.log").read_text())
             time.sleep(1)
-        (event,) = json.loads(queue.read_text())["events"]
+        (event,) = self.wakes()
         deadline = time.monotonic() + TURN_SECONDS
         while True:
             new = [m for m in self.api("GET", f"/session/{session}/message") if m["id"] not in seen]
@@ -721,9 +734,9 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
         ended = [m["type"] for m in self.api("GET", f"/session/{session}/message?limit=50")]
         self.say("latest message types (newest first)", ended[:6])
         self.assertIn("idle", ended[: ended.index("user") if "user" in ended else len(ended)])
-        queue, deadline = self.profile / ".cache" / "wake-queue.json", time.monotonic() + 60
+        deadline = time.monotonic() + 60
         while True:
-            now = json.loads(queue.read_text())["events"][0]
+            now = self.wakes()[0]
             if now["acked"] or now["shown"] == 2 or time.monotonic() > deadline:
                 break
             time.sleep(1)

@@ -156,11 +156,12 @@ to a model. The tests show the manual says them; no test can promise a model fol
 - A command says the task database "is locked by another process": another `bin/hw` command is writing it; wait for it
   to finish and run yours again.
   <!-- test: test_hw.py::DatabaseFailureTests.test_a_locked_database_says_so_in_one_line; test_hw.py::DatabaseFailureTests.test_a_watcher_on_a_locked_database_says_so -->
-- A command says the task database "cannot be read": the file `db/hw.db` is damaged. The line ends with the `cp` command
-  that puts back the latest daily copy: the first attended `bin/hw start` of each day copies the database to
-  `.cache/db-backups/hw-<date>.db` once it passes SQLite's check, and then deletes the older copy, so one copy is kept.
-  A file that fails the check is not copied, and `start` says so. Work recorded since the copy was made is lost.
-  <!-- test: test_e2e_loop.py::DatabaseFailure.test_a_corrupt_database_gives_one_plain_line; test_e2e_loop.py::DatabaseFailure.test_the_daily_copy_restores_the_tasks; test_hw_coordinator.py::StartTests.test_start_makes_one_copy_a_day; test_hw_coordinator.py::StartTests.test_only_the_newest_copies_are_kept; test_hw_coordinator.py::StartTests.test_a_damaged_database_is_not_copied; test_hw_coordinator.py::StartTests.test_a_non_interactive_start_makes_no_copy -->
+- A command says the task database "cannot be read": the file `db/hw.db` is damaged, or it is gone while a daily copy
+  exists (no empty one is made in its place). The line ends with the `cp` command that puts back the latest daily copy:
+  the first attended `bin/hw start` of each day copies the database to `.cache/db-backups/hw-<date>.db` once it passes
+  SQLite's check, and then deletes all but the newest seven. A file that fails the check is not copied, and `start` says
+  so. Work recorded since the copy was made is lost.
+  <!-- test: test_hw.py::WatcherStateTests.test_a_missing_database_with_a_daily_copy_is_not_replaced_by_an_empty_one; test_e2e_loop.py::DatabaseFailure.test_a_corrupt_database_gives_one_plain_line; test_e2e_loop.py::DatabaseFailure.test_the_daily_copy_restores_the_tasks; test_hw_coordinator.py::StartTests.test_start_makes_one_copy_a_day; test_hw_coordinator.py::StartTests.test_only_the_newest_copies_are_kept; test_hw_coordinator.py::StartTests.test_a_damaged_database_is_not_copied; test_hw_coordinator.py::StartTests.test_a_non_interactive_start_makes_no_copy -->
 
 ## What you need
 
@@ -696,7 +697,8 @@ Herdwright's contract. Where any of the five is missing, nothing changes.
 <!-- test: test_hw_aidlc.py::DetectionTests.test_a_repo_with_the_five_skills_installed_at_user_level_is_aidlc; test_hw_aidlc.py::DetectionTests.test_with_any_of_the_five_missing_herdwrights_own_skills_apply; test_hw_aidlc.py::SkillTests.test_in_an_aidlc_worktree_each_hat_lists_the_aidlc_skill_and_not_the_overlapping_one; test_hw_aidlc.py::PlanPlaceTests.test_a_change_folder_plan_is_recorded_inside_the_worktree; test_hw_aidlc.py::PlanShapeTests.test_plan_check_accepts_an_aidlc_plan; test_hw_aidlc.py::GateTests.test_plan_check_and_the_build_gate_read_the_change_folder_plan; test_hw_aidlc.py::LayerTests.test_only_an_aidlc_workers_rules_carry_the_layer; test_hw_aidlc.py::LayerTests.test_the_layer_states_each_override -->
 
 Your profile holds `profile.md`, `rules.md` (your rules for workers), `lessons.md`, `knowledge/`, `config/`, `briefs/`,
-`db/` and `STATUS.md`. `bin/hw` reads `profile/` by default; set `HW_PROFILE_DIR` to point it at another profile, for
+`db/` and `STATUS.md`. git keeps nothing in `db/` (`db/.gitignore`, written by `bin/hw`), so a backup of the profile
+branch does not hold your tasks; the daily copies stay on this computer. `bin/hw` reads `profile/` by default; set `HW_PROFILE_DIR` to point it at another profile, for
 example a throwaway one for testing.
 <!-- test: test_hw_setup.py::SetupCase.test_a_profile_kept_elsewhere_is_found_through_its_variable -->
 
@@ -778,8 +780,7 @@ reason, otherwise.
   was, if `main` would then differ from your profile branch in a file it changed. Change folders
   (`ai-workspace/changes/`) never go to `main`: a commit that changes them is picked without them. To get others' improvements, update
   `main` (`git fetch && git branch -f main origin/main`, or pull in a separate worktree), then `git merge main` on your
-  profile branch. The merge gate reads verdicts from `profile/db/hw.db` in the checkout, so commit the profile before
-  a stash: `git stash` rolls the database back.
+  profile branch.
   <!-- test: test_hw_gates.py::CoreSyncCheckTests.test_check_lists_unsynced_core_commits_and_exits_1; test_hw_gates.py::MergeHookTests.test_merging_main_into_the_profile_branch_is_not_gated; test_hw_gates.py::CoreSyncMergeResolutionTests.test_apply_takes_the_resolution_of_a_merge_commit_for_a_conflicting_pick; test_hw_gates.py::CoreSyncMergeResolutionTests.test_apply_refuses_when_main_would_differ_outside_what_merge_commits_changed; test_hw_gates.py::CoreSyncLeftOutTests.test_a_mixed_commit_is_picked_without_its_change_folder; test_hooks.py::ReferenceTransaction.test_a_branch_that_does_not_move_is_not_gated -->
 - A PR that improves Herdwright is opened with `bin/hw-pr create --head <ref> --base <ref> -- <gh pr create arguments>`,
   which runs GitHub's own PR creation (`gh`) only when the full suite passed on the head's code (`bin/hw gate suite <checkout>` runs it in a
@@ -857,6 +858,20 @@ migrated or refused, never silently used. `profile/employees/` and the `employee
   on a task and a `token_caps` setting are ignored and left where they are. Answering a cap question still open only
   records the answer: send that task's workers on with `bin/hw prompt`.
   <!-- test: test_e2e_upgrade.py::UpgradedProfile.test_the_cap_field_and_flag_are_refused; test_e2e_upgrade.py::UpgradedProfile.test_a_task_with_a_stored_cap_starts_a_worker; test_e2e_upgrade.py::UpgradedProfile.test_a_stored_cap_raises_no_question_and_no_stop_prompt; test_e2e_upgrade.py::UpgradedProfile.test_an_answer_reaches_a_worker_of_a_task_with_a_stored_cap; test_e2e_upgrade.py::UpgradedProfile.test_a_profile_that_holds_the_cap_setting_starts_and_keeps_it; test_e2e_upgrade.py::UpgradedProfile.test_an_open_cap_question_is_recorded_and_prompts_nobody -->
+- **Your tasks leave git (December 2026).** The watcher's queue and memory moved into `db/hw.db`: the first command
+  imports the old files, stops a watcher of the old code and keeps the files as `*.imported`. git no longer picks up
+  `db/`, and seven daily copies are kept. A new profile needs nothing. A profile that already tracks the database keeps
+  committing it until it is untracked; for that, paste this to your coordinator:
+  "Untrack the profile database. In the Herdwright folder run these one at a time and stop at anything unexpected:
+  `sqlite3 profile/db/hw.db "VACUUM INTO 'profile/.cache/before-untrack.db'"`, `bin/hw start`,
+  `git diff --cached --quiet` (nothing else is staged), `git rm -r --cached --quiet profile/db`, then commit in my commit
+  format with the subject \"Stop tracking the profile database\". After it `git ls-files profile/db` prints nothing and
+  `sqlite3 profile/db/hw.db "PRAGMA quick_check; SELECT COUNT(*) FROM tasks"` prints ok and no fewer tasks."
+  Afterwards, checking out a profile commit from before this, or popping a stash made before it, silently overwrites the
+  live database, and another checkout of the profile loses its database when it pulls the removal. To restore the newest
+  daily copy, list them with `ls profile/.cache/db-backups`, then `cp profile/.cache/db-backups/hw-<date>.db profile/db/hw.db`
+  with the latest date.
+  <!-- test: test_hw.py::WatcherStateTests.test_an_old_profiles_files_are_imported_once; test_hw.py::WatcherStateTests.test_the_old_watcher_is_stopped_before_its_files_are_read; test_hw.py::WatcherStateTests.test_git_does_not_pick_the_database_up_again; test_hw.py::WatcherStateTests.test_the_database_survives_git_once_it_is_untracked; test_hw_coordinator.py::StartTests.test_only_the_newest_copies_are_kept -->
 - **Connector tools denied by name.** A profile from before the rename has no `worker.deny_tools` in
   `config/settings.json` (the old code kept that list in code), so its workers are denied only the
   built-in tools Herdwright turns off and may call a connector's write tools. `bin/hw start` warns when the setting is missing or empty; copy the

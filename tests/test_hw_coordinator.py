@@ -880,11 +880,13 @@ class StartTests(CoordinatorCase):
         return folder / "hw-2026-01-01.db"
 
     def test_only_the_newest_copies_are_kept(self):
-        """D2 (user, 2026-12-14): one copy; yesterday's is deleted once today's is made."""
+        """Seven daily copies (T536, user 2026-12-22): the eighth day's replaces the oldest."""
         self.settings({"runtime": "claude"})
-        self.old_copy()
+        first = self.old_copy()
+        for day in range(2, 8):
+            shutil.copy(first, first.with_name(f"hw-2026-01-0{day}.db"))
         self.start(env=self.CLAUDE, hook=[])
-        self.assertEqual(self.copies(), [self.today_copy()])
+        self.assertEqual(self.copies(), [f"hw-2026-01-0{day}.db" for day in range(2, 8)] + [self.today_copy()])
 
     def test_a_damaged_database_is_not_copied(self):
         """A file that opens but fails its check must never replace a good copy."""
@@ -1032,6 +1034,11 @@ class WakeTests(CoordinatorCase):
 
         return patch.object(self.z, "opencode_api", side_effect=api), calls
 
+    def queue_sql(self, statement):
+        with contextlib.closing(self.z.db()) as conn:
+            conn.execute(statement)
+            conn.commit()
+
     def test_a_receipt_is_kept_and_an_event_is_shown_again_once_a_turn_has_ended_with_it(self):
         """Not after five minutes but after the coordinator's session ended a turn with the wake in front of it,
         however long that turn ran; a wake typed into the pane has no message to follow and keeps the timer."""
@@ -1040,9 +1047,7 @@ class WakeTests(CoordinatorCase):
         self.z.queue_receipt(shown[1:], {"via": "herdr", "api_error": "HTTPError"})
         first, second = self.z.queue_pending()
         self.assertEqual((first["wake"], second["wake"]["via"]), ({"via": "api", "message": "msg_9"}, "herdr"))
-        with self.z.wake_queue() as q:
-            for e in q["events"]:
-                e["shown_at"] -= 3600  # an hour: a long turn is no reason to show it again
+        self.queue_sql("UPDATE wake_events SET shown_at = shown_at - 3600")  # an hour: a long turn is no reason to show it again
         running, calls = self.session_messages(("msg_10", "assistant"), ("msg_9", "user"), ("msg_8", "idle"))
         with running:  # the turn that took the wake in has not ended: only the typed wake's timer has run out
             (again,) = self.z.queue_represent(self.z.due_by_reply(self.RECORD))
@@ -1062,8 +1067,7 @@ class WakeTests(CoordinatorCase):
         with down:
             self.assertEqual(self.z.queue_represent(self.z.due_by_reply(self.RECORD)), [])
         ended, calls = self.session_messages(("msg_11", "idle"), ("msg_9", "user"))
-        with self.z.wake_queue() as q:
-            q["events"][0]["acked"] = True
+        self.queue_sql("UPDATE wake_events SET acked = 1")
         with ended:
             self.assertEqual(self.z.queue_represent(self.z.due_by_reply(self.RECORD)), [])
         self.assertEqual(calls, [])  # nothing waits: the server is not asked

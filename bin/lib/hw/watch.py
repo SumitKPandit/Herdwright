@@ -1,4 +1,61 @@
 # bin/hw part: watch. It runs inside bin/hw's own namespace (see PARTS there), not as a module of its own.
+class Look(sqlite3.Connection):
+    """The connection of one look, and the one place a look is saved: a commit writes, in one transaction, the records
+    made so far, the events in `found` not stored yet and what of `memory` changed. So the mark that says something was
+    told is never stored without what tells it (append the event's line before the commit), and a look that finds nothing
+    writes nothing. Commit before every call out of the process: the write lock is held only to write.
+    `memory`: the watcher's, by session id and `conductor`, `keep_awake`, `watching`. A failed or rolled back commit
+    forgets what was not stored, so the next look reads it again."""
+
+    memory = None  # until read_memory: db()'s own commits are plain ones
+
+    def read_memory(self):
+        self.stored = {r["key"]: r["value"] for r in self.execute("SELECT key, value FROM watch_memory WHERE key != 'turns'")}
+        self.memory, self.found, self.saved = {}, [], 0
+        self.rollback()  # no write to undo yet: it fills `memory` from what was read
+
+    def commit(self):
+        if self.memory is None:
+            return super().commit()
+        current = {str(key): json.dumps(value) for key, value in self.memory.items() if value}
+        changed = [(key, value) for key, value in current.items() if self.stored.get(key) != value]
+        gone = [(key,) for key in self.stored.keys() - current.keys()]
+        try:
+            if new := self.found[self.saved :]:
+                store_events(self, new)
+            if changed:
+                self.executemany("INSERT OR REPLACE INTO watch_memory VALUES (?,?)", changed)
+            if gone:
+                self.executemany("DELETE FROM watch_memory WHERE key=?", gone)
+            super().commit()
+        except BaseException:
+            self.rollback()
+            raise
+        self.stored, self.saved = current, len(self.found)
+
+    def rollback(self):
+        super().rollback()
+        if self.memory is not None:
+            del self.found[self.saved :]
+            self.memory.clear()
+            self.memory.update({int(key) if key.isdigit() else key: json.loads(value) for key, value in self.stored.items()})
+
+
+def deliver(due, record=None, pane=None):
+    """Print the events `due` picks (queue_due), wake the OpenCode coordinator of `record` with them, then mark them
+    shown: a watcher stopped in between shows them again and never loses one. Returns their lines."""
+    events = queue_due(due)
+    lines = [event_line(e) for e in events]
+    for line in lines:
+        print(line, flush=True)
+    if record and lines:
+        receipt = wake_coordinator(record, pane, lines)
+        queue_receipt(lines, receipt)
+        print(f"woke the coordinator: {json.dumps(receipt)}", flush=True)
+    queue_delivered(events)
+    return lines
+
+
 def cmd_watch(args):
     """Emit one line whenever a managed worker changes to a state that needs Herdwright's attention. Three ways to run it:
       watch            under the Monitor tool: prints events until stopped
@@ -32,18 +89,10 @@ def cmd_watch(args):
     if not claim_watcher():
         print(f"WATCH_ALREADY_RUNNING pid {watcher_alive()}: one watcher is enough; it will wake Herdwright.", flush=True)
         sys.exit(4)
-    again = [] if daemon else queue_represent()  # due ones only: the long-lived watcher's `start` lists them all itself
-    for line in again:
-        print(line, flush=True)
+    again = [] if daemon else deliver(due_by_turn)  # due ones only: the long-lived watcher's `start` lists them all itself
     if once and again:
         return True
-    saved, cut_state = read_state(WATCH_STATE_PATH, None)
-    prev = {int(k): v for k, v in saved.items()} if saved is not None else {}
-    first = saved is None
-    alerts_path = WATCH_STATE_PATH.with_name("watch-alerts.json")
-    saved_alerts, cut_alerts = read_state(alerts_path, {})
-    alerts = {int(k) if k.isdigit() else k: v for k, v in saved_alerts.items()}  # health alerts already reported, kept across runs
-    cut = [line for line in (cut_state, cut_alerts) if line]  # told in the first look's events
+    scanned = {}  # when each working session's screen was last read (scan_working): a timer, so not stored
     token_refreshed = -TOKEN_REFRESH_SECONDS
     awake = hwawake.Awake()
     while True:
@@ -64,10 +113,15 @@ def cmd_watch(args):
         if record and not server_alive(record):
             print("COORDINATOR GONE: its OpenCode server has stopped, so there is no session to wake. The watcher ends.", flush=True)
             return False
-        events, conn, cut = cut, None, []
+        conn = None
         live, active = {}, False
         try:
-            conn = db()
+            conn = db(Look)
+            conn.read_memory()  # what the last look stored; a session's entry goes once it is closed or failed
+            alerts, events = conn.memory, conn.found
+            for (sid,) in conn.execute("SELECT id FROM sessions WHERE status IN ('closed','failed')").fetchall():
+                alerts.pop(sid, None)
+            first = not alerts.get("watching")  # this profile's first watcher
             sessions = conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user')").fetchall()
             open_prs = conn.execute(OPEN_PRS).fetchall()
             tracked = bool(sessions or open_prs)
@@ -79,7 +133,7 @@ def cmd_watch(args):
             if why_not and not alerts.get("keep_awake"):
                 alerts["keep_awake"] = True  # told once, kept across runs
                 events.append(f"KEEP AWAKE: the computer cannot be held awake here ({why_not}), so it may sleep while workers run")
-            idle = set()  # sessions whose turn has ended at this look: their held answers go before a queued spawn
+            idle = set()  # sessions whose turn has ended at this look: the conductor may replace a handed-over build
             if time.monotonic() - token_refreshed >= TOKEN_REFRESH_SECONDS and tokens_wanted(sessions):
                 token_index(refresh=True)
                 token_refreshed = time.monotonic()
@@ -90,14 +144,16 @@ def cmd_watch(args):
                     key = s["id"]
                     if state in ("idle", "done"):
                         idle.add(key)
-                    for line in health_events(conn, s, a, state, alerts):
-                        events.append(line)
+                    events.extend(health_events(conn, s, a, state, alerts))
+                    conn.commit()
                     snapshot = {"state": state, "sequence": a.get("state_change_seq") if a else None}
-                    status_events(conn, s, alerts, events, not (state in ("idle", "done") and prev.get(key) == snapshot))
+                    before = alerts.get(key, {}).get("state")
+                    status_events(conn, s, alerts, events, not (state in ("idle", "done") and before == snapshot))
                     if gone := gone_events(conn, s, live, alerts):
-                        events += gone
+                        events.extend(gone)
+                        conn.commit()
                         continue
-                    if prev.get(key) != snapshot:
+                    if before != snapshot:
                         line = None
                         if not first and state in ("idle", "done", "blocked", "unknown", "gone"):
                             line = f"S{s['id']} T{s['task_id']} {s['agent']} → {state}"
@@ -120,17 +176,19 @@ def cmd_watch(args):
                                 if (live_agents().get(s["pane_id"]) or {}).get("state_change_seq") != snapshot["sequence"]:
                                     continue  # its turn moved on during the reads: judge them together next look
                                 line = settle_turn(conn, s, screen, alerts, line, snapshot["sequence"], recent, said)
-                                conn.commit()  # a block it recorded is stored with its announcement, like the status file's
                             hit = line and state not in ("idle", "done") and limit_line(screen)
                             if hit:
                                 line += f" · possible usage limit: {hit}"
                         if line:
                             events.append(line)
-                        prev[key] = snapshot
-                    if state == "working" and (line := scan_working(conn, s, alerts)):
+                        alerts.setdefault(key, {})["state"] = snapshot
+                        conn.commit()
+                    if state == "working" and (line := scan_working(conn, s, alerts, scanned)):
                         events.append(line)
+                    conn.commit()
                     if state in ("idle", "done") and not s["external"] and (line := deliver_answers(conn, s, snapshot["sequence"], alerts)):
                         events.append(line)
+                    conn.commit()
                     lapse = lapse_tick(s, state, snapshot["sequence"], alerts)
                     if lapse:
                         kind, text = lapse
@@ -138,17 +196,21 @@ def cmd_watch(args):
                             log_event(conn, s["task_id"], "auto", text)
                         else:
                             events.append(text)
+                    conn.commit()
                 except Exception as e:
                     print(f"watch error: S{s['id']}: {e}", file=sys.stderr, flush=True)
+                    conn.rollback()  # what it had not saved is read again
                     error = f"{type(e).__name__}: {e}"
                     seen = alerts.setdefault(s["id"], {})
                     seen["look_error"] = [error, seen["look_error"][1] + 1 if seen.get("look_error", [None])[0] == error else 1]
                     if seen["look_error"][1] == 2:  # told once, when it lasts: a passing failure is read again quietly
                         events.append(f"S{s['id']} T{s['task_id']} {s['agent']} · the watcher could not look at this session: {error}")
+                    conn.commit()
                 else:
                     alerts.get(s["id"], {}).pop("look_error", None)
             for s in open_prs:
                 events.extend(pr_events(conn, s, alerts))
+                conn.commit()
             events += hwconductor.tick(
                 conn,
                 alerts,
@@ -156,36 +218,30 @@ def cmd_watch(args):
                 idle=idle,
                 at_work=finished_at_work(conn),
                 free=lambda: slot_free(conn),
+                wakes=events,
             )
             if daemon:
-                events += standing_check(conn, live, alerts)
+                events.extend(standing_check(conn, live, alerts))
                 active = tracked or bool(conn.execute("SELECT 1 FROM tasks WHERE status='active'").fetchone())
-            first = False
+            alerts["watching"] = True
             conn.commit()
-            notify_new(conn)
+            if claude:
+                deliver_to_pane(pane, live, active, alerts)
+            conn.commit()
             conn.close()
         except Exception as e:  # keep the watch alive through transient failures
             print(f"watch error: {e}", file=sys.stderr, flush=True)
             if conn:
                 conn.close()  # rolls its work back now: a traceback can keep it alive, and with it the write lock
-        shown = queue_add(events, pending=claude)
-        shown += queue_represent(due_by_reply(record) if record else due_by_turn, pending=claude) if daemon else []
-        # What this look has seen is saved as soon as its events are queued, before the wake (a call that can take
-        # long): a watcher stopped in between would have its successor read the same reports and raise them again.
-        write_state(WATCH_STATE_PATH, prev)
-        write_state(alerts_path, alerts)
-        for line in shown:
-            print(line, flush=True)
-        if claude:
-            try:
-                deliver_to_pane(pane, live, active, alerts)
-            except Exception as e:
-                print(f"watch error: {e}", file=sys.stderr, flush=True)
-        if record and shown:
-            receipt = wake_coordinator(record, pane, shown)
-            queue_receipt(shown, receipt)
-            print(f"woke the coordinator: {json.dumps(receipt)}", flush=True)
-        if once and events:
+        shown = []
+        try:
+            if record:
+                shown = deliver(due_by_reply(record), record, pane)
+            elif not daemon:  # the kept watcher on Claude Code delivers through the turn-end hook or the pane, above
+                shown = deliver(lambda _, e: not e["shown"])
+        except sqlite3.Error as e:
+            print(f"watch error: {e}", file=sys.stderr, flush=True)
+        if once and shown:
             return True
         if kept and program_stamp() != program:
             print("the program changed (a merge or an update): the keeper starts this watcher again", flush=True)
@@ -229,7 +285,7 @@ def deliver_to_pane(pane, live, active, alerts, now=None):
     typed over; after BOX_HELD_SECONDS of it the user is notified, once."""
     now = time.time() if now is None else now
     seen = alerts.setdefault("pane", {})
-    events, status = queue_undelivered() + queue_lost(now), (live.get(pane) or {}).get("agent_status")
+    events, status = queue_due() + queue_lost(now), (live.get(pane) or {}).get("agent_status")
     if not (events and active) or hwlib.flock_held(WAITER_LOCK_PATH) or status not in ("idle", "done", "blocked"):
         seen.clear()
         return
@@ -265,7 +321,7 @@ def standing_check(conn, live, alerts, now=None):
     now = time.time() if now is None else now
     state = alerts.setdefault("standing", {})
     tasks = conn.execute("SELECT * FROM tasks ORDER BY id").fetchall()
-    on_user = {item["task"] for item in needs_input(conn)}
+    on_user = {item["task"] for item in needs_input(conn, tasks)}
     standing = [t for t in tasks if t["status"] == "active" and f"T{t['id']}" not in on_user]
     busy, seen, runs = False, [], {}
     for s in conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user') ORDER BY id").fetchall():
@@ -283,7 +339,11 @@ def standing_check(conn, live, alerts, now=None):
         [[t["id"], t["status"]] for t in tasks],
         seen,
     ]
-    if busy or not standing or state.get("mark") != mark:
+    if busy or not standing:  # nothing of this look is stored but the runs, so a look at work writes nothing
+        state.clear()
+        state.update({"runs": runs} if runs else {})
+        return []
+    if state.get("mark") != mark:
         state.clear()
         state.update(mark=mark, since=now, runs=runs)
         return []
@@ -314,7 +374,7 @@ def wait_for_events():
             if not holds_lock():
                 print(lock_lost_line(), flush=True)
                 return True
-            if events := queue_undelivered():
+            if events := queue_due():
                 print("\n".join(map(event_line, events)), flush=True)
                 queue_delivered(events, "hook")
                 return True
@@ -446,6 +506,7 @@ def finished_at_work(conn):
         if a["agent_status"] in ("idle", "done"):
             if block := parse_block(read_screen(s["agent"], "recent-unwrapped", 150)):
                 keep_notes(conn, s, block)
+                conn.commit()  # the next one's screen is read with no write open
         else:
             at_work.add(s["id"])
     return at_work
@@ -462,12 +523,14 @@ def gone_events(conn, s, live, alerts):
         seen.pop("gone_looks", None)
         seen.pop("gone_told", None)
         return []
-    seen["gone_looks"] = looks = seen.get("gone_looks", 0) + 1
-    if looks < GONE_LOOKS or seen.get("gone_told"):
+    if seen.get("gone_told"):
         return []
-    seen["gone_told"] = True
+    seen["gone_looks"] = looks = seen.get("gone_looks", 0) + 1
+    if looks < GONE_LOOKS:
+        return []
     conn.commit()  # cmd_close writes through a connection of its own
     code, out = hw_cli(["close", f"S{s['id']}", "keep-worktree", "keep-scratch"])
+    seen["gone_told"] = True  # with the line that tells it, at the caller's commit
     tag = f"S{s['id']} T{s['task_id']} {s['agent']} · GONE: its agent has been gone for {looks} looks"
     if code:
         return [f"{tag}, but the session could not be closed: {(out.strip().splitlines() or [f'exit {code}'])[0]}"]
@@ -477,8 +540,10 @@ def gone_events(conn, s, live, alerts):
 
 def health_events(conn, s, a, state, alerts):
     """Deterministic checks the watcher runs on every live session: no plan progress (while working, or idle on its
-    HW:WAITING past STALL_MINUTES: a hung background run never starts the worker's next turn, T425), a context that
-    was not compacted (compaction_check), long blocks."""
+    HW:WAITING past STALL_MINUTES: a hung background run never starts the worker's next turn, T425), a build's
+    hand-over (handover_check), long blocks."""
+    note_session_id(conn, s, a)  # the transcript's id, kept so the spend ledger can find it after the session closes
+    conn.commit()  # no write stays open over the worktree's walk and the hand-over's prompt
     out, seen = [], alerts.setdefault(s["id"], {})
     tag = f"S{s['id']} T{s['task_id']} {s['agent']}"
     now = datetime.now()
@@ -507,8 +572,7 @@ def health_events(conn, s, a, state, alerts):
     else:
         seen.pop("blocked_since", None)
         seen.pop("block_reminded", None)
-    note_session_id(conn, s, a)  # the transcript's id, kept so the spend ledger can find it after the session closes
-    if line := compaction_check(s, alerts):
+    if line := handover_check(conn, s, state, alerts):
         out.append(f"{tag} · {line}")
     return out
 
@@ -523,6 +587,30 @@ def hook_input():
         return json.loads(sys.stdin.read() or "{}") if not sys.stdin.isatty() else {}
     except ValueError:
         return {}
+
+
+def compaction_notice(data):
+    """The line that tells a terminal coordinator its context reached compaction_level(), or None. Once each time the
+    context grows past the level (a mark file remembers it was told). `data` is the hook's input: its `transcript_path` is this session's transcript, whose last model call's
+    context is the figure (hw-history)."""
+    level = compaction_level()
+    if not level:
+        return None
+    try:
+        context = history.last_context(history.read_claude_file(Path(data.get("transcript_path") or ""))) or 0
+    except history.Unreadable:
+        return None
+    if context < level:
+        COMPACTION_TOLD_PATH.unlink(missing_ok=True)
+        return None
+    if COMPACTION_TOLD_PATH.exists():
+        return None
+    COMPACTION_TOLD_PATH.parent.mkdir(parents=True, exist_ok=True)
+    COMPACTION_TOLD_PATH.touch()
+    return (
+        f"hw: this session's context is {context:,} tokens, past the {level:,} at which it is compacted: "
+        "tell the user to type /compact (in a terminal only they can)"
+    )
 
 
 def arm_ran_since(ts):
@@ -552,7 +640,8 @@ def cmd_hook(args):
       Every one of the first three has the long-lived watcher run (ensure_watcher), and so do `start` and hw-pretool.
       stop-guard  (Stop) blocks ending a turn with tracked work and no live watcher, once per stop (stop_hook_active),
                   and leaves the stamp that lets the coordinator arm one itself (hwlib.stop_guard_asked_path).
-      turn-start  (UserPromptSubmit) records that a turn of Herdwright is running."""
+      turn-start  (UserPromptSubmit) records that a turn of Herdwright is running, and tells a terminal coordinator
+                  whose context reached the compaction level to have the user type /compact (compaction_notice)."""
     mode = args[0] if args else ""
     if mode not in ("arm", "stop-guard", "turn-start", "session-start"):
         die("hook arm | hook stop-guard | hook turn-start | hook session-start [manual] [n]")
@@ -566,6 +655,8 @@ def cmd_hook(args):
                 ensure_watcher()
                 queue_turn_started()
                 remember_prompt(data)
+                if notice := compaction_notice(data):
+                    print(notice)
             return
         if not holds_lock():
             return

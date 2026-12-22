@@ -179,7 +179,7 @@ next look (T364). The Claude Code transcript's last text (`turn_text`, which `tu
 HW:WAITING) is read with the screen, before that re-check, and passed in: read later, a turn that ended in between
 would be judged by the next turn's text (T371). `cmd_spawn` commits the session row as `running` before it hands over the brief, so a look can
 see a worker idle before its first prompt; that raises nothing (`is_young`). The status file is read from a byte
-offset kept with a hash of the bytes before it (`status_read` in watch-alerts): a file rewritten with `>` no longer
+offset kept with a hash of the bytes before it (`status_read` in its `watch_memory` entry): a file rewritten with `>` no longer
 matches and is read again from its start; an old line count (`status_lines`) is turned into an offset once (T401).
 Lives in: `bin/lib/hw/watch.py: cmd_watch` — the look; `status_events, new_status_lines, status_blocks` — the status file;
 `settle_turn, turn_text, turn_wait, scan_working, parse_block, status_copy, block_known, record_block` — the screen at a turn's end; `lapse_tick, is_young` — no block;
@@ -195,15 +195,20 @@ test_a_turn_is_judged_by_its_own_text_when_the_next_turn_ends_after_the_recheck`
 test_a_status_file_rewritten_longer_is_read_from_its_start, test_a_line_count_kept_before_the_upgrade_is_not_read_again`
 
 ## The watcher survives a fault
-Rule (T399, from the T398 fault drill): the state files in `.cache` (`wake-queue.json`, `watch-state.json`,
-`watch-alerts.json`) are written whole (`write_state`: tmp + `os.replace`); one that cannot be parsed is moved to
-`<name>.corrupt`, its default used, and a `STATE FILE CUT` event says so (`read_state`; the wake queue's note goes
-in unshown, so the next reader shows it). Each session's look has its own `try`: a failure is told once
+Rule (T536): the wake queue (`wake_events`) and what the watcher remembers (`watch_memory`: by session id, `conductor`,
+`keep_awake`, `watching`, `turns`) are tables in `db/hw.db`. A look's connection is its save point (`Look`): one commit
+writes the records, the events found so far and the changed memory rows, so a mark saying something was told is never
+stored without what tells it. Append an event's line before the commit that stores its mark, and commit before every
+call out of the process (the write lock is held only to write). Events are stored as not shown, delivered, then marked
+(`deliver`), so a kill in between shows one again and loses none. A quiet look writes nothing (`scan_at` stays in the
+watcher's memory); a closed or failed session's memory is deleted, retired events after `KEPT_EVENT_DAYS`. The three
+JSON files of an older profile are imported once, at the first `db()` that finds one (`import_watcher_files`,
+`import_once`). Each session's look has its own `try`: a failure is told once
 (`look_error` in its alerts) when the same error comes on two looks in a row; the other sessions are still reported.
 The PR read runs `gh` with a time limit (`PR_READ_SECONDS`); a timeout reads as "could not be read".
-Lives in: `bin/lib/hw/settings.py: read_state, write_state, wake_queue, cmd_watch, pr_snapshot`.
-Checked by: `tests/test_hw.py: HwTests.test_a_cut_state_file_is_moved_aside_and_reported_once,
-test_a_cut_wake_queue_is_moved_aside_and_reported, test_one_failing_session_does_not_hide_the_others,
+Lives in: `bin/lib/hw/watch.py: Look, deliver, cmd_watch`; `bin/lib/hw/reports.py: queue_write, queue_due, queue_shown,
+store_events`; `bin/lib/hw/store.py: import_once, import_watcher_files`; `bin/lib/hwconductor.py: tick`; `pr_snapshot`.
+Checked by: `tests/test_hw.py: WatcherStateTests, HwTests.test_one_failing_session_does_not_hide_the_others,
 test_pr_snapshot_gives_up_on_a_hanging_gh`
 
 ## The watcher tells a fault
@@ -214,7 +219,7 @@ row is told once, and again when it can be read; a PR turning CONFLICTING (on th
 last known value) is told once per change. A lock file that cannot be parsed reads as `CORRUPT_LOCK`: held by an
 unknown session, so acquiring needs `--take-over` and every message says corrupt. `lock` waits at most
 `LOCK_GUARD_WAIT` for the guard and names the pid written in it (`LockGuardHeld`, which `start` reports as such, not as another
-session's lock, and calls itself read-only only when it does not hold the lock). The wake-queue guard still blocks.
+session's lock, and calls itself read-only only when it does not hold the lock).
 Lives in: `bin/lib/hw/watch.py: gone_events, cmd_watch, pr_events, read_lock, describe, require_lock, take_lock_guard, cmd_lock,
 cmd_start, live_agents`.
 Checked by: `tests/test_hw.py: HwTests.test_a_session_whose_agent_stays_gone_is_closed_with_one_event,
@@ -228,7 +233,7 @@ Rule: a working session, or one idle or done on its recorded HW:WAITING (`seen["
 run never starts its next turn), raises STALL after `STALL_MINUTES` awake minutes with no progress mark (its start or its own
 plan file's last change; an older plan never lengthens it). Time asleep is left out (T393): `time_asleep` reads the
 OS clocks since boot that count and skip sleep (macOS `CLOCK_MONOTONIC` - `CLOCK_UPTIME_RAW`, Linux `CLOCK_BOOTTIME` -
-`CLOCK_MONOTONIC`), kept per session in watch-alerts as `asleep_at` when a mark is first seen. No such clocks, a
+`CLOCK_MONOTONIC`), kept per session in `watch_memory` as `asleep_at` when a mark is first seen. No such clocks, a
 reboot since, or sleep before the watcher saw the mark: counted as wall time. A stall that lasts is told again every
 2 × `STALL_MINUTES` of wall time (`stall_at`, T401). A waiting one's line names the wait ("STALL: waiting on ...").
 Lives in: `bin/lib/hw/watch.py: health_events, time_asleep, seconds_asleep_since, output_files_since`.

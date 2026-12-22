@@ -17,22 +17,8 @@ def read_json(path, default):
         die(f"invalid JSON in {path}: {e}")
 
 
-def read_state(path, default):
-    """A state file the watcher keeps in .cache, and the line that tells Herdwright when it was cut short (a kill or a
-    full disk mid-write; else None): such a file is moved aside to <name>.corrupt and `default` used, so the watcher,
-    `start`, `ack` and the hooks run on instead of dying on it every time."""
-    try:
-        return json.loads(path.read_text()), None
-    except FileNotFoundError:
-        return default, None
-    except ValueError as e:
-        aside = path.with_name(path.name + ".corrupt")
-        os.replace(path, aside)
-        return default, f"STATE FILE CUT: {path.name} could not be read ({e}); moved aside to {aside} and started afresh"
-
-
 def write_state(path, data):
-    """Write a state file whole or not at all (renamed into place), so read_state never sees it half written."""
+    """Write a state file whole or not at all (renamed into place), so no reader sees it half written."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data))

@@ -322,12 +322,12 @@ class Waits(FakeCase):
     """How the end-to-end tests wait: a limit only catches a hang, so it counts time without progress."""
 
     def test_looks_that_keep_coming_are_not_a_hang(self):
-        state, over = self.w.profile / ".cache" / "watch-state.json", threading.Event()
-        state.parent.mkdir(parents=True, exist_ok=True)
+        looks, over = self.w.herdr / "looks", threading.Event()
 
         def look():
             while not over.wait(0.3):
-                state.write_text(f"{time.time()}")
+                with looks.open("a") as f:
+                    f.write(".")
 
         looking = threading.Thread(target=look)
         looking.start()

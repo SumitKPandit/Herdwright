@@ -3,7 +3,8 @@ HW_HOME = Path(__file__).resolve().parent.parent
 PROFILE_DIR = Path(os.environ.get("HW_PROFILE_DIR") or HW_HOME / "profile").expanduser().resolve()
 DB_PATH = PROFILE_DIR / "db" / "hw.db"
 DB_WAIT_SECONDS = 10  # how long a command waits for another process writing the database
-DB_COPIES_PATH = PROFILE_DIR / ".cache" / "db-backups"  # the daily copy (T400 D1: .cache is not committed)
+DB_COPIES_PATH = PROFILE_DIR / ".cache" / "db-backups"  # the daily copies (T400 D1: .cache is not committed)
+DB_COPIES = 7  # how many daily copies are kept (T536)
 STATUS_PATH = PROFILE_DIR / "STATUS.md"
 PROJECTS_PATH = PROFILE_DIR / "config" / "projects.json"
 CORE_WORKER_RULES = HW_HOME / "templates" / "worker-rules.md"
@@ -11,15 +12,18 @@ PROFILE_RULES = PROFILE_DIR / "rules.md"
 LOCK_PATH = PROFILE_DIR / ".cache" / "hw.lock"
 CLAUDE_CONFIG_PATH = PROFILE_DIR / "config" / "claude.json"
 OPENCODE_CONFIG_PATH = PROFILE_DIR / "config" / "opencode.json"
-WATCH_STATE_PATH = PROFILE_DIR / ".cache" / "watch-state.json"
 SPEND_LEDGER_PATH = PROFILE_DIR / "db" / "spend.jsonl"
+# the three files the watcher kept before the database did: imported once (import_watcher_files)
 WAKE_QUEUE_PATH = PROFILE_DIR / ".cache" / "wake-queue.json"
+WATCH_STATE_PATH = PROFILE_DIR / ".cache" / "watch-state.json"
+WATCH_ALERTS_PATH = PROFILE_DIR / ".cache" / "watch-alerts.json"
 WATCHER_PID_PATH = PROFILE_DIR / ".cache" / "watch.pid"
 WATCHER_LOCK_PATH = PROFILE_DIR / ".cache" / "watch.lock"
 WAITER_LOCK_PATH = PROFILE_DIR / ".cache" / "waiter.lock"  # held by the turn-end hook that waits to wake Herdwright
 AWAKE_PROBLEM_PATH = PROFILE_DIR / ".cache" / "awake-problem"  # why the keeper cannot hold the computer awake
 CLOSED_WORK_STAMP_PATH = PROFILE_DIR / ".cache" / "closed-work-check.stamp"  # the day the closed-work check last started
 ARM_STAMP_PATH = PROFILE_DIR / ".cache" / "hook-arm.stamp"  # touched by the Stop hook's arm step on every firing
+COMPACTION_TOLD_PATH = PROFILE_DIR / ".cache" / "compaction-told"  # a terminal coordinator was told its context reached the level
 
 RUNTIMES = ("claude", "opencode")  # an install runs on one of them, Herdwright and its workers alike: install_runtime()
 RUNTIME_NAMES = {"claude": "Claude Code", "opencode": "OpenCode"}
@@ -154,7 +158,20 @@ CREATE TABLE IF NOT EXISTS events (
   kind TEXT NOT NULL,
   text TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS notified (item TEXT PRIMARY KEY);  -- what waits on the user that they were told of (notify_new)
+CREATE TABLE IF NOT EXISTS wake_events (  -- the watcher's wake queue (bin/lib/hw/reports.py)
+  id INTEGER PRIMARY KEY AUTOINCREMENT,  -- an id is never used twice, also after its event is removed
+  ts TEXT NOT NULL,
+  text TEXT NOT NULL,
+  shown INTEGER NOT NULL DEFAULT 0,  -- how often Herdwright was shown it; 0: not yet
+  shown_at REAL NOT NULL DEFAULT 0,  -- epoch
+  due_turn INTEGER NOT NULL DEFAULT 0,  -- the turn count at which an un-acked event is shown again
+  acked INTEGER NOT NULL DEFAULT 0,
+  wake TEXT  -- JSON: the receipt of the prompt that woke an OpenCode coordinator with it
+);
+CREATE TABLE IF NOT EXISTS watch_memory (  -- what the watcher remembers between looks, and the turn count (`turns`)
+  key TEXT PRIMARY KEY,  -- a session id, `conductor`, `keep_awake`, `watching` or `turns`
+  value TEXT NOT NULL  -- JSON
+);
 """
 
 
@@ -384,11 +401,15 @@ def migrate_old_names():
     return notes + migrate_old_sync_ref() + old_variables_note()
 
 
-def db():
+def db(factory=sqlite3.Connection):
     require_profile()
     hwlib.refuse_old_database("hw")
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, timeout=DB_WAIT_SECONDS)
+    if not (ignore := DB_PATH.parent / ".gitignore").exists():  # git keeps none of what a program writes here (T536)
+        ignore.write_text("*\n")
+    if not DB_PATH.exists() and latest_copy():  # an empty one in its place would lose everything without a word
+        raise sqlite3.DatabaseError("it is missing")
+    conn = sqlite3.connect(DB_PATH, timeout=DB_WAIT_SECONDS, factory=factory)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
     task_cols = [r["name"] for r in conn.execute("PRAGMA table_info(tasks)")]
@@ -409,7 +430,89 @@ def db():
         if col not in cols:
             conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {decl}")
     hwlib.ensure_session_schema(conn)
+    conn.commit()  # what a migration wrote: the caller starts with no write open
+    import_watcher_files(conn)
     return conn
+
+
+def import_once(conn, paths, insert):
+    """Take an old profile's files into the database: `insert(conn, those of `paths` that are there)` in one transaction,
+    then each is renamed `<name>.imported`, never deleted. A stop in between imports them again, so `insert` adds
+    nothing twice."""
+    if found := [p for p in paths if p.exists()]:
+        with conn:
+            insert(conn, found)
+        for path in found:
+            aside = path.with_name(path.name + ".imported")
+            path.rename(aside if not aside.exists() else aside.with_name(f"{aside.name}-{int(time.time())}"))
+
+
+def import_watcher_files(conn):
+    """The wake queue and the watcher's memory of a profile from before the database held them."""
+    paths = (WAKE_QUEUE_PATH, WATCH_STATE_PATH, WATCH_ALERTS_PATH)
+    if not any(p.exists() for p in paths):
+        return
+    stop_old_watcher()
+    stop_old_waiter()
+    with open(WAKE_QUEUE_PATH.with_suffix(".guard"), "w") as guard:  # the lock the old code writes the queue under
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        import_once(conn, paths, insert_watcher_files)
+
+
+def stop_old_watcher():
+    """End a watcher of the old code: it writes the files nobody would read again. Only the holder of the watcher's lock
+    is signalled, by a pid above 0."""
+    deadline, stopped = time.monotonic() + 2, None  # 2 s for a watcher that just took the lock to write its pid
+    while (pid := watcher_alive()) and pid != os.getpid() and time.monotonic() < deadline:
+        if pid > 0 and pid != stopped:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
+            stopped, deadline = pid, time.monotonic() + DB_WAIT_SECONDS
+        time.sleep(0.05)
+
+
+def stop_old_waiter():
+    """End a turn-end hook of the old code that still waits: it reads and rewrites the queue file, and holds the lock
+    that keeps the new hook and the typed wake out. lsof names who has that lock's file open; only a `hook arm` is
+    signalled."""
+    if not hwlib.flock_held(WAITER_LOCK_PATH):
+        return
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):  # no lsof: it ends once no work is tracked
+        opened = subprocess.run([shutil.which("lsof") or "/usr/sbin/lsof", "-t", str(WAITER_LOCK_PATH)], capture_output=True, text=True, timeout=10)
+        for pid in map(int, opened.stdout.split()):
+            command = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout
+            if pid != os.getpid() and command.rstrip().endswith("hook arm"):
+                os.kill(pid, signal.SIGTERM)
+
+
+def insert_watcher_files(conn, paths):
+    read = {}
+    for path in paths:
+        try:
+            read[path] = json.loads(path.read_text())
+        except ValueError as e:  # cut short by a kill or a full disk: said once, and the rest is imported
+            said = f"STATE FILE CUT: {path.name} could not be read ({e}); kept as {path.name}.imported"
+            conn.execute("INSERT INTO wake_events(ts, text) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM wake_events WHERE text=?)", (now(), said, said))
+    queue, state, alerts = (read.get(p, {}) for p in (WAKE_QUEUE_PATH, WATCH_STATE_PATH, WATCH_ALERTS_PATH))
+    conn.executemany(
+        "INSERT OR IGNORE INTO wake_events(id, ts, text, shown, shown_at, due_turn, acked, wake) VALUES (?,?,?,?,?,?,?,?)",
+        [
+            (e["id"], e["ts"], e["text"], 0 if e.get("pending") else e.get("shown", 0), e.get("shown_at", 0), e.get("due_turn", 0), e["acked"],
+             json.dumps(e["wake"]) if e.get("wake") else None)
+            for e in queue.get("events", [])
+        ],
+    )  # fmt: skip
+    if queue:  # the next id and the turn count carry on
+        conn.execute("INSERT INTO sqlite_sequence SELECT 'wake_events', 0 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='wake_events')")
+        conn.execute("UPDATE sqlite_sequence SET seq=MAX(seq, ?) WHERE name='wake_events'", (queue.get("next", 1) - 1,))
+    memory = dict(alerts)
+    for sid, snapshot in state.items():
+        memory[sid] = memory.get(sid, {}) | {"state": snapshot}
+    if WATCH_STATE_PATH in read:
+        memory["watching"] = True  # not this profile's first watcher
+    if queue:
+        memory["turns"] = {"turn": queue.get("turn", 0), "running": queue.get("running", True)}
+    conn.executemany("INSERT OR IGNORE INTO watch_memory VALUES (?,?)", [(key, json.dumps(value)) for key, value in memory.items()])
 
 
 def latest_copy():
@@ -430,9 +533,9 @@ def database_failure(error):
 
 
 def keep_daily_copy():
-    """On the first start of a day, copy the database once it passes its check, then delete every older copy: one
-    copy is kept (T400 D2, user 2026-12-14). A file that fails its check is not copied, so a good copy is never lost.
-    Returns the start note when no copy could be made."""
+    """On the first start of a day, copy the database once it passes its check, then delete all but the newest
+    DB_COPIES. A file that fails its check is not copied, so a good copy is never lost. Returns the start note when no
+    copy could be made."""
     today = DB_COPIES_PATH / f"hw-{datetime.now():%Y-%m-%d}.db"
     if today.exists():
         return []
@@ -454,9 +557,8 @@ def keep_daily_copy():
             f"{latest_copy() or 'none'}. Reason: {check}. Tell the user."
         ]
     partial.replace(today)
-    for old in DB_COPIES_PATH.glob("hw-*.db"):
-        if old != today:
-            old.unlink()
+    for old in sorted(DB_COPIES_PATH.glob("hw-*.db"))[:-DB_COPIES]:  # named by date: the oldest first
+        old.unlink()
     return []
 
 

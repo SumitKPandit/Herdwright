@@ -130,25 +130,22 @@ def status_blocks(lines):
 
 def status_events(conn, s, alerts, events, turn_open=True):
     """Record the blocks of the lines a worker has appended to its status file since the last look and add their
-    events to `events`, each as soon as it is stored. Its asking counts for status_copy only while `turn_open`: a
-    line read after the watcher settled its turn would pair with the next turn's block and swallow it."""
-    seen = alerts.setdefault(s["id"], {})
-    mark = {key: seen[key] for key in ("status_lines", "status_read") if key in seen}
+    events to `events`. One read of the file is saved whole (the offset, every block's records and events): a failure
+    rolls all of it back, so the next look reads these lines again. A block's asking counts for status_copy only while
+    `turn_open`: a line read after the watcher settled its turn would pair with the next turn's block and swallow it."""
     try:
         for block in status_blocks(new_status_lines(s, alerts)):
             alerts[s["id"]]["nudges"] = 0
             alerts[s["id"]].pop("lapse", None)
             report = report_block(conn, s, block, asked_again(conn, s, block, alerts[s["id"]], from_status=True), alerts)
-            conn.commit()  # stored and announced together: a later failure of this look keeps both
             if turn_open and block["kind"] in ("QUESTION", "BLOCKED"):  # this turn's asking, for status_copy
                 asked = alerts[s["id"]].setdefault("status_asked", {})
                 asked[block["kind"]] = asked.get(block["kind"], 0) + len(block["items"])
             if report:
                 events.append(f"S{s['id']} T{s['task_id']} {s['agent']} · status file: HW:{block['kind']}\n{report}")
+        conn.commit()
     except Exception:
-        for key in ("status_lines", "status_read"):  # not stored: the next look reads these lines again
-            alerts[s["id"]].pop(key, None)
-        alerts[s["id"]].update(mark)
+        conn.rollback()
         raise
 
 
@@ -226,6 +223,7 @@ def record_block(conn, s, block, again=()):
         return f"HW:{block['kind']}\n" + "\n".join(out) if out else None
     f = block["fields"]
     summary = f.get("Summary", "").strip()
+    tokens = done_tokens_line(conn, s)  # computed before the writes: it reads the transcripts
     if not conn.execute("SELECT 1 FROM events WHERE task_id=? AND kind='done' AND text=?", (tid, summary)).fetchone():
         log_event(conn, tid, "done", summary or "(no summary)")
     keep_notes(conn, s, block)
@@ -243,7 +241,7 @@ def record_block(conn, s, block, again=()):
         else:
             conn.execute("UPDATE tasks SET status='pr_open' WHERE id=? AND status IN ('active','waiting_user','in_review')", (tid,))
     out.append(f"QA: {qa or '(missing)'}")
-    out.append(done_tokens_line(conn, s))
+    out.append(tokens)
     if problem := hwlib.session_plan_problem(s):
         out.append(f"DONE with an incomplete plan: {problem}; send it back to finish the plan before review or QA")
     elif s["hat"] == hwlib.PLAN_HAT:
@@ -379,15 +377,15 @@ def settle_turn(conn, s, screen, alerts, line, seq, recent, said):
     return None
 
 
-def scan_working(conn, s, alerts):
+def scan_working(conn, s, alerts, scanned):
     """A worker can print an HW block and keep working (e.g. it waits on a background workflow), so the turn
     never ends and no idle/done event fires. Every WORKING_SCAN seconds look at the screen of working workers;
     a block that differs from the last one seen and is unchanged since the previous scan (so not half-printed)
     is recorded and returned as an event."""
-    seen = alerts.setdefault(s["id"], {})
-    if time.time() - seen.get("scan_at", 0) < WORKING_SCAN:
+    if time.time() - scanned.get(s["id"], 0) < WORKING_SCAN:
         return None
-    seen["scan_at"] = time.time()
+    scanned[s["id"]] = time.time()
+    seen = alerts.setdefault(s["id"], {})
     block = parse_block(read_screen(s["agent"], "recent-unwrapped", 150))
     if not block or block["kind"] == "WAITING" or block["fingerprint"] == seen.get("block"):  # a wait ends a turn
         seen.pop("pending", None)
@@ -428,7 +426,7 @@ def pr_events(conn, s, alerts):
             return []
         out = [
             f"{tag} cannot be read: gh failed on {PR_UNREAD_LOOKS} looks in a row (about "
-            f"{PR_UNREAD_LOOKS * PR_POLL_SECONDS // 60} min); its merge, reviews and checks go unseen until it can{hwpr.setup_hint()}"
+            f"{PR_UNREAD_LOOKS * PR_POLL_SECONDS // 60} min); its merge, reviews and checks go unseen until it can"
         ]
         log_event(conn, s["task_id"], "pr", out[0])
         return out
@@ -518,7 +516,6 @@ def deliver_answers(conn, s, seq, alerts):
         return None
     seen["answers_failed"] = seq
     conn.execute(f"UPDATE questions SET delivered_at=NULL WHERE id IN ({','.join('?' * len(taken))})", [q["id"] for q in taken])
-    conn.commit()  # given back now: an error later in this look must not leave them marked as given
     return (
         f"S{s['id']} T{s['task_id']} {s['agent']} · the answers to {ids} could not be prompted to it ({error.strip()[:200]}): "
         "they stay recorded for `hw-employee answers`; read its screen"
@@ -528,129 +525,144 @@ def deliver_answers(conn, s, seq, alerts):
 _watcher_lock = None  # held open for the life of this watcher; the kernel drops it when the process dies
 
 
+# The wake queue: what the watcher has for Herdwright, in the database, so it survives any process. An event nobody has
+# been shown (`shown` 0) is due at once and no turn's end retires it.
+# Claude Code: `turn` (queue_turns) counts Herdwright's finished turns and `running` says one has started since the last
+# counted (`hook turn-start` on a prompt, or a wake this queue delivered); a Stop counts only then, so a second Stop of
+# the same turn (another Stop hook blocked the first) does not. `due_turn` is the count at which an un-acked event is
+# shown again: one turn on when it reached an idle Herdwright (the turn its wake starts), two when a turn was running
+# (it is read only in the next one). OpenCode: `wake` is the receipt of the long-lived watcher's last prompt for it
+# (wake_coordinator); `shown_at` is when it was last shown (epoch).
+
 MAX_SHOWS = 3  # an un-acked wake is shown again until it has been shown this many times
 REPRESENT_SECONDS = 300  # OpenCode, a wake typed into the pane (no message id to follow): shown again this long after it was last shown
 REPLY_WINDOW = 50  # the coordinator's latest messages read to find the turn's end that follows a wake (newest first)
+KEPT_EVENT_DAYS = 7  # how long a retired event is kept
+
+
+def queue_turns(conn):
+    row = conn.execute("SELECT value FROM watch_memory WHERE key='turns'").fetchone()
+    return json.loads(row[0]) if row else {"turn": 0, "running": True}  # before turns were counted: the first Stop counts
 
 
 @contextlib.contextmanager
-def wake_queue():
-    """The durable wake queue, under a file lock because the watcher appends while Herdwright acks. Changes are saved
-    on exit. {"next": n, "turn": t, "running": bool, "events": [{"id", "ts", "text", "shown", "shown_at", "due_turn",
-    "acked", "wake"}]}.
-    Claude Code: `turn` counts Herdwright's finished turns and `running` says one has started since the last counted
-    (`hook turn-start` on a prompt, or a wake this queue delivered); a Stop counts only then, so a second Stop of the
-    same turn (another Stop hook blocked the first) does not. `due_turn` is the count at which an un-acked event is
-    shown again: one turn on when it reached an idle Herdwright (the turn its wake starts), two when a turn was running
-    (it is read only in the next one). OpenCode: `wake` is the receipt of the long-lived watcher's last prompt for it
-    (wake_coordinator); `shown_at` is when it was last shown (epoch)."""
-    WAKE_QUEUE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with open(WAKE_QUEUE_PATH.with_suffix(".guard"), "w") as guard:
-        fcntl.flock(guard, fcntl.LOCK_EX)
-        q, cut = read_state(WAKE_QUEUE_PATH, {"next": 1, "events": []})
-        q.setdefault("turn", 0)
-        q.setdefault("running", True)  # a queue from before turns were counted: the first Stop counts
-        if cut:  # never shown: due at once, so whoever reads the queue next shows it
-            q["events"].append({"id": q["next"], "ts": now(), "text": cut, "shown": 0, "acked": False})
-            q["next"] += 1
-        yield q
-        write_state(WAKE_QUEUE_PATH, q)
+def queue_write():
+    """One write of the wake queue, under the database's write lock: (connection, the turn count). A count that changed
+    is saved with it."""
+    with contextlib.closing(db()) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        turns = queue_turns(conn)
+        before = dict(turns)
+        yield conn, turns
+        if turns != before:
+            conn.execute("INSERT OR REPLACE INTO watch_memory VALUES ('turns', ?)", (json.dumps(turns),))
+        conn.commit()
 
 
-def mark_shown(q, e):
-    """Mark `e` as shown to Herdwright now; a shown event wakes Herdwright, so a turn runs from here on."""
-    e["shown_at"], e["due_turn"] = time.time(), q["turn"] + (2 if q["running"] else 1)
+def queue_events(conn, where):
+    rows = conn.execute(f"SELECT * FROM wake_events WHERE {where} ORDER BY id")
+    return [dict(r) | {"wake": json.loads(r["wake"]) if r["wake"] else None} for r in rows]
 
 
-def queue_add(lines, pending=False):
-    """Append actionable events to the queue; returns them as `[E<id>] text` lines. `pending`: Herdwright was not woken
-    with them yet (the long-lived watcher on Claude Code): whoever does it calls queue_delivered, and no turn's end
-    retires one before that."""
+def queue_prune(conn):
+    """Remove the retired events that are old: the write that retires also forgets."""
+    conn.execute("DELETE FROM wake_events WHERE acked=1 AND ts < ?", (f"{datetime.now() - timedelta(days=KEPT_EVENT_DAYS):%Y-%m-%d %H:%M}",))
+
+
+def store_events(conn, lines):
+    """Add events nobody has been shown yet: the watcher shows each at its next look."""
+    conn.executemany("INSERT INTO wake_events(ts, text) VALUES (?,?)", [(now(), text) for text in lines])
+
+
+def next_due_turn(turns):
+    return turns["turn"] + (2 if turns["running"] else 1)
+
+
+def queue_add(lines):
+    """Append events the caller shows itself, or whose turn is running; returns them as `[E<id>] text` lines."""
     out = []
-    with wake_queue() as q:
+    with queue_write() as (conn, turns):
         for text in lines:
-            e = {"id": q["next"], "ts": now(), "text": text, "shown": 1, "acked": False} | ({"pending": True} if pending else {})
-            mark_shown(q, e)
-            q["events"].append(e)
-            out.append(f"[E{q['next']}] {text}")
-            q["next"] += 1
-        q["running"] = q["running"] or bool(lines and not pending)
+            cur = conn.execute(
+                "INSERT INTO wake_events(ts, text, shown, shown_at, due_turn) VALUES (?,?,1,?,?)", (now(), text, time.time(), next_due_turn(turns))
+            )
+            out.append(f"[E{cur.lastrowid}] {text}")
+        turns["running"] = turns["running"] or bool(lines)
     return out
 
 
 def queue_turn_started():
     """A turn of Herdwright started (`hook turn-start`, on the user's prompt)."""
-    with wake_queue() as q:
-        q["running"] = True
+    with queue_write() as (_, turns):
+        turns["running"] = True
 
 
 def queue_end_turn(ack=False):
     """A Stop: counts as the end of a turn only when a turn start was recorded since the last one counted. With `ack`
-    (the arm hook, T477 D2) the events that turn had in front of it are retired: those due by its count (due_by_turn),
-    so one delivered while it ran waits for the turn that reads it."""
-    with wake_queue() as q:
-        if q["running"]:
-            q["turn"], q["running"] = q["turn"] + 1, False
-            for e in q["events"]:
-                e["acked"] = e["acked"] or (ack and due_by_turn(q, e))
+    (the arm hook, T477 D2) the events that turn had in front of it are retired: those due by its count, so one delivered
+    while it ran waits for the turn that reads it."""
+    with queue_write() as (conn, turns):
+        if turns["running"]:
+            turns["turn"], turns["running"] = turns["turn"] + 1, False
+            if ack:
+                conn.execute("UPDATE wake_events SET acked=1 WHERE shown>0 AND due_turn<=?", (turns["turn"],))
+            queue_prune(conn)
 
 
-def due_by_turn(q, e):
-    return not e.get("pending") and q["turn"] >= e.get("due_turn", 0)  # an event from before turns were counted is due at once
+def due_by_turn(turns, e):
+    return not e["shown"] or turns["turn"] >= e["due_turn"]
 
 
-def queue_represent(due=due_by_turn, pending=False):
-    """Un-acked events to show again (a handling turn that crashed, hit a limit or forgot never acked them), read
-    under the queue's lock at the moment of the call, so an ack that landed before it wins. `due(q, e)` decides which:
-    by Herdwright's turns (Claude Code, see wake_queue) or by its OpenCode session (due_by_reply). Each is shown at most
-    MAX_SHOWS times in total, so a forgotten ack can't wake Herdwright forever; `hw start` lists them regardless."""
-    with wake_queue() as q:
-        again = [e for e in q["events"] if not e["acked"] and e["shown"] < MAX_SHOWS and due(q, e)]
-        for e in again:
-            e["shown"] += 1
-            mark_shown(q, e)
-            if pending:
-                e["pending"] = True
-        q["running"] = q["running"] or bool(again and not pending)
-        return [event_line(e) for e in again]
+def queue_due(due=due_by_turn):
+    """The un-acked events to show now, each at most MAX_SHOWS times in total, so a forgotten ack can't wake Herdwright
+    forever (`hw start` lists them regardless). `due(turns, e)` decides which: by Herdwright's turns (Claude Code) or by
+    its OpenCode session (due_by_reply). Writes nothing: queue_delivered marks them once they are delivered."""
+    with contextlib.closing(db()) as conn:
+        turns = queue_turns(conn)
+        return [e for e in queue_events(conn, f"acked=0 AND shown<{MAX_SHOWS}") if due(turns, e)]
 
 
 def event_line(e):
-    """A queued event as Herdwright is shown it."""
-    again = f"(again, un-acked since {e['ts']}) " if e["shown"] > 1 else ""
+    """A queued event as Herdwright is shown it (`e` as read before it was marked)."""
+    again = f"(again, un-acked since {e['ts']}) " if e["shown"] else ""
     return f"[E{e['id']}] {again}{e['text']}"
-
-
-def queue_undelivered():
-    return [e for e in queue_pending() if e.get("pending")]
 
 
 def queue_lost(at):
     """Un-acked events Herdwright was woken with that no turn's end has followed REPRESENT_SECONDS later (`at`: the time
     now): the turn died with them. Not those already woken with a second time."""
-    with wake_queue() as q:
+    with contextlib.closing(db()) as conn:
+        turns = queue_turns(conn)
         return [
             e
-            for e in q["events"]
-            if not (e["acked"] or e.get("pending"))
-            and (wake := e.get("wake") or {}).get("turn") == q["turn"]
-            and not wake.get("again")
-            and at - e["shown_at"] >= REPRESENT_SECONDS
+            for e in queue_events(conn, "acked=0 AND shown>0")
+            if (wake := e["wake"] or {}).get("turn") == turns["turn"] and not wake.get("again") and at - e["shown_at"] >= REPRESENT_SECONDS
         ]
 
 
-def queue_delivered(events, via):
-    """Herdwright was woken with `events` (`via` the turn-end hook, or typed into its pane): a turn runs from here on."""
-    ids = {e["id"] for e in events}
-    with wake_queue() as q:
+def queue_delivered(events, via=None):
+    """Herdwright was woken with `events` (as queue_due or queue_lost read them), so a turn runs from here on. `via`, the
+    turn-end hook or typed into its pane (Claude Code), is kept with the turn count, for queue_lost."""
+    if not events:
+        return
+    with queue_write() as (conn, turns):
         if via == "pane":  # typed into an idle pane: a turn still counted as running died
-            q["running"] = False
-        for e in q["events"]:
-            if e["id"] in ids:
-                again = not e.pop("pending", None)  # it was delivered before (queue_lost)
-                e["wake"] = {"via": via, "at": now(), "turn": q["turn"]} | ({"again": True} if again else {})
-                mark_shown(q, e)
-        q["running"] = True
+            turns["running"] = False
+        for e in events:
+            conn.execute("UPDATE wake_events SET shown=shown+1, shown_at=?, due_turn=? WHERE id=?", (time.time(), next_due_turn(turns), e["id"]))
+            if via:
+                again = bool(e["shown"]) and not due_by_turn(turns, e)  # delivered before, and lost
+                wake = {"via": via, "at": now(), "turn": turns["turn"]} | ({"again": True} if again else {})
+                conn.execute("UPDATE wake_events SET wake=? WHERE id=?", (json.dumps(wake), e["id"]))
+        turns["running"] = True
+
+
+def queue_represent(due=due_by_turn):
+    """Un-acked events to show again (a handling turn that crashed, hit a limit or forgot never acked them), marked as
+    shown: their lines."""
+    events = queue_due(due)
+    queue_delivered(events)
+    return [event_line(e) for e in events]
 
 
 def due_by_reply(record):
@@ -686,16 +698,14 @@ def due_by_reply(record):
 
 def queue_receipt(lines, receipt):
     """Keep `receipt` (wake_coordinator) on the queued events among `lines`."""
-    ids = {int(m.group(1)) for line in lines if (m := re.match(r"\[E(\d+)\]", line))}
-    with wake_queue() as q:
-        for e in q["events"]:
-            if e["id"] in ids:
-                e["wake"] = receipt
+    ids = [int(m.group(1)) for line in lines if (m := re.match(r"\[E(\d+)\]", line))]
+    with contextlib.closing(db()) as conn, conn:
+        conn.executemany("UPDATE wake_events SET wake=? WHERE id=?", [(json.dumps(receipt), i) for i in ids])
 
 
 def queue_pending():
-    with wake_queue() as q:
-        return [e for e in q["events"] if not e["acked"]]
+    with contextlib.closing(db()) as conn:
+        return queue_events(conn, "acked=0")
 
 
 def cmd_ack(args):
@@ -705,13 +715,13 @@ def cmd_ack(args):
     require_profile()
     require_lock()
     wanted = {int(a.lstrip("Ee")) for a in args if a != "--all"}
-    with wake_queue() as q:
-        hit = [e for e in q["events"] if not e["acked"] and ("--all" in args or e["id"] in wanted)]
-        for e in hit:
-            e["acked"] = True
-        left = sum(not e["acked"] for e in q["events"])
-        missing = wanted - {e["id"] for e in q["events"]}
-    if missing:
+    with queue_write() as (conn, _):
+        events = dict(conn.execute("SELECT id, acked FROM wake_events").fetchall())
+        hit = [i for i, acked in events.items() if not acked and ("--all" in args or i in wanted)]
+        conn.executemany("UPDATE wake_events SET acked=1 WHERE id=?", [(i,) for i in hit])
+        queue_prune(conn)
+        left = sum(not acked for acked in events.values()) - len(hit)
+    if missing := wanted - set(events):
         die(f"no such wake event: {', '.join(f'E{i}' for i in sorted(missing))}")
     print(f"acked {len(hit)}; {left} still un-acked")
 

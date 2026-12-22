@@ -460,8 +460,7 @@ class Watch(LoopCase):
         s = self.w.started(BRANCH, turns=[[{"block": "WAITING", "text": "the full test suite, in the background"}]])
         self.w.age_sessions()  # no longer new: an idle worker with no block would be nudged
         self.assertNotIn("[E", self.w.watch_ticks(3))
-        alerts = json.loads((self.w.profile / ".cache" / "watch-alerts.json").read_text())
-        self.assertNotIn("lapse", alerts[str(s["session"]).lstrip("S")])  # no nudge is pending either
+        self.assertNotIn("lapse", self.w.remembered(s["session"]))  # no nudge is pending either
         self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 1)  # the brief only
         self.assertEqual((self.w.wakes(), self.w.rows("SELECT id FROM questions")), ([], []))
         self.assertEqual(self.w.events("waiting"), ["S1 waiting: the full test suite, in the background"])

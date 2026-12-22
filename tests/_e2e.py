@@ -7,7 +7,6 @@ real herdr or the network: the environment of every command is built from scratc
 
 import atexit
 import contextlib
-import fcntl
 import json
 import os
 import re
@@ -170,6 +169,7 @@ class World:
             HW_PROFILE_DIR=str(self.profile),
             FAKE_HERDR_DIR=str(self.herdr),
             FAKE_AGENT_SCRIPT=str(self.script_path),
+            FAKE_LOOKS=str(self.herdr / "looks"),
             **({} if self.daemon else {"FAKE_NO_WATCHER": "1"}),
             **({"FAKE_WATCH_SECONDS": str(self.watch_seconds)} if self.watch_seconds else {}),
             **({"FAKE_PROGRAM_DIR": str(self.program_dir)} if self.program_dir else {}),
@@ -363,16 +363,18 @@ class World:
             self.case.fail(f"the watcher reported nothing in {e.timeout} s; it printed:\n{e.stdout or ''}{e.stderr or ''}")
 
     def watch_state_changes(self, count, running=None, timeout=HANG_SECONDS):
-        """Wait until the watcher has finished `count` more looks at the sessions (it saves its state after each).
+        """Wait until the watcher has finished `count` more looks at the sessions. The harness counts each look as it
+        begins (fakes/run_hw.py; a quiet look writes nothing to see), so one has finished once the next has begun.
         The limit is for the time without a look, not for all of them: looks that keep coming are not a hang."""
-        state = self.profile / ".cache" / "watch-state.json"
-        stamp = lambda: state.stat().st_mtime_ns if state.exists() else 0  # noqa: E731
-        seen, last, deadline = 0, stamp(), time.time() + timeout
-        while seen < count and (running is None or running.poll() is None):
+        looks = self.herdr / "looks"
+        begun = lambda: looks.stat().st_size if looks.exists() else 0  # noqa: E731
+        first = last = begun()
+        deadline = time.time() + timeout
+        while last < first + count + 1 and (running is None or running.poll() is None):
             self.case.assertLess(time.time(), deadline, "the watcher did not look in time")
             time.sleep(0.02)
-            if stamp() != last:
-                seen, last, deadline = seen + 1, stamp(), time.time() + timeout
+            if begun() != last:
+                last, deadline = begun(), time.time() + timeout
 
     def watch_ticks(self, ticks=3, coordinator=None):
         """Let a watcher look at every session `ticks` times, then stop it. Returns what it printed."""
@@ -440,26 +442,22 @@ class World:
             self.case.assertLess(time.time(), deadline, f"waited {HANG_SECONDS} s for {what}")
             time.sleep(0.05)
 
+    def sql(self, statement, *args):
+        """Write the record directly, to stand in for waiting; returns the statement's rows."""
+        with contextlib.closing(sqlite3.connect(self.profile / "db" / "hw.db", timeout=HANG_SECONDS)) as conn, conn:
+            return conn.execute(statement, args).fetchall()
+
     def age_wakes(self, seconds=600):
         """Stand in for waiting: time passes since each event was last shown (a wake typed into the pane is shown
         again five minutes on; one admitted by the server only once a turn has ended with it)."""
-        path = self.profile / ".cache" / "wake-queue.json"
-        with open(path.with_suffix(".guard"), "w") as guard:  # the lock `bin/hw` takes around the queue
-            fcntl.flock(guard, fcntl.LOCK_EX)
-            queue = json.loads(path.read_text())
-            for event in queue["events"]:
-                event["shown_at"] -= seconds
-            path.write_text(json.dumps(queue))
+        self.sql("UPDATE wake_events SET shown_at = shown_at - ?", seconds)
 
     def turns_pass(self, turns=2):
         """Stand in for the coordinator's turns (Claude Code: its prompt hook and Stop hook count them): `turns` whole
-        turns end, so an un-acked event is due to be shown again (bin/hw wake_queue)."""
-        path = self.profile / ".cache" / "wake-queue.json"
-        with open(path.with_suffix(".guard"), "w") as guard:  # the lock `bin/hw` takes around the queue
-            fcntl.flock(guard, fcntl.LOCK_EX)
-            queue = json.loads(path.read_text())
-            queue["turn"], queue["running"] = queue.get("turn", 0) + turns, False
-            path.write_text(json.dumps(queue))
+        turns end, so an un-acked event is due to be shown again (bin/hw queue_end_turn)."""
+        kept = self.sql("SELECT value FROM watch_memory WHERE key='turns'")
+        counted = (json.loads(kept[0][0])["turn"] if kept else 0) + turns
+        self.sql("INSERT OR REPLACE INTO watch_memory VALUES ('turns', ?)", json.dumps({"turn": counted, "running": False}))
 
     def rest(self, name="hw"):
         """A coordinator's turn ends: it is idle, as herdr reports its runtime after a turn, and on OpenCode its
@@ -486,12 +484,19 @@ class World:
 
     def wakes(self):
         """The wake queue: every event the watcher has raised for the coordinator."""
-        path = self.profile / ".cache" / "wake-queue.json"
-        if not path.exists():
+        if not (self.profile / "db" / "hw.db").exists() or not self.rows("SELECT 1 FROM sqlite_master WHERE name='wake_events'"):
             return []
-        with open(path.with_suffix(".guard"), "a") as guard:  # as bin/hw reads it: the watcher rewrites it under this lock
-            fcntl.flock(guard, fcntl.LOCK_EX)
-            return json.loads(path.read_text())["events"]
+        events = self.rows("SELECT * FROM wake_events ORDER BY id")
+        for e in events:
+            receipt = e.pop("wake")
+            if receipt:
+                e["wake"] = json.loads(receipt)
+        return events
+
+    def remembered(self, session):
+        """What the watcher remembers of a session."""
+        rows = self.rows("SELECT value FROM watch_memory WHERE key=?", str(session).lstrip("S"))
+        return json.loads(rows[0]["value"]) if rows else {}
 
     def agent(self, name):
         """The fake agent's state (None once its pane is gone or the CLI quit)."""
@@ -562,14 +567,15 @@ class World:
 
     def age_lapses(self, seconds=60):
         """Stand in for waiting: the watcher nudges a worker that stays idle with no report for half a minute. Call it
-        while no watcher runs (the watcher keeps this file between its runs)."""
-        path = self.profile / ".cache" / "watch-alerts.json"
-        alerts = json.loads(path.read_text())
-        lapses = [seen["lapse"] for seen in alerts.values() if isinstance(seen, dict) and "lapse" in seen]
+        while no watcher runs."""
+        lapses = 0
+        for key, value in self.sql("SELECT key, value FROM watch_memory"):
+            seen = json.loads(value)
+            if isinstance(seen, dict) and "lapse" in seen:
+                seen["lapse"]["since"] -= seconds
+                self.sql("UPDATE watch_memory SET value=? WHERE key=?", json.dumps(seen), key)
+                lapses += 1
         self.case.assertTrue(lapses, "the watcher holds no lapse to age")
-        for lapse in lapses:
-            lapse["since"] -= seconds
-        path.write_text(json.dumps(alerts))
 
 
 class LoopCase(unittest.TestCase):

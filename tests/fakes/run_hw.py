@@ -14,6 +14,8 @@ restart) are short too. Every other wait is the product's own.
 `start` starts no board server: a real one would hold a port on this machine and outlive the world (tests/test_hw_board.py
 starts and stops its own).
 
+FAKE_LOOKS names a file that gets one byte for every look a watcher finishes (`World.watch_state_changes` counts them).
+
 FAKE_HW_PROGRAM runs another checkout's `bin/hw` the same way (a test's throwaway copy of this one).
 
 With FAKE_NO_WATCHER set, `start`, `spawn` and the hooks start no long-lived watcher: a test that is not about that
@@ -25,6 +27,7 @@ import importlib.machinery
 import importlib.util
 import os
 import sys
+import time
 from pathlib import Path
 
 HW = Path(os.environ.get("FAKE_HW_PROGRAM") or Path(__file__).resolve().parents[2] / "bin" / "hw")
@@ -46,6 +49,16 @@ hw.KEEPER_RESTART_SECONDS = 0.5
 hw.PROGRAM = [sys.executable, __file__]  # what the keeper and the hooks start the watcher with: these waits
 if os.environ.get("FAKE_PROGRAM_DIR"):
     hw.PROGRAM_DIR = Path(os.environ["FAKE_PROGRAM_DIR"])
+if looks := os.environ.get("FAKE_LOOKS"):
+    sleep = time.sleep
+
+    def counted(seconds):
+        if sys._getframe(1).f_code.co_name == "cmd_watch":  # the sleep that ends a look: a watcher stopped then is idle
+            with open(looks, "a") as f:
+                f.write(".")
+        sleep(seconds)
+
+    time.sleep = counted
 hw.board_line = lambda: "board: (not started in the fake world)"  # a real one would hold a port and outlive the world
 if os.environ.get("FAKE_NO_WATCHER"):
     hw.arm_watcher = lambda: None
