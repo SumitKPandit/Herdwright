@@ -179,7 +179,9 @@ test_a_constraint_error_never_suggests_a_restore`
 
 ## Queue order
 Rule: queued spawns start moved first (latest move first), then tasks with a ticket (`tasks.ticket` not blank), then
-the rest, queue order within each; a move or drop is a `conductor` event and lasts until the wait ends.
+the rest, queue order within each; a move or drop is a `conductor` event and lasts until the wait ends. A wait is one
+task, hat and build (repo, branch): a spawn or a failed start ends its build's only, so the spawn event's
+`on <repo> <branch>` is read (`END_OF_WAIT`); a move or drop covers every build of the task's hat.
 Lives in: `bin/lib/hwconductor.py: waiting_for_slot, move_to_head, drop_wait, start_waiting`; `bin/lib/hw/settings.py: require_capacity`
 — queues; `cmd_queue` — list, first, drop.
 Find all: `grep -rn "waiting_for_slot\|move_to_head\|drop_wait\|cmd_queue" bin`

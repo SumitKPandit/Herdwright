@@ -3022,6 +3022,16 @@ class QueueCommandTests(unittest.TestCase):
         self.queue("drop", "T20", "hat=qa")
         self.assertEqual(self.order(conn), [(20, "review")])
 
+    def test_drop_of_one_hat_drops_the_waits_of_every_build(self):
+        conn = self.queued()
+        for repo in ("api", "web"):
+            text = self.z.hwconductor.queue_text("qa", ["20", f"repo={repo}", f"branch=story/{repo}", "hat=qa"])
+            conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (20,'x','queued',?)", (text,))
+        conn.commit()
+        self.assertEqual(self.order(conn), [(20, "qa"), (20, "qa")])
+        self.queue("drop", "T20")
+        self.assertEqual(self.order(conn), [])
+
     def test_drop_removes_a_wait(self):
         conn = self.queued((20, "qa"), (21, "qa"))
         self.queue("drop", "T20")

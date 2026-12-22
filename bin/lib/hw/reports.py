@@ -332,6 +332,41 @@ def unclaim_answers(conn, ids):
     conn.execute(f"UPDATE questions SET delivered_at=NULL WHERE id IN ({','.join('?' * len(ids))})", ids)
 
 
+def finish_sending(conn, s, seq, sending, seen):
+    """What to do with a claim `sending` that a stopped watcher left (deliver_answers): (True, None) to claim and send
+    them again, else (False, the event line or None)."""
+    ids = ", ".join(f"Q{n}" for n in sending["ids"])
+    stopped = f"S{s['id']} T{s['task_id']} {s['agent']} · the watcher stopped while it sent the answers to {ids}"
+    if sending["seq"] != seq:  # it has run since: typed again, it could get them twice
+        resume_session(conn, s["id"])
+        return False, f"{stopped}, and the worker's state has changed since: they were not typed again; check they arrived (read its screen)"
+    text = "".join(sending["text"].split())
+    box = hwagents.of_session(s["claude_session_id"]).input_box_text(hwrunner.read_screen(s["agent"], ansi=True).stdout)
+    if box == text:  # typed and not submitted
+        try:
+            hwrunner.send_keys(s["agent"], "enter")
+            submitted = started_since(s["agent"], seq, 10)
+        except SystemExit:  # herdr refused
+            submitted = False
+        if submitted:
+            resume_session(conn, s["id"])
+            log_event(conn, s["task_id"], "prompt", f"S{s['id']} answers it had not read, submitted by the watcher after a restart: {ids}")
+            return False, None
+    if box and text not in box and "[Pasted" not in box:  # only other text: the answers were never typed
+        seen["answers_failed"] = seq
+        unclaim_answers(conn, sending["ids"])
+        return False, (
+            f"{stopped}; its input box holds other text, so nothing was typed or submitted: they stay recorded for `hw-employee answers`; read its screen"
+        )
+    if box != "":
+        return False, (
+            f"{stopped}; its input box may hold them unsent, so nothing was typed: read its screen and press Enter only if they are there, "
+            "otherwise send them yourself"
+        )
+    unclaim_answers(conn, sending["ids"])  # an empty box and no turn since: they were never typed
+    return True, None
+
+
 def deliver_answers(conn, s, seq, alerts):
     """Prompt an idle worker with the user's answers it has not read (it asked and carried on, and `relay` left it
     alone; or the answer came by `q answer`). Each answer is claimed before the prompt is sent, so one the worker reads
@@ -343,32 +378,9 @@ def deliver_answers(conn, s, seq, alerts):
     submitted and an empty one typed into; anything else is left alone and said."""
     seen = alerts.setdefault(s["id"], {})
     if sending := seen.pop("answers_sending", None):
-        ids = ", ".join(f"Q{n}" for n in sending["ids"])
-        stopped = f"S{s['id']} T{s['task_id']} {s['agent']} · the watcher stopped while it sent the answers to {ids}"
-        if sending["seq"] != seq:  # it has run since: typed again, it could get them twice
-            resume_session(conn, s["id"])
-            return f"{stopped}, and the worker's state has changed since: they were not typed again; check they arrived (read its screen)"
-        text = "".join(sending["text"].split())
-        box = hwagents.of_session(s["claude_session_id"]).input_box_text(hwrunner.read_screen(s["agent"], ansi=True).stdout)
-        if box == text:  # typed and not submitted
-            try:
-                hwrunner.send_keys(s["agent"], "enter")
-                submitted = started_since(s["agent"], seq, 10)
-            except SystemExit:  # herdr refused
-                submitted = False
-            if submitted:
-                resume_session(conn, s["id"])
-                log_event(conn, s["task_id"], "prompt", f"S{s['id']} answers it had not read, submitted by the watcher after a restart: {ids}")
-                return None
-        if box and text not in box and "[Pasted" not in box:  # only other text: the answers were never typed
-            seen["answers_failed"] = seq
-            unclaim_answers(conn, sending["ids"])
-            return (
-                f"{stopped}; its input box holds other text, so nothing was typed or submitted: they stay recorded for `hw-employee answers`; read its screen"
-            )
-        if box != "":
-            return f"{stopped}; its input box may hold them unsent, so nothing was typed: read its screen and press Enter only if they are there"
-        unclaim_answers(conn, sending["ids"])  # an empty box and no turn since: they were never typed
+        send, line = finish_sending(conn, s, seq, sending, seen)
+        if not send:
+            return line
     if seen.get("answers_failed") == seq:
         return None
     if s["status"] == "waiting_user" and not slot_free(conn):

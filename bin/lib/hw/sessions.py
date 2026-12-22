@@ -581,7 +581,7 @@ def cmd_queue(args):
             return
         require_lock()
         tid, only = task_number(args[1]), parse_kv(args[2:]).get("hat")
-        hats = [h for t, h, _ in waits if t == tid and only in (None, h)]
+        hats = list(dict.fromkeys(h for t, h, _ in waits if t == tid and only in (None, h)))  # a move or drop is per hat
         if not hats:
             die(f"T{tid} has no queued spawn" + (f" wearing {only}" if only else ""))
         if args[0] == "first":

@@ -125,6 +125,13 @@ def _queued_args(text):
     return shlex.split(text.split(QUEUED_AS, 1)[1].rsplit("; brief ", 1)[0]) if QUEUED_AS in text else []
 
 
+def _build(text):
+    """`on <repo> <branch>`, the build a `queued` event waits for, as its spawn's event names it; empty when the wait
+    names none."""
+    kv = dict(a.split("=", 1) for a in _queued_args(text)[1:] if "=" in a)
+    return f"on {kv['repo']} {kv['branch']}" if {"repo", "branch"} <= kv.keys() else ""
+
+
 def queued_spawn(text):
     """A `queued` event's spawn arguments and None, or None and why it must not start: queued without its arguments,
     or its brief or branch changed since."""
@@ -140,32 +147,35 @@ def queued_spawn(text):
     return args, None
 
 
+# what ends the wait of one hat and build (_build): a spawn of them, or a `no longer waits` that names them or no build
 END_OF_WAIT = (
-    "(kind = 'spawn' AND text || ';' LIKE '%; wearing ' || {hat} || ';%') OR (kind = 'conductor' AND text LIKE {hat} || ' no longer waits for a slot%')"
+    "(kind = 'spawn' AND text || ';' LIKE '%; wearing ' || {hat} || ';%' AND ({build} = '' OR instr(text, ' ' || {build} || ' '))) OR "
+    "(kind = 'conductor' AND (instr(text, {hat} || ' no longer waits for a slot:') = 1 "
+    "OR instr(text, {hat} || ' no longer waits for a slot ' || {build} || ':') = 1))"
 )
 MOVED = " moved to the head of the queue"
 
 
 def waiting_for_slot(conn):
     """Spawns refused for lack of a slot (`queued` events, `<hat> waits for a slot`) on open tasks that nothing has ended
-    since: no later spawn of the same task and hat (its spawn event says `; wearing <hat>`) and no conductor event
-    `<hat> no longer waits for a slot`. (task id, hat, latest queued text), in the order they will start: waits moved to
-    the head (move_to_head) first, the latest move first; then waits of tasks with a ticket; then the rest. Within each,
-    oldest wait first; a retry refused again is named once, in its first place."""
+    since (END_OF_WAIT). One wait per task, hat and build. (task id, hat, latest queued text), in the order they will
+    start: waits moved to the head (move_to_head) first, the latest move first; then waits of tasks with a ticket; then
+    the rest. Within each, oldest wait first; a retry refused again is named once, in its first place."""
     hat = "substr(q.text, 1, instr(q.text, ' ') - 1)"
+    conn.create_function("build_of", 1, _build)
     rows = conn.execute(
-        f"SELECT q.task_id, {hat} AS hat, q.text, TRIM(COALESCE(t.ticket, '')) != '' AS ticketed, "
+        f"SELECT q.task_id, {hat} AS hat, q.text, build_of(q.text), TRIM(COALESCE(t.ticket, '')) != '' AS ticketed, "
         f"(SELECT COALESCE(MAX(id), 0) FROM events WHERE task_id = q.task_id AND kind = 'conductor' AND text = {hat} || '{MOVED}') AS moved, "
-        f"COALESCE((SELECT MAX(id) FROM events WHERE task_id = q.task_id AND ({END_OF_WAIT.format(hat=hat)})), 0) AS ended "
+        f"COALESCE((SELECT MAX(id) FROM events WHERE task_id = q.task_id AND ({END_OF_WAIT.format(hat=hat, build='build_of(q.text)')})), 0) AS ended "
         "FROM events q JOIN tasks t ON t.id = q.task_id "
         "WHERE q.kind = 'queued' AND t.status NOT IN ('done', 'cancelled') AND q.id > ended ORDER BY q.id"
     ).fetchall()
     waits = {}
-    for tid, h, text, ticketed, moved, ended in rows:
+    for tid, h, text, build, ticketed, moved, ended in rows:
         rank = (-moved,) if moved > ended else (0, not ticketed)  # a move counts only for the wait it was made for
-        waits[(tid, h)] = (rank, text)  # keeps its first place, with the latest arguments
+        waits[(tid, h, build)] = (rank, text)  # keeps its first place, with the latest arguments
     order = sorted(waits, key=lambda k: waits[k][0])  # stable: queue order within a rank
-    return [(tid, h, waits[(tid, h)][1]) for tid, h in order]
+    return [(*k[:2], waits[k][1]) for k in order]
 
 
 def move_to_head(conn, tid, hats):
@@ -199,7 +209,7 @@ def start_waiting(conn, cli, closed):
                 started.append(f"T{tid} {hat} (bin/hw spawn {shlex.join(args)})" + "".join(f" — {line}" for line in tokens))
                 continue
             why = (out.strip().splitlines() or [f"spawn exited {rc}"])[-1]
-        ended.append((tid, f"{hat} no longer waits for a slot: {why}"))
+        ended.append((tid, " ".join(filter(None, [f"{hat} no longer waits for a slot", _build(text)])) + f": {why}"))
         skipped.append(f"T{tid} {hat} not started: {why}")
     for tid, text in ended:  # recorded after the last spawn's commit, so they are saved with the line that says them
         _event(conn, tid, text)

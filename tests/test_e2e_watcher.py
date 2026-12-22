@@ -519,7 +519,7 @@ class KilledWatcher(LoopCase):
 
     def test_a_paste_the_watcher_cannot_read_is_left_for_the_coordinator(self):
         line, delivered = self.killed_before_typing("❯\xa0[Pasted text #1 +1 lines]")
-        self.assertIn("press Enter only if", line)
+        self.assertIn("press Enter only if they are there, otherwise send them yourself", line)
         self.assertIsNotNone(delivered)  # it may be in the box: not handed out a second time
 
     # ------------------------------------------------------------ review and QA

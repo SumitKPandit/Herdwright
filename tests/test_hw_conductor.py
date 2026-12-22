@@ -39,10 +39,14 @@ class Cli:
                 if args[0] == "close":
                     child.execute("UPDATE sessions SET status='closed' WHERE id=?", (int(args[1][1:]),))
                 if args[0] == "spawn":
-                    hat = next(a[4:] for a in args if a.startswith("hat="))
+                    kv = dict(a.split("=", 1) for a in args[2:])
                     child.execute(
                         "INSERT INTO events(task_id, ts, kind, text) VALUES (?,'x','spawn',?)",
-                        (int(args[1]), f"S99 x; wearing {hat}" + ("; FAILED to start: pane not ready" if rc else "")),
+                        (
+                            int(args[1]),
+                            f"S99 x on {kv['repo']} {kv['branch']} ← {kv['base']} (w); wearing {kv['hat']}"
+                            + ("; FAILED to start: pane not ready" if rc else ""),
+                        ),
                     )
             child.close()
         except sqlite3.OperationalError as e:
@@ -462,6 +466,28 @@ class FreedSlotTests(ConductorCase):
         self.waits(20, "review")
         self.closable("review")
         self.assertEqual([(r[0], r[1]) for r in hwconductor.waiting_for_slot(self.conn)], [(20, "qa")])
+
+    def build_waits(self, repo):
+        """A review of task 20's build on `repo` waits for a slot. Returns its spawn's arguments."""
+        args = ["20", f"repo={repo}", "base=main", f"branch=story/{repo}", f"brief={self.brief}", "hat=review"]
+        self.conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (20,'x','queued',?)", (hwconductor.queue_text("review", args),))
+        self.conn.commit()
+        return args
+
+    def test_each_build_of_a_task_keeps_its_own_wait(self):
+        """S2242: with no free slot, each build's review waits; one that cannot start leaves the other's waiting."""
+        api, web = self.build_waits("api"), self.build_waits("web")
+        self.closable()
+        cli = self.cli(spawn=[(1, "FAILED to start: pane not ready"), (75, "hw: queued")])
+        self.tick(cli)
+        self.assertEqual(self.spawns(cli), [["spawn", *api], ["spawn", *web]])
+        self.assertEqual([hwconductor.queued_spawn(text)[0] for _, _, text in hwconductor.waiting_for_slot(self.conn)], [web])
+
+    def test_a_spawn_ends_the_wait_of_its_own_build_only(self):
+        self.build_waits("api")
+        web = self.build_waits("web")
+        self.conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (20,'x','spawn','S9 a on api story/api ← main (/w); wearing review')")
+        self.assertEqual([hwconductor.queued_spawn(text)[0] for _, _, text in hwconductor.waiting_for_slot(self.conn)], [web])
 
     def test_a_retry_refused_again_waits_again_from_its_first_place(self):
         self.waits(20, "qa")
