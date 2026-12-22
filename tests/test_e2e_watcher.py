@@ -557,7 +557,7 @@ class KilledWatcher(LoopCase):
             brief = self.w.brief(tid, branch)
             args = ["spawn", f"T{tid}", f"repo={REPO}", "base=main", f"branch={branch}", f"brief={brief}"]
             spawns.append(subprocess.Popen([*RUN_HW, *args], env=self.w.env(), cwd=self.w.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
-        said = [p.communicate(timeout=HANG_SECONDS)[0] for p in spawns]
+        said = [self.w.output(p) for p in spawns]
         self.assertEqual([p.returncode for p in spawns], [0, 0], said)
         self.assertEqual(len({r["id"] for r in self.w.rows("SELECT id FROM sessions")}), 2)
 

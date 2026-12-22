@@ -55,7 +55,8 @@ class OldProfile(LoopCase):
         self.w.start()  # takes the lock: .cache/hw.lock
         self.db, self.cache = self.w.profile / "db", self.w.profile / ".cache"
         (self.db / "hw.db").rename(self.db / "zed.db")
-        (self.db / ".gitignore").unlink()  # the old code wrote none
+        for new in (".gitignore", "setup.lock"):
+            (self.db / new).unlink()  # the old code wrote neither
         (self.cache / "hw.lock").rename(self.cache / "zed.lock")
         (self.cache / "hw.guard").rename(self.cache / "zed.guard")
         self.plugins = [self.cache / "coordinator-opencode" / "plugins" / "zed-pretool", self.cache / "hats" / "build-t1-opencode" / "plugins" / "zed-deny"]
