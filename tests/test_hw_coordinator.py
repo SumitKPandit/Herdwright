@@ -833,14 +833,16 @@ class StartTests(CoordinatorCase):
             def read_text(self):
                 return manual
 
-        for path in ("/h/manual.md", "/long" * 40 + "/manual.md"):
+        def said_by_the_hooks(path):
             printed = []
             with patch.object(self.z, "manual_file", return_value=ManualAt(path)):
                 for n in range(1, hooks + 1):
                     self.start(env=self.CLAUDE, hook=["manual", str(n)])
-                    if out := self.output.getvalue():
-                        printed.append(out.split(":\n\n", 1)[1][:-1])
-            self.assertEqual("".join(printed), manual, path)
+                    printed.append(self.output.getvalue().partition(":\n\n")[2][:-1])
+            return "".join(printed)
+
+        for path in ("/h/manual.md", "/long" * 40 + "/manual.md"):
+            self.assertEqual(said_by_the_hooks(path), manual, path)
 
     def test_every_manual_part_fits_one_hook_output(self):
         """Claude Code hands the model one hook's output whole only below its limit, and the manual is over it: it is

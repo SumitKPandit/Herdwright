@@ -10,6 +10,7 @@ import html
 import json
 import math
 import re
+import shutil
 import struct
 import subprocess
 import unittest
@@ -323,6 +324,7 @@ class LandingPageTests(unittest.TestCase):
             self.assertIn("https://<wbr>github.com/<wbr>SumitKPandit/<wbr>Herdwright.git", code)
         self.assertIn("overflow-wrap: normal", self.rule(".command code"))
 
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_a_refused_copy_selects_the_command(self):
         before = """
             const code = {textContent: "the command"};
