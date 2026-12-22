@@ -826,17 +826,17 @@ herdr, the runtimes and `gh` (`tests/fakes/`) and a throwaway profile: they need
 <!-- test: test_e2e_fakes.py::Herdr.test_a_started_agent_is_listed_with_its_pane_session_and_launch_flags; test_e2e_fakes.py::Gh.test_only_a_listed_pull_request_can_be_read -->
 
 It runs each test class in its own process, 5 at a time, slowest first, and exits non-zero, with each failing class's
-output in full, when any test fails or a module does not import. Only one run at a time uses the machine; another
-waits its turn. 5 takes about 4.75 min; at 6 the tests that wait on a real shell or a background process are starved
+output in full, when any test fails or a module does not import. 5 takes about 4.75 min; at 6 the tests that wait on a real shell or a background process are starved
 and time out. To run one module or class, or the whole suite in one
 process, use `python3 -B -m unittest -v <module[.Class]>` or `python3 -B -m unittest discover -v`.
 <!-- test: test_run_parallel.py::RunnerTests.test_a_failing_class_fails_the_run_and_its_failure_is_printed; test_run_parallel.py::RunnerTests.test_a_module_that_fails_to_import_fails_the_run -->
 
-One run at a time on the machine: a run started while another runs prints `waiting for the test run in <folder> (pid
-<n>, started <HH:MM:SS>)` and starts its tests when that run ends. A killed run frees the slot at once, a left-over
-slot file does not hold it, and a lone run does not wait. The slot is `herdwright-test-run.slot` in the temp folder;
-`HW_TEST_RUN_SLOT` names another file.
-<!-- test: test_run_parallel.py::QueueTests.test_a_second_run_waits_for_the_first_then_runs; test_run_parallel.py::QueueTests.test_a_run_whose_holder_was_killed_does_not_block_the_next; test_run_parallel.py::QueueTests.test_a_left_over_slot_file_does_not_make_a_run_wait; test_run_parallel.py::QueueTests.test_a_lone_run_does_not_wait -->
+Several runs can run at once: they share the machine's class slots, 5 by default (`--jobs`), so together they run no
+more classes at a time than one run alone. A run whose slots are all held prints `waiting for one of the 5 class
+slots: other test runs hold them` and takes the next one that frees. A killed run frees its slots at once, a left-over
+slot file does not hold one, and a lone run does not wait. The slots are `herdwright-test-run.slot.0` and on in the
+temp folder; `HW_TEST_RUN_SLOT` names another base path.
+<!-- test: test_run_parallel.py::QueueTests.test_a_second_run_runs_its_classes_while_the_first_still_holds_one; test_run_parallel.py::QueueTests.test_runs_together_never_run_more_classes_than_the_slots; test_run_parallel.py::QueueTests.test_a_run_whose_holder_was_killed_does_not_block_the_next; test_run_parallel.py::QueueTests.test_a_left_over_slot_file_does_not_make_a_run_wait; test_run_parallel.py::QueueTests.test_a_lone_run_does_not_wait -->
 
 A pass counts once. In a Herdwright checkout's `tests/`, a run of a clean checkout in which every class passed is
 recorded in the profile (`.cache/suite-passed/`), with the session that ran it. While that record stands, another run

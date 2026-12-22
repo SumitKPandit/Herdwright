@@ -130,11 +130,12 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(sorted(recorded), ["test_one.First", "test_one.Second", "test_two.Third"])
 
 
-WAITING = "waiting for the test run in "
+WAITING = "waiting for "
 
 
 class QueueTests(unittest.TestCase):
-    """One run at a time on the machine: a second run waits for the slot, which a dead run never keeps."""
+    """Runs on one machine share its class slots: together they run no more classes at once than one run alone, and a
+    dead run never keeps a slot."""
 
     folder, run_runner, total = RunnerTests.folder, RunnerTests.run_runner, RunnerTests.total
 
@@ -177,11 +178,33 @@ class QueueTests(unittest.TestCase):
             }
         )
 
-    def start_holder(self):
-        holder = self.holding_folder()
+    def run_classes_folder(self, run):
+        """Four classes that each record when they ran, as `<run>-<class>`, and end only once the test writes `release`."""
+        return self.folder(
+            {
+                "test_marked.py": f"""
+            import time, unittest
+            from pathlib import Path
+            MARKS = Path({str(self.marks)!r})
+            def marks(self):
+                name, began = "{run}-" + type(self).__name__, time.time()
+                (MARKS / (name + ".began")).write_text("")
+                while not (MARKS / "release").exists() and time.time() < began + 60:
+                    time.sleep(0.05)
+                time.sleep(0.3)
+                (MARKS / (name + ".ran")).write_text(f"{{began}} {{time.time()}}")
+            class A(unittest.TestCase): test_marks = marks
+            class B(unittest.TestCase): test_marks = marks
+            class C(unittest.TestCase): test_marks = marks
+            class D(unittest.TestCase): test_marks = marks
+            """
+            }
+        )
+
+    def start_run(self, folder, *args):
         p = subprocess.Popen(
-            [sys.executable, "-B", str(RUNNER)],
-            cwd=holder,
+            [sys.executable, "-B", str(RUNNER), *args],
+            cwd=folder,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -190,12 +213,20 @@ class QueueTests(unittest.TestCase):
         )
         self.addCleanup(lambda: p.poll() is None and os.killpg(p.pid, signal.SIGKILL))
         self.addCleanup(p.stdout.close)
+        return p
+
+    def await_marks(self, p, pattern, count):
         deadline = time.monotonic() + 60
-        while not (self.marks / "first-started").exists():
-            self.assertLess(time.monotonic(), deadline, "the holding run never started its test")
+        while len(list(self.marks.glob(pattern))) < count:
+            self.assertLess(time.monotonic(), deadline, f"the run never wrote {count} of {pattern}")
             self.assertIsNone(p.poll(), p.stdout.read() if p.poll() is not None else "")
             time.sleep(0.05)
-        return holder, p
+
+    def start_holder(self):
+        """A run with one class slot, held by its one class until `release`."""
+        p = self.start_run(self.holding_folder(), "--jobs", "1")
+        self.await_marks(p, "first-started", 1)
+        return p
 
     def test_a_lone_run_does_not_wait(self):
         code, out = self.run_runner(self.marking_folder(), slot=self.slot)
@@ -204,40 +235,46 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(self.total(out), 5)
 
     def test_a_run_whose_holder_was_killed_does_not_block_the_next(self):
-        _, holder = self.start_holder()
+        holder = self.start_holder()
         os.killpg(holder.pid, signal.SIGKILL)
         holder.wait(timeout=30)
-        code, out = self.run_runner(self.marking_folder(), slot=self.slot)
+        code, out = self.run_runner(self.marking_folder(), "--jobs", "1", slot=self.slot)
         self.assertEqual(code, 0, out)
         self.assertNotIn(WAITING, out)
         self.assertEqual(self.total(out), 5)
 
-    def test_a_second_run_waits_for_the_first_then_runs(self):
-        holder_folder, holder = self.start_holder()
-        second = subprocess.Popen(
-            [sys.executable, "-B", str(RUNNER)],
-            cwd=self.marking_folder(),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            start_new_session=True,
-            env={**os.environ, "HW_TEST_RUN_SLOT": str(self.slot)},
-        )
-        self.addCleanup(lambda: second.poll() is None and os.killpg(second.pid, signal.SIGKILL))
-        first_line = second.stdout.readline()
-        self.assertIn(f"{WAITING}{holder_folder.resolve()} (pid {holder.pid}, started ", first_line)
-        self.assertFalse((self.marks / "second-started").exists(), "the second run started a test while waiting")
-        (self.marks / "release").write_text("")
-        out = first_line + second.communicate(timeout=120)[0]
-        self.assertEqual(holder.wait(timeout=60), 0)
-        self.assertEqual(second.returncode, 0, out)
+    def test_a_second_run_runs_its_classes_while_the_first_still_holds_one(self):
+        holder = self.start_run(self.holding_folder(), "--jobs", "2")
+        self.await_marks(holder, "first-started", 1)
+        code, out = self.run_runner(self.marking_folder(), "--jobs", "2", slot=self.slot)
+        self.assertEqual(code, 0, out)
         self.assertEqual(self.total(out), 5)
-        first_ended = float((self.marks / "first-ended").read_text())
-        self.assertGreaterEqual(float((self.marks / "second-started").read_text()), first_ended)
+        self.assertFalse((self.marks / "first-ended").exists(), "the second run ran only after the first")
+        (self.marks / "release").write_text("")
+        self.assertEqual(holder.wait(timeout=60), 0)
+
+    def test_runs_together_never_run_more_classes_than_the_slots(self):
+        first = self.start_run(self.run_classes_folder("first"), "--jobs", "2")
+        self.await_marks(first, "first-*.began", 2)
+        second = self.start_run(self.run_classes_folder("second"), "--jobs", "2")
+        line = second.stdout.readline()
+        self.assertIn(WAITING, line)  # both slots are the first run's
+        (self.marks / "release").write_text("")
+        for p, said in ((first, ""), (second, line)):
+            out = said + p.communicate(timeout=120)[0]
+            self.assertEqual(p.returncode, 0, out)
+            self.assertEqual(self.total(out), 4)
+        ran = {path.stem: tuple(map(float, path.read_text().split())) for path in self.marks.glob("*.ran")}
+        self.assertEqual(len(ran), 8)
+        for began, _ in ran.values():
+            self.assertLessEqual(sum(b <= began < e for b, e in ran.values()), 2, ran)
+        starts = lambda run: [began for name, (began, _) in ran.items() if name.startswith(run)]
+        self.assertLess(min(starts("second")), max(starts("first")), "the second run got no slot until the first had ended")
 
     def test_a_left_over_slot_file_does_not_make_a_run_wait(self):
-        self.slot.write_text("pid 999999 folder /nowhere started 00:00:00\n")
-        code, out = self.run_runner(self.marking_folder(), slot=self.slot)
+        for left in (f"{self.slot}.0", f"{self.slot}.turn", str(self.slot)):
+            Path(left).write_text("pid 999999 folder /nowhere started 00:00:00\n")
+        code, out = self.run_runner(self.marking_folder(), "--jobs", "1", slot=self.slot)
         self.assertEqual(code, 0, out)
         self.assertNotIn(WAITING, out)
         self.assertEqual(self.total(out), 5)

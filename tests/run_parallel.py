@@ -12,9 +12,11 @@ profile do not count). A run of a clean checkout in which every class passed is 
 that record stands, another run of the same code with the same tools (`hwgates.suite_tools`) runs nothing and names the
 run it relies on. `--rerun` runs anyway. A second run of code that is being run waits for it.
 
-One run at a time on the machine: a run holds an flock on a slot file (the temp folder's herdwright-test-run.slot,
-or $HW_TEST_RUN_SLOT) and a second run waits for it, saying which run it waits for. The kernel frees the lock when
-its holder dies, so a killed run never blocks the next.
+Runs on one machine share its class slots: a class runs while it holds one of N slot files (N is --jobs), each an
+flock on <slot>.0 to <slot>.<N-1>, where <slot> is $HW_TEST_RUN_SLOT or the temp folder's herdwright-test-run.slot. So
+several runs together run no more classes at once than one run alone, and none waits for another to end. The waiter
+next in line holds <slot>.turn, so a run that just freed a slot goes behind it. The kernel frees a lock when its holder
+dies, so a killed run never blocks another.
 """
 
 import argparse
@@ -27,6 +29,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -36,7 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin" / "lib"))
 import hwgates  # noqa: E402
 import hwlib  # noqa: E402
 
-DEFAULT_JOBS = 5  # one run at a time holds the machine (T395 slot): 5 stayed green three times, 6 timed out load-sensitive tests (T449 plan, Q1380)
+DEFAULT_JOBS = 5  # also the machine's class slots: 5 stayed green three times, 6 timed out load-sensitive tests (T449 plan, Q1380)
 TIMINGS = Path(".timings.json")
 SUMMARY = re.compile(r"^Ran (\d+) tests? in ", re.M)
 
@@ -103,8 +106,31 @@ def hold(path, what):
         yield
 
 
-def hold_the_test_slot():
-    return hold(Path(os.environ.get("HW_TEST_RUN_SLOT") or Path(tempfile.gettempdir()) / "herdwright-test-run.slot"), "the test run")
+def free_slot(slots, jobs):
+    """One of the `jobs` class slots, locked for the caller until it closes it; None when all are taken."""
+    for n in range(jobs):
+        slot = open(f"{slots}.{n}", "a")
+        try:
+            fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return slot
+        except BlockingIOError:
+            slot.close()
+    return None
+
+
+@contextlib.contextmanager
+def class_slot(jobs, told):
+    """Hold one of the machine's class slots, waiting for one; `told` is set once the run has said it waits."""
+    slots = os.environ.get("HW_TEST_RUN_SLOT") or str(Path(tempfile.gettempdir()) / "herdwright-test-run.slot")
+    with open(f"{slots}.turn", "a") as turn:
+        fcntl.flock(turn, fcntl.LOCK_EX)
+        while not (slot := free_slot(slots, jobs)):
+            if not told.is_set():
+                told.set()
+                print(f"waiting for one of the {jobs} class slots: other test runs hold them", flush=True)
+            time.sleep(0.05)
+    with slot:
+        yield
 
 
 def herdwright_checkout():
@@ -161,8 +187,7 @@ def run_recorded(root, jobs, rerun):
                     continue  # the checkout changed while this run waited
                 if (code := reused(root, tree, head, tools)) is not None:
                     return code
-            with hold_the_test_slot():
-                code, tests = run_all(jobs)
+            code, tests = run_all(jobs)
             if code:
                 if not reason:
                     hwgates.suite_stamp(tree).unlink(missing_ok=True)
@@ -186,8 +211,7 @@ def main(argv):
         parser.error("--jobs must be at least 1")
     if root := herdwright_checkout():
         return run_recorded(root, args.jobs, args.rerun)
-    with hold_the_test_slot():
-        return run_all(args.jobs)[0]
+    return run_all(args.jobs)[0]
 
 
 def run_all(jobs):
@@ -196,9 +220,14 @@ def run_all(jobs):
     if not units:
         print(f"FAILED: no test classes found in {Path.cwd()} (run it from tests/)")
         return 1, 0
-    results = []
+    results, told = [], threading.Event()
+
+    def in_a_slot(unit):
+        with class_slot(jobs, told):
+            return run_unit(unit)
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        for result in pool.map(run_unit, units):
+        for result in pool.map(in_a_slot, units):
             results.append(result)
             print(f"{'ok' if result['passed'] else 'FAILED'} {result['unit']} ({result['tests']} tests, {result['seconds']} s)", flush=True)
     TIMINGS.write_text(json.dumps({r["unit"]: r["seconds"] for r in results}, indent=1, sort_keys=True) + "\n")
