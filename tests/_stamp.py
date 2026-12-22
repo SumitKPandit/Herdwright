@@ -11,5 +11,5 @@ def stamp_suite(tree, head, profile=None, session="S1"):
     """Record that the full suite passed on the code `tree`, run on the commit `head`, in `profile` (default: the profile
     hwlib has now). Returns the record's file."""
     with patch.object(hwlib, "PROFILE_DIR", profile or hwlib.PROFILE_DIR):
-        hwgates.record_suite(tree, head, folder="a test", tests=1, classes=1, session=session)
+        hwgates.record_suite(tree, head, tests=1, session=session)
         return hwgates.suite_stamp(tree)

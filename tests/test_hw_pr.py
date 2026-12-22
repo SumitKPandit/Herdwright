@@ -339,6 +339,7 @@ class CreateTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.opened(), [["pr", "create", "--draft", "--title", "T7 | Add a thing"]])
         self.assertIn("https://github.com/o/r/pull/99", r.stdout)
+        self.assertIn("relied on the full-suite run of S1", r.stdout)
 
     def test_a_gate_that_is_not_clean_opens_nothing_and_prints_every_problem(self):
         self.reviewed(7, "review")

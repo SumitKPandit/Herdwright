@@ -326,10 +326,10 @@ class SuiteRecordTests(unittest.TestCase):
         )
         return r.returncode, r.stdout + r.stderr
 
-    def start_suite(self, **env):
+    def start_suite(self, repo=None, **env):
         p = subprocess.Popen(
             [sys.executable, "-B", "run_parallel.py"],
-            cwd=self.repo / "tests",
+            cwd=(repo or self.repo) / "tests",
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -384,13 +384,18 @@ class SuiteRecordTests(unittest.TestCase):
         self.assertIn("ai-workspace/changes/t1/plan.md:1", out)
         self.assertNotIn(value, out)
 
-    def test_a_second_run_of_the_same_code_waits_and_reuses_it(self):
+    def start_waiting(self, first_repo=None):
+        """A run held in `first_repo`, and a run of the same code here that waits for it: (first, second, its line)."""
         (self.flags / "hold").write_text("")
-        first = self.start_suite()
+        first = self.start_suite(repo=first_repo)
         self.wait_for_runs(1, first)
         second = self.start_suite(HW_TEST_RUN_SLOT=str(self.root / "slot2"))
         line = second.stdout.readline()
         self.assertIn("waiting for the run of this code", line)
+        return first, second, line
+
+    def test_a_second_run_of_the_same_code_waits_and_reuses_it(self):
+        first, second, line = self.start_waiting()
         other = self.checkout("other")  # other code does not wait
         code, out = self.run_suite(repo=other, HW_TEST_RUN_SLOT=str(self.root / "slot3"))
         self.assertEqual(code, 0, out)
@@ -400,6 +405,17 @@ class SuiteRecordTests(unittest.TestCase):
         self.assertEqual((first.wait(timeout=60), second.returncode), (0, 0), out)
         self.assertIn(RELIED, out)
         self.assertEqual(self.runs.read_text().split(), ["core", "other"])
+
+    def test_a_checkout_edited_while_waiting_runs_and_records_nothing(self):
+        clone = self.root / "clone"
+        self.git("clone", "-q", str(self.repo), str(clone))
+        first, second, line = self.start_waiting(clone)
+        self.write("code.txt", "edited while waiting\n")
+        (self.flags / "hold").unlink()
+        out = line + second.communicate(timeout=60)[0]
+        self.assertEqual((first.wait(timeout=60), second.returncode, self.count()), (0, 0, 2), out)
+        self.assertNotIn(RELIED, out)
+        self.assertIn(NOT_RECORDED, out)
 
     def test_a_change_to_code_or_to_a_test_runs_again(self):
         self.passes(runs=1)

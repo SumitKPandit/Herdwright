@@ -123,7 +123,7 @@ def patch_hits(sha, patch, terms):
     the merge's own only when every column is '+'; lines from a parent are scanned in that parent."""
     hits, path, header, width, line_no, in_hunk = [], None, "", 1, 0, False
     where = sha[:SHORT_SHA]
-    for line in patch.splitlines():
+    for line in patch.split("\n"):  # git ends lines with \n only: a U+2028 in a line must not split it
         if line.startswith("diff "):
             path, header, in_hunk = None, header_path(line), False
         elif in_hunk:
@@ -138,7 +138,7 @@ def patch_hits(sha, patch, terms):
         elif line.startswith("new file mode"):
             hits += text_hits(f"{where} path {header}", header, terms)
         elif line.startswith("+++ "):
-            path = None if line == "+++ /dev/null" else line[len("+++ b/") :]
+            path = None if line == "+++ /dev/null" else line[len("+++ b/") :].rstrip("\t")  # git's after a spaced path
         elif line.startswith(NEW_PATH):
             path = line.split(" ", 2)[2]
             hits += text_hits(f"{where} path {path}", path, terms)

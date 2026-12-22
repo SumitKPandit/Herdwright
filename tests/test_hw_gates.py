@@ -188,7 +188,11 @@ class MergeGateTests(GateCase):
         self.reviewed()
         self.stamp_suite()
         value = "hunter2" * 2
-        tree = self.commit_file("ai-workspace/changes/t1/plan.md", "pass" + f"word = {value}\n")
+        path = self.worktree / "ai-workspace" / "changes" / "t1" / "plan.md"
+        path.parent.mkdir(parents=True)
+        # not UTF-8, with a U+2028 ahead of the value: neither may hide it or end in a traceback
+        path.write_bytes(b"caf\xe9 \xe2\x80\xa8pass" + f"word = {value}\n".encode())
+        tree = self.commit_file("ai-workspace/changes/t1/notes.md", "notes\n")
         problems = self.problems(tree, suite=True)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("ai-workspace/changes/t1/plan.md:1", problems[0])
@@ -583,12 +587,6 @@ class SuiteStampTests(GateCase):
     def problem(self):
         return hwgates.suite_problem(self.tree, self.worktree, "HEAD")
 
-    def test_a_passing_run_records_a_stamp_for_the_core_tree_of_the_head(self):
-        r = self.suite()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertTrue(hwgates.suite_stamp(self.tree).is_file())
-        self.assertIsNone(self.problem())
-
     def test_a_failing_run_records_nothing_and_exits_1(self):
         self.small_test("self.fail('no')")
         r = self.suite()
@@ -609,10 +607,6 @@ class SuiteStampTests(GateCase):
         r = self.suite()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_the_command_runs_in_the_checkout_it_names(self):
-        self.suite()
-        self.assertEqual([Path(line).resolve() for line in self.ran()], [(self.worktree / "tests").resolve()])
-
     def test_a_clone_of_the_branch_gives_the_stamp_the_worktree_needs(self):
         """A QA session runs the suite in its scratch clone; the merge gate reads the worktree's head."""
         clone = self.root / "clone"
@@ -632,7 +626,8 @@ class SuiteStampTests(GateCase):
     def test_gate_suite_records_for_a_checkout_whose_runner_records_nothing(self):
         r = self.suite()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(len(self.ran()), 1)
+        self.assertEqual([Path(line).resolve() for line in self.ran()], [(self.worktree / "tests").resolve()])
+        self.assertTrue(hwgates.suite_stamp(self.tree).is_file())
         self.assertIsNone(self.problem())
 
     def test_gate_suite_takes_no_other_command(self):

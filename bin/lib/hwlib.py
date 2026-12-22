@@ -36,10 +36,10 @@ class Result:
         return self.returncode == 0 and not self.timed_out
 
 
-def run_bounded(cmd, timeout=DEFAULT_TIMEOUT, cwd=None, env=None):
+def run_bounded(cmd, timeout=DEFAULT_TIMEOUT, cwd=None, env=None, **options):
     """Run cmd with a hard time limit; never raises. A missing binary is returncode 127, a timeout is timed_out."""
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env, timeout=timeout)
+        r = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env, timeout=timeout, **options)
         return Result(r.returncode, r.stdout, r.stderr)
     except subprocess.TimeoutExpired as e:
         return Result(
@@ -279,23 +279,6 @@ def own_store(worktree, tmp):
     return env, Path(index.stdout.strip())
 
 
-def tree_without(worktree, rev, paths, tmp):
-    """(tree id, environment that reads it) of `rev` with the files `paths` taken out, built in a store of its own under
-    `tmp` when there is anything to take out. (None, None) when git cannot."""
-    if not paths:
-        found = git(worktree, "rev-parse", f"{rev}^{{tree}}")
-        return (found.stdout.strip(), None) if found.ok else (None, None)
-    store = own_store(worktree, tmp)
-    if store is None:
-        return None, None
-    env = store[0]
-    for args in (["read-tree", rev], ["update-index", "--force-remove", "--", *paths], ["write-tree"]):
-        done = run_bounded(["git", "-C", str(worktree), *args], env=env)
-        if not done.ok:
-            return None, None
-    return done.stdout.strip(), env
-
-
 def core_tree(worktree, rev="HEAD"):
     """A hash of what `rev` holds apart from the profile and the plan files: a verdict and a suite run are about this, not
     about the commit, so a commit that touches only those keeps them and any other change replaces them. Plan files are
@@ -307,12 +290,22 @@ def core_tree(worktree, rev="HEAD"):
         return None
     plan_files = [path for path in found.stdout.split("\0") if path.endswith(PLAN_FILE_KINDS)]
     with tempfile.TemporaryDirectory() as tmp:
-        tree, env = tree_without(worktree, rev, plan_files, tmp)
-        if tree is None:
-            return None
-        listing = run_bounded(["git", "-C", str(worktree), "ls-tree", tree], env=env)
-    if not listing.ok:
+        env, tree = None, f"{rev}^{{tree}}"
+        if plan_files:
+            store = own_store(worktree, tmp)
+            if store is None:
+                return None
+            env = store[0]
+            removed = "".join(f"{path}\0" for path in plan_files)  # on standard input: there is no limit to how many
+            for args in (["read-tree", rev], ["update-index", "--force-remove", "-z", "--stdin"], ["write-tree"]):
+                done = run_bounded(["git", "-C", str(worktree), *args], env=env, input=removed)
+                if not done.ok:
+                    return None
+            tree = done.stdout.strip()
+        found, listing = (run_bounded(["git", "-C", str(worktree), *args, tree], env=env) for args in (["rev-parse"], ["ls-tree"]))
+    if not (found.ok and listing.ok):
         return None
+    tree = found.stdout.strip()
     lines = listing.stdout.splitlines()
     if CORE_MARKER not in {ln.split("\t", 1)[1] for ln in lines if "\t" in ln}:
         return tree

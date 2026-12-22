@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hwemployee as emp  # noqa: E402
 import hwlib  # noqa: E402
+import hwpublic  # noqa: E402
 
 GATE_HATS = ("review", "qa")
 READER_HATS = (hwlib.PLAN_HAT, *GATE_HATS)  # they leave the code as they found it: spawn records where each began
@@ -68,7 +69,7 @@ def independent(row):
 
 # the tools the suite really runs: the runner reuses no pass made with other versions of them
 SUITE_TOOLS = ("git", "node", "herdr", "bash", "zsh", "opencode")
-RECORD_KEYS = ("tree", "head", "session", "at", "folder", "tests", "classes", "tools")
+RECORD_KEYS = ("tree", "head", "session", "at", "tests", "tools")
 
 
 def suite_stamp(tree):
@@ -101,8 +102,8 @@ def suite_record(tree):
     return record if whole and record["tree"] == tree else None
 
 
-def record_suite(tree, head, folder, tests, classes, session=None, tools=None):
-    """Record that every test class passed on the code `tree`, run on the commit `head` in `folder`. Only the runner
+def record_suite(tree, head, tests, session=None, tools=None):
+    """Record that every test class passed on the code `tree`, run on the commit `head`. Only the runner
     (tests/run_parallel.py) calls this. Written whole or not at all."""
     stamp = suite_stamp(tree)
     stamp.parent.mkdir(parents=True, exist_ok=True)
@@ -111,9 +112,7 @@ def record_suite(tree, head, folder, tests, classes, session=None, tools=None):
         "head": head,
         "session": session or "no session",
         "at": time.strftime("%Y-%m-%d %H:%M"),
-        "folder": str(folder),
         "tests": tests,
-        "classes": classes,
         "tools": tools or suite_tools(),
     }
     partial = stamp.with_suffix(f".{os.getpid()}.part")
@@ -129,52 +128,41 @@ def relied_on(record):
     return f"{line}, made with other tools ({changed})" if changed else line
 
 
-def added_lines(diff):
-    """(path, line number, text) of each line a `git diff -U0` adds."""
-    path, number = None, 0
-    for line in diff.split("\n"):
-        if line.startswith("diff --git "):
-            path = None
-        elif path is None and line.startswith("+++ "):
-            path = line[4:].rstrip("\t").removeprefix("b/")
-        elif line.startswith("@@"):
-            number = int(re.search(r"\+(\d+)", line)[1])
-        elif path and line.startswith("+"):
-            yield path, number, line[1:]
-            number += 1
-
-
 def plan_file_problem(repo, head, sha):
     """Why the plan files that `sha` of `repo` adds to since the run on `head` may not go by unrun, else None. One check
     of the suite reads them, the secret scan of this repository's own change (test_hw_worker_skills), so it is made here
     on the added lines: `<path>:<line>`, never the value."""
-    options = ["--no-ext-diff", "--no-textconv", "--no-renames", "-U0"]
-    diff = hwlib.git(repo, "-c", "core.quotePath=false", "diff", *options, head, sha, "--", hwlib.CHANGE_FOLDERS)
+    options = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "-U0"]
+    command = ["git", "-C", str(repo), "-c", "core.quotePath=false", "diff", *options, head, sha, "--", hwlib.CHANGE_FOLDERS]
+    diff = hwlib.run_bounded(command, errors="replace")  # a plan file need not be UTF-8
     if not diff.ok:
         return (
             f"the pass on record ran on {head[:10]}, which cannot be compared here, so the plan files added since are not "
             f"scanned: run `bin/hw gate suite` there"
         )
-    for path, number, text in added_lines(diff.stdout):
-        if kind := hwlib.find_secret(text):
-            return f"a plan file added after the suite passed holds what looks like a {kind} at {path}:{number}: remove it"
+    terms = [hwpublic.Term(name, pattern) for name, pattern in hwlib.SECRET_PATTERNS]
+    if hits := hwpublic.patch_hits(sha, diff.stdout, terms):
+        return f"a plan file added after the suite passed holds what looks like a secret, remove it: {hits[0]}"
     return None
 
 
-def suite_problem(tree, repo, sha="HEAD"):
+def suite_problem(tree, repo, sha="HEAD", used=None):
     """Why `sha` of `repo`, whose code is `tree`, has no passing full-suite run it may rely on, or None. The code only is
     compared: a session with other tools on its PATH would otherwise run the suite again on the same code. `relied_on`
-    names a difference, and the runner does not reuse a pass across one."""
+    names a difference, and the runner does not reuse a pass across one. The record read is added to the list `used`, so
+    that a caller names the run this check saw: a failed run elsewhere drops the record."""
     record = suite_record(tree)
     if record is None:
         return (
             f"the full suite has not passed on this code ({tree[:10]}): run `bin/hw gate suite` in a clean checkout of it "
             f"(a qa session runs it in its scratch clone), then ask again"
         )
+    if used is not None:
+        used.append(record)
     return plan_file_problem(repo, record["head"], sha)
 
 
-def merge_problems(conn, tree, suite=False, at=None):
+def merge_problems(conn, tree, suite=False, at=None, used=None):
     """Why the code `tree` (a core_tree hash of a branch head) may not be merged into a working branch; empty when it may. It
     needs a clean review and a clean qa verdict recorded for exactly this tree (the latest verdict of each hat), each
     independent evidence (see `independent`). A commit that changes only the profile or plan files has the same tree.
@@ -189,7 +177,7 @@ def merge_problems(conn, tree, suite=False, at=None):
         last = rows[0]  # the latest verdict of the hat decides: a later blockers verdict (re-run, second reviewer) counts
         if not (last["verdict"] == "clean" and independent(last)):
             problems.append(f"{hat} of {tree[:10]} is not clean by a non-author (S{last['id']}, verdict {last['verdict'] or 'none'})")
-    if suite and (problem := suite_problem(tree, *at)):
+    if suite and (problem := suite_problem(tree, *at, used=used)):
         problems.append(problem)
     return problems
 
@@ -213,20 +201,24 @@ def carried_problems(conn, commits):
     return problems
 
 
-def pr_problems(conn, tree, commits, at):
+def pr_problems(conn, tree, commits, at, used=None):
     """Why a core PR whose head, the commit `at` (a (repo, sha) pair), holds the code `tree` and carries `commits` may not
     be opened; empty when it may: the full suite passed on this code (`suite_problem`) and every carried task is reviewed
     and qa'd (`carried_problems`)."""
-    return [p for p in [suite_problem(tree, *at)] if p] + carried_problems(conn, commits)
+    return [p for p in [suite_problem(tree, *at, used=used)] if p] + carried_problems(conn, commits)
 
 
-def _gate_check(sha, worktree, flags):
+def _gate_check(sha, worktree, flags, say=False):
     """The reason `bin/hw gate check <sha> <worktree> <flags>` refuses, or None. Run without HW_GATE_OVERRIDE: only the user's
-    own `gate check` may override."""
+    own `gate check` may override. `say`: print what a passing gate said (not for a hook, whose stdout is its protocol)."""
     hw = Path(__file__).resolve().parent.parent / "hw"
     env = {k: v for k, v in os.environ.items() if k != "HW_GATE_OVERRIDE"}
     r = subprocess.run([sys.executable, str(hw), "gate", "check", sha, str(worktree), *flags], capture_output=True, text=True, env=env)
-    return None if r.returncode == 0 else (r.stderr.strip() or r.stdout.strip() or "the merge gate did not pass")
+    if r.returncode:
+        return r.stderr.strip() or r.stdout.strip() or "the merge gate did not pass"
+    if say:
+        print(r.stdout, end="", flush=True)  # before what the caller's own child writes
+    return None
 
 
 def gate_reason(worktree, sha="HEAD", pr=False):
@@ -237,8 +229,9 @@ def gate_reason(worktree, sha="HEAD", pr=False):
 
 
 def pr_gate_reason(worktree, head, base):
-    """Why a core PR from `head` against `base` (refs of `worktree`) may not be opened (`pr_problems`), or None."""
-    return _gate_check(head, worktree, ["--pr", "--base", base])
+    """Why a core PR from `head` against `base` (refs of `worktree`) may not be opened (`pr_problems`), or None, having
+    printed the suite run relied on."""
+    return _gate_check(head, worktree, ["--pr", "--base", base], say=True)
 
 
 def prompt_refusal(agent_state, redirect):

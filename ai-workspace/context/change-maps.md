@@ -420,12 +420,10 @@ Checked by: `tests/test_hw_assign.py: FourStepTests`
 Rule: a core PR is opened only when the full suite passed on the head's code and every task in its commits has a clean
 review and QA by non-authors; a merge into a Herdwright checkout needs the suite record too, a push never does. A PR from
 `main` has a tree no verdict names (core reaches it by cherry-picks), so the check is the commits' tasks (`T<n> | `), not the tree; a commit that names no task is ignored (T490).
-Rule (T527): a pass counts once per code. "The code" (`bin/lib/hwlib.py: core_tree`, for verdicts too) leaves out
-`profile/` in a Herdwright checkout and, anywhere, `PLAN_FILE_KINDS` under `CHANGE_FOLDERS`. The gate and the merge
-compare the code only; the runner alone refuses to reuse a pass made with other tools (`hwgates.SUITE_TOOLS`).
+Rule (T527): a pass counts once per code (`bin/lib/hwlib.py: core_tree`, for verdicts too).
 A test that reads the content of a change folder must have its check made by `hwgates.plan_file_problem`, which scans
 the lines added there since the run (today: the secret scan of `test_hw_worker_skills.py: OwnDiffTests`).
-Lives in: `tests/run_parallel.py: run_recorded, reused, run_and_record` — the only writer of a record (per-code lock, `--rerun`);
+Lives in: `tests/run_parallel.py: run_recorded, reused` — the only writer of a record (per-code lock, `--rerun`);
 `bin/lib/hwgates.py: suite_tools, suite_record, record_suite, plan_file_problem, suite_problem, relied_on,
 merge_problems(suite=, at=), carried_problems, pr_problems, gate_reason(pr=), pr_gate_reason` — the rules;
 `bin/lib/hw/sessions.py: cmd_gate, gate_suite, cmd_merge` — `gate check --suite|--pr --base`, `gate suite` (runs this

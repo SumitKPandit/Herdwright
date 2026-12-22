@@ -1,6 +1,6 @@
 #!/bin/sh
 # Herdwright merge gate (installed with the other hooks by bin/hw-setup). A merge commit written to `main` or a profile branch
-# needs a clean review and a clean qa verdict (by sessions that did not write the work) for the merged code (profile/ ignored)
+# needs a clean review and a clean qa verdict (by sessions that did not write the work) for the merged code (profile/ and plan files ignored)
 # and a passing full-suite run on record for it (`bin/hw gate suite`): `bin/hw gate check --suite`.
 # (pre-merge-commit cannot do this: git has not written MERGE_HEAD when it runs.)
 # Override: HW_GATE_OVERRIDE="<reason>" (logged), or `bin/hw merge <branch> --override "<reason>"`.

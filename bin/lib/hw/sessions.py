@@ -486,8 +486,8 @@ def option_value(args, flag):
 
 def cmd_gate(args):
     """gate check <sha|branch> [repo-dir] [--suite | --pr --base <ref>] — exit 0 when the commit's code (everything outside
-    profile/) has a clean review and a clean qa verdict (both by sessions that did not author it); else print what is
-    missing and exit 1. --suite also needs a passing full-suite run on record for that code (a merge into Herdwright's
+    profile/ and plan files) has a clean review and a clean qa verdict (both by sessions that did not author it); else
+    print what is missing and exit 1. --suite also needs a passing full-suite run on record for that code (a merge into Herdwright's
     checkout does). --pr --base <ref>: a core PR from this commit against <ref> instead: the suite on this code, and
     every task named in the commits <ref>..<sha> reviewed and qa'd. Read-only: usable by git hooks.
     gate suite [repo-dir] — in the clean Herdwright checkout repo-dir (default .), run its tests/ with this checkout's
@@ -505,13 +505,14 @@ def cmd_gate(args):
     sha = run(["git", "-C", repo_dir, "rev-parse", "--verify", args[1] + "^{commit}"]).stdout.strip()
     conn = db()
     tree = hwlib.core_tree(repo_dir, sha)
+    used = []  # the suite record the check read
     if pr:
         listed = run(["git", "-C", repo_dir, "log", "--no-merges", "--format=%H%x09%s", f"{base}..{sha}"]).stdout.splitlines()
-        problems = hwgates.pr_problems(conn, tree, [tuple(line.split("\t", 1)) for line in listed], (repo_dir, sha))
+        problems = hwgates.pr_problems(conn, tree, [tuple(line.split("\t", 1)) for line in listed], (repo_dir, sha), used)
     else:
-        problems = hwgates.merge_problems(conn, tree, suite=suite, at=(repo_dir, sha))
-    if (suite or pr) and not problems:
-        print(f"merge gate: {hwgates.relied_on(hwgates.suite_record(tree))}")
+        problems = hwgates.merge_problems(conn, tree, suite=suite, at=(repo_dir, sha), used=used)
+    if used and not problems:
+        print(f"merge gate: {hwgates.relied_on(used[0])}")
     for p in problems:
         print(f"merge gate: {p}", file=sys.stderr)
     if problems and (override := os.environ.get("HW_GATE_OVERRIDE", "").strip()):
@@ -549,7 +550,8 @@ def gate_suite(args):
 def cmd_merge(args):
     """merge <branch> [repo-dir] [--override "<reason>"] — merge a worker branch into the current branch of repo-dir
     (default: Herdwright's checkout) with `git merge --no-ff`, only when the merge gate passes (clean review + clean qa by
-    non-authors for the branch head's code, which ignores profile/; in a Herdwright checkout also a passing suite run, `gate suite`). --override records the reason in the task log (the user's decision)."""
+    non-authors for the branch head's code, which ignores profile/ and plan files; in a Herdwright checkout also a passing
+    suite run, `gate suite`). --override records the reason in the task log (the user's decision)."""
     override = args[args.index("--override") + 1] if "--override" in args and args.index("--override") + 1 < len(args) else None
     args = [a for i, a in enumerate(args) if a != "--override" and (i == 0 or args[i - 1] != "--override")]
     if not args:
@@ -559,11 +561,11 @@ def cmd_merge(args):
     require_lock()
     sha = run(["git", "-C", repo_dir, "rev-parse", "--verify", args[0] + "^{commit}"]).stdout.strip()
     tree, suite = hwlib.core_tree(repo_dir, sha), hwlib.is_herdwright_checkout(repo_dir)
-    problems = hwgates.merge_problems(conn, tree, suite=suite, at=(repo_dir, sha))
+    used = []
+    problems = hwgates.merge_problems(conn, tree, suite=suite, at=(repo_dir, sha), used=used)
     if problems and not override:
         die("refused: " + "; ".join(problems) + '. Get the review and qa done, or pass --override "<reason>" (the user\'s call)')
-    # read before the merge: a failed run elsewhere drops the record
-    relied = f"; {hwgates.relied_on(hwgates.suite_record(tree))}" if suite and not problems else ""
+    relied = f"; {hwgates.relied_on(used[0])}" if used and not problems else ""
     trial = run(["git", "-C", repo_dir, "merge-tree", "--write-tree", "--name-only", "HEAD", sha], check=False)  # writes objects only, never the checkout
     if trial.returncode != 0:
         files = [l for l in trial.stdout.splitlines()[1:] if l.strip() and ("\t" not in l) and not l.startswith(("Auto-merging", "CONFLICT"))]

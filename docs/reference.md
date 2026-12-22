@@ -936,8 +936,9 @@ of the same code runs nothing and names the run it relies on; `--rerun` runs any
 A second run of code that is being run waits for it.
 <!-- test: test_run_parallel.py::SuiteRecordTests.test_a_second_run_on_the_same_commit_runs_nothing_and_names_the_run_it_relies_on; test_run_parallel.py::SuiteRecordTests.test_rerun_runs_anyway_and_a_failed_rerun_drops_the_record; test_run_parallel.py::SuiteRecordTests.test_a_second_run_of_the_same_code_waits_and_reuses_it; test_run_parallel.py::SuiteRecordTests.test_a_change_to_code_or_to_a_test_runs_again -->
 
-The same code leaves out `profile/` and the plan files (`.md` and `.png` under `ai-workspace/changes/`). The one check
-of the suite that reads those, a scan for secrets, is made on the lines added since the run, at a reuse and at a merge.
+The same code leaves out `profile/` and the plan files (`.md` and `.png` under `ai-workspace/changes/`). Two checks of
+the suite read such files. The scan of plan files for secrets is made on the lines added since the run, at a reuse and
+at a merge. The check of the first-run rules against `profile/config/public-deny-list.txt` waits for the next full run.
 <!-- test: test_run_parallel.py::SuiteRecordTests.test_a_commit_of_only_plan_files_or_the_profile_reuses_the_pass; test_run_parallel.py::SuiteRecordTests.test_a_reuse_refuses_a_secret_added_to_a_plan_file; test_hw_gates.py::MergeGateTests.test_a_secret_added_to_a_plan_file_is_refused -->
 
 Nothing is recorded, and the run says why, when the checkout has uncommitted or untracked files, the code changed while
@@ -947,7 +948,8 @@ nothing.
 
 A run does not reuse a pass made with other versions of Python, the system, git, Node, herdr, bash, zsh or OpenCode,
 with another OpenCode test model, or with `claude` there then and not now. Claude Code's own version does not count:
-the tests run the one the app's lockfile pins. A merge or PR gate compares the code only and names any other tool.
+the tests run the one the app's lockfile pins, and whether it is signed in is not recorded either. A merge or PR gate
+compares the code only and names any other tool.
 <!-- test: test_run_parallel.py::SuiteRecordTests.test_another_tool_version_runs_again_and_names_the_tool; test_run_parallel.py::SuiteRecordTests.test_a_claude_update_reuses_the_pass; test_hw_gates.py::MergeGateTests.test_a_record_made_with_other_tools_is_accepted_and_the_gate_names_them -->
 
 The record is a file: whoever can write to the profile can write or change one by hand, and the gates trust it.
@@ -984,7 +986,7 @@ when `SMOKE_OPENCODE_MODEL` names a model; each is skipped, with its reason, oth
   the PR from the checked-out branch); otherwise it opens nothing and lists every problem. A merge into the checkout needs the same suite
   record. The coordinator may not create a PR with `gh` directly in the checkout (also with `-R`/`--repo` anywhere in the command), and a build session's PR creation there waits for
   the suite record too; `HW_GATE_OVERRIDE` is the user's, logged, and `hw-pr` ignores it.
-  <!-- test: test_hw_pr.py::CreateTests.test_a_clean_gate_opens_the_pr_once_with_the_given_arguments; test_hw_pr.py::CreateTests.test_a_gate_that_is_not_clean_opens_nothing_and_prints_every_problem; test_hw_pr.py::CreateTests.test_a_workers_override_variable_does_not_open_it; test_hw_pr.py::CreateTests.test_a_checkout_on_other_code_than_the_head_opens_nothing; test_hw_pr.py::CreateTests.test_a_head_argument_naming_another_branch_opens_nothing; test_hw_pr.py::CreateTests.test_a_base_argument_naming_another_branch_opens_nothing; test_hw_pr.py::CreateTests.test_a_repository_argument_opens_nothing; test_hw_gates.py::SuiteStampTests.test_a_passing_run_records_a_stamp_for_the_core_tree_of_the_head; test_hw_gates.py::SuiteStampTests.test_a_dirty_tree_is_refused_without_running_the_suite; test_hw_gates.py::PullRequestGateTests.test_every_problem_is_listed_at_once; test_hw_gates.py::PullRequestGateTests.test_a_commit_naming_no_task_is_not_a_problem; test_hw_gates.py::PullRequestGateTests.test_a_task_without_qa_is_still_refused_beside_commits_naming_no_task; test_hw_gates.py::HwCheckoutMergeTests.test_a_merge_without_the_suite_stamp_is_refused_and_told_what_to_run; test_hw_gates.py::MergeHookEndToEndTests.test_a_merge_with_clean_verdicts_waits_for_the_suite_stamp; test_hw_pretool.py::PretoolTests.test_the_coordinator_may_not_open_a_pr_in_the_herdwright_checkout; test_hw_deny.py::DecideTests.test_a_pr_in_a_herdwright_checkout_asks_the_gate_for_the_suite; test_hw_gates.py::SuiteStampTests.test_gate_suite_on_recorded_code_runs_nothing_and_names_the_run; test_hw_gates.py::SuiteStampTests.test_gate_suite_records_for_a_checkout_whose_runner_records_nothing; test_hw_gates.py::SuiteStampTests.test_gate_suite_takes_no_other_command; test_hw_gates.py::HwCheckoutMergeTests.test_a_merge_says_which_suite_run_it_relied_on -->
+  <!-- test: test_hw_pr.py::CreateTests.test_a_clean_gate_opens_the_pr_once_with_the_given_arguments; test_hw_pr.py::CreateTests.test_a_gate_that_is_not_clean_opens_nothing_and_prints_every_problem; test_hw_pr.py::CreateTests.test_a_workers_override_variable_does_not_open_it; test_hw_pr.py::CreateTests.test_a_checkout_on_other_code_than_the_head_opens_nothing; test_hw_pr.py::CreateTests.test_a_head_argument_naming_another_branch_opens_nothing; test_hw_pr.py::CreateTests.test_a_base_argument_naming_another_branch_opens_nothing; test_hw_pr.py::CreateTests.test_a_repository_argument_opens_nothing; test_hw_gates.py::SuiteStampTests.test_a_dirty_tree_is_refused_without_running_the_suite; test_hw_gates.py::PullRequestGateTests.test_every_problem_is_listed_at_once; test_hw_gates.py::PullRequestGateTests.test_a_commit_naming_no_task_is_not_a_problem; test_hw_gates.py::PullRequestGateTests.test_a_task_without_qa_is_still_refused_beside_commits_naming_no_task; test_hw_gates.py::HwCheckoutMergeTests.test_a_merge_without_the_suite_stamp_is_refused_and_told_what_to_run; test_hw_gates.py::MergeHookEndToEndTests.test_a_merge_with_clean_verdicts_waits_for_the_suite_stamp; test_hw_pretool.py::PretoolTests.test_the_coordinator_may_not_open_a_pr_in_the_herdwright_checkout; test_hw_deny.py::DecideTests.test_a_pr_in_a_herdwright_checkout_asks_the_gate_for_the_suite; test_hw_gates.py::SuiteStampTests.test_gate_suite_on_recorded_code_runs_nothing_and_names_the_run; test_hw_gates.py::SuiteStampTests.test_gate_suite_records_for_a_checkout_whose_runner_records_nothing; test_hw_gates.py::SuiteStampTests.test_gate_suite_takes_no_other_command; test_hw_gates.py::HwCheckoutMergeTests.test_a_merge_says_which_suite_run_it_relied_on -->
 
 ## Public remotes
 
@@ -1088,8 +1090,8 @@ migrated or refused, never silently used. `profile/employees/`, the `employees`,
   <!-- test: test_hw_finish.py::FinishTests.test_the_identity_comes_from_the_process_not_from_the_variables; test_hw_finish.py::FinishTests.test_a_session_finishes_only_itself; test_hw_finish.py::FinishTests.test_a_hat_claim_that_disagrees_with_the_panes_session_is_refused; test_hw_finish.py::FinishTests.test_a_forged_hw_pane_without_the_locks_process_among_the_ancestors_is_refused; test_hw_deny.py::DecideTests.test_a_hat_session_may_not_set_or_unset_the_variables_that_say_which_session_it_is -->
 - Out of scope: a worker that edits the herdr or database files directly, or runs its own script.
   <!-- note: a stated limit -->
-- **Verdicts** given before the upgrade match no code (they attach to the tree outside `profile/`), so redo review
-  and QA for work still open.
+- **Verdicts** given before the upgrade match no code (they attach to the tree outside `profile/` and the plan files), so redo
+  review and QA for work still open.
   <!-- test: test_hw_gates.py::MergeGateTests.test_refused_when_the_verdict_was_for_other_code; test_hw_gates.py::HwCheckoutMergeTests.test_a_profile_only_commit_after_clean_verdicts_keeps_the_merge_passing -->
 - **Saved profiles.** Every change is tested against profiles and databases saved from `v0.1.0` and `v0.2.0` (made by the
   release's own code with `python3 tests/old_profiles/make.py <tag>`, holding no real data): the read commands of

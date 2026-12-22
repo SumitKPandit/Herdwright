@@ -151,45 +151,41 @@ def not_about_the_commit(root, tree):
     return None
 
 
-def not_recorded(root, tree):
-    """Why the pass just made of the code `tree` is not to be recorded, else None."""
-    if hwlib.core_tree(root) != tree or not_about_the_commit(root, tree):
-        return "the code changed during the run"
-    if stale := stale_packages(root):
-        return f"installed packages differ from app/package-lock.json ({', '.join(stale)}): run `npm --prefix app ci`"
-    return None
-
-
-def run_and_record(root, jobs, tree, session, tools):
-    """Run the tests of the checkout `root`; record a pass, or drop the record on a failure, when the run is about its
-    commit. Returns the exit code."""
-    head = hwlib.git(root, "rev-parse", "HEAD").stdout.strip()
-    reason = not_about_the_commit(root, tree)
-    with hold_the_test_slot():
-        code, tests, classes = run_all(jobs)
-    if code:
-        if not reason:
-            hwgates.suite_stamp(tree).unlink(missing_ok=True)
-        return code
-    if reason := reason or not_recorded(root, tree):
-        print(f"not recorded: {reason}")
-        return code
-    hwgates.record_suite(tree, head, Path.cwd(), tests, classes, session=session, tools=tools)
-    print(f"recorded: the full suite passed on {tree[:10]}")
-    return code
-
-
 def run_recorded(root, jobs, rerun):
-    """The exit code for a Herdwright checkout: of the pass on record for its code, else of a run that records one."""
+    """The exit code for a Herdwright checkout: of the pass on record for its code, else of a run of its tests. A run
+    about the checkout's commit records a pass, or drops the record on a failure."""
     # before discovery: a test module's import of _load drops HW_SESSION from this process
     session, tools = os.environ.get("HW_SESSION"), hwgates.suite_tools()
-    tree = hwlib.core_tree(root)
-    if rerun or not_about_the_commit(root, tree):
-        return run_and_record(root, jobs, tree, session, tools)
-    hwgates.suite_stamp(tree).parent.mkdir(parents=True, exist_ok=True)
-    with hold(hwgates.suite_stamp(tree).with_suffix(".lock"), "the run of this code"):
-        code = reused(root, tree, hwlib.git(root, "rev-parse", "HEAD").stdout.strip(), tools)
-        return run_and_record(root, jobs, tree, session, tools) if code is None else code
+    while True:
+        tree = hwlib.core_tree(root)
+        reason = not_about_the_commit(root, tree)
+        lock = contextlib.nullcontext()
+        if not (rerun or reason):
+            hwgates.suite_stamp(tree).parent.mkdir(parents=True, exist_ok=True)
+            lock = hold(hwgates.suite_stamp(tree).with_suffix(".lock"), "the run of this code")
+        with lock:
+            head = hwlib.git(root, "rev-parse", "HEAD").stdout.strip()
+            if not (rerun or reason):
+                if hwlib.core_tree(root) != tree or not_about_the_commit(root, tree):
+                    continue  # the checkout changed while this run waited
+                if (code := reused(root, tree, head, tools)) is not None:
+                    return code
+            with hold_the_test_slot():
+                code, tests = run_all(jobs)
+            if code:
+                if not reason:
+                    hwgates.suite_stamp(tree).unlink(missing_ok=True)
+                return code
+            if not reason and (hwlib.core_tree(root) != tree or not_about_the_commit(root, tree)):
+                reason = "the code changed during the run"
+            if not reason and (stale := stale_packages(root)):
+                reason = f"installed packages differ from app/package-lock.json ({', '.join(stale)}): run `npm --prefix app ci`"
+            if reason:
+                print(f"not recorded: {reason}")
+            else:
+                hwgates.record_suite(tree, head, tests, session=session, tools=tools)
+                print(f"recorded: the full suite passed on {tree[:10]}")
+            return code
 
 
 def main(argv):
@@ -210,7 +206,7 @@ def run_all(jobs):
     units = slowest_first(runnable_units(Path.cwd()), read_timings())
     if not units:
         print(f"FAILED: no test classes found in {Path.cwd()} (run it from tests/)")
-        return 1, 0, 0
+        return 1, 0
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         for result in pool.map(run_unit, units):
@@ -227,7 +223,7 @@ def run_all(jobs):
     tests = sum(r["tests"] for r in results)
     print(f"\nran {tests} tests in {len(results)} classes, {jobs} at a time, in {round(time.monotonic() - started)} s")
     print("FAILED: " + ", ".join(r["unit"] for r in failed) if failed else "OK")
-    return 1 if failed else 0, tests, len(results)
+    return 1 if failed else 0, tests
 
 
 if __name__ == "__main__":

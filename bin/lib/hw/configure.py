@@ -465,7 +465,7 @@ def cmd_help(args):
                                      --herdwright: Herdwright's own answer, noted and sent as Herdwright's
   relay-post <S|agent> <words-file> --action "<exact action>" [--redirect] [--print]
                                      relay the user's OK to post: their words verbatim + the exact action
-  gate check <sha|branch> [dir]      exit 1 unless the commit's code (profile/ ignored) has a clean review and qa by non-authors (read-only)
+  gate check <sha|branch> [dir]      exit 1 unless the commit's code (profile/, plan files aside) has a clean review and qa by non-authors (read-only)
   merge <branch> [dir] [--override "<reason>"]
                                      `git merge --no-ff` only past the gate; --override is the user's call, logged
   adopt <pane-id> <T> [repo=]        track a session Herdwright didn't start (user's own)
