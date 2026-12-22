@@ -411,7 +411,7 @@ runtimes' transcripts, which reads a transcript again only when it changed. No f
   agent's auto-compaction, between two model steps of its turn: no tool call is cut, background runs survive, its rules
   and guards stay, and it carries on. The message it gets then holds its plan's step lines, ticked and open, as the file
   has them at that moment (each cut to 150 characters), and asks it to read its brief and plan again. That is asked, not
-  forced, and on OpenCode the message arrives one model step late. The size is `"worker_compact_tokens"` in
+  forced, and on OpenCode the message can arrive one model step late. An OpenCode sub-agent gets no such message. The size is `"worker_compact_tokens"` in
   `config/settings.json`: 67000 at least, `"off"` (in any letter case) for none of Herdwright's (the agent's own default
   applies); anything else that is not a number means 200000. Claude Code compacts below the size on a model whose window
   is smaller (at 167,000 on a 200,000 window), and OpenCode keeps its own default on a model that takes no more than the
