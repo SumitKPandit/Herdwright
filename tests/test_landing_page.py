@@ -24,8 +24,8 @@ REPOSITORY = "https://github.com/SumitKPandit/Herdwright"
 REFERENCE = f"{REPOSITORY}/blob/main/docs/reference.md"
 OLD_HEADINGS = ("One git worktree per agent", "A guard on every session")  # mechanisms, not benefits (T466 finding 4)
 TERMINAL = f"{REPOSITORY}#start"  # README.md Start says what comes after setup
-AFTER_SETUP = "After setup: start herdr, then Herdwright"
-NEEDS = "a Mac with git"  # the one thing the setup command cannot install
+AFTER_SETUP = "What happens after you paste it"
+NEEDS = "Terminal on a Mac"  # the one thing the setup command cannot install
 WORDS_BEFORE_ROUND_3 = 628  # visible words on the page before T474: a guard against regrowth, not a target (Q1425)
 PARAGRAPH_WORDS = 30
 ICONS = SITE / "icons"  # Iconoir SVGs, copied once with their licence (T474, Q1422)
@@ -212,7 +212,7 @@ def contrast(first, second):
 
 def setup_command():
     """The one terminal command README.md Start gives: the page shows it and copies it."""
-    return re.search(r"`(git clone [^`]+bin/hw-setup)`", (HOME / "README.md").read_text())[1]
+    return re.search(r"`(curl [^`]+install\.sh \| sh)`", (HOME / "README.md").read_text())[1]
 
 
 def png_width(path):
@@ -296,6 +296,8 @@ class LandingPageTests(unittest.TestCase):
 
     def test_the_page_offers_the_terminal_setup_command_not_the_app(self):
         command = setup_command()
+        self.assertEqual(command, f"curl -fsSL {SITE_URL}install.sh | sh")
+        self.assertTrue((SITE / "install.sh").is_file(), "the site serves what the command downloads")
         for place in ("top", "start"):
             with self.subTest(place):
                 section = self.html[self.html.find(f'id="{place}"') :]
@@ -321,7 +323,7 @@ class LandingPageTests(unittest.TestCase):
         codes = re.findall(r'<div class="command">.*?<code>(.*?)</code>', self.html, re.S)
         self.assertEqual(len(codes), 2)
         for code in codes:
-            self.assertIn("https://<wbr>github.com/<wbr>SumitKPandit/<wbr>Herdwright.git", code)
+            self.assertIn("https://<wbr>hw.sumitkpandit.com/<wbr>install.sh", code)
         self.assertIn("overflow-wrap: normal", self.rule(".command code"))
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")

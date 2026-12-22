@@ -79,11 +79,11 @@
             </p>
             <div class="command">
               <!-- prettier-ignore -->
-              <code>git clone https://<wbr>github.com/<wbr>SumitKPandit/<wbr>Herdwright.git ~/herdwright &amp;&amp; cd ~/herdwright &amp;&amp; bin/hw-setup</code>
+              <code>curl -fsSL https://<wbr>hw.sumitkpandit.com/<wbr>install.sh | sh</code>
               <button class="btn btn--primary copy" type="button" aria-live="polite" hidden>Copy</button>
             </div>
             <p class="needs" data-feature="setup-check">
-              Paste into Terminal on a Mac with git. Setup installs the rest.<!-- test: test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run; test_hw_setup.py::SetupCase.test_a_complete_machine_passes_and_gets_the_guard_hooks -->
+              Paste into Terminal on a Mac. Setup installs the rest.<!-- test: test_hw_install.py::InstallCase.test_nothing_installed_it_installs_each_tool_gets_the_code_and_opens_the_coordinator; test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run; test_hw_setup.py::SetupCase.test_a_complete_machine_passes_and_gets_the_guard_hooks -->
             </p>
             <p class="needs">Free and open source.<!-- test: test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text --></p>
             <!-- Pawel's quote goes here, only once the user confirms Pawel agreed (T467 round 2). -->
@@ -204,10 +204,10 @@
           <h2>Hand it your next task</h2>
           <div class="command">
             <!-- prettier-ignore -->
-            <code>git clone https://<wbr>github.com/<wbr>SumitKPandit/<wbr>Herdwright.git ~/herdwright &amp;&amp; cd ~/herdwright &amp;&amp; bin/hw-setup</code>
+            <code>curl -fsSL https://<wbr>hw.sumitkpandit.com/<wbr>install.sh | sh</code>
             <button class="btn btn--primary copy" type="button" aria-live="polite" hidden>Copy</button>
           </div>
-          <a class="nav__link" href="https://github.com/SumitKPandit/Herdwright#start">After setup: start herdr, then Herdwright</a>
+          <a class="nav__link" href="https://github.com/SumitKPandit/Herdwright#start">What happens after you paste it</a>
         </div>
       </section>
     </main>

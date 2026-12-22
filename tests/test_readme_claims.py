@@ -176,8 +176,7 @@ class ReadmeClaims(unittest.TestCase):
         readme = (HOME / "README.md").read_text()
         start = re.search(r"^## Start\b.*?(?=^## |\Z)", readme, re.M | re.S).group(0)
         steps = re.findall(r"^\d+\. .*?(?=^\d+\. |\Z)", start, re.M | re.S)
-        self.assertIn("git clone", steps[0], "step 1 is the one setup command")
-        self.assertIn("bin/hw-setup", steps[0])
+        self.assertIn("curl -fsSL https://hw.sumitkpandit.com/install.sh | sh", steps[0], "step 1 is the one setup command")
         self.assertNotIn("/releases", readme, "nothing links a download")
 
 

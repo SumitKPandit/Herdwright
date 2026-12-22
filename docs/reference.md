@@ -138,12 +138,13 @@ to a model. The tests show the manual says them; no test can promise a model fol
 - `bin/hw-setup` says a tool is missing: run it in a terminal on macOS and answer `y`, or install it from the list in
   [Install](#install), then re-run setup. An install that `FAILED` shows its output above the line; the others still ran.
   <!-- test: test_hw_setup.py::SetupCase.test_a_failed_install_is_reported_with_its_output_and_the_others_still_run -->
-- `bin/hw-setup` says a tool was installed but is not on PATH: open a new terminal (for Homebrew's tools, after the
-  "Next steps" its installer printed) and re-run setup.
+- `bin/hw-setup` says a tool was installed but is not on PATH: open a new terminal and re-run setup. Setup looks in
+  `~/.local/bin`, `~/.opencode/bin` and Homebrew's folders itself, so the tool went somewhere else.
   <!-- test: test_hw_setup.py::SetupCase.test_an_install_that_is_not_on_path_says_open_a_new_terminal -->
   <!-- note: common setup failure -->
-- `gh auth status` fails: run `gh auth login` and choose HTTPS.
-  <!-- note: GitHub authentication -->
+- GitHub is not set up (`gh` missing, or `gh auth status` fails): run `bin/hw-setup --github` in the Herdwright folder
+  and choose HTTPS.
+  <!-- test: test_hw_setup.py::SetupCase.test_github_installs_gh_and_homebrew_under_one_yes_then_logs_in; test_hw_pr.py::GitHubNotSetUpTests.test_without_gh_or_its_login_the_failure_names_the_line_that_sets_it_up -->
 - `herdr` is not found: open a new terminal after installing it, or add its bin directory to `PATH`.
   <!-- note: shell path -->
 - On OpenCode the coordinator does not seem to start: run `bin/hw coordinator`, not plain `opencode`, and say "run bin/hw start" if it does not ask for your name.
@@ -163,25 +164,44 @@ to a model. The tests show the manual says them; no test can promise a model fol
 
 ## What you need
 
-- [herdr](https://herdr.dev), `git`, the GitHub CLI `gh` (logged in) and `python3`. `bin/hw-setup` names each one that
-  is missing and the line that installs it: on macOS the command below, elsewhere the tool's site. On macOS, in a
-  terminal, it asks once and installs them. Without Apple's command line tools (`xcode-select -p` fails), the `git` and
-  `python3` macOS ships are only stubs, so setup counts them missing.
-  <!-- test: test_hw_setup.py::SetupCase.test_each_missing_tool_is_named_with_its_install_line_and_fails_the_run; test_hw_setup.py::SetupCase.test_elsewhere_a_missing_tool_points_to_its_site; test_hw_setup.py::SetupCase.test_without_apples_command_line_tools_git_counts_as_missing_and_the_dialog_starts -->
+- [herdr](https://herdr.dev), `git` and `python3`. `bin/hw-setup` names each one that is missing and the line that
+  installs it: on macOS the command below, elsewhere the tool's site. On macOS, in a terminal, it asks once and installs
+  them. Without Apple's command line tools (`xcode-select -p` fails), the `git` and `python3` macOS ships are only stubs,
+  so setup counts them missing.
+  <!-- test: test_hw_setup.py::SetupCase.test_each_missing_tool_is_named_with_its_install_line_and_fails_the_run; test_hw_setup.py::SetupCase.test_elsewhere_a_missing_tool_points_to_its_site; test_hw_setup.py::SetupCase.test_without_apples_command_line_tools_it_waits_for_them_and_installs_the_rest -->
 - One runtime: Claude Code (`claude`) or OpenCode (`opencode`). An install uses one of them, for the coordinator and
   the workers alike.
   <!-- test: test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run; test_hw_coordinator.py::RuntimeTests.test_a_worker_runs_on_the_installs_runtime_unless_spawn_names_one -->
-- Herdwright was developed and tested on macOS, with Python 3.14 and OpenCode v2.2.7. Nothing else has been tried.
+- The GitHub CLI `gh`, logged in, only for pull requests: it can wait until your first one (`bin/hw-setup --github`).
+  <!-- test: test_hw_setup.py::SetupCase.test_a_first_run_without_gh_installs_neither_it_nor_homebrew_and_logs_in_to_nothing -->
+- Herdwright was developed and tested on macOS, with Python 3.14 and OpenCode v2.2.7; its tests also run on 3.9, the
+  `python3` of Apple's command line tools. Nothing else has been tried.
   <!-- note: where it was tested -->
 
 ## Install
 
-1. Install the tools above and log in to your runtime and to GitHub (`gh auth login`). On macOS, setup (step 2) does
-   this for you after one `y`: it runs the commands below for what is missing, Homebrew first when `gh` or `python3`
-   needs it, then `gh auth login`. Without Apple's command line tools it starts their dialog and leaves the Homebrew
-   installs for the rerun. The commands below are the ones each tool's own site gives for macOS; the version in
-   brackets is the one Herdwright was tested with.
-   <!-- test: test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_setup.py::SetupCase.test_without_homebrew_it_is_installed_first_under_the_same_yes; test_hw_setup.py::SetupCase.test_a_no_installs_nothing_and_names_each_install_line -->
+On macOS, one command in Terminal:
+<!-- steps -->
+
+`curl -fsSL https://hw.sumitkpandit.com/install.sh | sh`
+<!-- test: test_hw_install.py::InstallCase.test_nothing_installed_it_installs_each_tool_gets_the_code_and_opens_the_coordinator -->
+
+It gets Apple's command line tools when they are missing, waiting while Apple's window installs them, clones Herdwright
+into `~/herdwright` and runs `bin/hw-setup --start`, which ends with the coordinator open in herdr. A checkout already at
+`~/herdwright` is used as it is, never pulled or written over. When it stops, its last line says what to do.
+<!-- test: test_hw_install.py::InstallCase.test_nothing_installed_it_installs_each_tool_gets_the_code_and_opens_the_coordinator; test_hw_install.py::InstallCase.test_run_again_it_pulls_nothing_asks_nothing_keeps_the_profile_and_opens_no_second_coordinator; test_hw_install.py::InstallCase.test_something_else_at_the_folder_is_named_and_left_alone; test_hw_install.py::InstallCase.test_declined_cancelled_or_failed_it_starts_nothing_and_says_what_to_do; test_hw_install.py::InstallCase.test_a_script_that_only_partly_arrived_does_nothing -->
+
+By hand (on Linux, or to choose each step):
+<!-- steps -->
+
+1. Install the tools above and log in to your runtime. On macOS, setup (step 2) does this for you after one `y`: it runs
+   the commands below for what is missing, and waits for Apple's installer. herdr and Claude Code install into
+   `~/.local/bin`; when that is not on your PATH, setup adds one line to `~/.zprofile` and says so. It runs
+   `opencode auth login` after installing OpenCode; Claude Code asks for its login when it starts. When git has no name
+   or email, setup asks for each once. `gh` and Homebrew wait until your first pull request: `bin/hw-setup --github`
+   installs them and runs `gh auth login`. The commands below are the ones each tool's own site gives for macOS; the
+   version in brackets is the one Herdwright was tested with.
+   <!-- test: test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_setup.py::SetupCase.test_a_no_installs_nothing_and_names_each_install_line; test_hw_setup.py::SetupCase.test_herdr_and_claude_are_found_in_later_terminals_through_one_line_in_zprofile; test_hw_setup.py::SetupCase.test_with_no_runtime_it_asks_which_to_install_installs_it_and_logs_opencode_in; test_hw_setup.py::SetupCase.test_git_name_and_email_are_asked_for_only_when_git_has_none; test_hw_setup.py::SetupCase.test_github_installs_gh_and_homebrew_under_one_yes_then_logs_in -->
    - herdr (0.9.5): `curl -fsSL https://herdr.dev/install.sh | sh` ([herdr.dev](https://herdr.dev))
    - Claude Code (2.1.322): `curl -fsSL https://claude.ai/install.sh | bash`, then run `claude` once to log in
      ([setup](https://code.claude.com/docs/en/setup)); or OpenCode (v2.2.7):
@@ -190,7 +210,7 @@ to a model. The tests show the manual says them; no test can promise a model fol
      `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"` ([brew.sh](https://brew.sh))
    - GitHub CLI (2.101.0): `brew install gh` ([cli.github.com](https://cli.github.com))
    - git (2.54.0, Apple Git) comes with Apple's command line tools: `xcode-select --install`
-   - Python (3.14.7): `brew install python@3.14`
+   - Python comes with them too (3.9); where they bring none: `brew install python@3.14`
    <!-- steps -->
 2. Clone Herdwright and run its setup:
    `git clone https://github.com/SumitKPandit/Herdwright.git ~/herdwright && cd ~/herdwright && bin/hw-setup`
@@ -199,16 +219,19 @@ to a model. The tests show the manual says them; no test can promise a model fol
    <!-- steps -->
    <!-- test: test_hw_setup.py::SetupCase.test_with_both_runtimes_and_no_answer_nothing_is_chosen_and_the_run_fails_until_one_is_named -->
 3. Read what setup printed. It checks the tools (on macOS, in a terminal, installing what is missing after one `y`),
-   checks the GitHub login (running `gh auth login` in a terminal), installs Herdwright's git guard hooks in this
+   says `later` for `gh` or its login when only pull requests still need it, installs Herdwright's git guard hooks in this
    clone, and settles the runtime: the one that is installed. With neither installed it asks, in a terminal on macOS,
    which one to install; with both it asks which one you use; outside a terminal it tells you to run
-   `bin/hw-setup --runtime claude|opencode`. Do what it lists as `left for you` (Apple's dialog, `gh auth login`, the
-   first `claude` run that logs you in) and run it again; a run with nothing missing asks nothing and changes nothing.
-   <!-- test: test_hw_setup.py::SetupCase.test_with_no_runtime_it_asks_which_to_install_and_installs_it; test_hw_setup.py::SetupCase.test_without_a_terminal_a_missing_github_login_is_a_step_left_for_you; test_hw_setup.py::SetupCase.test_a_complete_machine_in_a_terminal_asks_nothing_and_installs_nothing; test_hw_setup.py::SetupCase.test_homebrew_is_not_installed_when_nothing_needs_it; test_hw_setup.py::SetupCase.test_a_complete_machine_passes_and_gets_the_guard_hooks; test_hw_setup.py::SetupCase.test_with_both_runtimes_installed_it_asks_in_a_terminal_which_one_and_stores_the_answer; test_hw_setup.py::SetupCase.test_with_both_runtimes_and_no_answer_nothing_is_chosen_and_the_run_fails_until_one_is_named; test_hw_setup.py::SetupCase.test_running_it_again_changes_nothing -->
-4. Start herdr: run `herdr` in a terminal. In its pane, go to the Herdwright folder (`cd ~/herdwright`) and start the
+   `bin/hw-setup --runtime claude|opencode`. Do what it lists as `left for you` (`opencode auth login`)
+   and run it again; a run with nothing missing asks nothing and changes nothing.
+   <!-- test: test_hw_setup.py::SetupCase.test_with_no_runtime_it_asks_which_to_install_installs_it_and_logs_opencode_in; test_hw_setup.py::SetupCase.test_a_first_run_without_gh_installs_neither_it_nor_homebrew_and_logs_in_to_nothing; test_hw_setup.py::SetupCase.test_a_complete_machine_in_a_terminal_asks_nothing_and_installs_nothing; test_hw_setup.py::SetupCase.test_homebrew_is_not_installed_when_nothing_needs_it; test_hw_setup.py::SetupCase.test_a_complete_machine_passes_and_gets_the_guard_hooks; test_hw_setup.py::SetupCase.test_with_both_runtimes_installed_it_asks_in_a_terminal_which_one_and_stores_the_answer; test_hw_setup.py::SetupCase.test_with_both_runtimes_and_no_answer_nothing_is_chosen_and_the_run_fails_until_one_is_named; test_hw_setup.py::SetupCase.test_running_it_again_changes_nothing -->
+4. Run `bin/hw open` (`bin/hw-setup --start` ends with it): it starts herdr's server if none runs, opens a workspace for
+   the Herdwright folder, starts the coordinator there with a first message and attaches; inside herdr it runs it in your
+   pane. Or do it yourself: run `herdr` in a terminal. In its pane, go to the Herdwright folder (`cd ~/herdwright`) and start the
    coordinator: `claude` on Claude Code, `bin/hw coordinator` on OpenCode. To give it a workspace of its own instead,
    run `herdr workspace create --cwd ~/herdwright --label herdwright` from any herdr pane and switch to it.
    <!-- steps -->
+   <!-- test: test_hw_coordinator.py::OpenHerdwrightTests.test_with_the_server_stopped_or_running_it_opens_a_workspace_types_the_coordinator_in_and_attaches; test_hw_coordinator.py::OpenHerdwrightTests.test_from_inside_a_herdr_pane_the_coordinator_runs_in_that_pane; test_hw_coordinator.py::OpenHerdwrightTests.test_with_one_already_open_no_second_coordinator_starts; test_hw_setup.py::SetupCase.test_start_opens_herdwright_only_after_a_clean_run -->
 
    The first time `claude` starts in this folder it asks whether you trust it, and says it pre-approves the tool
    permissions in the folder's `.claude/settings.json`. "No, exit" is preselected and quits: choose "Yes, I trust
@@ -216,7 +239,7 @@ to a model. The tests show the manual says them; no test can promise a model fol
    and the commands it may run without asking you each time (`bin/hw`, herdr's agent and read commands, and
    `git status|log|add|commit`, `gh pr list|view`).
    <!-- steps -->
-5. Say hello. On Claude Code a hook of the session's start has already run `bin/hw start`, which found no profile:
+5. Say hello (`bin/hw open` already has). On Claude Code a hook of the session's start has already run `bin/hw start`, which found no profile:
    whatever your first message is, the coordinator asks you one thing, a short name, and runs `bin/hw first-run
    <name>`. That makes your own branch, `profile/<name>`, and a minimal profile on it, committed there and not pushed.
    Its rules tell workers to follow each repository's own branch names and commit messages, to push only their own
@@ -626,7 +649,7 @@ exists only on your profile branch. The hooks refuse a commit on `main` that tou
 | `.claude/skills/` | The coordinator's workflows: onboarding, new-task, check-workers, relay, wrap-up, learn |
 | `templates/` | The worker rules, the brief skeleton and the rules a first-run profile starts with |
 | `bin/hw` | The task database and herdr session driver (`bin/hw help`) |
-| `bin/hw-setup` | Prerequisite check and, on macOS, install; GitHub login; git guard hooks (`hooks/`), runtime |
+| `bin/hw-setup` | Prerequisite check and, on macOS, install; GitHub login (`--github`); git guard hooks (`hooks/`), runtime |
 | `bin/hw-employee`, `bin/hw-deny` | Hats for workers (plan, build, review, qa, analyst): `hw spawn hat=`, `hw-employee finish`, each hat's deny policy |
 | `templates/hats/`, `templates/skills/` | Each hat's charter, deny policy and skills. A worker's first prompt names its hat's skills on either runtime, and `hw-employee skill show <name>` prints one |
 | `bin/hw-review` | The mechanical facts of a review and the check on its findings draft: `check-draft` refuses a review blocker that names no ground (`requirement`, `bug` or `rule <n>`) |

@@ -26,12 +26,13 @@ in [herdr](https://herdr.dev), each in its own git worktree with a written brief
 
 ## Start
 
-1. In a terminal: `git clone https://github.com/SumitKPandit/Herdwright.git ~/herdwright && cd ~/herdwright && bin/hw-setup`;
-   answer `y` to install what is missing, do what is `left for you`, rerun it.
-   <!-- test: test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_setup.py::SetupCase.test_in_a_terminal_a_missing_github_login_runs_gh_auth_login; test_hw_setup.py::SetupCase.test_each_missing_tool_is_named_with_its_install_line_and_fails_the_run; test_hw_setup.py::SetupCase.test_a_complete_machine_passes_and_gets_the_guard_hooks -->
-2. Start herdr, `cd ~/herdwright`, then the coordinator: `claude` on Claude Code, or `bin/hw coordinator` on OpenCode.
-   Ask for a small change in a repository: it asks only what that task needs.
+1. In Terminal on a Mac: `curl -fsSL https://hw.sumitkpandit.com/install.sh | sh`; answer `y` to install what is missing
+   and log in where asked. It ends with Herdwright open in herdr, asking your name.
+   <!-- test: test_hw_install.py::InstallCase.test_nothing_installed_it_installs_each_tool_gets_the_code_and_opens_the_coordinator; test_hw_install.py::InstallCase.test_with_some_or_all_installed_only_what_is_missing_is_installed_and_the_runtime_is_not_asked_for -->
+2. Ask for a small change in a repository: it asks only what that task needs. To open Herdwright again later:
+   `~/herdwright/bin/hw open`.
    <!-- steps -->
+   <!-- test: test_hw_coordinator.py::OpenHerdwrightTests.test_with_the_server_stopped_or_running_it_opens_a_workspace_types_the_coordinator_in_and_attaches -->
 
 ## Watch it
 
