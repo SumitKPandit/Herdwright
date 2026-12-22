@@ -102,8 +102,9 @@ def restart_with_kit(conn, s):
     return problem.strip().split("\n")[0]
 
 
-def restore_sessions(conn):
+def restore_sessions(conn, tell=lambda session, problem: None):
     """Start every restored worker again with its kit, one process at a time (the watcher and `start` may both ask).
+    `tell` is called for each one started or not, before the commit that records it: what it adds is saved with it.
     Returns ([(session row, "" or why it was not restarted)], the ids of sessions nothing may look at or prompt yet)."""
     done, held = [], set()
     for row in conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user','finished')").fetchall():
@@ -125,9 +126,12 @@ def restore_sessions(conn):
                 elif running is None:
                     held.add(s["id"])
                 else:
+                    # a wait nobody has read yet was the dead process's: the run it waited on died with it
+                    conn.execute("UPDATE reports SET read_at=? WHERE session_id=? AND kind='waiting' AND read_at IS NULL", (now(), s["id"]))
                     problem = restart_with_kit(conn, s)
                     done.append((s, problem))
                     log_event(conn, s["task_id"], "restore", f"S{s['id']} {f'not restarted: {problem}' if problem else 'restarted with its kit'}")
+                    tell(s, problem)
                 conn.commit()
         except Exception as e:  # one session that cannot be looked at must not hide the others
             held.add(row["id"])

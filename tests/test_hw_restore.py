@@ -1,6 +1,7 @@
 """A worker brought back after herdr, the terminal or the Mac restarts (T533): it runs with its whole kit again or not at
 all, and nothing prompts it before. The real `bin/hw` against the fakes of tests/_e2e.py; `World.restart` is the restart."""
 
+import contextlib
 import json
 import sqlite3
 import subprocess
@@ -238,6 +239,58 @@ class RestartTests(LoopCase):
         self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 1, self.w.events("auto"))  # the one nudge
         self.assertEqual(len(self.w.events("waiting")), 2, self.w.events("waiting"))  # before the restart, and after the nudge
 
+    def test_an_unread_wait_of_the_dead_process_is_nudged(self):
+        """The worker was restarted before the watcher read its wait: the run it waited on died with it."""
+        s = self.w.started(BRANCH, turns=[[{"report": ["waiting", "the full test suite"]}]])
+        self.w.wait_for("the wait", lambda: self.w.rows("SELECT id FROM reports"))
+        self.w.age_sessions()  # no longer new: an idle worker with no report is nudged
+        self.w.restart()
+        self.w.script(default={})
+        self.w.watch_ticks(3)
+        self.assertNotIn("waiting", self.w.remembered(s["session"]))
+        self.w.age_lapses()
+        self.w.watch_ticks(3)
+        self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 1, self.w.events("auto"))  # the one nudge
+        self.assertEqual(self.w.events("waiting"), [])
+
+    def test_the_wake_line_is_saved_with_the_restart(self):
+        """One commit saves both: a watcher killed after any commit leaves no restart that nobody is told of."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        (Path(tmp.name) / "profile.md").write_text("# test\n")
+        z = load_hw(self, Path(tmp.name))
+        with contextlib.closing(z.db()) as conn:
+            conn.execute("INSERT INTO tasks(title,created_at,updated_at) VALUES ('t','now','now')")
+            conn.execute(
+                "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,pane_id,brief,plan,created_at,updated_at) "
+                "VALUES (1,'r','main','b',?,'a','p','','',?,?)",
+                (tmp.name, z.now(), z.now()),
+            )
+            conn.commit()
+        commit, seen = z.Look.commit, []
+
+        def checked(look):
+            commit(look)
+            with contextlib.closing(sqlite3.connect(z.DB_PATH)) as other:
+                records = other.execute("SELECT count(*) FROM events WHERE kind='restore'").fetchone()[0]
+                lines = other.execute("SELECT count(*) FROM wake_events WHERE text LIKE '%brought back by a restart%'").fetchone()[0]
+            seen.append((records, lines))
+
+        nothing = lambda *a: None  # noqa: E731
+        fakes = {"require_lock": nothing, "start_closed_work_check": nothing, "holds_lock": lambda: True, "claim_watcher": lambda: True}
+        fakes |= {"live_agents": dict, "pane_record": lambda p: {}, "was_restored": lambda *a: True, "kit_running": lambda s: False}
+        fakes |= {"restart_with_kit": lambda *a: ""}
+        with (
+            patch.object(z.Look, "commit", checked),
+            patch.multiple(z, **fakes),
+            patch.object(z.hwawake.Awake, "keep", nothing),
+            patch.object(z.time, "sleep", side_effect=KeyboardInterrupt),
+            contextlib.suppress(KeyboardInterrupt),
+        ):
+            z.cmd_watch(["--once", "0.01"])
+        self.assertIn((1, 1), seen)
+        self.assertEqual([(records, lines) for records, lines in seen if records != lines], [])
+
     def test_a_restart_whose_agent_exits_after_its_start_is_reported_as_failed(self):
         """`claude --resume` of a conversation it cannot find is ready for a moment, says so, and exits."""
         s = self.w.started(BRANCH)
@@ -330,6 +383,7 @@ class PromptTests(LoopCase):
         s = self.asked()
         self.w.hw("q", "answer", "Q1", "Blue.")
         self.w.restart()
+        self.w.script(default={})  # the fake counts turns anew: it would ask again
         self.w.watch_ticks(4)
         row = self.w.session(s["session"])
         self.assertNotEqual(row["pane_id"], s["pane"])

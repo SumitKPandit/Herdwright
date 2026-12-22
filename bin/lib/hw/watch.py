@@ -124,11 +124,12 @@ def cmd_watch(args):
                     events.append(gone_line(s, seen["gone_looks"]))
             first = not alerts.get("watching")  # this profile's first watcher
             # before anything looks at a session: a restarted worker runs with its kit again, or is not looked at
-            restored, held = restore_sessions(conn)
-            events.extend(
-                f"S{s['id']} T{s['task_id']} {s['agent']} · brought back by a restart: "
-                + (f"NOT restarted: {problem} (it was stopped; its worktree is kept)" if problem else "restarted with its kit")
-                for s, problem in restored
+            _, held = restore_sessions(
+                conn,
+                lambda s, problem: events.append(
+                    f"S{s['id']} T{s['task_id']} {s['agent']} · brought back by a restart: "
+                    + (f"NOT restarted: {problem} (it was stopped; its worktree is kept)" if problem else "restarted with its kit")
+                ),
             )
             conn.commit()
             sessions = conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user')").fetchall()
