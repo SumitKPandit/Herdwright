@@ -474,6 +474,13 @@ class SetupCase(unittest.TestCase):
         self.assertRegex(r.stdout, rf"(?m)^ok +profile present at {self.repo}/profile \(branch: profile/me\)$")
         self.assertNotIn("no profile yet", r.stdout)
 
+    def test_an_existing_profile_is_left_byte_for_byte(self):
+        self.profile_settings({"runtime": "claude"})
+        profile = self.repo / "profile" / "profile.md"
+        profile.write_bytes(b"# Mine\r\n\n  no newline at the end")
+        self.in_a_terminal("y\nAda\n", missing=["herdr"])
+        self.assertEqual(profile.read_bytes(), b"# Mine\r\n\n  no newline at the end")
+
     def test_a_profile_kept_elsewhere_is_found_through_its_variable(self):
         """The script looked under the checkout only, said "no profile yet" and wrote no runtime."""
         elsewhere = self.root / "my-profile"
