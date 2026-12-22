@@ -1,5 +1,6 @@
 import contextlib
 import fcntl
+import gc
 import hashlib
 import io
 import json
@@ -17,9 +18,10 @@ import tempfile
 import time
 import types
 import unittest
+import warnings
 from unittest.mock import patch
 
-import _load  # noqa: F401  (drops a worker session's HW_* variables: `start` refuses a worker)
+import _load  # (drops a worker session's HW_* variables: `start` refuses a worker)
 
 
 HOME = Path(__file__).resolve().parents[1]
@@ -39,6 +41,7 @@ class HwTests(unittest.TestCase):
         self.output = io.StringIO()
         self.enterContext(contextlib.redirect_stdout(self.output))
         self.enterContext(contextlib.redirect_stderr(self.output))
+        _load.keep_warnings_out(self)
 
     def config(self, data):
         self.z.CLAUDE_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -376,6 +379,13 @@ class HwTests(unittest.TestCase):
             patch.object(self.z.hwrunner, "run", return_value=subprocess.CompletedProcess([], 1, "", "agent_blocked")),
         ):
             self.assertEqual(self.z.prompt_worker("qa", "brief"), (False, "agent_blocked"))
+
+    def test_a_warning_during_a_test_stays_out_of_the_output_it_reads(self):
+        with warnings.catch_warnings(), patch.object(sys, "__stderr__", io.StringIO()):
+            warnings.simplefilter("always", ResourceWarning)
+            sqlite3.connect(":memory:")  # dropped unclosed, as leaked connections are
+            gc.collect()
+        self.assertEqual(self.output.getvalue(), "")
 
     def session(self):
         conn = self.z.db()
@@ -3338,6 +3348,7 @@ def load_hw(case, profile, checkout=None):
     case.output = io.StringIO()
     case.enterContext(contextlib.redirect_stdout(case.output))
     case.enterContext(contextlib.redirect_stderr(case.output))
+    _load.keep_warnings_out(case)
     return z
 
 

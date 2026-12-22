@@ -70,7 +70,6 @@ NO_OPENCODE_MODEL = (
 StartDialog = namedtuple("StartDialog", "name text keys note")  # text: what the screen shows; keys: the answer
 START_DIALOGS = [
     StartDialog("folder trust", "Yes, I trust this folder", ["down", "enter"], "accepted"),
-    StartDialog("folder trust", "Yes, I trust this repository", ["down", "enter"], "accepted"),  # its wording for a new repository
     StartDialog(
         "external CLAUDE.md imports", "No, disable external imports", ["enter"], "declined: instructions imported from outside the worktree are not loaded"
     ),
@@ -79,6 +78,8 @@ START_DIALOGS = [
     StartDialog("profile folder", "Yes, add it", ["down", "enter"], "accepted: the worker reads its brief and rules there"),
     # asked by `--resume` of a large or old session, when a restarted worker is started again; the second option
     StartDialog("resume question", "Resume full session as-is", ["down", "enter"], "the whole conversation is kept"),
+    # folder trust as Claude Code words it for a repository new to it
+    StartDialog("folder trust", "Yes, I trust this repository", ["down", "enter"], "accepted"),
 ]
 # `claude --resume` of a conversation it cannot find looks ready for a moment, then exits (seen: about 1 s after herdr's idle)
 RESTART_SETTLE_SECONDS = 10

@@ -63,16 +63,7 @@ class AssignCase(unittest.TestCase):
         self.output = io.StringIO()
         self.enterContext(contextlib.redirect_stdout(self.output))
         self.enterContext(contextlib.redirect_stderr(self.output))
-        # warnings from garbage other tests leaked go to the real stderr, never into the output a test compares
-        self.enterContext(
-            patch.object(
-                warnings,
-                "showwarning",
-                lambda message, category, filename, lineno, file=None, line=None: sys.__stderr__.write(
-                    warnings.formatwarning(message, category, filename, lineno, line)
-                ),
-            )
-        )
+        _load.keep_warnings_out(self)
         self.conn = self.z.db()
         self.addCleanup(self.conn.close)
         ts = "2026-10-27 09:00"
