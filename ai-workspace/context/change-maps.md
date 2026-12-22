@@ -119,7 +119,7 @@ Checked by: `tests/test_hw_assign.py: RenderedPolicyTests, SpawnTests`, `tests/t
 `tests/test_hw_worker_rules.py: ReachTests.test_fanning_out_names_sub_agents_only`
 
 ## A restarted worker's kit
-Rule: a worker runs with its whole kit or not at all. After a restart its pane has a new `terminal_id`; the watcher (before it looks at any session) and `start` close it and start the agent again as `spawn` did, on the same conversation, and nothing prompts it before (T533). Anything `spawn` adds to a worker's launch or environment must reach the restart: put it in `hat_kit` or the adapter's `prepare`, `launch` or `start`, which both use, not in `cmd_spawn`. What tells a confirmed worker apart is per agent (the adapter's `runs_kit`: Claude's own `--settings` file, OpenCode's `--session` and `--server`); it is read again `RESTART_SETTLE_SECONDS` after a restart, as `claude --resume` of a conversation it cannot find is ready for a moment and then exits. Of the watcher's state for a restarted session only the dead process's keys are dropped (`cmd_watch`): a new per-session key there is kept unless it is added to that list. A wait the dead process was on is remembered as `dead_wait`: `settle_turn` does not count it again, until `lapse_tick` nudges.
+Rule: a worker runs with its whole kit or not at all. After a restart its pane has a new `terminal_id`; the watcher (before it looks at any session) and `start` close it and start the agent again as `spawn` did, on the same conversation, and nothing prompts it before (T533). Anything `spawn` adds to a worker's launch or environment must reach the restart: put it in `hat_kit` or the adapter's `prepare`, `launch` or `start`, which both use, not in `cmd_spawn`. What tells a confirmed worker apart is per agent (the adapter's `runs_kit`: Claude's own `--settings` file, OpenCode's `--session` and `--server`); it is read again `RESTART_SETTLE_SECONDS` after a restart, as `claude --resume` of a conversation it cannot find is ready for a moment and then exits. Of the watcher's state for a restarted session only the dead process's keys are dropped (`cmd_watch`): a new per-session key there is kept unless it is added to that list.
 Lives in: `bin/lib/hw/restore.py`; `bin/lib/hw/spawn.py: hat_kit, start_typed_agent, create_workspace`; `bin/lib/hwclaude.py: launch, runs_kit`; `bin/lib/hwopencode.py: start, runs_kit`; `bin/lib/hw/sessions.py: prompt_problem`; `bin/lib/hw/watch.py: cmd_watch, session_start_hook`; `bin/lib/hw/configure.py: cmd_start`; `bin/lib/hwrunner.py: report_resume`; `bin/lib/hwclaude.py: DIALOGS` (the resume question); `bin/lib/hw/store.py: RESTART_SETTLE_SECONDS`.
 Find all: `grep -rn "restore_sessions\|restore_problem\|terminal_id\|resume_nothing" bin`
 Checked by: `tests/test_hw_restore.py`; `tests/smoke_restart.py` (real herdr and Claude Code, outside the default run).
@@ -193,7 +193,7 @@ whose DONE did wake (`told` in the conductor's alerts) starts nothing, and a lat
 sent back after its DONE goes from `finished` back to `running` (`bin/lib/hw/sessions.py: send_prompt`), so it is closed only after
 its next DONE is read, never on `finish` alone. A failed
 close of a build the conductor has says who starts its review and QA (`close_failed`). Follow-ups and Learnings are
-logged as events (`keep_notes`), also from a screen block its `done` report already recorded; wrap-up reads
+logged as events (`keep_notes`); wrap-up reads
 `learnings` from `bin/hw task show`.
 A killed watcher (T542): before the close, `tick` marks what the build is due (`review_and_qa_due` in the conductor's
 memory); each look starts what is still due for a `closed` build of an open task. `start_review_and_qa` skips a hat
@@ -222,31 +222,27 @@ Checked by: `tests/test_hw_conductor.py: AutomaticMergeTests`, `tests/test_hw_as
 `tests/test_hw_configure.py`, `tests/test_hw_ready.py`
 
 ## A worker's turn end, as the watcher reports it
-Rule: each look reads a session's unread reports (`reports`, saved by `hw-employee report`) first, then judges its herdr
-state; a report wins and the screen only adds what it lacks (`block_known`). A QUESTION or BLOCKED reported this turn
-makes the screen's next block of that kind, with no more items, its copy, whatever its words (`status_copy`: workers
-summarise the report, the screen drops code marks and wraps); a turn end clears it, and a report read after its turn was
-settled counts for no turn (it would swallow the next turn's block). DONE is not paired; `report done` saves its
-Follow-ups and Learnings as records after it (`report_blocks` joins them). A `waiting` report is the wait itself
-(`log_wait`): its turn is no lapse. `record_block` keeps Follow-ups and Learnings as `follow-ups` and `learnings` events `S<sid>: <text>` ("none", "None.", "-", "N/A" are not kept) and the
-Summary on `sessions.summary` (T375). Every agent's state is taken once at the top of a look
-(`live_agents`) and its screen is read later, so before judging an idle/done turn from the screen the look takes
-the state again: if `state_change_seq` moved during the screen reads, it judges nothing and leaves the change to the
-next look (T364). The Claude Code transcript's last text (`turn_text`, which `turn_wait` uses to tell this turn's
-HW:WAITING) is read with the screen, before that re-check, and passed in: read later, a turn that ended in between
-would be judged by the next turn's text (T371). `cmd_spawn` commits the session row as `running` before it hands over the brief, so a look can
-see a worker idle before its first prompt; that raises nothing (`is_young`).
-Lives in: `bin/lib/hw/watch.py: cmd_watch` — the look; `bin/lib/hw/reports.py: status_events, report_blocks` — the reports;
+Rule: a worker says something only with `hw-employee report`; nothing it prints is read as a report (T543). Each look
+reads a session's unread reports (`reports`) first, then its herdr state. `status_events` records a question, blocker or
+done (`record_block`; a DONE's Follow-ups and Learnings are rows saved after it, joined by `report_blocks`; `keep_notes`
+logs them as `follow-ups` and `learnings` events `S<sid>: <text>` ("none", "None.", "-", "N/A" are not kept) and the
+Summary goes to `sessions.summary`, T375) and keeps a wait as `seen["waiting"]`. An idle or done turn with no report in
+it is a lapse: `lapse_tick` nudges once with the whole command of each kind (`lapse_nudge`), then wakes the coordinator.
+A report read after its turn was settled counts for no turn. Every agent's state is taken once at the top of a look
+(`live_agents`): before judging an idle/done turn the look takes the state again, and if `state_change_seq` moved, it
+leaves the change to the next look (T364). The screen is still read for a usage limit, a login and a permission prompt.
+`cmd_spawn` commits the session row as `running` before it hands over the brief, so a look can see a worker idle before
+its first prompt; that raises nothing (`is_young`).
+Lives in: `bin/lib/hw/watch.py: cmd_watch` — the look; `bin/lib/hw/reports.py: status_events, report_blocks,
+record_block` — the reports; `settle_turn, lapse_tick, lapse_nudge, is_young` — the turn's end;
 `bin/lib/hwemployee.py: report` (`hw-employee report`) — saves one, for the caller's own session only;
-`settle_turn, turn_text, turn_wait, scan_working, parse_block, status_copy, block_known, record_block` — the screen at a turn's end; `lapse_tick, is_young` — no block;
 `cmd_spawn` — the row, then the brief.
 Find all: `grep -n "def cmd_watch\|def settle_turn\|def status_events\|def lapse_tick\|INSERT INTO sessions" bin/hw bin/lib/hw/*.py`
 Checked by: `tests/test_hw.py: HwTests.test_watch_reports_fast_turns_once_and_records_first_idle,
 test_a_first_turn_ending_mid_look_is_told_from_its_report, test_a_later_turn_ending_mid_look_is_told_from_its_report,
-test_a_reworded_screen_copy_of_a_reported_question_is_no_second_question,
-test_a_reported_question_read_after_its_turn_was_settled_does_not_swallow_the_next_turns_question,
-test_a_turn_is_judged_by_its_own_text_when_the_next_turn_ends_after_the_recheck`, `tests/test_e2e_wake.py`,
-`tests/test_e2e_loop.py: test_a_question_whose_screen_copy_is_reworded_is_reported_once`,
+test_a_report_read_after_its_turn_was_settled_does_not_count_for_the_next_turn,
+test_a_turn_after_a_wait_with_no_report_is_a_lapse`, `tests/test_e2e_wake.py`,
+`tests/test_e2e_loop.py: Reports, Watch.test_a_printed_block_is_not_a_report_and_the_worker_is_nudged`,
 `tests/test_hw_employee.py: ReportTests`
 
 ## The watcher survives a fault
@@ -296,7 +292,7 @@ test_a_held_lock_guard_ends_lock_with_the_holders_pid, test_a_session_is_closed_
 test_start_with_the_lock_guard_held_says_so_not_that_another_session_holds_the_lock`, `tests/test_e2e_loop.py: test_a_vanished_pane_is_reported_once`
 
 ## The stall alarm
-Rule: a working session, or one idle or done on its recorded HW:WAITING (`seen["waiting"]`, T425: a hung background
+Rule: a working session, or one idle or done on a reported wait (`seen["waiting"]`, T425: a hung background
 run never starts its next turn), raises STALL after `STALL_MINUTES` awake minutes with no progress mark (its start or its own
 plan file's last change; an older plan never lengthens it). Time asleep is left out (T393): `time_asleep` reads the
 OS clocks since boot that count and skip sleep (macOS `CLOCK_MONOTONIC` - `CLOCK_UPTIME_RAW`, Linux `CLOCK_BOOTTIME` -

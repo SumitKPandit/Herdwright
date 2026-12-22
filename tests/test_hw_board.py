@@ -172,13 +172,9 @@ class BoardColumnTests(BoardCase):
         {"label": "None", "why": "the pages are fast enough", "recommended": False},
     ]
 
-    def recorded(self, block):
-        """The question of `block`, recorded as the watcher does for a running worker session, and its board item."""
-        s = self.session(self.task())
-        if isinstance(block, str):  # a question the worker reported
-            self.report(s, block)
-        else:
-            self.z.record_block(self.conn, s, block)
+    def recorded(self, text):
+        """The question a worker reported, recorded as the watcher does for a running session, and its board item."""
+        self.report(self.session(self.task()), text)
         self.conn.execute("UPDATE questions SET asked_at='2026-12-12 09:00'")  # past the two minutes a new one is held
         self.conn.commit()
         return self.needs()[0]
@@ -186,10 +182,6 @@ class BoardColumnTests(BoardCase):
     def test_a_question_with_options_gives_the_board_its_ask_alone(self):
         asked = f"{self.ASK} || - Memcached: lighter || * Redis: already deployed || - None: the pages are fast enough"
         self.assertEqual(self.recorded(asked)["text"], f"Q1 {self.ASK}")
-
-    def test_a_block_question_with_options_gives_the_board_its_ask_alone(self):
-        screen = f"HW:QUESTION\n1. {self.ASK}\n   - Memcached: lighter\n   * Redis: already deployed\n   - None: the pages are fast enough\n"
-        self.assertEqual(self.recorded(self.z.parse_block(screen))["text"], f"Q1 {self.ASK}")
 
     def test_a_question_whose_options_do_not_parse_stays_text(self):
         text = f"{self.ASK} || * Redis: already deployed || Memcached, which is lighter"
@@ -247,7 +239,7 @@ class BoardColumnTests(BoardCase):
     def test_a_task_whose_done_summary_named_its_pr_needs_input_as_ready_for_review(self):
         t = self.task()
         s = self.session(t, "build")
-        self.z.record_block(self.conn, s, self.z.parse_block("HW:DONE\nSummary: opened https://github.com/o/r/pull/3\nQA: ran the suite"))
+        self.z.record_block(self.conn, s, _load.block(self.z, "done", "opened https://github.com/o/r/pull/3", qa="ran the suite"))
         self.assertEqual([(i["kind"], i["url"]) for i in self.needs() if i["task"] == f"T{t}"], [("ready for review", "https://github.com/o/r/pull/3")])
 
     def test_not_started_and_parked_tasks_are_in_the_backlog(self):

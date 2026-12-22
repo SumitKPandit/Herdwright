@@ -83,10 +83,7 @@ TOOLS_OFF = []  # none of its built-in tools is turned off
 launch = None  # spawn types nothing: `start` runs the server and attaches the TUI
 DIALOGS = []
 LIMITS = []
-SCREEN = {
-    "chrome": r"[┃╹]|\S+ · .+ · \d+(\.\d+)?(ms|s|m|h)\b",  # the line naming agent, model and time, then the barred input box
-    "input_box": "[┃╹]",
-}
+SCREEN = {}  # nothing on its screen is read by a pattern
 
 
 def prepare(kit, agent, *, rules, identity, deny_tools, reread, repo):
@@ -346,7 +343,6 @@ def default_store():
 
 
 STORE_OPTION = "opencode_db"
-last_text = None  # a turn's end is judged by the screen alone
 accepts_id = None  # the id herdr reports is taken as it is
 last_reply = None  # it runs no hook that names a transcript
 

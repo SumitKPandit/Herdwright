@@ -454,14 +454,15 @@ class HwTests(unittest.TestCase):
     def test_watch_reports_fast_turns_once_and_records_first_idle(self):
         self.session()
         agent = {"agent_status": "idle", "state_change_seq": 10}
+        _load.report(self.root, "needs-decision", "Which greeting?")
         with (
             patch.object(self.z, "require_lock"),
             patch.object(self.z, "holds_lock", return_value=True),
             patch.object(self.z, "live_agents", return_value={"qa:p1": agent}),
-            patch.object(self.z, "read_screen", return_value="HW:QUESTION\nWhich greeting?") as screen,
+            patch.object(self.z, "read_screen", return_value="busy"),
         ):
             self.z.cmd_watch(["--once", "0.01"])
-            self.assertIn("at watch start", self.output.getvalue())
+            self.assertIn("Which greeting?", self.output.getvalue())
             self.z.cmd_ack(["--all"])  # handled; an un-acked event would be shown again
             self.output.truncate(0)
             self.output.seek(0)
@@ -470,37 +471,47 @@ class HwTests(unittest.TestCase):
                     self.z.cmd_watch(["--once", "0.01"])
             self.assertEqual(self.output.getvalue(), "")
             agent["state_change_seq"] = 12
-            screen.return_value = "HW:QUESTION\nWhich colour?"  # a repeated block would not be an event
+            _load.report(self.root, "needs-decision", "Which colour?")
             self.z.cmd_watch(["--once"])
-            self.assertIn("qa", self.output.getvalue())
+            self.assertIn("Which colour?", self.output.getvalue())
 
-    def watch_a_turn_ending_mid_look(self, seq, seen):
-        """One `watch --once` run, its earlier looks recorded in `seen` (the saved state), while S1 is idle at `seq`.
-        The worker's whole turn (report, block, idle again two changes later) lands while the first look reads its
-        screen, after that look took its state. Returns what the watcher printed."""
-        self.session()
-        self.remember(**seen)
-        agent = {"agent_status": "idle", "state_change_seq": seq}
-        block = "HW:QUESTION\n1. Red or blue?"
-
-        def screen(*_):
-            if agent["state_change_seq"] == seq:  # the turn happens once, during the first screen read
-                _load.report(self.root, "needs-decision", "Red or blue?")
-                agent["state_change_seq"] = seq + 2
-            return block
-
+    def one_look(self, agents):
+        """One look of the watcher, with an event or not; `agents()` is what herdr lists."""
         with (
             patch.object(self.z, "require_lock"),
             patch.object(self.z, "holds_lock", return_value=True),
-            patch.object(self.z, "live_agents", side_effect=lambda: {"qa:p1": dict(agent)}),
-            patch.object(self.z, "read_screen", side_effect=screen),
+            patch.object(self.z, "claim_watcher", return_value=True),
+            patch.object(self.z, "live_agents", side_effect=agents),
+            patch.object(self.z, "read_screen", return_value="busy"),
+            patch.object(self.z.time, "sleep", side_effect=KeyboardInterrupt),
+            contextlib.suppress(KeyboardInterrupt),
         ):
             self.z.cmd_watch(["--once", "0.01"])
+
+    def watch_a_turn_ending_mid_look(self, seq, seen):
+        """Two looks, those before them recorded in `seen` (the saved state), while S1 is idle at `seq`. The worker's
+        next turn (report, idle again two changes later) lands right after the first look took its state. Returns what
+        the watcher printed."""
+        self.session()
+        self.remember(**seen)
+        agent = {"agent_status": "idle", "state_change_seq": seq}
+
+        def agents():
+            listed = dict(agent)
+            if agent["state_change_seq"] == seq:  # the turn happens once, after the first state read
+                _load.report(self.root, "needs-decision", "Red or blue?")
+                agent["state_change_seq"] = seq + 2
+            return {"qa:p1": listed}
+
+        self.one_look(agents)
+        self.one_look(agents)
+        with contextlib.closing(self.z.db()) as conn:
+            self.assertNotIn("lapse", json.loads(conn.execute("SELECT value FROM watch_memory WHERE key='1'").fetchone()[0]))
         return self.output.getvalue()
 
     def test_a_first_turn_ending_mid_look_is_told_from_its_report(self):
-        """T364: a look saw a just-started worker idle before its first prompt, and its whole first turn ran before the
-        look read its screen: the question was recorded from the screen under the stale "→ idle"."""
+        """T364: a look saw a just-started worker idle, and its whole first turn ran before the look was done: that
+        turn's report must count for it, not for the one the look took for ended."""
         out = self.watch_a_turn_ending_mid_look(0, {})
         self.assertIn("S1 T1 qa · report: HW:QUESTION\nHW:QUESTION\nQ1: Red or blue?", out)
         self.assertNotIn("→ idle", out)
@@ -543,91 +554,45 @@ class HwTests(unittest.TestCase):
                 self.z.cmd_watch(["--once", "--kept", "0.01"])
         self.assertIn("LOCK LOST", self.output.getvalue())
 
-    DONE_SCREEN = """⏺ Done with the work.
-
-  HW:DONE
-  Summary: Added the digest label
-  Branch: story/abc-1-x  Commits: abc123
-  PR: https://github.com/org/repo/pull/7  (draft)
-  QA: playwright-cli on localhost, happy path and empty digest
-  Follow-ups: none
-  Learnings: run npm ci first
-    then npm test
-────────────────────────
-❯ 
-  ⏵⏵ accept edits on"""
-
-    def test_a_block_ends_at_opencodes_chrome(self):
-        """What `herdr agent read` showed of OpenCode v2.2.7 (2026-11-12) after a turn that ended in a question: without
-        an end at its chrome the last item took the footer with it and was recorded as a second question."""
-        screen = (
-            "  ┃  Formatting test. Reply with exactly these four lines:\n  ┃  HW:QUESTION" + " " * 60 + "10,605 tokens\n"
-            "  ┃  1. Not this one: it is the echo of a prompt\n  ┃\n\n     Noted.\n     HW:QUESTION\n\n"
-            "     1. Red or blue? I recommend red.\n     2. Round or square corners?\n\n"
-            "     Build · Claude Haiku 5.5 · 1.6s · 26.7 tok/s\n\n\n  ┃\n  ┃\n  ┃\n"
-            "  ┃  Build auto · Claude Haiku 5.5 GitHub Copilot · low\n  ╹▀▀▀▀▀▀▀▀\n  /…/work  10.6K (1%) · $0.00  ctrl+p commands\n"
-        )
-        self.assertEqual(self.z.parse_block(screen)["items"], ["Red or blue? I recommend red.", "Round or square corners?"])
-        done = self.z.parse_block("     HW:DONE\n     Summary: Added it\n     QA: ran it\n\n     Build · Some Model · 2m 13s\n  ┃\n")
-        self.assertEqual(done["fields"], {"Summary": "Added it", "QA": "ran it"})
-
-    def test_parse_block_kinds_and_chrome(self):
-        b = self.z.parse_block(self.DONE_SCREEN)
-        self.assertEqual(b["kind"], "DONE")
-        self.assertEqual(b["fields"]["PR"], "https://github.com/org/repo/pull/7  (draft)")
-        self.assertEqual(b["fields"]["Learnings"], "run npm ci first\nthen npm test")
-        self.assertNotIn("accept edits", b["text"])
-        q = self.z.parse_block("HW:QUESTION\n1. Which greeting?\n   Hello or Hi.\n2. Which colour?\n```\n")
-        self.assertEqual(q["items"], ["Which greeting?\nHello or Hi.", "Which colour?"])
-        self.assertEqual(self.z.parse_block("HW:BLOCKED\nNeed credentials")["items"], ["Need credentials"])
-        self.assertIsNone(self.z.parse_block("no marker here, just prose mentioning HW:DONE inline"))
-        self.assertIsNone(self.z.parse_block("HW:DONE\n" + "line\n" * 100))
-        last = self.z.parse_block("HW:QUESTION\n1. old\n\nHW:DONE\nSummary: s\nQA: q")
-        self.assertEqual(last["kind"], "DONE")
-
-    def test_parse_block_keeps_a_block_that_starts_unnumbered_as_one_question(self):
-        # Q1227 (T433): a plan to approve whose numbered steps were recorded as five more questions
-        text = "(Engineering) Please approve the T432 plan.\n\nProblem. A message changed.\nSteps:\n1. Write tests.\n2. Fix chat.ts."
-        self.assertEqual(self.z.parse_block(f"HW:QUESTION\n{text}\n```\n")["items"], [text])
-
     def test_record_block_done_sets_pr_status_and_flags_missing_qa(self):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        text = self.z.record_block(conn, s, self.z.parse_block(self.DONE_SCREEN))
+        done = _load.block(self.z, "done", "Added the digest label", pr="https://github.com/org/repo/pull/7", qa="playwright-cli on localhost")
+        text = self.z.record_block(conn, s, done)
         self.assertIn("PR: https://github.com/org/repo/pull/7", text)
         self.assertNotIn("⚠", text)
         row = conn.execute("SELECT s.pr_url, s.status, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
         self.assertEqual(tuple(row), ("https://github.com/org/repo/pull/7", "finished", "pr_open"))
         conn.execute("UPDATE tasks SET status='active'")
-        noqa = self.z.parse_block("HW:DONE\nSummary: s2\nPR: https://github.com/o/r/pull/8\nQA: none")
+        noqa = _load.block(self.z, "done", "s2", pr="https://github.com/o/r/pull/8", qa="none")
         self.assertIn("⚠", self.z.record_block(conn, s, noqa))
         self.assertEqual(conn.execute("SELECT status FROM tasks").fetchone()[0], "active")
 
     def test_record_block_done_keeps_learnings_as_an_event(self):
         conn = self.session()
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        done = self.z.parse_block("HW:DONE\nSummary: built\nPR: not raised\nQA: ran it\nLearnings: run make before the tests")
-        for _ in range(2):  # the report's copy and the screen's
+        done = _load.block(self.z, "done", "built", qa="ran it", learnings="run make before the tests")
+        for _ in range(2):  # a report read again
             self.assertIn("Learnings: run make before the tests", self.z.record_block(conn, s, done))
         learned = [r["text"] for r in conn.execute("SELECT text FROM events WHERE kind='learnings'")]
         self.assertEqual(learned, [f"S{s['id']}: run make before the tests"])
         for nothing in ("none", "-", "None."):
-            self.z.record_block(conn, s, self.z.parse_block(f"HW:DONE\nSummary: again\nQA: ran it\nLearnings: {nothing}"))
+            self.z.record_block(conn, s, _load.block(self.z, "done", "again", qa="ran it", learnings=nothing))
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM events WHERE kind='learnings'").fetchone()[0], 1)
 
     def test_a_build_tasks_done_without_a_pr_keeps_the_task_open(self):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        self.z.record_block(conn, s, self.z.parse_block("HW:DONE\nSummary: built\nPR: not raised\nQA: ran it"))
+        self.z.record_block(conn, s, _load.block(self.z, "done", "built", qa="ran it"))
         self.assertEqual(conn.execute("SELECT status FROM tasks").fetchone()[0], "active")
 
     def test_record_block_done_ignores_a_non_pr_url_in_the_summary(self):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        self.z.record_block(conn, s, self.z.parse_block("HW:DONE\nSummary: built it, notes at https://example.com/docs\nPR: not raised\nQA: ran it"))
+        self.z.record_block(conn, s, _load.block(self.z, "done", "built it, notes at https://example.com/docs", qa="ran it"))
         row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
         self.assertEqual(tuple(row), (None, "active"))
 
@@ -635,9 +600,7 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        self.z.record_block(
-            conn, s, self.z.parse_block("HW:DONE\nSummary: opened https://github.com/o/r/pull/7\nPR: https://github.com/o/r/pull/8\nQA: ran it")
-        )
+        self.z.record_block(conn, s, _load.block(self.z, "done", "opened https://github.com/o/r/pull/7", pr="https://github.com/o/r/pull/8", qa="ran it"))
         row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
         self.assertEqual(tuple(row), ("https://github.com/o/r/pull/8", "pr_open"))
 
@@ -645,7 +608,7 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        text = self.z.record_block(conn, s, self.z.parse_block("HW:DONE\nSummary: opened https://github.com/o/r/pull/7\nQA: ran it"))
+        text = self.z.record_block(conn, s, _load.block(self.z, "done", "opened https://github.com/o/r/pull/7", qa="ran it"))
         self.assertIn("PR: https://github.com/o/r/pull/7", text)
         row = conn.execute("SELECT s.pr_url, s.status, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
         self.assertEqual(tuple(row), ("https://github.com/o/r/pull/7", "finished", "pr_open"))
@@ -654,7 +617,7 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        self.z.record_block(conn, s, self.z.parse_block("HW:DONE\nSummary: opened https://github.com/o/r/pull/9.\nPR: not raised\nQA: ran it"))
+        self.z.record_block(conn, s, _load.block(self.z, "done", "opened https://github.com/o/r/pull/9.", qa="ran it"))
         row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
         self.assertEqual(tuple(row), ("https://github.com/o/r/pull/9", "pr_open"))
 
@@ -662,7 +625,7 @@ class HwTests(unittest.TestCase):
         conn = self.session()
         conn.execute("UPDATE tasks SET status='active'")
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        text = self.z.record_block(conn, s, self.z.parse_block("HW:DONE\nSummary: opened https://github.com/o/r/pull/10\nQA: none"))
+        text = self.z.record_block(conn, s, _load.block(self.z, "done", "opened https://github.com/o/r/pull/10", qa="none"))
         self.assertIn("PR: https://github.com/o/r/pull/10", text)
         self.assertIn("⚠", text)
         row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
@@ -861,7 +824,7 @@ class HwTests(unittest.TestCase):
 
     def done_without_pr(self, conn):
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        return self.z.record_block(conn, s, self.z.parse_block("HW:DONE\nSummary: reported\nPR: not raised\nQA: n/a"))
+        return self.z.record_block(conn, s, _load.block(self.z, "done", "reported", qa="n/a"))
 
     def test_an_analyst_tasks_done_closes_the_task(self):
         conn = self.session()
@@ -931,7 +894,7 @@ class HwTests(unittest.TestCase):
     def test_record_block_questions_are_recorded_once(self):
         conn = self.session()
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        block = self.z.parse_block("HW:QUESTION\n1. Which greeting?\n2. Which colour?")
+        block = _load.block(self.z, "needs-decision", "Which greeting?", "Which colour?")
         self.assertIn("Q1: Which greeting?", self.z.record_block(conn, s, block))
         self.assertIsNone(self.z.record_block(conn, s, block))  # both still open: nothing new for anybody
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0], 2)
@@ -943,34 +906,17 @@ class HwTests(unittest.TestCase):
         same question; other words are a new one, because only a reader can tell they mean the same."""
         conn = self.session()
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        self.assertIn("Q1: Which greeting?", self.z.record_block(conn, s, self.z.parse_block("HW:QUESTION\n1. Which greeting?")))
+        self.assertIn("Q1: Which greeting?", self.z.record_block(conn, s, _load.block(self.z, "needs-decision", "Which greeting?")))
         for repeat in ("Which greeting?", "which  greeting", "Which greeting?!", " WHICH GREETING. "):
-            block = {"kind": "QUESTION", "items": [repeat], "fields": {}, "text": repeat}
-            self.assertTrue(self.z.block_known(conn, s, block), repeat)
-            self.assertIsNone(self.z.record_block(conn, s, block), repeat)
-        mixed = self.z.record_block(conn, s, self.z.parse_block("HW:QUESTION\n1. which greeting\n2. Which greeting, hello or hi?"))
+            self.assertIsNone(self.z.record_block(conn, s, _load.block(self.z, "needs-decision", repeat)), repeat)
+        mixed = self.z.record_block(conn, s, _load.block(self.z, "needs-decision", "which greeting", "Which greeting, hello or hi?"))
         self.assertEqual(mixed, "HW:QUESTION\nQ2: Which greeting, hello or hi?")
         self.assertEqual([r["question"] for r in conn.execute("SELECT question FROM questions")], ["Which greeting?", "Which greeting, hello or hi?"])
-        blocked = {"kind": "BLOCKED", "items": ["Which greeting?"], "fields": {}, "text": "Which greeting?"}
+        blocked = _load.block(self.z, "blocked", "Which greeting?")
         self.assertEqual(self.z.record_block(conn, s, blocked), "HW:BLOCKED\nQ3: BLOCKED: Which greeting?")  # a blocker is not the question
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM events WHERE kind='question'").fetchone()[0], 3)
         for blank in ("", "  ", "?"):  # no words: nothing was asked before
             self.assertIsNone(self.z.asked_before(conn, s["id"], blank))
-
-    def settle(self, screen, alerts, **kw):
-        conn = self.session() if not hasattr(self, "_conn") else self._conn
-        self._conn = conn
-        s = conn.execute("SELECT * FROM sessions").fetchone()
-        with patch.object(self.z, "read_screen", return_value=screen):
-            return self.z.settle_turn(conn, s, screen, alerts, "S1 T1 qa → idle", 5, screen, self.z.turn_text(s)), s
-
-    def test_settle_turn_surfaces_a_new_block_once_then_treats_it_as_a_lapse(self):
-        alerts = {}
-        line, s = self.settle(self.DONE_SCREEN, alerts)
-        self.assertIn("HW:DONE", line)
-        line, _ = self.settle(self.DONE_SCREEN, alerts)  # same block, still idle: nothing new
-        self.assertIsNone(line)
-        self.assertIn("lapse", alerts[s["id"]])
 
     def test_protocol_lapse_nudges_once_and_wakes_on_repeat(self):
         conn = self.session()
@@ -978,7 +924,7 @@ class HwTests(unittest.TestCase):
         alerts = {1: {"lapse": {"seq": 5, "since": 0}}}
         with patch.object(self.z.hwrunner, "run") as run:
             self.assertEqual(self.z.lapse_tick(s, "idle", 5, alerts)[0], "nudge")
-            self.assertIn("HW:QUESTION", run.call_args.args[0][-1])
+            self.assertIn(" report needs-decision '", run.call_args.args[0][-1])
             self.assertIsNone(self.z.lapse_tick(s, "idle", 5, alerts))  # lapse consumed
             alerts[1]["lapse"] = {"seq": 6, "since": 0}
             self.assertEqual(self.z.lapse_tick(s, "idle", 6, alerts)[0], "wake")
@@ -987,20 +933,6 @@ class HwTests(unittest.TestCase):
         self.assertIsNone(self.z.lapse_tick(s, "working", 7, alerts))  # woke up on its own
         alerts[1]["lapse"] = {"seq": 7, "since": 10**12}
         self.assertIsNone(self.z.lapse_tick(s, "idle", 7, alerts))  # still inside the grace period
-
-    def test_watch_records_the_block_and_puts_it_in_the_event(self):
-        conn = self.session()
-        agent = {"agent_status": "idle", "state_change_seq": 10}
-        with (
-            patch.object(self.z, "require_lock"),
-            patch.object(self.z, "holds_lock", return_value=True),
-            patch.object(self.z, "live_agents", return_value={"qa:p1": agent}),
-            patch.object(self.z, "read_screen", return_value=self.DONE_SCREEN),
-        ):
-            self.z.cmd_watch(["--once", "0.01"])
-        out = self.output.getvalue()
-        self.assertIn("HW:DONE · Added the digest label", out)
-        self.assertEqual(conn.execute("SELECT pr_url FROM sessions").fetchone()[0], "https://github.com/org/repo/pull/7")
 
     def test_brief_status_is_bounded_and_start_prints_a_digest(self):
         conn = self.session()
@@ -1445,8 +1377,9 @@ class HwTests(unittest.TestCase):
                 patch.object(self.z, "holds_lock", return_value=True),
                 patch.object(self.z, "claim_watcher", return_value=True),
                 patch.object(self.z, "live_agents", return_value={"qa:p1": {"agent_status": "idle", "state_change_seq": 10}}),
-                patch.object(self.z, "read_screen", return_value=self.DONE_SCREEN),
+                patch.object(self.z, "read_screen", return_value="busy"),
             ):
+                _load.report(self.root, "needs-decision", "Which greeting?")
                 self.z.cmd_watch(["--once", "0.01"])
             self.assertEqual(asked.call_count, 2)  # and by a look of the watcher
 
@@ -1529,30 +1462,8 @@ class HwTests(unittest.TestCase):
         )
         self.assertEqual(other.returncode, 7)  # another process can't claim it
 
-    def test_block_printed_while_still_working_is_reported_once(self):
-        """A worker printed an HW:QUESTION and stayed 'working' (waiting on a background workflow)."""
-        conn = self.session()
-        s = conn.execute("SELECT * FROM sessions").fetchone()
-        alerts, scanned = {}, {}
-        question = "HW:QUESTION\n1. Which greeting?"
-        with patch.object(self.z, "WORKING_SCAN", 0), patch.object(self.z, "read_screen") as screen:
-            screen.return_value = "HW:QUESTION\n1. Which gr"  # half printed
-            self.assertIsNone(self.z.scan_working(conn, s, alerts, scanned))
-            screen.return_value = question
-            self.assertIsNone(self.z.scan_working(conn, s, alerts, scanned))  # changed since last look: wait for it to settle
-            line = self.z.scan_working(conn, s, alerts, scanned)
-            self.assertIn("new HW:QUESTION while still working", line)
-            self.assertIn("Q1: Which greeting?", line)
-            self.assertIsNone(self.z.scan_working(conn, s, alerts, scanned))  # same block: not reported again
-            self.assertIsNone(self.z.scan_working(conn, s, alerts, scanned))
-            screen.return_value = "just working output"
-            self.assertIsNone(self.z.scan_working(conn, s, alerts, scanned))
-        with patch.object(self.z, "read_screen", return_value="HW:QUESTION\n1. Another?"):
-            self.assertIsNone(self.z.scan_working(conn, s, alerts, scanned))  # throttled by WORKING_SCAN
-        self.assertEqual(conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0], 1)
-
     def test_a_worker_waiting_on_its_own_run_is_not_nudged_and_a_working_one_still_stalls(self):
-        """A worker that ends its turn with HW:WAITING is idle and is not nudged or reported as a lapse: its wait is
+        """A worker that ends its turn on a reported wait is idle and is not nudged or reported as a lapse: its wait is
         logged once, when it appears. Past STALL_MINUTES with no progress it raises one STALL naming the wait (T425).
         A working worker with no plan progress still raises STALL."""
         conn = self.session()
@@ -1563,16 +1474,16 @@ class HwTests(unittest.TestCase):
             stalled = self.z.health_events(conn, s, None, "working", {})
             self.assertEqual(len(stalled), 1)
             self.assertIn("STALL: no plan file yet for ", stalled[0])
-            self.assertIsNone(self.z.settle_turn(conn, s, "", alerts, "S1 T1 qa → idle", 4, "HW:WAITING\nthe full test suite", None))
-            again = "HW:WAITING\nthe full test suite\n\n⏺ Run 1 passed.\n\nHW:WAITING\nthe full test suite"
-            self.assertIsNone(self.z.settle_turn(conn, s, "", alerts, "S1 T1 qa → idle", 5, again, None))  # run 2, same words
+            self._conn = conn
+            for seq in (4, 5):  # runs 1 and 2, same words
+                self.turn(alerts, seq, self.WAIT)
             self.assertNotIn("lapse", alerts[s["id"]])
             waited = self.z.health_events(conn, s, None, "idle", alerts)
             self.assertEqual(len(waited), 1)
             self.assertIn("STALL: waiting on the full test suite, no plan file yet for ", waited[0])
             self.assertEqual(self.z.health_events(conn, s, None, "idle", alerts), [])
-            self.z.settle_turn(conn, s, "", alerts, "S1 T1 qa → idle", 6, "HW:QUESTION\n1. Which greeting?", None)
-            self.assertNotIn("waiting", alerts[s["id"]])  # a later block ends the wait
+            self.turn(alerts, 6, ("needs-decision", "Which greeting?"))
+            self.assertNotIn("waiting", alerts[s["id"]])  # a later report ends the wait
 
     def test_the_stall_alarm_does_not_count_time_the_machine_slept(self):
         """Idle time is wall time since the last plan progress minus the time asleep since then (T393: the Mac slept
@@ -1610,213 +1521,66 @@ class HwTests(unittest.TestCase):
         self.assertIn("for 400 min", check(400, None, None)[0])  # no sleep clock on this OS: wall time, as before
         self.assertIn("for 400 min", check(400, (boot, 0.0), (5 * minute, 1.0))[0])  # rebooted since: wall time
 
-    def test_a_turn_after_a_wait_that_ends_with_no_block_is_a_lapse(self):
-        """The HW:WAITING of the turn before is still on screen; the new turn ended with no block of its own, so the
-        worker is nudged as any lapse is, and is no longer taken for waiting."""
-        waited = "HW:WAITING\nthe full test suite\n────────────"
-        alerts = {}
-        self.assertIsNone(self.settle(waited, alerts)[0])
-        self.assertNotIn("lapse", alerts[1])
-        line, s = self.settle(waited + "\nThe suite passed.\nNext step.", alerts)
-        self.assertIsNone(line)
-        self.assertIn("lapse", alerts[s["id"]])
-        self.assertNotIn("waiting", alerts[s["id"]])
-        self.assertEqual([r[0] for r in self._conn.execute("SELECT text FROM events WHERE kind='waiting'")], ["S1 waiting: the full test suite"])  # logged once
-
-    # What a turn that ends with HW:WAITING leaves on a Claude Code screen: the block, then the input box and footer.
-    WAIT = "⏺ Started the run in the background.\n\n  HW:WAITING\n  the full test suite\n"
-    INPUT_BOX = "\n────────────\n❯ \n────────────\n  my status line\n  ⏵⏵ auto mode on · 1 background task\n"
-
-    def turn(self, screen, alerts, seq):
-        """A turn ends (idle) with `screen` on the worker's screen, then the watcher's lapse tick runs, past its grace.
-        Returns the settle line, the tick and the prompts sent to the worker."""
-        conn = self.session() if not hasattr(self, "_conn") else self._conn
-        self._conn = conn
+    def turn(self, alerts, seq, *reports):
+        """A turn of S1 that ran `report` with each of `reports` ends, and the watcher's lapse tick runs, past its grace.
+        Returns what was told, the tick and the prompts sent to the worker."""
+        conn = self._conn = getattr(self, "_conn", None) or self.session()
+        for argv in reports:
+            _load.report(self.root, *argv)
+        told = self.look_at_reports(conn, alerts)
         s = conn.execute("SELECT * FROM sessions").fetchone()
-        with (
-            patch.object(self.z, "read_screen", return_value=screen),
-            patch.object(self.z, "LAPSE_GRACE", 0),
-            patch.object(self.z, "is_young", return_value=False),
-            patch.object(self.z.hwrunner, "run") as run,
-        ):
-            line = self.z.settle_turn(conn, s, screen, alerts, "S1 T1 qa → idle", seq, screen, self.z.turn_text(s))
+        with patch.object(self.z, "LAPSE_GRACE", 0), patch.object(self.z, "is_young", return_value=False), patch.object(self.z.hwrunner, "run") as run:
+            line = self.z.settle_turn(s, "", alerts, "S1 T1 qa → idle", seq)
             tick = self.z.lapse_tick(s, "idle", seq, alerts)
-        return line, tick, [c.args[0] for c in run.call_args_list]
+        return told + [line] * bool(line), tick, [c.args[0] for c in run.call_args_list]
+
+    WAIT = ("waiting", "the full test suite")
+    DONE = ("done", "Suite green", "--pr", "none", "--qa", "ran it", "--follow-ups", "none", "--learnings", "none")
 
     def waits_logged(self):
         return [r[0] for r in self._conn.execute("SELECT text FROM events WHERE kind='waiting' ORDER BY id")]
 
     def test_a_new_wait_in_the_same_words_is_still_a_wait(self):
-        """Runs 1, 2 and 3 of a suite, each waited on with the same words: each wait is this turn's last output, so it
-        is a wait, not a lapse, whatever its words; the earlier block above it does not make it stale."""
+        """Runs 1, 2 and 3 of a suite, each waited on: each turn's own report is its wait, whatever its words."""
         alerts = {}
-        screen = self.WAIT
-        for seq, run_no in ((4, 1), (5, 2), (6, 3)):
-            if run_no > 1:
-                screen += f"\n⏺ Run {run_no - 1} passed. Starting run {run_no}.\n\n" + self.WAIT
-            self.assertEqual(self.turn(screen + self.INPUT_BOX, alerts, seq), (None, None, []), f"run {run_no}")
-            self.assertEqual(alerts[1]["waiting"], "the full test suite")
-        self.assertEqual(self.waits_logged(), ["S1 waiting: the full test suite"] * 3)
-        self.assertNotIn("lapse", alerts[1])
+        for seq, wait in ((4, self.WAIT), (5, self.WAIT), (6, ("waiting", "suite run 3"))):
+            self.assertEqual(self.turn(alerts, seq, wait), ([], None, []), seq)
+        self.assertEqual(alerts[1]["waiting"], "suite run 3")
+        self.assertEqual(self.waits_logged(), ["S1 waiting: the full test suite"] * 2 + ["S1 waiting: suite run 3"])
 
-    def test_a_turn_after_a_wait_on_a_real_screen_is_a_lapse(self):
-        """Row 1 on a Claude Code screen: the next turn's output follows the wait, then the input box. Nudged once, then
-        a second lapse wakes the coordinator."""
+    def test_a_turn_after_a_wait_with_no_report_is_a_lapse(self):
+        """Nudged once, then a second lapse wakes the coordinator."""
         alerts = {}
-        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
-        later = self.WAIT + "\n⏺ The suite passed.\n\n⏺ Next step done." + self.INPUT_BOX
-        line, tick, prompts = self.turn(later, alerts, 5)
-        self.assertEqual((line, tick[0]), (None, "nudge"))
+        self.turn(alerts, 4, self.WAIT)
+        told, tick, prompts = self.turn(alerts, 5)
+        self.assertEqual((told, tick[0], len(prompts)), ([], "nudge", 1))
         self.assertNotIn("waiting", alerts[1])
-        self.assertEqual(self.turn(later + "\n⏺ Still nothing.", alerts, 6)[1][0], "wake")
+        self.assertEqual(self.turn(alerts, 6)[1][0], "wake")
 
-    def test_a_new_wait_in_other_words_replaces_the_old_one(self):
+    def test_a_question_after_a_wait_is_told_and_ends_it(self):
         alerts = {}
-        self.turn("HW:WAITING\nsuite run 1" + self.INPUT_BOX, alerts, 4)
-        screen = "HW:WAITING\nsuite run 1\n\n⏺ Run 1 passed.\n\nHW:WAITING\nsuite run 2" + self.INPUT_BOX
-        self.assertEqual(self.turn(screen, alerts, 5), (None, None, []))
-        self.assertEqual(alerts[1]["waiting"], "suite run 2")
-        self.assertEqual(self.waits_logged(), ["S1 waiting: suite run 1", "S1 waiting: suite run 2"])
-
-    def test_a_done_after_a_wait_is_reported_and_ends_it(self):
-        alerts = {}
-        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
-        screen = self.WAIT + "\n⏺ All three runs passed.\n\n  HW:DONE\n  Summary: Suite green\n  QA: ran it" + self.INPUT_BOX
-        line, tick, prompts = self.turn(screen, alerts, 5)
-        self.assertIn("HW:DONE · Suite green", line)
-        self.assertEqual((tick, prompts), (None, []))
-        self.assertNotIn("waiting", alerts[1])
-        self.assertEqual(self._conn.execute("SELECT status FROM sessions").fetchone()[0], "finished")
-
-    def test_a_question_after_a_wait_is_reported_and_ends_it(self):
-        alerts = {}
-        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
-        screen = self.WAIT + "\n⏺ The run failed.\n\n  HW:QUESTION\n  1. Which greeting?" + self.INPUT_BOX
-        line, tick, prompts = self.turn(screen, alerts, 5)
-        self.assertIn("Q1: Which greeting?", line)
+        self.turn(alerts, 4, self.WAIT)
+        (told,), tick, prompts = self.turn(alerts, 5, ("needs-decision", "Which greeting?"))
+        self.assertIn("Q1: Which greeting?", told)
         self.assertEqual((tick, prompts), (None, []))
         self.assertNotIn("waiting", alerts[1])
 
-    # A turn's end line, then a CLI band row (a plugin's one-line bar that starts with a bullet), above the input box.
-    BAND = "\n✻ Worked for 2m\n\n● mode  $0.00  1m   Tab  Tab [-]"
-
-    def transcript(self, *texts, sid="0f0c1d2e-session"):
-        """The session is a Claude Code one (it has a session id) whose transcript's assistant texts are `texts`,
-        each followed by the lines Claude Code writes after a turn; with no texts there is no transcript file."""
-        self._conn = getattr(self, "_conn", None) or self.session()
-        self._conn.execute("UPDATE sessions SET claude_session_id=?", (sid,))
-        self._conn.commit()
-        home = self.root / "claude-home"
-        folder = home / "projects" / "-work-tree"
-        folder.mkdir(parents=True, exist_ok=True)
-        if texts:
-            lines = [{"type": "user", "message": {"role": "user", "content": "Start."}}]
-            for t in texts:
-                lines += [
-                    {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": t}]}},
-                    {"type": "system", "subtype": "stop_hook_summary"},
-                    {"type": "system", "subtype": "turn_duration"},
-                ]
-            (folder / f"{sid}.jsonl").write_text("".join(json.dumps(l) + "\n" for l in lines))
-        env = patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(home)})
-        env.start()
-        self.addCleanup(env.stop)
-
-    def test_a_turn_after_a_wait_with_a_band_row_is_still_a_lapse(self):
+    def test_a_turn_that_hits_a_usage_limit_is_told_once_even_after_its_report(self):
         alerts = {}
-        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
-        later = self.WAIT + "\n⏺ The suite passed.\n\n⏺ Next step done.\n" + self.BAND + self.INPUT_BOX
-        line, tick, prompts = self.turn(later, alerts, 5)
-        self.assertEqual((line, tick[0], len(prompts)), (None, "nudge", 1))
-        self.assertNotIn("waiting", alerts[1])
-
-    def test_a_short_reply_after_a_wait_with_no_block_is_a_lapse(self):
-        alerts = {}
-        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
-        later = self.WAIT + "\n✻ Worked for 2m\n\n⏺ Still running.\n" + self.BAND + self.INPUT_BOX
-        line, tick, prompts = self.turn(later, alerts, 5)
-        self.assertEqual((line, tick[0], len(prompts)), (None, "nudge", 1))
-        self.assertNotIn("waiting", alerts[1])
-
-    def test_a_wait_with_a_band_row_above_the_input_box_is_still_a_wait(self):
-        self.transcript("Started the run in the background.\n\nHW:WAITING\nthe full test suite")
-        alerts = {}
-        self.assertEqual(self.turn(self.WAIT + self.BAND + self.INPUT_BOX, alerts, 4), (None, None, []))
+        self.turn(alerts, 4, self.WAIT)
+        s = self._conn.execute("SELECT * FROM sessions").fetchone()
+        screen = "Claude usage limit reached"
+        line = self.z.settle_turn(s, screen, alerts, "S1 T1 qa → idle", 5)
+        self.assertIn("USAGE LIMIT", line)
+        self.assertIsNone(self.z.settle_turn(s, screen, alerts, "S1 T1 qa → idle", 6))
         self.assertNotIn("lapse", alerts[1])
-        self.assertEqual(self.waits_logged(), ["S1 waiting: the full test suite"])
-
-    def test_a_wait_on_the_coordinator_with_a_band_row_is_a_wait(self):
-        self.transcript("HW:WAITING\nYour prompt for the step 7 slot")
-        alerts = {}
-        screen = "⏺ HW:WAITING\n  Your prompt for the step 7 slot\n" + self.BAND + self.INPUT_BOX
-        self.assertEqual(self.turn(screen, alerts, 4), (None, None, []))
-        self.assertNotIn("lapse", alerts[1])
-        self.assertEqual(self.waits_logged(), ["S1 waiting: Your prompt for the step 7 slot"])
-
-    def test_a_turn_is_judged_by_its_own_text_when_the_next_turn_ends_after_the_recheck(self):
-        """T371: the turn ended with text and no block under an older wait (a lapse). Right after the look re-checks
-        `state_change_seq`, the worker's next turn ends with HW:WAITING: the look must not take that for this turn's."""
-        waited = "Started the run in the background.\n\nHW:WAITING\nthe full test suite"
-        self.transcript(waited, "Next step done.")
-        self.remember(s1={"state": {"state": "working", "sequence": 9}}, watching=True)
-        screen = self.WAIT + "\n⏺ Next step done.\n" + self.BAND + self.INPUT_BOX
-        read = []
-
-        def agents():
-            if read == [1, 1]:  # the re-check, after the two screen reads: the next turn ends now
-                self.transcript(waited, "Next step done.", "HW:WAITING\nanother run")
-            return {"qa:p1": {"agent_status": "idle", "state_change_seq": 10}}
-
-        class LookDone(BaseException):
-            pass
-
-        with (
-            patch.object(self.z, "require_lock"),
-            patch.object(self.z, "holds_lock", return_value=True),
-            patch.object(self.z, "live_agents", side_effect=agents),
-            patch.object(self.z, "run"),
-            patch.object(self.z, "read_screen", side_effect=lambda *_: read.append(1) or screen),
-            patch.object(self.z.time, "sleep", side_effect=LookDone),
-            self.assertRaises(LookDone),
-        ):
-            self.z.cmd_watch(["--once", "0.01"])  # one look: no event, so it would look again
-        self.assertEqual(self.waits_logged(), [])
-        with contextlib.closing(self.z.db()) as conn:
-            self.assertIn("lapse", json.loads(conn.execute("SELECT value FROM watch_memory WHERE key='1'").fetchone()[0]))
-
-    def test_a_wait_repeated_in_the_next_turn_never_wakes_the_coordinator(self):
-        """A worker waits (turn 4), is prompted, and answers with the same block (turn 5): neither turn is a lapse."""
-        wait = "HW:WAITING\nthe full test suite"
-        self.transcript(wait)
-        alerts = {}
-        screen = self.WAIT + self.BAND + self.INPUT_BOX
-        self.assertEqual(self.turn(screen, alerts, 4), (None, None, []))
-        self.transcript(wait, wait)
-        screen = self.WAIT + self.BAND + "\n❯ Continue.\n\n" + self.WAIT + self.BAND + self.INPUT_BOX
-        self.assertEqual(self.turn(screen, alerts, 5), (None, None, []))
-        self.assertEqual(self.waits_logged(), ["S1 waiting: the full test suite"] * 2)
-
-    def test_an_unreadable_transcript_falls_back_to_the_screen_and_raises_no_lapse(self):
-        self.transcript()  # a session id, and no transcript file for it
-        alerts = {}
-        self.assertEqual(self.turn(self.WAIT + self.BAND + self.INPUT_BOX, alerts, 4), (None, None, []))
-        self.assertNotIn("lapse", alerts[1])
-
-    def test_a_turn_whose_transcript_ends_with_no_block_is_a_lapse(self):
-        """An old wait is on screen, and the transcript says this turn ended with plain text: a lapse, as today."""
-        self.transcript("HW:WAITING\nthe full test suite", "Still running.")
-        alerts = {}
-        later = self.WAIT + "\n✻ Worked for 2m\n\n⏺ Still running.\n" + self.BAND + self.INPUT_BOX
-        line, tick, prompts = self.turn(later, alerts, 5)
-        self.assertEqual((line, tick[0], len(prompts)), (None, "nudge", 1))
-        self.assertNotIn("waiting", alerts[1])
 
     def test_a_long_wait_raises_one_stall(self):
-        """A worker idle on this turn's HW:WAITING past STALL_MINUTES, with no plan change and no new files, wakes the
+        """A worker idle on the wait this turn reported past STALL_MINUTES, with no plan change and no new files, wakes the
         coordinator once with a STALL naming the wait (T425: S1577 sat 3 h on two hung shells unseen); the next looks
         say nothing, and the wait itself is still logged once."""
         alerts = {}
-        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
+        self.turn(alerts, 4, self.WAIT)
         s = self._conn.execute("SELECT * FROM sessions").fetchone()
         with patch.object(self.z, "output_files_since", return_value=0), patch.object(self.z, "note_session_id"):
             first = self.z.health_events(self._conn, s, None, "idle", alerts)
@@ -1833,7 +1597,7 @@ class HwTests(unittest.TestCase):
     def test_a_long_wait_is_reported_again_every_hour(self):
         """A wait that lasts is told again after 2 x STALL_MINUTES of wall time, not on every look (the T401 rule)."""
         alerts, real, later = {}, time.time(), [0]
-        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
+        self.turn(alerts, 4, self.WAIT)
         s = self._conn.execute("SELECT * FROM sessions").fetchone()
         with (
             patch.object(self.z, "output_files_since", return_value=0),
@@ -1849,58 +1613,24 @@ class HwTests(unittest.TestCase):
             self.assertIn("STALL: waiting on the full test suite", again[0])
 
     def test_an_idle_worker_without_a_wait_raises_no_stall(self):
-        """Idle or done past STALL_MINUTES after a turn that ended with no block, or with HW:DONE: no STALL line (the
-        lapse and the block are reported elsewhere)."""
-        for screen in ("⏺ Edited the file." + self.INPUT_BOX, "⏺ HW:DONE\n  Summary: built it\n" + self.INPUT_BOX):
+        """Idle or done past STALL_MINUTES after a turn that reported nothing, or `done`: no STALL line (the lapse and
+        the report are told elsewhere)."""
+        for reports in ((), (self.DONE,)):
             alerts = {}
-            self.turn(screen, alerts, 4)
+            self.turn(alerts, 4, *reports)
             s = self._conn.execute("SELECT * FROM sessions").fetchone()
             with patch.object(self.z, "output_files_since", return_value=0), patch.object(self.z, "note_session_id"):
                 for state in ("idle", "done"):
-                    self.assertEqual(self.z.health_events(self._conn, s, None, state, alerts), [], (screen, state))
+                    self.assertEqual(self.z.health_events(self._conn, s, None, state, alerts), [], (reports, state))
 
     def test_a_long_wait_that_still_writes_files_raises_no_stall(self):
-        """Idle on this turn's HW:WAITING past STALL_MINUTES, but files in its worktree changed within the limit: the
+        """Idle on the wait this turn reported past STALL_MINUTES, but files in its worktree changed within the limit: the
         run is alive, so no line (the same "producing" rule as a working worker)."""
         alerts = {}
-        self.turn(self.WAIT + self.INPUT_BOX, alerts, 4)
+        self.turn(alerts, 4, self.WAIT)
         s = self._conn.execute("SELECT * FROM sessions").fetchone()
         with patch.object(self.z, "output_files_since", return_value=3), patch.object(self.z, "note_session_id"):
             self.assertEqual(self.z.health_events(self._conn, s, None, "idle", alerts), [])
-
-    def test_parse_block_tells_a_blocks_own_turn_from_output_after_it(self):
-        """A block is this turn's when nothing but chrome follows it: the input box and the footer under it, whatever
-        that footer says. On Claude Code a new message bullet ends a block, so the next turn is not read as its text."""
-        fresh = self.z.parse_block("earlier\n" + self.WAIT + self.INPUT_BOX)
-        self.assertEqual((fresh["text"], fresh["trailing"]), ("the full test suite", False))
-        stale = self.z.parse_block(self.WAIT + "\n⏺ The suite passed.\n  ⎿  862 tests OK\n" + self.INPUT_BOX)
-        self.assertEqual((stale["text"], stale["trailing"]), ("the full test suite", True))
-        self.assertTrue(self.z.parse_block(self.WAIT + "────────────\nThe suite passed.")["trailing"])  # no input box
-        opencode_box = "\n  ┃\n  ┃  Build auto · Some Model · low\n  ╹▀▀▀▀▀▀▀▀\n  /…/work  10.6K (1%) · $0.00  ctrl+p commands\n"
-        waited = "     HW:WAITING\n     the full test suite\n\n     Build · Some Model · 2m 13s\n"
-        self.assertFalse(self.z.parse_block(waited + opencode_box)["trailing"])
-        after = waited + "\n  ┃  The run finished.\n\n     Run 1 passed.\n\n     Build · Some Model · 1.6s\n" + opencode_box
-        self.assertTrue(self.z.parse_block(after)["trailing"])
-
-    def test_watch_reports_a_block_from_a_working_worker(self):
-        conn = self.session()
-        conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))  # recent: no STALL event
-        conn.commit()
-        agent = {"agent_status": "working", "state_change_seq": 3}
-        with (
-            patch.object(self.z, "require_lock"),
-            patch.object(self.z, "holds_lock", return_value=True),
-            patch.object(self.z, "claim_watcher", return_value=True),
-            patch.object(self.z, "WORKING_SCAN", 0),
-            patch.object(self.z, "live_agents", return_value={"qa:p1": agent}),
-            patch.object(self.z, "read_screen", return_value="HW:BLOCKED\nNeed a login"),
-            patch.object(self.z.time, "sleep"),
-        ):
-            self.z.cmd_watch(["--once", "0.01"])
-        self.assertIn("new HW:BLOCKED while still working", self.output.getvalue())
-        self.assertEqual(conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0], 1)
-
-    REWORDED = "HW:QUESTION\n1. Should the button be red or blue? I would go with red, as the home\n   page uses it already.\n"
 
     def reporting(self):
         """S1, just started, so a look reads what it reported."""
@@ -1956,60 +1686,24 @@ class HwTests(unittest.TestCase):
         self.z.cmd_q(["show", "Q1"])
         self.assertIn(asked, self.output.getvalue())
 
-    def test_a_reworded_screen_copy_of_a_reported_question_is_no_second_question(self):
-        conn, _, alerts = self.reported(("needs-decision", "Red or blue? I recommend red."))
-        line, _ = self.settle(self.REWORDED, alerts)
-        self.assertIsNone(line)
-        self.assertEqual(self.questions(conn), ["Red or blue? I recommend red."])
+    def test_a_report_read_after_its_turn_was_settled_does_not_count_for_the_next_turn(self):
+        conn = self.reporting()
 
-    def test_a_reworded_screen_copy_seen_while_working_is_no_second_question(self):
-        conn, s, alerts = self.reported(("needs-decision", "Red or blue? I recommend red."))
-        with patch.object(self.z, "WORKING_SCAN", 0), patch.object(self.z, "read_screen", return_value=self.REWORDED):
-            self.assertEqual([self.z.scan_working(conn, s, alerts, {}) for _ in range(2)], [None, None])  # two looks
-        self.assertEqual(self.questions(conn), ["Red or blue? I recommend red."])
+        def look(seq):
+            self.one_look(lambda: {"qa:p1": {"agent_status": "idle", "state_change_seq": seq}})
 
-    def test_two_reported_questions_and_their_reworded_block_make_two_questions(self):
-        conn, _, alerts = self.reported(("needs-decision", "Red or blue?"), ("needs-decision", "Round or square corners?"))
-        line, _ = self.settle("HW:QUESTION\n1. Should the button be red, or\n   blue?\n2. Do the corners round off or stay square?\n", alerts)
-        self.assertIsNone(line)
-        self.assertEqual(self.questions(conn), ["Red or blue?", "Round or square corners?"])
-
-    def test_a_reworded_screen_copy_of_a_reported_blocked_is_no_second_question(self):
-        conn, _, alerts = self.reported(("blocked", "need a login"))
-        line, _ = self.settle("HW:BLOCKED\nI cannot go on without a login to the staging\nsite.\n", alerts)
-        self.assertIsNone(line)
-        self.assertEqual(self.questions(conn), ["BLOCKED: need a login"])
-
-    def test_a_reported_question_read_after_its_turn_was_settled_does_not_swallow_the_next_turns_question(self):
-        self.reporting()
-
-        def look(seq, screen):
-            with (
-                patch.object(self.z, "require_lock"),
-                patch.object(self.z, "holds_lock", return_value=True),
-                patch.object(self.z, "claim_watcher", return_value=True),
-                patch.object(self.z, "live_agents", return_value={"qa:p1": {"agent_status": "idle", "state_change_seq": seq}}),
-                patch.object(self.z, "read_screen", return_value=screen),
-                patch.object(self.z.time, "sleep", side_effect=KeyboardInterrupt),
-            ):  # one look, with an event or not
-                try:
-                    self.z.cmd_watch(["--once", "0.01"])
-                except KeyboardInterrupt:
-                    pass
-
-        look(3, "HW:QUESTION\n1. Should the button be red or blue?\n")  # the turn ends: its screen block is Q1
+        look(3)  # the turn ends with nothing reported
         _load.report(self.root, "needs-decision", "Red or blue?")  # its report, read late
-        look(3, "HW:QUESTION\n1. Should the button be red or blue?\n")
-        look(5, "HW:QUESTION\n1. Round or square corners?\n")  # the next turn asks only on its screen
-        self.assertIn("Round or square corners?", self.questions(self.z.db()))
+        look(3)
+        look(5)  # the next turn reports nothing
+        self.assertIn("lapse", json.loads(conn.execute("SELECT value FROM watch_memory WHERE key='1'").fetchone()[0]))
 
     def test_a_reported_wait_is_logged_once_and_neither_nudged_nor_told(self):
         conn = self.reporting()
         _load.report(self.root, "waiting", "the full\nsuite")
         alerts = {}
         self.assertEqual(self.look_at_reports(conn, alerts), [])
-        self.assertEqual(self.turn("⏺ Started the run." + self.INPUT_BOX, alerts, 4), (None, None, []))
-        self.assertEqual(self.look_at_reports(conn, alerts), [])
+        self.assertEqual(self.turn(alerts, 4), ([], None, []))
         self.assertEqual(self.waits_logged(), ["S1 waiting: the full suite"])
         conn.execute("UPDATE sessions SET created_at='2000-01-01 00:00'")
         s = conn.execute("SELECT * FROM sessions").fetchone()
@@ -2017,7 +1711,7 @@ class HwTests(unittest.TestCase):
             (stall,) = self.z.health_events(conn, s, None, "idle", alerts)
             self.assertIn("STALL: waiting on the full suite, ", stall)
             self.assertEqual(self.z.health_events(conn, s, None, "idle", alerts), [])
-        self.assertEqual(self.turn("⏺ The run passed." + self.INPUT_BOX, alerts, 5)[1][0], "nudge")  # a turn with no report
+        self.assertEqual(self.turn(alerts, 5)[1][0], "nudge")  # a turn with no report
         self.assertNotIn("waiting", alerts[1])
 
     def test_watch_tells_a_report_while_the_worker_works(self):
@@ -2113,29 +1807,6 @@ class HwTests(unittest.TestCase):
         ):
             self.z.cmd_watch(["--once", "0.01"])
         self.assertEqual([r[0] for r in self.z.db().execute("SELECT question FROM questions")], ["Which greeting?"])
-        self.assertEqual(self.output.getvalue().count("Q1: Which greeting?"), 1)
-
-    def test_a_screen_question_survives_a_later_failure_in_the_same_look(self):
-        self.session()
-        agent = {"agent_status": "idle", "state_change_seq": 3}
-        looks = iter([RuntimeError("late failure")])
-
-        def tick(*_):  # the first look fails after it has read the screen; later ones pass
-            if e := next(looks, None):
-                raise e
-            return []
-
-        with (
-            patch.object(self.z, "require_lock"),
-            patch.object(self.z, "holds_lock", return_value=True),
-            patch.object(self.z, "claim_watcher", return_value=True),
-            patch.object(self.z, "live_agents", return_value={"qa:p1": agent}),
-            patch.object(self.z, "read_screen", return_value="HW:QUESTION\n1. Which greeting?"),
-            patch.object(self.z.hwconductor, "tick", side_effect=tick),
-        ):
-            self.z.cmd_watch(["--once", "0.01"])
-        stored = [r[0] for r in self.z.db().execute("SELECT question FROM questions")]
-        self.assertEqual(stored, ["Which greeting?"], "announced, then rolled back")
         self.assertEqual(self.output.getvalue().count("Q1: Which greeting?"), 1)
 
     def test_a_broken_link_does_not_stop_the_stall_check(self):
@@ -2248,10 +1919,11 @@ class HwTests(unittest.TestCase):
             patch.object(self.z, "holds_lock", return_value=True),
             patch.object(self.z, "claim_watcher", return_value=True),
             patch.object(self.z, "live_agents", return_value={"qa:p1": agent}),
-            patch.object(self.z, "read_screen", return_value=self.DONE_SCREEN),
+            patch.object(self.z, "read_screen", return_value="busy"),
         ):
+            _load.report(self.root, "needs-decision", "Which greeting?")
             self.z.cmd_watch(["--once", "0.01"])
-        self.assertRegex(self.output.getvalue(), r"\[E1\] S1 T1 qa is idle")
+        self.assertRegex(self.output.getvalue(), r"\[E1\] S1 T1 qa · report: HW:QUESTION")
         self.assertEqual(len(self.z.queue_pending()), 1)
 
     def test_one_failing_session_does_not_hide_the_others(self):
@@ -3650,7 +3322,7 @@ connect, sqlite3.connect = sqlite3.connect, traced
 replace = os.replace
 os.replace = lambda *a: (write(), replace(*a))[1]
 said, builtins.print = builtins.print, printed
-screens = {"qa": "busy", "qb": "HW:DONE\nSummary: Added the label\nBranch: b\nPR: not raised\nQA: ran it\nFollow-ups: none\nLearnings: none"}
+screens = {"qa": "busy", "qb": "busy"}
 hw.require_lock = hw.start_closed_work_check = lambda: None
 hw.holds_lock = hw.claim_watcher = lambda: True
 hw.done_tokens_line = lambda *a: "Tokens: none counted"
@@ -3903,6 +3575,7 @@ class WatcherStateTests(unittest.TestCase):
         self.another(conn, "qb", created=self.z.now())
         self.another(conn, "qc", status="finished", pr="https://github.com/o/r/pull/1")
         _load.report(self.root, "needs-decision", "Which greeting?")
+        _load.report(self.root, "done", "Added the label", "--pr", "none", "--qa", "ran it", "--follow-ups", "none", "--learnings", "none", sid=2)
 
     def killed_watcher(self, profile, kill_at):
         return subprocess.run(
@@ -3961,7 +3634,7 @@ class WatcherStateTests(unittest.TestCase):
         conn.execute("UPDATE sessions SET created_at=?", (self.z.now(),))
         conn.commit()
         _load.report(self.root, "needs-decision", "Which greeting?")
-        self.another(conn, "qb")  # idle with no block: nudged
+        self.another(conn, "qb")  # idle with no report: nudged
         self.another(conn, "qc")  # idle with an answer it has not read: prompted
         conn.execute("INSERT INTO questions(task_id,session_id,question,answer,status,asked_at) VALUES (1,3,'Red?','yes','answered','now')")
         for agent in ("qd", "qe"):  # two PRs to poll
@@ -4015,8 +3688,7 @@ class WatcherStateTests(unittest.TestCase):
             return {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in self.root.rglob("*") if p.is_file()}
 
         seen = {}
-        with patch.object(self.z, "WORKING_SCAN", 0):  # every look reads the worker's screen
-            self.watch(looks=6, agents={"qa:p1": {"agent_status": "working", "state_change_seq": 3}}, on_look=lambda n: seen.setdefault(n, files()))
+        self.watch(looks=6, agents={"qa:p1": {"agent_status": "working", "state_change_seq": 3}}, on_look=lambda n: seen.setdefault(n, files()))
         self.assertEqual(seen[6], seen[3])
 
     def remembered(self):

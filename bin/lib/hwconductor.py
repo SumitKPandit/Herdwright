@@ -323,8 +323,8 @@ def passed_since(conn, mine):
 
 def tick(conn, alerts, cli, clock=time.time, idle=frozenset(), at_work=frozenset(), free=lambda: False, sync=None, home=hwlib.HW_HOME, wakes=None):
     """One conductor pass for the watcher. Closes finished sessions that ran `finish`
-    (keeping their worktree: review and QA read it), but not one whose turn has not ended (`at_work`: its `done:` line was
-    read before its HW block was on the screen, and closing it first loses the block) and flags one that has not after FINISH_WAIT. A close that frees a slot while a spawn waits for one
+    (keeping their worktree: review and QA read it), but not one whose turn has not ended (`at_work`: it reports `done`
+    before its turn ends, and closing it first cuts that turn off) and flags one that has not after FINISH_WAIT. A close that frees a slot while a spawn waits for one
     starts the waiting spawns (start_waiting) and says what it did in one line; so does a slot freed otherwise (`free`:
     a worker started waiting on the user), unless a held answer the watcher can give now waits for it (idle: the ids of
     sessions idle or done at this look). Then each

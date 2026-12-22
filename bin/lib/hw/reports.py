@@ -1,22 +1,13 @@
 # bin/hw part: reports. It runs inside bin/hw's own namespace (see PARTS there), not as a module of its own.
 # ---------------------------------------------------------------- worker reports
 
-BLOCK_START = re.compile(r"^HW:(QUESTION|DONE|BLOCKED|WAITING)\s*$")  # WAITING: on its own run, nothing to decide
-# what ends a block: a closing fence, or the CLI's chrome under a message (each adapter's SCREEN)
-BLOCK_END = re.compile(rf"^(```|{hwagents.screen_patterns('chrome')})")
-MESSAGE_START = re.compile(rf"^\s*({hwagents.screen_patterns('message_start')})")  # a new message or tool call ends a block too
-INPUT_BOX = re.compile(rf"^({hwagents.screen_patterns('input_box')})")  # with the footer under it, all the screen shows after a turn's end
-BLOCK_MAX_LINES = 80  # a marker with more text than this after it is old output, not a final report
-DONE_FIELDS = ("Summary", "Branch", "PR", "QA", "Follow-ups", "Learnings")
 NOTE_FIELDS = {"follow-ups": "Follow-ups", "learnings": "Learnings"}  # a report's kind, a DONE's field, an event's kind
 NO_QA = re.compile(r"^\W*(none|n/?a|not (run|done|tested)|skipped|no qa|-)?\W*$", re.I)
 # A PR URL named in prose (the Summary): only a GitHub PR URL counts there (the shape bin/hw-pr
 # validates), or any https link in the summary would be registered as the task's PR. The PR: field
 # keeps its any-URL search in record_block.
 SUMMARY_PR_URL = re.compile(r"https?://github\.com/[^/\s]+/[^/\s]+/pull/\d+")
-WORKING_SCAN = 10  # seconds between looks at a working worker's screen for a new HW block
-LAPSE_GRACE = 30  # seconds a worker must stay idle without an HW block before it is nudged
-LAPSE_NUDGE = "Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING."
+LAPSE_GRACE = 30  # seconds a worker must stay idle without a report before it is nudged
 YOUNG_SECONDS = 180  # a worker this new may be idle only because it has not started on its brief yet
 
 
@@ -24,56 +15,23 @@ def is_young(s):
     return (datetime.now() - datetime.strptime(s["created_at"], "%Y-%m-%d %H:%M")).total_seconds() < YOUNG_SECONDS
 
 
-def parse_block(screen):
-    """The worker's last HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING block on its screen, or None:
-    {"kind", "text", "fingerprint", "trailing", "items" (QUESTION) | "fields" (DONE)}. `trailing` is whether a later
-    turn printed output after the block (anything but chrome before the input box), so the block is not this turn's."""
-    raw = (screen or "").splitlines()
-    lines = [re.sub(r"^[\s⏺●│⎿]+", "", l).rstrip() for l in raw]
-    starts = [i for i, l in enumerate(lines) if BLOCK_START.match(l)]
-    if not starts:
-        return None
-    i = starts[-1]
-    body, end = [], len(lines)
-    for j in range(i + 1, len(lines)):
-        if BLOCK_END.match(lines[j]) or MESSAGE_START.match(raw[j]):
-            end = j
-            break
-        body.append(lines[j])
-    box = max([j for j in range(end, len(lines)) if INPUT_BOX.match(lines[j])], default=len(lines))
-    trailing = any((l and not BLOCK_END.match(l)) or MESSAGE_START.match(r) for l, r in zip(lines[end:box], raw[end:box]))
-    while body and not body[-1]:
-        body.pop()
-    if len(body) > BLOCK_MAX_LINES:
-        return None
-    kind = BLOCK_START.match(lines[i]).group(1)
-    block = {"kind": kind, "text": "\n".join(body), "trailing": trailing, "items": [], "fields": {}}
-    block["fingerprint"] = f"{kind}:{block['text'][:200]}"
-    if kind == "DONE":
-        field = None
-        for l in body:
-            m = re.match(rf"({'|'.join(DONE_FIELDS)}):\s*(.*)$", l)
-            if m:
-                field = m.group(1)
-                block["fields"][field] = m.group(2)
-            elif field and l:
-                block["fields"][field] += "\n" + l
-    elif not re.match(r"\d+[.)]\s", next((l for l in body if l), "")):
-        block["items"] = [block["text"]] if block["text"] else []  # numbered lines after prose are its steps (Q1227)
-    else:
-        for l in body:
-            m = re.match(r"(\d+)[.)]\s+(.*)$", l)
-            if m:
-                block["items"].append(m.group(2))
-            elif block["items"] and l:
-                block["items"][-1] += "\n" + l
-        if not block["items"] and block["text"]:
-            block["items"] = [block["text"]]
-    return block
+def lapse_nudge():
+    """The one nudge of a turn that reported nothing: the whole command of each kind, so it can report in one go."""
+    report = f"{shlex.quote(str(hwlib.HW_HOME / 'bin' / 'hw-employee'))} report"
+    return "\n".join(
+        [
+            "Your turn ended with no report. Continue, or run one of these with each <…> filled in, then end your turn:",
+            f"{report} needs-decision '<one question>'",
+            f"{report} blocked '<what blocks you and what you need>'",
+            f"{report} waiting '<what you wait on>'",
+            f"{report} done '<summary>' --pr '<url|none>' --qa '<what you verified and how>'"
+            " --follow-ups '<what is left|none>' --learnings '<facts about the repo|none>'",
+        ]
+    )
 
 
 def report_blocks(reports):
-    """One session's reports (`hw-employee report`) as blocks shaped like parse_block's: its questions together, first."""
+    """One session's reports (`hw-employee report`) as record_block takes them: its questions together, first."""
     questions = [r["text"] for r in reports if r["kind"] == "needs-decision"]
     out = [{"kind": "QUESTION", "items": questions, "fields": {}, "text": "\n".join(questions)}] if questions else []
     for r in reports:
@@ -92,23 +50,22 @@ def report_blocks(reports):
 def status_events(conn, s, alerts, events, turn_open=True):
     """Act on what a worker has reported since the last look and add the events to `events`. The unread reports are
     saved whole (every record and event, and that they are read): a failure rolls all of it back, so the next look
-    reads them again. A report's asking counts for status_copy only while `turn_open`: one read after the watcher
-    settled its turn would pair with the next turn's block and swallow it."""
+    reads them again. A turn with a report is no lapse (settle_turn); one read after the watcher settled its turn
+    (not `turn_open`) does not count for the next."""
     try:
         reports = conn.execute("SELECT * FROM reports WHERE session_id=? AND read_at IS NULL ORDER BY id", (s["id"],)).fetchall()
         for block in report_blocks(reports):
             seen = alerts.setdefault(s["id"], {})
             seen["nudges"] = 0
             seen.pop("lapse", None)
+            if turn_open:
+                seen["reported"] = True
             if block["kind"] == "WAITING":  # nothing to tell: held until the stall limit (health_events)
-                seen["reported_wait"] = turn_open
-                log_wait(conn, s, seen, block["text"])
+                seen["waiting"] = " ".join(block["text"].split())
+                log_event(conn, s["task_id"], "waiting", f"S{s['id']} waiting: {seen['waiting']}")
                 continue
             seen.pop("waiting", None)
-            report = report_block(conn, s, block, asked_again(conn, s, block, seen, from_status=True), alerts)
-            if turn_open and block["kind"] in ("QUESTION", "BLOCKED"):  # this turn's asking, for status_copy
-                asked = seen.setdefault("status_asked", {})
-                asked[block["kind"]] = asked.get(block["kind"], 0) + len(block["items"])
+            report = report_block(conn, s, block, asked_again(conn, s, block), alerts)
             if report:
                 events.append(f"S{s['id']} T{s['task_id']} {s['agent']} · report: HW:{block['kind']}\n{report}")
         conn.executemany("UPDATE reports SET read_at=? WHERE id=?", [(now(), r["id"]) for r in reports])
@@ -116,11 +73,6 @@ def status_events(conn, s, alerts, events, turn_open=True):
     except Exception:
         conn.rollback()
         raise
-
-
-def log_wait(conn, s, seen, text):
-    seen["waiting"] = " ".join(text.split())
-    log_event(conn, s["task_id"], "waiting", f"S{s['id']} waiting: {seen['waiting']}")
 
 
 def same_words(text):
@@ -138,36 +90,16 @@ def asked_before(conn, sid, text):
     return next((r for r in open_first if same_words(r["question"]) == words), None)
 
 
-def status_copy(asked, block):
-    """Whether a screen block is the copy of what the worker reported asking this turn (`asked`: items per kind). It
-    reports before it prints the block, in other words (a summary), and the screen drops code marks
-    and wraps lines, so the turn pairs them, not the words. A block with more items than were asked holds a new one."""
-    n = asked.get(block["kind"], 0)
-    return n > 0 and len(block["items"]) <= n
-
-
-def block_known(conn, s, block):
-    """Whether the bookkeeping for this block was already done (e.g. from the worker's report)."""
-    if block["kind"] == "DONE":
-        summary = block["fields"].get("Summary", "").strip()
-        return bool(conn.execute("SELECT 1 FROM events WHERE task_id=? AND kind='done' AND text=?", (s["task_id"], summary)).fetchone())
-    prefix = "BLOCKED: " if block["kind"] == "BLOCKED" else ""
-    return all(asked_before(conn, s["id"], prefix + t) for t in block["items"])
-
-
-def asked_again(conn, s, block, seen, from_status):
+def asked_again(conn, s, block):
     """A worker that asks again, in the same words (asked_before), what the user has already answered is answered from the record:
     the answer counts as not given, so the worker reads it (`hw-employee answers`) or the watcher prompts it once it is
-    idle, and the user is not asked twice. Returns the ids of the questions asked again. A block on the screen that
-    only repeats what was just reported (`seen`) is the same asking, not another one."""
+    idle, and the user is not asked twice. Returns the ids of the questions asked again."""
     if block["kind"] == "DONE":
         return []
     prefix = "BLOCKED: " if block["kind"] == "BLOCKED" else ""
     ids = [r["id"] for t in block["items"] if (r := asked_before(conn, s["id"], prefix + t)) and r["status"] == "answered"]
-    if not ids or (not from_status and set(ids) <= set(seen.pop("asked_again", []))):
+    if not ids:
         return ids
-    if from_status:
-        seen["asked_again"] = ids
     conn.execute(f"UPDATE questions SET delivered_at=NULL WHERE id IN ({','.join('?' * len(ids))})", ids)
     log_event(
         conn,
@@ -186,7 +118,7 @@ def record_block(conn, s, block, again=()):
     sid, tid = s["id"], s["task_id"]
     if block["kind"] in ("QUESTION", "BLOCKED"):
         out = []
-        for text in block["items"] or ["(empty block)"]:
+        for text in block["items"]:
             if block["kind"] == "BLOCKED":
                 text = f"BLOCKED: {text}"
             known = asked_before(conn, sid, text)
@@ -233,10 +165,7 @@ def record_block(conn, s, block, again=()):
 
 
 def keep_notes(conn, s, block):
-    """Log a DONE's Follow-ups and Learnings as events, once each: kept for `ready` (T375) and wrap-up (T448). Also
-    called for a screen block already recorded from a `done` report, which holds neither."""
-    if block["kind"] != "DONE":
-        return
+    """Log a DONE's Follow-ups and Learnings as events, once each: kept for `ready` (T375) and wrap-up (T448)."""
     for kind, field in NOTE_FIELDS.items():
         said = block["fields"].get(field, "").strip()
         if said.rstrip(".").lower() in ("", "none", "-", "n/a"):
@@ -289,99 +218,23 @@ def closes_on_done(conn, tid):
     return t["worktype"] == "review" or hats == {hwlib.ANALYST_HAT}
 
 
-def turn_transcript(s):
-    """The adapter whose transcript says what a turn of session `s` ended with; None without a session id, or for an
-    agent whose turns are judged by the screen alone."""
-    adapter = hwagents.of_session(s["claude_session_id"])
-    return adapter if s["claude_session_id"] and adapter.last_text else None
-
-
-def turn_text(s):
-    """The text the session's last turn ended with, from its transcript (`last_text`); None when it is unknown."""
-    adapter = turn_transcript(s)
-    return adapter.last_text(adapter.default_store(), s["claude_session_id"]) if adapter else None
-
-
-def turn_wait(s, block, said):
-    """The HW:WAITING block this turn ended with, or None. Claude Code: the turn's last text (`said`, `turn_text`; the
-    screen can carry rows under the block that are not the turn's output). Otherwise, and when that text holds no
-    wait, the screen's last block (`block`) when nothing but chrome follows it. A Claude Code transcript that cannot be
-    read is a doubt, and a doubt raises no lapse: the screen's last HW:WAITING is taken as this turn's."""
-    transcript = turn_transcript(s)
-    told = parse_block(said) if said else None
-    if told and told["kind"] == "WAITING":
-        return told
-    if not (block and block["kind"] == "WAITING"):
-        return None
-    return block if not block["trailing"] or (transcript and said is None) else None
-
-
-def settle_turn(conn, s, screen, alerts, line, seq, recent, said):
-    """A worker's turn ended (idle/done). Returns the event text for Herdwright, or None when the watcher
-    dealt with it: a new HW block is recorded and surfaced; a usage limit wakes Herdwright once; no block at all is a
-    protocol lapse, nudged by `lapse_tick` after a grace period (so a just-spawned worker that is idle only until it
-    reads its brief raises nothing). This turn's HW:WAITING (`turn_wait`: on its own background run, which starts its
-    next turn when it ends, or on the coordinator) is logged and wakes nobody until the stall limit (`health_events`). `recent` is the
-    screen's recent lines and `said` the transcript's last text (`turn_text`), both read after `seq` was taken and
-    before it was confirmed unchanged, so a later turn's output is never judged as this one's."""
+def settle_turn(s, screen, alerts, line, seq):
+    """A worker's turn ended (idle/done). Returns the event text for Herdwright, or None: a usage limit wakes it once;
+    a turn with no report is a protocol lapse, nudged by `lapse_tick` after a grace period (so a just-spawned worker
+    that is idle only until it reads its brief raises nothing). A wait it reported ends with a turn that has none."""
     seen = alerts.setdefault(s["id"], {})
-    asked = seen.pop("status_asked", {})  # a turn end closes the turn's asking
-    block = parse_block(recent or screen)
-    if seen.pop("reported_wait", False):
-        seen.pop("lapse", None)
-        return None
-    wait = turn_wait(s, block, said)
-    if wait and wait["fingerprint"] != seen.get("dead_wait"):  # this turn's wait, whatever its words
-        seen.pop("lapse", None)
-        seen["block"], seen["nudges"] = wait["fingerprint"], 0
-        log_wait(conn, s, seen, wait["text"])
-        return None
-    seen.pop("waiting", None)  # this turn did not end with a wait: an old one still on screen is over
-    if block and block["kind"] != "WAITING" and seen.get("block") != block["fingerprint"]:
-        seen["block"], seen["nudges"] = block["fingerprint"], 0
-        seen.pop("lapse", None)
-        again = asked_again(conn, s, block, seen, from_status=False)
-        if status_copy(asked, block) or block_known(conn, s, block):  # reported already, or answered from the record
-            keep_notes(conn, s, block)
-            return None
-        report = report_block(conn, s, block, again, alerts)
-        return f"{line}\n{report}" if report else None
+    reported = seen.pop("reported", False)
+    if not reported:
+        seen.pop("waiting", None)
     hit = limit_line(screen)
     if hit:
         if seen.get("limit") == hit:
             return None
         seen["limit"] = hit
         return f"{line} · USAGE LIMIT: {hit} · the worker is paused until it resets; tell the user"
-    seen["lapse"] = {"seq": seq, "since": time.time()}
+    if not reported:
+        seen["lapse"] = {"seq": seq, "since": time.time()}
     return None
-
-
-def scan_working(conn, s, alerts, scanned):
-    """A worker can print an HW block and keep working (e.g. it waits on a background workflow), so the turn
-    never ends and no idle/done event fires. Every WORKING_SCAN seconds look at the screen of working workers;
-    a block that differs from the last one seen and is unchanged since the previous scan (so not half-printed)
-    is recorded and returned as an event."""
-    if time.time() - scanned.get(s["id"], 0) < WORKING_SCAN:
-        return None
-    scanned[s["id"]] = time.time()
-    seen = alerts.setdefault(s["id"], {})
-    block = parse_block(read_screen(s["agent"], "recent-unwrapped", 150))
-    if not block or block["kind"] == "WAITING" or block["fingerprint"] == seen.get("block"):  # a wait ends a turn
-        seen.pop("pending", None)
-        return None
-    if seen.get("pending") != block["fingerprint"]:
-        seen["pending"] = block["fingerprint"]
-        return None
-    seen["block"], seen["nudges"] = block["fingerprint"], 0
-    seen.pop("pending")
-    seen.pop("lapse", None)
-    seen.pop("waiting", None)
-    again = asked_again(conn, s, block, seen, from_status=False)
-    if status_copy(seen.pop("status_asked", {}), block) or block_known(conn, s, block):
-        keep_notes(conn, s, block)
-        return None
-    report = report_block(conn, s, block, again, alerts)
-    return f"S{s['id']} T{s['task_id']} {s['agent']} · new HW:{block['kind']} while still working\n{report}" if report else None
 
 
 PR_POLL_SECONDS = 300  # how often the watcher looks at a session's open PR (gh: no model tokens)
@@ -434,7 +287,7 @@ def pr_events(conn, s, alerts):
 
 
 def lapse_tick(s, state, seq, alerts):
-    """Protocol lapse: idle with no HW block. The first one is nudged with the standard prompt without
+    """Protocol lapse: idle with no report. The first one is nudged with the standard prompt without
     waking Herdwright; one after a nudge is returned as an event line. A young worker's lapse is kept, not dropped: it is
     nudged once the worker is no longer young, if it is still idle in the same turn."""
     seen = alerts.setdefault(s["id"], {})
@@ -447,15 +300,14 @@ def lapse_tick(s, state, seq, alerts):
     if is_young(s) or time.time() - lapse["since"] < LAPSE_GRACE:
         return None
     seen.pop("lapse")
-    seen.pop("dead_wait", None)  # from the nudge on, the same words are a wait again
     if not seen.get("nudges"):
         seen["nudges"] = 1
-        hwrunner.prompt(s["agent"], LAPSE_NUDGE)
-        return ("nudge", f"S{s['id']} idle with no HW block; sent the standard nudge")
+        hwrunner.prompt(s["agent"], lapse_nudge())
+        return ("nudge", f"S{s['id']} idle with no report; sent the standard nudge")
     seen["nudges"] += 1
     return (
         "wake",
-        f"S{s['id']} T{s['task_id']} {s['agent']} · PROTOCOL LAPSE again: idle with no HW block after a nudge "
+        f"S{s['id']} T{s['task_id']} {s['agent']} · PROTOCOL LAPSE again: idle with no report after a nudge "
         "(read its screen; it may be waiting on something or lost)",
     )
 

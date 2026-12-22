@@ -3,7 +3,6 @@
 import collections
 import contextlib
 import datetime
-import glob
 import json
 import os
 import pathlib
@@ -110,11 +109,8 @@ DIALOGS = [
 ]
 # e.g. "You've hit your session limit · resets 3pm", "Usage limit reached · continuing automatically at …"
 LIMITS = [r"hit your \w+ limit", r"usage limit reached", r"limit reached\b.*\breset"]
-# what its screen shows around a message: patterns for the start of a line
+# what is looked for on its screen
 SCREEN = {
-    "chrome": r"[─━╭╰❯⏵✻✢✽]|.*\besc to\b",  # its rulers, prompt and footer
-    "input_box": "❯",
-    "message_start": "[⏺●]",  # each message and tool call starts with a bullet
     "input_footer": "shift+tab to cycle",  # under the input box, which is not drawn while a dialog is up
     "login_expired": r"^\W*(?:API Error: )?Login reached its time limit · Please run /login",
 }
@@ -498,38 +494,6 @@ def _transcript_blocks(path):
             yield from (block for line in fh for block in _line_blocks(line))
     except OSError as e:
         raise hwtranscript.Unreadable(f"cannot read ({e.__class__.__name__})") from None
-
-
-_TAIL_BYTES = 256 * 1024  # a turn's last text is near a transcript's end: only the system lines after a turn follow it
-
-
-def last_text(claude_dir, session_id):
-    """The text a Claude Code session's last turn ended with: "" when its last message is not the model's text (a tool
-    call or result, a new prompt), None when that is unknown (no transcript, or it cannot be read)."""
-    found = sorted(pathlib.Path(claude_dir).glob(f"*/{glob.escape(session_id)}.jsonl"))
-    if not found:
-        return None
-    try:
-        with open(found[0], "rb") as fh:
-            start = max(0, fh.seek(0, os.SEEK_END) - _TAIL_BYTES)
-            fh.seek(start)
-            lines = fh.read().decode("utf-8", errors="replace").splitlines()[1 if start else 0 :]  # the first may be cut
-    except OSError:
-        return None
-    text = None
-    for line in lines:
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(record, dict) or record.get("type") not in ("user", "assistant") or record.get("isSidechain") or record.get("isMeta"):
-            continue
-        for block in _line_blocks(line) or [{}]:  # a prompt given as a plain string has no blocks
-            if block.get("type") in ("thinking", "redacted_thinking"):
-                continue
-            said = block.get("text") if record["type"] == "assistant" and block.get("type") == "text" else None
-            text = said if isinstance(said, str) else ""
-    return text
 
 
 def _tool_target(block):

@@ -92,7 +92,6 @@ def cmd_watch(args):
     again = [] if daemon else deliver(due_by_turn)  # due ones only: the long-lived watcher's `start` lists them all itself
     if once and again:
         return True
-    scanned = {}  # when each working session's screen was last read (scan_working): a timer, so not stored
     token_refreshed = -TOKEN_REFRESH_SECONDS
     awake = hwawake.Awake()
     while True:
@@ -155,10 +154,8 @@ def cmd_watch(args):
                     state = a["agent_status"] if a else "gone"
                     key = s["id"]
                     if alerts.get(key, {}).get("pane", s["pane_id"]) != s["pane_id"]:  # restarted
-                        if "waiting" in alerts[key]:  # on a run of the dead process, which the resumed screen still shows
-                            alerts[key]["dead_wait"] = alerts[key]["block"]
-                        # only what was the dead process's: what was seen of its blocks stays
-                        for dead in ("state", "waiting", "nudges", "answers_failed", "auto_last", "gone_looks", "gone_told"):
+                        # only what was the dead process's
+                        for dead in ("state", "reported", "waiting", "nudges", "answers_failed", "auto_last", "gone_looks", "gone_told"):
                             alerts[key].pop(dead, None)
                     alerts.setdefault(key, {})["pane"] = s["pane_id"]
                     if state in ("idle", "done"):
@@ -190,11 +187,9 @@ def cmd_watch(args):
                                 else:
                                     line += f" · prompt: {prompt}" if prompt else ""
                             elif state in ("idle", "done"):
-                                recent = read_screen(s["agent"], "recent-unwrapped", 150)
-                                said = turn_text(s)
                                 if (live_agents().get(s["pane_id"]) or {}).get("state_change_seq") != snapshot["sequence"]:
-                                    continue  # its turn moved on during the reads: judge them together next look
-                                line = settle_turn(conn, s, screen, alerts, line, snapshot["sequence"], recent, said)
+                                    continue  # its turn moved on during the reads: judge it next look
+                                line = settle_turn(s, screen, alerts, line, snapshot["sequence"])
                             hit = line and state not in ("idle", "done") and limit_line(screen)
                             if hit:
                                 line += f" · possible usage limit: {hit}"
@@ -202,9 +197,6 @@ def cmd_watch(args):
                             events.append(line)
                         alerts.setdefault(key, {})["state"] = snapshot
                         conn.commit()
-                    if state == "working" and (line := scan_working(conn, s, alerts, scanned)):
-                        events.append(line)
-                    conn.commit()
                     if state in ("idle", "done") and not s["external"] and (line := deliver_answers(conn, s, snapshot["sequence"], alerts)):
                         events.append(line)
                     conn.commit()
@@ -506,23 +498,11 @@ GONE_LOOKS = 20  # looks in a row (~60 s at WATCH_SECONDS) a session's agent is 
 
 
 def finished_at_work(conn):
-    """The ids of finished sessions (DONE read, `finish` run) whose turn has not ended: the `done` report comes
-    before the HW block, which holds the Follow-ups and Learnings, so one closed now loses them. The block of one whose turn
-    has ended is read here, as only the looks at running sessions read a screen block. An agent that is gone has none."""
+    """The ids of finished sessions (DONE read, `finish` run) whose turn has not ended: one closed now is cut off in its
+    last turn. An agent that is gone has none."""
     finished = hwconductor.finished_sessions(conn)[0]
     live = live_agents() if finished else {}
-    at_work = set()
-    for s in finished:
-        a = live.get(s["pane_id"])
-        if not a:
-            continue
-        if a["agent_status"] in ("idle", "done"):
-            if block := parse_block(read_screen(s["agent"], "recent-unwrapped", 150)):
-                keep_notes(conn, s, block)
-                conn.commit()  # the next one's screen is read with no write open
-        else:
-            at_work.add(s["id"])
-    return at_work
+    return {s["id"] for s in finished if (a := live.get(s["pane_id"])) and a["agent_status"] not in ("idle", "done")}
 
 
 def gone_events(conn, s, live, alerts):

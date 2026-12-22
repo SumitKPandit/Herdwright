@@ -17,7 +17,7 @@ tests, with the coordinator and the workers on Claude Code, then on OpenCode.
 |                                                                   | session                                                              |
 | Only a busy pane is waited for: another start error fails at once | Spawn.test_a_start_error_other_than_a_busy_pane_is_not_retried       |
 | The watcher reports a question once, until acknowledged           | Watch.test_a_question_is_reported_once_until_acknowledged            |
-| ... also one a new worker has only on its screen                  | Watch.test_a_question_on_the_screen_of_a_new_worker_is_reported_once |
+| ... also one of a worker that is still new                        | Watch.test_a_question_of_a_new_worker_is_reported_once               |
 | A new worker that is idle without a report raises nothing         | Watch.test_a_new_worker_idle_without_a_report_raises_nothing         |
 | ... and is nudged once it is no longer new                        | Watch.test_a_worker_idle_without_a_report_is_nudged_once_it_is_no_   |
 |                                                                   | longer_new                                                           |
@@ -25,9 +25,11 @@ tests, with the coordinator and the workers on Claude Code, then on OpenCode.
 | reported, and is not asked for a question                         | reported                                                             |
 | ... and wakes the coordinator once it waits past the stall limit  | Watch.test_a_worker_waiting_past_the_stall_limit_wakes_the_          |
 |                                                                   | coordinator                                                          |
-| The watcher reports a block once                                  | Watch.test_a_block_is_reported_once                                  |
+| The watcher reports a blocker once                                | Watch.test_a_blocker_is_reported_once                                |
 | The watcher reports a DONE once and closes the finished session   | Watch.test_a_done_is_reported_once_and_the_session_closed            |
 | The watcher reports a permission prompt once                      | Watch.test_a_permission_prompt_is_reported_once                      |
+| A printed block is not a report: the worker is given the command  | Watch.test_a_printed_block_is_not_a_report_and_the_worker_is_nudged  |
+| Each kind of report is acted on once                              | Reports.test_each_kind_of_report_is_acted_on_once                    |
 | The watcher reports a vanished pane once                          | Watch.test_a_vanished_pane_is_reported_once                          |
 | A DONE without QA is flagged                                      | Watch.test_a_done_without_qa_is_flagged                              |
 | An answer is relayed verbatim and recorded; a working worker is   | Relay.test_an_answer_is_relayed_verbatim_and_recorded_and_a_working_ |
@@ -407,36 +409,28 @@ class Watch(LoopCase):
         self.assertEqual(self.w.rows("SELECT status FROM tasks"), [{"status": "waiting_user"}])
         self.assertIn("Q1 T1 S1", self.w.hw("q", "list").stdout)
 
-    def test_a_question_on_the_screen_of_a_new_worker_is_reported_once(self):
-        """A worker that ends its turn within three minutes of its start, with an HW block on its screen and no
-        report."""
+    def test_a_question_of_a_new_worker_is_reported_once(self):
+        """A worker that ends its turn within three minutes of its start."""
         self.w.watch_ticks(1)  # a watcher has looked before the worker starts, as in any running coordinator
-        self.w.started(BRANCH, turns=[[{"block": "QUESTION", "text": "1. Red or blue?"}]])
+        self.w.started(BRANCH, turns=[ask("Red or blue?")])
         self.reported_once(self.w.watch_once().stdout, "HW:QUESTION", "Q1: Red or blue?")
         self.w.age_sessions()  # the three minutes pass
         self.assertNotIn("[E", self.w.watch_ticks(2))
         self.assertEqual(len(self.w.rows("SELECT id FROM questions")), 1)
 
-    def test_a_question_whose_screen_copy_is_reworded_is_reported_once(self):
-        """Workers sum a question up in their report and say it at length in the block; the screen also drops
-        code marks and wraps long lines. The block is the same asking, not a second question."""
-        self.w.started(
-            BRANCH,
-            turns=[
-                [
-                    {"report": ["needs-decision", "Red or blue? I recommend red."]},
-                    {"block": "QUESTION", "text": "1. Should the `button` be red or blue? I would go with red,\n   as the home page uses it already."},
-                ]
-            ],
-        )
-        self.reported_once(self.w.watch_once().stdout, "HW:QUESTION", "Q1: Red or blue? I recommend red.")
-        self.assertEqual(self.w.rows("SELECT question FROM questions"), [{"question": "Red or blue? I recommend red."}])
-
-    def test_a_reported_block_and_its_block_on_the_screen_are_one_question(self):
-        said = {"block": "BLOCKED", "text": "I cannot go on without a login to the staging\nsite."}
-        self.w.started(BRANCH, turns=[[{"report": ["blocked", "need a login"]}, said]])
-        self.reported_once(self.w.watch_once().stdout, "report: HW:BLOCKED", "Q1: BLOCKED: need a login")
-        self.assertEqual(len(self.w.rows("SELECT id FROM questions")), 1)
+    def test_a_printed_block_is_not_a_report_and_the_worker_is_nudged(self):
+        s = self.w.started(BRANCH, turns=[[{"block": "QUESTION", "text": "1. Red or blue?"}]])
+        self.w.age_sessions()
+        self.w.watch_ticks(2)
+        self.w.age_lapses()
+        self.assertNotIn("[E", self.w.watch_ticks(2))
+        self.assertEqual(self.w.rows("SELECT id FROM questions"), [])
+        (nudge,) = self.w.agent(s["agent"])["prompts"][1:]
+        command = f"{HOME / 'bin' / 'hw-employee'} report"
+        for said in ("needs-decision '", "blocked '", "waiting '", "done '"):
+            self.assertIn(f"{command} {said}", nudge)
+        for option in ("--pr", "--qa", "--follow-ups", "--learnings"):
+            self.assertIn(option, nudge)
 
     def new_idle_worker(self):
         """A worker under three minutes old that is idle with nothing to report, as one that has not started on its
@@ -459,15 +453,16 @@ class Watch(LoopCase):
         self.w.age_sessions()  # the three minutes pass
         self.w.age_lapses()
         self.assertNotIn("[E", self.w.watch_ticks(2))  # a first nudge does not wake the coordinator
-        self.assertEqual(self.w.events("auto"), ["S1 idle with no HW block; sent the standard nudge"])
-        self.assertEqual(self.w.agent(s["agent"])["prompts"][1:], ["Continue, or end with HW:QUESTION / HW:DONE / HW:BLOCKED / HW:WAITING."])
+        self.assertEqual(self.w.events("auto"), ["S1 idle with no report; sent the standard nudge"])
+        (nudge,) = self.w.agent(s["agent"])["prompts"][1:]
+        self.assertIn("Your turn ended with no report.", nudge)
 
     def test_a_worker_waiting_on_its_own_run_is_neither_nudged_nor_reported(self):
         """It ended its turn while its test run went on in the background. The nudge asked for a block, so it wrote an
         HW:QUESTION that only said it was waiting, which woke the coordinator for nothing."""
         self.w.watch_ticks(1)
-        s = self.w.started(BRANCH, turns=[[{"block": "WAITING", "text": "the full test suite, in the background"}]])
-        self.w.age_sessions()  # no longer new: an idle worker with no block would be nudged
+        s = self.w.started(BRANCH, turns=[[{"report": ["waiting", "the full test suite, in the background"]}]])
+        self.w.age_sessions()  # no longer new: an idle worker with no report would be nudged
         self.assertNotIn("[E", self.w.watch_ticks(3))
         self.assertNotIn("lapse", self.w.remembered(s["session"]))  # no nudge is pending either
         self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 1)  # the brief only
@@ -478,7 +473,7 @@ class Watch(LoopCase):
         """T425: S1577 ended its turn with HW:WAITING on two background shells that hung, and sat idle for 3 h while
         nothing woke the coordinator. Past STALL_MINUTES with no progress, the watcher raises one STALL naming the wait;
         the worker itself is not nudged."""
-        s = self.w.started(BRANCH, turns=[[{"block": "WAITING", "text": "the full test suite, in the background"}]])
+        s = self.w.started(BRANCH, turns=[[{"report": ["waiting", "the full test suite, in the background"]}]])
         self.w.age_sessions(40)
         self.w.age_files(self.w.session(s["session"])["worktree"], 40)  # checked out at spawn: not the run's output
         out = self.w.watch_once().stdout
@@ -486,9 +481,9 @@ class Watch(LoopCase):
         self.assertEqual(len(self.w.wakes()), 1)
         self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 1)  # the brief only
 
-    def test_a_block_is_reported_once(self):
+    def test_a_blocker_is_reported_once(self):
         reason = "No access to the staging database; I need a login."
-        s = self.w.started(BRANCH, turns=[[{"block": "BLOCKED", "text": reason}]])  # on its screen only: no report
+        s = self.w.started(BRANCH, turns=[[{"report": ["blocked", reason]}]])
         self.reported_once(self.w.watch_once().stdout, "HW:BLOCKED", "Q1: BLOCKED: No access to the staging database; I need a login.")
         self.assertEqual(len(self.w.rows("SELECT id FROM questions")), 1)
         self.assertEqual(self.w.session(s["session"])["status"], "waiting_user")
@@ -509,24 +504,6 @@ class Watch(LoopCase):
         self.assertIsNone(self.w.agent(s["agent"]))
         self.assertEqual(len(self.w.herdr_calls("workspace", "close")), 1)
         self.assertTrue((self.w.worktrees / REPO / "demo").is_dir())  # kept: review and QA read it
-
-    def test_a_screen_done_after_a_reported_done_still_reports_its_learnings(self):
-        """A DONE is not paired with its report: only the screen copy carries Follow-ups and Learnings."""
-        self.w.started(
-            BRANCH,
-            turns=[
-                [
-                    {"report": ["done", "Added the greeting", "--pr", "none", "--qa", "ran the page", "--follow-ups", "none", "--learnings", "none"]},
-                    {
-                        "block": "DONE",
-                        "text": "Summary: Added a greeting to the home page\nPR: not raised\nQA: ran the page, saw hello\nLearnings: run make before the tests",
-                    },
-                ]
-            ],
-        )
-        out = self.w.watch_ticks(2)
-        self.assertIn("report: HW:DONE", out)
-        self.assertIn("Learnings: run make before the tests", out)
 
     def test_a_permission_prompt_is_reported_once(self):
         s = self.w.started(BRANCH, turns=[[{"pause": True}, {"dialog": PERMISSION_PROMPT}]])
@@ -554,6 +531,35 @@ class Watch(LoopCase):
         self.assertIn(f"PR: {pr}", out)
         self.assertEqual(self.w.session(s["session"])["pr_url"], pr)
         self.assertEqual(self.w.rows("SELECT status FROM tasks"), [{"status": "active"}])  # not accepted as a PR in review
+
+
+class Reports(LoopCase):
+    def test_each_kind_of_report_is_acted_on_once(self):
+        """Each of the six with the command alone: the worker prints no block."""
+        tid = self.w.task(size="normal")
+        self.w.brief(tid, BRANCH)
+        done = ["done", "Added the greeting", "--pr", "none", "--qa", "ran it", "--follow-ups", "greet by name", "--learnings", "run make first"]
+        turns = [
+            [{"report": ["needs-decision", "Red or blue?"]}, {"report": ["blocked", "need a login"]}],
+            [{"report": ["waiting", "the test suite"]}],
+            [{"plan": ["Add the greeting"], "test_first": True}, FINISH, {"report": done}],
+        ]
+        self.w.script(default={"turns": turns})
+        s = self.w.spawn(tid, BRANCH, hat="plan")
+        self.w.age_sessions()  # no longer new: a turn with nothing said would be nudged
+        for go_on in (None, ("relay", "Q1", "red", "Q2", "use mine"), ("prompt", s["session"], "go on")):
+            if go_on:
+                self.w.hw(*go_on)
+            self.w.watch_ticks(3)
+            self.assertNotIn("lapse", self.w.remembered(s["session"]))  # no nudge is pending
+        self.assertEqual(self.w.events("auto"), [])
+        self.assertEqual(self.w.rows("SELECT question FROM questions ORDER BY id"), [{"question": "Red or blue?"}, {"question": "BLOCKED: need a login"}])
+        self.assertEqual(self.w.events("waiting"), ["S1 waiting: the test suite"])
+        self.assertEqual(self.w.events("done"), ["Added the greeting"])
+        self.assertEqual(self.w.events("follow-ups"), ["S1: greet by name"])
+        self.assertEqual(self.w.events("learnings"), ["S1: run make first"])
+        told = [kind for w in self.w.wakes() for kind in re.findall(r"report: HW:(\w+)", w["text"])]
+        self.assertEqual(told, ["QUESTION", "BLOCKED", "DONE"])
 
 
 class Relay(LoopCase):
@@ -693,7 +699,7 @@ class Answers(LoopCase):
         self.assertIn("recorded Q1", self.relay())  # idle: prompted at once, and it works on
         self.assertEqual(self.w.agent(s["agent"])["prompts"][1:], [self.GIVEN])
         self.w.watch_ticks(1)
-        self.w.advance(s["agent"])  # later it asks the same again, in a report and on its screen
+        self.w.advance(s["agent"])  # later it asks the same again
         self.assertNotIn("[E", self.w.watch_ticks(3))  # nothing for the coordinator, so nothing for the user
         self.assertEqual(len(self.w.wakes()), 1)
         self.assertEqual(self.w.rows("SELECT question, status FROM questions"), [{"question": "Red or blue?", "status": "answered"}])
@@ -715,11 +721,6 @@ class Answers(LoopCase):
     def test_a_new_question_in_the_next_turn_is_recorded(self):
         self.assertIn("Q2: Round or square corners?", self.next_turn(*ask("Round or square corners?")))
         self.assertEqual(self.w.rows("SELECT id, status FROM questions"), [{"id": 1, "status": "answered"}, {"id": 2, "status": "open"}])
-
-    def test_a_screen_only_question_after_a_status_asked_turn_is_recorded(self):
-        out = self.next_turn({"block": "QUESTION", "text": "1. Round or square corners?"})
-        self.assertIn("Q2: Round or square corners?", out)
-        self.assertEqual(len(self.w.rows("SELECT id FROM questions")), 2)
 
 
 class Close(LoopCase):
@@ -1132,7 +1133,7 @@ class DatabaseFailure(LoopCase):
         self.assertIn("Keep me", self.w.hw("task", "list").stdout)
 
 
-per_runtime(globals(), Upgraded, Record, Brief, Spawn, Watch, Relay, Answers, Close, Lock, Merge, FourSteps, FirstRun)
+per_runtime(globals(), Upgraded, Record, Brief, Spawn, Watch, Reports, Relay, Answers, Close, Lock, Merge, FourSteps, FirstRun)
 
 if __name__ == "__main__":
     unittest.main()

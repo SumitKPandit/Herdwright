@@ -7,9 +7,6 @@ tools, token counts, timestamps and the first word(s) of a shell command: progra
 program whose next word is data (echo, ls, grep, ...) keeps its name only, and a word that holds a variable, a quote,
 an assignment or a secret is never kept. No network; read-only on transcripts.
 
-One exception, for the watcher (bin/hw): `last_text` returns the text a Claude Code session's last turn ended
-with, to the caller only, so it can read that turn's HW block; it is not printed or stored here.
-
 Usage
   hw-history index [--since YYYY-MM-DD]
       (re)index the sessions created on or after the date (default: all) into <profile>/.cache/history/index.json:

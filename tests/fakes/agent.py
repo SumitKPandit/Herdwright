@@ -237,8 +237,9 @@ def perform(act, pane_id, cwd, facts):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(act.get("text", ""))
     elif "git" in act or "run" in act or "report" in act:
-        home = Path(facts["home"]) if facts.get("home") else None
-        fill = {"bin": str(home / "bin") if home else "", "profile": os.environ.get("HW_PROFILE_DIR", "")}
+        # a resumed conversation still knows its Herdwright home; the fake's facts come from its first prompt alone
+        home = Path(facts.get("home") or Path(__file__).resolve().parents[2])
+        fill = {"bin": str(home / "bin"), "profile": os.environ.get("HW_PROFILE_DIR", "")}
         report = [f"{fill['bin']}/hw-employee", "report", *act.get("report", [])]
         cmd = ["git", *act["git"]] if "git" in act else report if "report" in act else [a.format(**fill) for a in act["run"]]
         with store.locked() as state:  # herdr knows what runs in the pane: the CLI, whose child the command is

@@ -226,10 +226,7 @@ def stop_problem(session=None):
     with database() as conn:
         if not conn.execute("SELECT 1 FROM reports WHERE session_id=? AND kind='done'", (sid,)).fetchone() or hwlib.finish_ran(conn, sid):
             return None
-    return (
-        f"S{sid} reported done but `hw-employee finish` has not run: run it (it ticks the plan's last step "
-        "and records a verdict), then print your HW:DONE block"
-    )
+    return f"S{sid} reported done but `hw-employee finish` has not run: run it (it ticks the plan's last step and records a verdict), then end your turn"
 
 
 def answers(session, today=None, task=False):

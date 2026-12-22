@@ -74,3 +74,11 @@ def report(profile, *argv, sid=1):
         code = load("hw-employee").main(["report", *argv])
     if code:
         raise AssertionError(f"report {argv} refused ({code})")
+
+
+def block(z, kind, *texts, pr="", qa="", follow_ups="none", learnings="none"):
+    """What record_block takes: one `report` of `kind` as the watcher reads it."""
+    rows = [{"kind": kind, "text": text, "pr": pr, "qa": qa} for text in texts]
+    if kind == "done":
+        rows += [{"kind": "follow-ups", "text": follow_ups}, {"kind": "learnings", "text": learnings}]
+    return z.report_blocks(rows)[0]

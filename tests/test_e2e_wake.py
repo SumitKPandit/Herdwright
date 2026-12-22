@@ -23,13 +23,17 @@ hook wakes the coordinator instead (tests/test_e2e_watcher.py).
 |                                                                        | start                                                             |
 """
 
+import contextlib
+import io
 import json
 import re
+import shlex
 import signal
 import subprocess
 import sys
 import unittest
 
+import _load
 from _e2e import HW, LoopCase, ask, done, store
 
 BRANCH = "task/demo"
@@ -259,26 +263,29 @@ class WhoIsWoken(DaemonCase):
     def test_a_finished_builds_done_wakes_nobody_once_review_and_qa_started(self):
         self.taken_care_of([])
 
-    REPORTED = {"report": ["done", "Added the greeting", "--pr", "none", "--qa", "ran the page", "--follow-ups", "none", "--learnings", "none"]}
-
-    def test_a_done_whose_report_came_first_keeps_its_learnings_and_follow_ups(self):
-        """The order a worker's rules give: `report done`, which holds neither, then the block (QA S1699)."""
-        self.taken_care_of([self.REPORTED])
+    REPORTED = {
+        "report": [
+            "done",
+            "Added the greeting",
+            "--pr",
+            "none",
+            "--qa",
+            "ran the page",
+            "--follow-ups",
+            "greet by name",
+            "--learnings",
+            "run make before the tests",
+        ]
+    }
 
     def test_a_done_read_before_its_turn_ended_keeps_its_learnings_and_follow_ups(self):
-        """The watcher can read the report while the worker is still at work: it is closed after its block (T394)."""
-        self.taken_care_of([self.REPORTED, {"pause": True}], paused=True)
+        """The watcher can read the report while the worker is still at work: it is closed after its turn (T394)."""
+        self.taken_care_of([{"pause": True}], paused=True)
 
-    def taken_care_of(self, before_the_block, paused=False):
+    def taken_care_of(self, after_the_report, paused=False):
         tid = self.w.task()
         self.w.brief(tid, BRANCH)
-        report = [
-            *before_the_block,
-            {
-                "block": "DONE",
-                "text": "Summary: Added the greeting\nPR: not raised\nQA: ran the page\nFollow-ups: greet by name\nLearnings: run make before the tests",
-            },
-        ]
+        report = [self.REPORTED, *after_the_report]
         waits = {"turns": [[{"pause": True}]]}
         self.w.script(**{f"build_t{tid}": {"turns": [[*PLANNED, *WORK, FINISH, *report]]}, f"review_t{tid}": waits, f"qa_t{tid}": waits})
         build = self.w.spawn(tid, BRANCH)
@@ -294,9 +301,6 @@ class WhoIsWoken(DaemonCase):
         s = self.w.session(build["session"])
         self.assertEqual((s["status"], s["summary"]), ("closed", "Added the greeting"))
         self.assertEqual(self.w.events("done"), ["Added the greeting"])
-        # a report first closes the session; its block on the screen is read by a later look (reports.keep_notes), and
-        # two looks do not promise that one came after the block, so wait for the notes themselves (T394)
-        self.w.wait_for("the block's follow-ups and learnings to be recorded", lambda: self.w.events("follow-ups") and self.w.events("learnings"))
         self.assertEqual(self.w.events("follow-ups"), ["S1: greet by name"])
         self.assertEqual(self.w.events("learnings"), ["S1: run make before the tests"])
 
@@ -322,8 +326,27 @@ class BeforeTheUpgrade(LoopCase):
         log.write_text(line + "\n")
         return log
 
+    def test_an_old_worker_is_told_the_command_once(self):
+        """It says waiting only in an HW: block, and its `report done` has no follow-ups or learnings (T543)."""
+        s = self.w.started(BRANCH, turns=[[{"block": "WAITING", "text": "the full test suite"}]])
+        sid = int(str(s["session"]).lstrip("S"))
+        self.w.age_sessions()
+        self.w.watch_ticks(2)
+        self.w.age_lapses()
+        self.w.watch_ticks(2)
+        (nudge,) = self.w.agent(s["agent"])["prompts"][1:]
+        command = next(line for line in nudge.splitlines() if " report waiting " in line)
+        _load.report(self.w.profile, *shlex.split(command.replace("<what you wait on>", "the full test suite"))[2:], sid=sid)
+        self.w.watch_ticks(2)
+        self.assertEqual(self.w.events("waiting"), ["S1 waiting: the full test suite"])
+        self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 2)
+        said = io.StringIO()
+        with self.assertRaises(AssertionError), contextlib.redirect_stderr(said):
+            _load.report(self.w.profile, "done", "Added it", "--pr", "none", "--qa", "ran it", sid=sid)
+        self.assertIn("--follow-ups and --learnings", said.getvalue())
+
     def test_a_line_written_just_before_the_upgrade_is_acted_on_once(self):
-        s = self.w.started(BRANCH, turns=[[{"block": "QUESTION", "text": "1. Should it be red or blue?"}]])
+        s = self.w.started(BRANCH)
         log = self.echoed(s["session"], "needs-decision: Red or blue?")
         self.w.sql("PRAGMA user_version=0")  # the database as the old code left it
         self.assertIn("Q1: Red or blue?", self.w.watch_once().stdout)
@@ -332,8 +355,8 @@ class BeforeTheUpgrade(LoopCase):
         self.assertEqual(self.w.rows("SELECT question FROM questions"), [{"question": "Red or blue?"}])
         self.assertFalse(log.exists())
 
-    def test_a_line_it_echoes_after_the_upgrade_is_left_alone_and_its_block_acted_on_once(self):
-        s = self.w.started(BRANCH, turns=[[{"block": "QUESTION", "text": "1. Round or square corners?"}]])
+    def test_a_line_it_echoes_after_the_upgrade_is_left_alone(self):
+        s = self.w.started(BRANCH, turns=[ask("Round or square corners?")])
         log = self.echoed(s["session"], "needs-decision: Round or square?")
         self.assertIn("Q1: Round or square corners?", self.w.watch_once().stdout)
         self.w.ack_all()

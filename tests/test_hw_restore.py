@@ -9,7 +9,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import _load
 from _e2e import HOME, LoopCase, World, ask, store
 from test_e2e_loop import BRANCH, FINISH, PLANNED, WAIT, done
 from test_hw import load_hw, throwaway_checkout
@@ -207,42 +206,35 @@ class RestartTests(LoopCase):
         self.assertEqual([e["text"] for e in self.w.wakes() if "HW:DONE" in e["text"] and not e["acked"]], [])
         self.assertEqual(self.w.session(s["session"])["status"], "running")
 
-    def test_an_answered_question_still_on_screen_is_not_asked_again(self):
+    def test_an_answered_question_is_not_asked_again_after_a_restart(self):
         s = self.w.started(BRANCH, turns=[ask("Red or blue?"), [WAIT]])
         self.w.watch_once()
         self.w.ack_all()
-        screen = self.w.agent(s["agent"])["screen"]
         self.w.hw("relay", "Q1", "Blue.")
         self.w.watch_ticks(2)
         self.w.restart()
-        self.w.script(default={"start": {"screen": screen}})  # the resumed conversation shows the block again
         self.w.watch_ticks(4)
         self.assertEqual(self.w.rows("SELECT text FROM events WHERE text LIKE '%again%'"), [])
         self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 0)  # nothing sent to the restarted process
 
-    def test_a_question_cut_off_before_its_turn_was_judged_is_asked_once(self):
-        """The report's words and the screen block's differ: the pairing of the two outlives the restart."""
-        s = self.w.started(BRANCH, turns=[[WAIT]])
-        _load.report(self.w.profile, "needs-decision", "Which colour, in short?", sid=int(str(s["session"]).lstrip("S")))
-        self.w.watch_once()  # read while it works
-        self.w.restart()
-        self.w.script(default={"start": {"screen": ["HW:QUESTION", "1. Should the greeting be red or blue?"]}})
-        self.w.watch_ticks(4)
-        self.assertEqual(len(self.w.rows("SELECT id FROM questions")), 1)
-
     def test_a_wait_the_dead_process_left_is_nudged_after_a_restart(self):
-        """The restart killed the run it waited on, and the resumed conversation shows the wait again. After the nudge
-        the same words are a wait of the new process."""
-        wait = {"block": "WAITING", "text": "the full test suite, in the background"}
+        """The restart killed the run it waited on. After the nudge the same words are a wait of the new process."""
+        wait = {"report": ["waiting", "the full test suite, in the background"]}
+        reported = lambda count: self.w.wait_for("the wait", lambda: len(self.w.rows("SELECT id FROM reports")) == count)  # noqa: E731
         s = self.w.started(BRANCH, turns=[[wait]])
         self.w.age_sessions()  # no longer new: an idle worker with no report is nudged
+        reported(1)
         self.w.watch_ticks(2)  # the wait is seen
-        screen = self.w.agent(s["agent"])["screen"]
         self.w.restart()
-        self.w.script(default={"start": {"screen": screen}, "turns": [[wait]]})
+        self.w.script(default={"turns": [[wait]]})
         self.w.watch_ticks(3)
-        self.w.age_lapses()  # none is pending when the old wait counts as this turn's
-        self.w.watch_ticks(5)
+        self.w.age_lapses()
+        watcher = self.w.watcher()  # it types the nudge, and the fake's turn runs in that call: not stopped before its report
+        try:
+            reported(2)
+            self.w.watch_state_changes(3, running=watcher)
+        finally:
+            self.w.stop(watcher)
         self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 1, self.w.events("auto"))  # the one nudge
         self.assertEqual(len(self.w.events("waiting")), 2, self.w.events("waiting"))  # before the restart, and after the nudge
 

@@ -84,7 +84,7 @@ class FinishedSessionTests(ConductorCase):
         self.assertEqual(cli.calls, [["close", f"S{sid}", "keep-worktree"], ["spawn", *self.args("review")], ["spawn", *self.args("qa")]])
 
     def test_a_finished_session_whose_turn_has_not_ended_is_closed_only_after_it(self):
-        """Its `done:` line is read before the `HW:DONE` block (Follow-ups, Learnings) is on the screen: closing it first loses the block (T394)."""
+        """Its `done` is read while its turn still runs: closing it first cuts that turn off (T394)."""
         sid = self.spawn("build")
         self.finish(sid)
         self.ran_finish(sid)

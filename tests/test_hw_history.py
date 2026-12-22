@@ -3,7 +3,6 @@ import io
 import json
 import os
 import re
-import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -616,53 +615,6 @@ class ContextTests(unittest.TestCase):
         conn.close()
         self.fx.session(3, 9, "build", "ses_ctx", runtime="opencode")
         self.assertEqual(self.fx.run_index()["sessions"]["S3"]["context"], 320_000)
-
-
-class LastTextTests(unittest.TestCase):
-    def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.dir)
-
-    def write(self, *records):
-        folder = self.dir / "-some-project"
-        folder.mkdir(exist_ok=True)
-        (folder / "abcd-1234.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
-
-    @staticmethod
-    def said(role, *blocks, **extra):
-        return {"type": role, "message": {"role": role, "content": list(blocks)}, **extra}
-
-    def test_the_last_turn_ends_with_its_last_text(self):
-        text = {"type": "text", "text": "HW:WAITING\nthe suite"}
-        self.write(
-            self.said("user", {"type": "text", "text": "Go"}),
-            self.said("assistant", {"type": "thinking", "thinking": "..."}),
-            self.said("assistant", text),
-            {"type": "system", "subtype": "turn_duration"},
-            {"type": "last-prompt"},
-        )
-        self.assertEqual(hwclaude.last_text(self.dir, "abcd-1234"), "HW:WAITING\nthe suite")
-
-    def test_a_one_line_transcript_and_odd_records_are_read(self):
-        self.write(self.said("assistant", {"type": "text", "text": "HW:WAITING\nonly line"}))
-        self.assertEqual(hwclaude.last_text(self.dir, "abcd-1234"), "HW:WAITING\nonly line")
-        self.write(self.said("assistant", {"type": "text", "text": "kept"}), [1, 2], self.said("assistant", {"type": "text"}))
-        self.assertEqual(hwclaude.last_text(self.dir, "abcd-1234"), "")  # a text block with no text is not a text
-
-    def test_a_turn_that_did_not_end_with_text_gives_empty(self):
-        self.write(
-            self.said("assistant", {"type": "text", "text": "HW:WAITING\nold"}),
-            {"type": "user", "message": {"role": "user", "content": "Continue."}},
-            self.said("assistant", {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}),
-            self.said("user", {"type": "tool_result", "tool_use_id": "t1", "content": "ok"}),
-            self.said("assistant", {"type": "text", "text": "sub-agent's"}, isSidechain=True),
-        )
-        self.assertEqual(hwclaude.last_text(self.dir, "abcd-1234"), "")
-
-    def test_no_or_unreadable_transcript_is_unknown(self):
-        self.assertIsNone(hwclaude.last_text(self.dir, "abcd-1234"))
-        (self.dir / "-some-project" / "abcd-1234.jsonl").mkdir(parents=True)  # there, and not a readable file
-        self.assertIsNone(hwclaude.last_text(self.dir, "abcd-1234"))
 
 
 if __name__ == "__main__":
