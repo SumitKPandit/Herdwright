@@ -19,6 +19,34 @@ cmd_tick, main` — lint after a tick; `bin/lib/hw/sessions.py: plan_shown` — 
 Find all: `grep -rn "plan_lint\|plan_check_problems\|is_aidlc_plan" bin`
 Checked by: `tests/test_hw_plan.py`, `tests/test_hw_aidlc.py: PlanShapeTests`
 
+## Agent adapters
+Rule: what differs between coding agents is in one adapter module each; the rest of Herdwright asks the adapter and
+names no agent (T530). An adapter defines every name of `hwagents.INTERFACE` and makes no other public, with `None` for
+"not for this agent"; it takes what it needs of `bin/hw` as arguments.
+Lives in: `bin/lib/hwagents.py: AGENTS, DEFAULT, INTERFACE, of_session, screen_patterns`; `bin/lib/hwclaude.py`,
+`bin/lib/hwopencode.py`; `bin/lib/hwtranscript.py` — what both transcript readers count with; `bin/lib/hw/settings.py:
+served_adapter` — whether the coordinator is a session on a server of its own.
+Named outside on purpose: `tests/test_agents.py: EXCEPTIONS`, and what it cannot see: `bin/hw-setup` (shell);
+`bin/hw-pretool` refuses `bin/hw watch` from the tool named `Bash` only; `bin/lib/hw/spawn.py: cmd_spawn` reads
+`effort_by_kind` from the default agent's config on every install; `bin/lib/hw/memory.py: ask_model` runs
+`DEFAULT.ASK` on every install.
+
+Adding an agent:
+
+| Write | What |
+|---|---|
+| `bin/lib/hw<name>.py` | the names of `INTERFACE`; its guard hands `bin/hw-deny` and `bin/hw-pretool` Claude Code's hook payload, with tool names `bin/lib/hwdeny.py` knows |
+| `bin/lib/hwagents.py` | one entry in `AGENTS` |
+| `profile.template/config/<KEY>.json` | `{}`, or its `max_running` as Claude Code's has |
+| `bin/hw-setup` | its install command, install hint and presence check |
+| `bin/lib/hwlib.py: REPO_SKILL_FOLDERS` | only if it keeps skills in a folder of its own |
+| `tests/fakes/bin/<name>`, `tests/_e2e.py: MODELS, RUNTIMES` | its fake |
+
+A coordinator woken by its own hooks (`coordinator_kit` is `None`) also needs them wired as `.claude/settings.json`
+wires Claude Code's, and `bin/lib/hw/configure.py: cmd_start`'s texts name `claude -p` and the Stop hook.
+Find all: `cd tests && python3 -B -m unittest test_agents`
+Checked by: `tests/test_agents.py`, `tests/test_e2e_agents.py`
+
 ## A session's own transcript
 Rule: a spawned session's tokens are counted from the transcript whose first prompt names it (`for session S<id> / task
 T<n>`, the first words of its brief), never from the id herdr last reported for its pane: a test or tool a worker runs can
