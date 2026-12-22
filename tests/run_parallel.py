@@ -113,15 +113,6 @@ def herdwright_checkout():
     return folder.parent if folder.name == "tests" and (folder.parent / "profile.template").is_dir() else None
 
 
-def stale_packages(root):
-    """The app's installed packages at a version its lockfile does not name: a pass with those says nothing about the
-    commit."""
-    installed, locked = (
-        (hwlib.read_json(root / "app" / name, {}) or {}).get("packages", {}) for name in ("node_modules/.package-lock.json", "package-lock.json")
-    )
-    return sorted(name.removeprefix("node_modules/") for name, found in installed.items() if found.get("version") != locked.get(name, {}).get("version"))
-
-
 def reused(root, tree, head, tools):
     """The exit code when the pass on record for `tree` stands in for this run, or None when the tests must run."""
     record = hwgates.suite_record(tree)
@@ -178,8 +169,6 @@ def run_recorded(root, jobs, rerun):
                 return code
             if not reason and (hwlib.core_tree(root) != tree or not_about_the_commit(root, tree)):
                 reason = "the code changed during the run"
-            if not reason and (stale := stale_packages(root)):
-                reason = f"installed packages differ from app/package-lock.json ({', '.join(stale)}): run `npm --prefix app ci`"
             if reason:
                 print(f"not recorded: {reason}")
             else:

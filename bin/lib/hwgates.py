@@ -68,7 +68,7 @@ def independent(row):
 
 
 # the tools the suite really runs: the runner reuses no pass made with other versions of them
-SUITE_TOOLS = ("git", "node", "herdr", "bash", "zsh", "opencode")
+SUITE_TOOLS = ("git", "node", "herdr", "bash", "zsh")
 RECORD_KEYS = ("tree", "head", "session", "at", "tests", "tools")
 
 
@@ -79,14 +79,12 @@ def suite_stamp(tree):
 
 def suite_tools():
     """What a suite run here would use besides the code: Python, the system, each of SUITE_TOOLS on PATH ("absent" when
-    it is not there), whether `claude` is there, and the model the real-runtime tests are given. Not claude's version:
-    the tests ask the installed one only for its login (test_app), and drive the one the lockfile pins."""
+    it is not there) and whether `claude` is there. Not claude's version: an update alone does not run the suite again."""
     tools = {"python": platform.python_version(), "platform": platform.platform()}
     for name in SUITE_TOOLS:
         r = hwlib.run_bounded([name, "--version"])
         tools[name] = r.stdout.strip().split("\n")[0] if r.ok and r.stdout.strip() else "absent"
     tools["claude"] = "present" if shutil.which("claude") else "absent"
-    tools["SMOKE_OPENCODE_MODEL"] = os.environ.get("SMOKE_OPENCODE_MODEL", "")
     return tools
 
 

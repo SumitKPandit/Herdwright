@@ -270,7 +270,7 @@ class SuiteRecordTests(unittest.TestCase):
             shutil.copytree(HOME / folder, repo / folder, ignore=shutil.ignore_patterns("__pycache__"))
         (repo / "tests").mkdir()
         shutil.copy(RUNNER, repo / "tests" / "run_parallel.py")
-        self.write(".gitignore", "__pycache__/\ntests/.timings.json\napp/node_modules/\n", repo)
+        self.write(".gitignore", "__pycache__/\ntests/.timings.json\n", repo)
         self.write("code.txt", f"{name}\n", repo)
         self.write(
             "tests/test_count.py",
@@ -484,7 +484,7 @@ class SuiteRecordTests(unittest.TestCase):
         self.passes(runs=2)
 
     def test_a_claude_update_reuses_the_pass(self):
-        """The tests drive the Claude Code the lockfile pins, not the installed one."""
+        """Only whether `claude` is there counts, not its version."""
         fake = self.root / "fakebin" / "claude"
         fake.parent.mkdir()
         path = f"{fake.parent}{os.pathsep}{os.environ['PATH']}"
@@ -506,19 +506,6 @@ class SuiteRecordTests(unittest.TestCase):
         self.assertIn(NOT_RECORDED, self.passes(runs=1))
         self.assertFalse(self.profile.exists())
         self.profile.mkdir()
-        self.passes(runs=2)
-        self.assertEqual(len(self.records()), 1)
-
-    def test_installed_packages_that_differ_from_the_lockfile_record_nothing(self):
-        lock = lambda version: json.dumps({"packages": {"node_modules/left-pad": {"version": version}}})
-        self.write("app/package-lock.json", lock("1.0.0"))
-        self.commit()
-        self.write("app/node_modules/.package-lock.json", lock("0.9.0"))
-        out = self.passes(runs=1)
-        self.assertIn(NOT_RECORDED, out)
-        self.assertIn("left-pad", out)
-        self.assertEqual(self.records(), {})
-        self.write("app/node_modules/.package-lock.json", lock("1.0.0"))
         self.passes(runs=2)
         self.assertEqual(len(self.records()), 1)
 
