@@ -19,14 +19,18 @@ hook wakes the coordinator instead (tests/test_e2e_watcher.py).
 | A turn that ends with work tracked leaves the watcher running          | Hold.test_a_turn_that_ends_with_work_tracked_leaves_the_watcher_  |
 |                                                                        | running                                                           |
 | A watcher that died is started again by `start` and by `spawn`         | Hold.test_a_watcher_that_died_is_started_again_by_start_and_spawn |
+| The guard of a tool call starts nothing that keeps `start` from it     | Hold.test_the_guard_of_a_tool_call_leaves_no_keeper_that_blocks_  |
+|                                                                        | start                                                             |
 """
 
+import json
 import re
 import signal
+import subprocess
 import sys
 import unittest
 
-from _e2e import LoopCase, ask, done, store
+from _e2e import HW, LoopCase, ask, done, store
 
 BRANCH = "task/demo"
 FINISH = {"run": ["{bin}/hw-employee", "finish"]}
@@ -377,6 +381,15 @@ class Hold(DaemonCase):
         self.w.started(BRANCH, turns=[ask("Red or blue?")])  # work is never tracked without a watcher
         self.assertNotIn(self.w.watcher_pid(), (None, first))
         self.woken()
+
+    def test_the_guard_of_a_tool_call_leaves_no_keeper_that_blocks_start(self):
+        """The guard runs before `start`, with the server's environment: no OpenCode session id, so no watcher of its
+        would run."""
+        self.w.stop_watcher(signal.SIGKILL)
+        server = {k: v for k, v in self.w.env().items() if not k.startswith("OPENCODE_SESSION")}
+        call = {"tool_name": "shell", "tool_input": {"command": "bin/hw start"}, "cwd": str(self.w.root), "session_id": self.w.me["OPENCODE_SESSION_ID"]}
+        subprocess.run([HW.removesuffix("hw") + "hw-pretool"], env=server, input=json.dumps(call), text=True, check=True, capture_output=True)
+        self.assertRegex(self.w.hw("start").stdout, r"(?m)^watcher: was NOT RUNNING; started now, pid \d+$")
 
 
 if __name__ == "__main__":

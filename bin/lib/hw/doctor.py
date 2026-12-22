@@ -246,6 +246,7 @@ def keep_watcher(interval):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return
+    os.environ[NO_HEAL] = "1"  # inherited by the watcher and by the commands it runs (merge, close)
     lock.truncate(0)
     lock.write(json.dumps({"pid": os.getpid(), "holder": hwlib.lock_holder(PROFILE_DIR)}))
     lock.flush()

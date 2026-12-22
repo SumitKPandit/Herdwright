@@ -625,14 +625,30 @@ def queue_undelivered():
     return [e for e in queue_pending() if e.get("pending")]
 
 
+def queue_lost(at):
+    """Un-acked events Herdwright was woken with that no turn's end has followed REPRESENT_SECONDS later (`at`: the time
+    now): the turn died with them. Not those already woken with a second time."""
+    with wake_queue() as q:
+        return [
+            e
+            for e in q["events"]
+            if not (e["acked"] or e.get("pending"))
+            and (wake := e.get("wake") or {}).get("turn") == q["turn"]
+            and not wake.get("again")
+            and at - e["shown_at"] >= REPRESENT_SECONDS
+        ]
+
+
 def queue_delivered(events, via):
     """Herdwright was woken with `events` (`via` the turn-end hook, or typed into its pane): a turn runs from here on."""
     ids = {e["id"] for e in events}
     with wake_queue() as q:
+        if via == "pane":  # typed into an idle pane: a turn still counted as running died
+            q["running"] = False
         for e in q["events"]:
             if e["id"] in ids:
-                e.pop("pending", None)
-                e["wake"] = {"via": via, "at": now()}
+                again = not e.pop("pending", None)  # it was delivered before (queue_lost)
+                e["wake"] = {"via": via, "at": now(), "turn": q["turn"]} | ({"again": True} if again else {})
                 mark_shown(q, e)
         q["running"] = True
 
@@ -701,7 +717,7 @@ def cmd_ack(args):
 
 
 def watcher_alive():
-    """pid of a live watcher for this profile (`watch` or the Stop hook's `hook arm`), or None. Decided by an
+    """pid of a live watcher for this profile (`watch`), or None. Decided by an
     flock the watcher holds, so a stale pid file or a reused pid can't fool it."""
     WATCHER_LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(WATCHER_LOCK_PATH, "a") as f:

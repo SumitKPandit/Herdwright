@@ -85,12 +85,16 @@ def read_lock():
     return h if isinstance(h, dict) else CORRUPT_LOCK
 
 
+NO_HEAL = "HW_LOCK_NO_HEAL"  # set by the keeper, and so for its watcher and what they run: they outlive sessions
+
+
 def heal_lock(h, caller):
     """A lock written under a helper's session id goes stale once herdr's pane session differs. When the
     caller sits in the holder's pane and that pane's session is the caller's, record the caller as holder.
-    pane_session is asked again on purpose: me() also falls back to the env id, which is no proof."""
+    pane_session is asked again on purpose: me() also falls back to the env id, which is no proof.
+    Never for a process that outlives its session (NO_HEAL): its pane may run a session that never took the lock."""
     pane = h.get("pane")
-    if not (
+    if os.environ.get(NO_HEAL) or not (
         pane
         and pane == caller.get("pane")
         and caller.get("agent_session")

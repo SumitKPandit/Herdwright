@@ -11,7 +11,7 @@ depend on me. A new failure gets a row here and, where possible, a check in `bin
 | A wake event is lost when my turn crashes | Enforced: events queue until `bin/hw ack`; one still un-acked when a whole turn of mine has ended with it is shown again, `start` lists them |
 | A worker idles without a `HW:` block, waits on a permission prompt, or its pane is gone | Enforced: nudge once, wake me on a repeat; `blocked` reported again after 5 min; `gone` reported |
 | A PR is merged, reviewed or failing and nobody notices | Enforced: the watcher polls open PRs |
-| Watcher died | Enforced: Stop hooks re-arm it and block a turn that ends with tracked work and no watcher (OpenCode: one long-lived watcher; `start` and `spawn` restart it) |
+| Watcher died | Enforced: its keeper, `start` and every hook restart it; a Stop hook blocks a turn that ends with tracked work and no watcher (OpenCode: `start` and `spawn` restart it) |
 | A DONE without a real QA line, an incomplete plan, or no `finish` | Enforced: the event flags it and `pr_open` isn't set; the worker Stop guard requires `hw-employee finish`. Practice: send it back |
 | Review or QA before the build's plan is ticked; a second writer on a worktree | Enforced: `spawn`/`assign` refuse |
 | A merge or PR without clean review and QA by non-authors | Enforced: `bin/hw merge`, `gate check`, git hooks |

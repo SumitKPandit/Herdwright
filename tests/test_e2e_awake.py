@@ -129,13 +129,13 @@ class Hold(LoopCase):
         asks = self.w.started(f"{BRANCH}-0", turns=asking)
         self.w.started(f"{BRANCH}-1", turns=BUSY)  # a second worker that goes on running
         self.w.script(**{asks["agent"].replace("-", "_"): {"turns": asking}, "default": {"turns": BUSY}})
-        once = ("--once", "--exit-when-idle")
+        once = ("--once",)
         watcher = self.watcher(options=once)
         self.hold_started()
         self.w.advance(asks["agent"])  # the first worker asks: the watcher has an event and returns
         self.w.output(watcher)
         self.assertEqual((self.ended(), self.holds()), (1, []))  # the hold went with it, before the watcher was gone
-        again = self.watcher(options=once)  # the Stop hook arms the next one: the other worker still runs
+        again = self.watcher(options=once)  # the next one-shot watcher: the other worker still runs
         self.hold_started(2)
         self.w.stop(again)
 

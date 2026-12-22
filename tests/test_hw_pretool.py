@@ -493,14 +493,14 @@ class PretoolTests(unittest.TestCase):
         self.guard_asked(False)
         for cmd in ("bin/hw watch --once", "/hw-home/bin/hw watch --once 2", "cd /hw-home && bin/hw watch"):
             for background in (True, False):
-                self.assertIn("the Stop hook arms the watcher at the end of this turn", decide("Bash", command=cmd, run_in_background=background), cmd)
+                self.assertIn("the Stop hook waits for the watcher's next event", decide("Bash", command=cmd, run_in_background=background), cmd)
         self.assertIsNone(decide("Bash", command="bin/hw watch --once", sid="worker"))  # a worker is not the coordinator
-        self.assertIsNone(decide("bash", command="bin/hw watch --once"))  # OpenCode has no Stop hook to arm it
+        self.assertIsNone(decide("bash", command="bin/hw watch --once"))  # OpenCode has no Stop hook to wait
 
     def test_the_coordinator_arms_the_watcher_when_the_stop_guard_asks(self):
         self.guard_asked(True)
         self.assertIsNone(decide("Bash", command="bin/hw watch --once", run_in_background=True))
-        self.assertIn("the Stop hook arms the watcher", decide("Bash", command="bin/hw watch --once", run_in_background=True))  # once
+        self.assertIn("the Stop hook waits for the watcher", decide("Bash", command="bin/hw watch --once", run_in_background=True))  # once
 
     def test_git_writes(self):
         self.assertIsNone(bash("git commit -m x"))  # cwd is Herdwright's repo

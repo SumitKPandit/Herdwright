@@ -12,10 +12,12 @@ that runs these: test_e2e_watcher.py.
 | A long run or a wait on the user raises nothing              | test_a_long_run_or_a_wait_on_the_user_raises_nothing          |
 | A restarted watcher does not wake twice                      | test_a_restarted_watcher_does_not_wake_twice                  |
 | A notification herdr did not show is asked again             | test_a_notification_herdr_did_not_show_is_asked_again         |
+| A wake no turn has ended after is typed again, once          | test_a_wake_no_turn_has_ended_after_is_typed_again_once       |
 """
 
 import json
 import subprocess
+import time
 import unittest
 from unittest.mock import patch
 
@@ -214,6 +216,37 @@ class StandingTests(AssignCase):
             self.assertEqual(len(self.told), 1)
             look(9932)
             self.assertEqual((len(self.told), len(typed)), (2, 1))  # a delivered event started it over
+
+    def test_a_wake_no_turn_has_ended_after_is_typed_again_once(self):
+        live, typed = {PANE: {"agent_status": "idle"}}, []
+
+        def look(*after):  # seconds after the wake
+            for seconds in after:
+                self.z.deliver_to_pane(PANE, live, True, self.alerts, woken + seconds)
+
+        def prompt(pane, text):
+            typed.append(text)
+            return subprocess.CompletedProcess([], 0, "", "")
+
+        def wake(text):
+            self.z.queue_add([text], pending=True)
+            self.z.queue_delivered(self.z.queue_undelivered(), "hook")
+            return time.time()
+
+        with (
+            patch.object(self.z, "live_agents", return_value=live),
+            patch.object(self.z.hwrunner, "read_screen", return_value=subprocess.CompletedProcess([], 0, EMPTY, "")),
+            patch.object(self.z.hwrunner, "prompt", side_effect=prompt),
+        ):
+            woken = wake("S1 asks")
+            look(0, 60, 290)
+            self.assertEqual(typed, [])
+            look(310, 350, 700, 2000)
+            self.assertEqual(len(typed), 1)
+            woken = wake("S2 asks")
+            self.z.queue_end_turn()  # a turn ended since, so nothing died with this one
+            look(310, 350, 2000)
+            self.assertEqual(len(typed), 1)
 
 
 if __name__ == "__main__":

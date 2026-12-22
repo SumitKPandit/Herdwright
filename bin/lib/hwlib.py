@@ -214,7 +214,7 @@ def task_answers(conn, task_id, sid):
 
 def stop_guard_asked_path(profile=None):
     """Touched by the stop-guard hook when it asks the coordinator to arm the watcher: bin/hw-pretool then lets it run
-    `bin/hw watch` once (T477 D1), which it refuses otherwise, the Stop hook arming the watcher by itself."""
+    `bin/hw watch` once (T477 D1), which it refuses otherwise, the hooks having one running by themselves."""
     return (profile or PROFILE_DIR) / ".cache" / "stop-guard-asked.stamp"
 
 

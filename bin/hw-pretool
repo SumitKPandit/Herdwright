@@ -39,7 +39,7 @@ For the coordinator it denies:
     proof against a session that deliberately works around it.
   * an edit-tool call that names no file (it cannot be checked)
   * Agent / Workflow tools (delegate with `bin/hw spawn`; pass --allow-subagents to permit them)
-  * Claude Code's Bash: `bin/hw watch`, which the Stop hook runs itself, unless the stop-guard just asked (watcher_problem)
+  * Claude Code's Bash: `bin/hw watch` (`start` and the hooks have one running), unless the stop-guard just asked (watcher_problem)
 Reads are never blocked. One call is denied in every session: a shell command starting with `hw-pretool-canary`,
 which `bin/hw coordinator` uses to prove the OpenCode plugin is live before the session may act as Herdwright.
 
@@ -307,9 +307,9 @@ ARMS_WATCHER = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?bin/hw\s+watch\b")
 
 
 def watcher_problem(cmd):
-    """Why the Claude Code coordinator may not run `bin/hw watch` (T477 D1), or None: the Stop hook arms the watcher at
-    the end of each turn, and one the model starts itself only costs another wake. Allowed once after the stop-guard
-    asked for it (its stamp, hwlib.stop_guard_asked_path, is used up here)."""
+    """Why the Claude Code coordinator may not run `bin/hw watch` (T477 D1), or None: the Stop hook waits for the
+    watcher's next event at the end of each turn, and a watcher the model starts itself only costs another wake. Allowed
+    once after the stop-guard asked for it (its stamp, hwlib.stop_guard_asked_path, is used up here)."""
     if not ARMS_WATCHER.search(cmd):
         return None
     stamp = hwlib.stop_guard_asked_path()
@@ -317,7 +317,7 @@ def watcher_problem(cmd):
         stamp.unlink(missing_ok=True)
         return None
     return (
-        "the Stop hook arms the watcher at the end of this turn: don't run `bin/hw watch` yourself, end your turn. "
+        "the Stop hook waits for the watcher's next event at the end of this turn: don't run `bin/hw watch` yourself, end your turn. "
         "Only when the stop-guard says no watcher is running, run it once in the background."
     )
 
@@ -370,7 +370,10 @@ def main(argv=None):
                 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": f"hw-pretool: {reason}"}}
             )
         )
-    if isinstance(payload, dict) and payload.get("session_id") and payload.get("session_id") == lock_holder_session():
+    # not on OpenCode (HW_COORDINATOR): the guard runs with its server's environment, no session id, so a keeper of
+    # its would have no watcher to run and would keep `start` from starting one
+    holder = None if os.environ.get("HW_COORDINATOR") else lock_holder_session()
+    if isinstance(payload, dict) and payload.get("session_id") and payload.get("session_id") == holder:
         with contextlib.suppress(Exception):  # a watcher that cannot start must not stop the coordinator's tools
             hwlib.ensure_keeper(hwlib.PROFILE_DIR)
     return 0

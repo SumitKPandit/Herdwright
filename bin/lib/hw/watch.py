@@ -3,7 +3,7 @@ def cmd_watch(args):
     """Emit one line whenever a managed worker changes to a state that needs Herdwright's attention. Three ways to run it:
       watch            under the Monitor tool: prints events until stopped
       watch --once     exits after the first event(s) and remembers what it has reported, so a re-armed watch only
-                       reports new changes (Claude Code: the Stop hook re-arms it after every turn)
+                       reports new changes (Claude Code: the coordinator runs it only when the stop-guard asks)
       watch --daemon   the long-lived watcher, which `start` and the hooks have run (under `watch --keep`, keep_watcher).
                        On OpenCode, for every new event, and for one still un-acked after a turn of the coordinator's
                        session has ended with it (due_by_reply), it wakes that session through its server
@@ -12,10 +12,10 @@ def cmd_watch(args):
                        none waiting it types into the pane (deliver_to_pane). It also looks for work that stands still
                        (standing_check).
       watch --keep     the keeper of the long-lived watcher.
-    One watcher per profile. Exits (3) when this session loses the Herdwright lock."""
+    One watcher per profile. Exits (3) when this session loses the Herdwright lock, and the kept one also when the
+    coordinator's pane runs a session that did not take it."""
     once, daemon = "--once" in args, "--daemon" in args
-    until_idle = "--exit-when-idle" in args  # the Stop hook's watcher gives up when no work is tracked any more
-    idle_ticks, tracked = 0, True
+    tracked = True
     rest = [a for a in args if not a.startswith("--")]
     interval = float(rest[0]) if rest else WATCH_SECONDS
     if "--keep" in args:
@@ -49,6 +49,9 @@ def cmd_watch(args):
     while True:
         current = hwlib.lock_holder(PROFILE_DIR) if holder else None  # read first: a take-over after it is a lost lock
         if not holds_lock():
+            if holder and hwlib.lock_holder(PROFILE_DIR) == holder:  # nobody took over: the pane runs another session
+                print("the coordinator's pane runs a session that did not take the lock: this watcher and its keeper end", flush=True)
+                sys.exit(3)
             lost = lock_lost_line()
             print(lost, flush=True)
             if record and server_alive(record):
@@ -183,9 +186,6 @@ def cmd_watch(args):
             print(f"woke the coordinator: {json.dumps(receipt)}", flush=True)
         if once and events:
             return True
-        idle_ticks = 0 if tracked else idle_ticks + 1
-        if until_idle and idle_ticks >= 5:
-            return False
         if kept and program_stamp() != program:
             print("the program changed (a merge or an update): the keeper starts this watcher again", flush=True)
             sys.exit(5)
@@ -223,12 +223,12 @@ BOX_HELD_SECONDS = 15 * 60  # an unsent text or a dialog that keeps a wake out t
 
 def deliver_to_pane(pane, live, active, alerts, now=None):
     """The long-lived watcher's wake on Claude Code for when no turn-end hook waits (a turn that died ran none): type
-    the undelivered events into the coordinator's `pane` once it has been idle PANE_IDLE_SECONDS with an empty input
-    box, while there is work (`active`). Unsent text or an open dialog is never typed over; after BOX_HELD_SECONDS of
-    it the user is notified, once."""
+    the undelivered events, and those a turn died with (queue_lost), into the coordinator's `pane` once it has been idle
+    PANE_IDLE_SECONDS with an empty input box, while there is work (`active`). Unsent text or an open dialog is never
+    typed over; after BOX_HELD_SECONDS of it the user is notified, once."""
     now = time.time() if now is None else now
     seen = alerts.setdefault("pane", {})
-    events, status = queue_undelivered(), (live.get(pane) or {}).get("agent_status")
+    events, status = queue_undelivered() + queue_lost(now), (live.get(pane) or {}).get("agent_status")
     if not (events and active) or hwlib.flock_held(WAITER_LOCK_PATH) or status not in ("idle", "done", "blocked"):
         seen.clear()
         return

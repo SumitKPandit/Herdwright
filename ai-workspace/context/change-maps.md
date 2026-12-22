@@ -347,8 +347,10 @@ Checked by: `tests/test_hw_coordinator.py: RelayTests`
 Rule: one watcher per profile runs outside the coordinator's session, under its keeper (`watch --keep`); `start`, every
 `bin/hw hook` mode and `hw-pretool` start whichever is missing. On Claude Code it queues an event as `pending`: the
 turn-end hook (`hook arm`, holding `waiter.lock`) delivers it, else the watcher types it into the pane, only into an
-empty input box. A turn's end retires the events that turn had in front of it; the coordinator never runs `bin/hw watch`
-itself unless the stop-guard just asked, once. OpenCode wakes from the watcher and acks by hand (`WAKE_HEADING`,
+empty input box, and types a delivered one once more (`queue_lost`) when no turn has ended since. The keeper, its
+watcher and what they run never write the lock (`NO_HEAL`), and `hw-pretool` starts no keeper on OpenCode (its
+environment has no session id). A turn's end retires the events that turn had in front of it; the coordinator never
+runs `bin/hw watch` itself unless the stop-guard just asked, once. OpenCode wakes from the watcher and acks by hand (`WAKE_HEADING`,
 `due_by_reply`). The keeper holds the computer awake (`hold_wanted`), not the watcher.
 Claude Code facts (v2.1.355, seen on a throwaway herdr session): a turn that ends in an API error runs `StopFailure`,
 not `Stop`; `/compact` runs no `Stop` and leaves async hooks alive; exiting ends them; `/clear` and a new start give the
@@ -356,8 +358,9 @@ same pane a new session id. `herdr agent prompt` submits whatever is already typ
 accepts an `idle` one with a menu open; `herdr notification show` answers `shown: false` with no client attached.
 Lives in: `bin/lib/hwlib.py: ensure_keeper, flock_held, input_box_is_empty`; `bin/lib/hw/doctor.py: ensure_watcher,
 keep_watcher, arm_watcher`; `bin/lib/hw/watch.py: cmd_watch, hold_wanted, deliver_to_pane, standing_check,
-wait_for_events, login_check, cmd_hook`; `bin/lib/hw/reports.py: queue_add, queue_delivered, queue_end_turn,
-due_by_turn`; `bin/hw-pretool: main, watcher_problem`; `bin/lib/hw/configure.py: cmd_start, cmd_help`;
+wait_for_events, login_check, cmd_hook`; `bin/lib/hw/reports.py: queue_add, queue_delivered, queue_lost,
+queue_end_turn, due_by_turn`; `bin/lib/hw/lock.py: heal_lock`; `bin/hw-pretool: main, watcher_problem`;
+`bin/lib/hw/configure.py: cmd_start, cmd_help`;
 `bin/lib/hwrunner.py: notify`; `manual.md` "Watch"; `.claude/skills/check-workers/SKILL.md` step 3;
 `docs/reference.md` "On Claude Code".
 Find all: `grep -rn "ensure_keeper\|ensure_watcher\|queue_delivered\|queue_end_turn\|stop_guard_asked_path\|watcher_problem\|bin/hw ack" bin manual.md docs .claude`
