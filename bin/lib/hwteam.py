@@ -46,7 +46,7 @@ class Teammate:
     status: str = "active"
     voice_card: str = ""
     traits: tuple = ()  # T505: ticked traits; the card below the header is made from them (hwvoice.py)
-    face: object = None  # T505: an int, the number the app draws as her face, or None for the letter on her colour (`int | None` fails on python 3.9)
+    face: object = None  # T505: an int that picks her drawn face, or None for none (`int | None` fails on python 3.9)
 
 
 def team_folder(profile):

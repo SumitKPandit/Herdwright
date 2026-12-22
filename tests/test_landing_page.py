@@ -6,6 +6,7 @@ FEATURES (the plan's inventory, ai-workspace/changes/t388-landing-page/plan.md D
 `data-feature="<id>"` with a block inside naming its test. The page loads nothing from the network and refers to its
 own files by relative paths, so it opens from GitHub Pages, a static server or the file system alike."""
 
+import html
 import json
 import math
 import re
@@ -20,13 +21,12 @@ PAGE = SITE / "index.html"
 REPOSITORY = "https://github.com/SumitKPandit/Herdwright"
 REFERENCE = f"{REPOSITORY}/blob/main/docs/reference.md"
 OLD_HEADINGS = ("One git worktree per agent", "A guard on every session")  # mechanisms, not benefits (T466 finding 4)
-CLONE = f"git clone {REPOSITORY}.git"
-DOWNLOAD = f"{REPOSITORY}/releases/latest"  # T467 round 2: the app first
-TERMINAL = f"{REPOSITORY}#start"  # README.md Start keeps the terminal install (T474)
+TERMINAL = f"{REPOSITORY}#start"  # README.md Start says what comes after setup
+AFTER_SETUP = "After setup: start herdr, then Herdwright"
+NEEDS = "a Mac with git"  # the one thing the setup command cannot install
 WORDS_BEFORE_ROUND_3 = 628  # visible words on the page before T474: a guard against regrowth, not a target (Q1425)
 PARAGRAPH_WORDS = 30
 ICONS = SITE / "icons"  # Iconoir SVGs, copied once with their licence (T474, Q1422)
-FIRST_OPEN = "right-click"  # an unsigned app opens with right-click > Open the first time (docs/reference.md)
 ROLES = ("planner", "builder", "tester", "reviewer")  # in task order; no names (Q1415)
 DOMAIN = "hw.sumitkpandit.com"
 SITE_URL = f"https://{DOMAIN}/"
@@ -60,7 +60,6 @@ FEATURES = {  # the features on the page (plan D1 after D11, cut in T474); the r
     "model-per-step": "test_hw_configure.py::OnClaudeCode.test_each_step_runs_on_its_own_model_and_effort_and_what_it_lacks_is_what_holds_for_every_session",
     "setup-check": "test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool",
     "licence": "test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text",
-    "desktop-app": "test_app.py::AppSuite.test_the_apps_own_tests_pass",
 }
 
 
@@ -209,6 +208,11 @@ def contrast(first, second):
     return (max(first, second) + 0.05) / (min(first, second) + 0.05)
 
 
+def setup_command():
+    """The one terminal command README.md Start gives: the page shows it and copies it."""
+    return re.search(r"`(git clone [^`]+bin/hw-setup)`", (HOME / "README.md").read_text())[1]
+
+
 def png_width(path):
     return struct.unpack(">I", path.read_bytes()[16:20])[0]  # the IHDR chunk's width
 
@@ -255,7 +259,9 @@ class LandingPageTests(unittest.TestCase):
         self.assertLess(max(features), start, "the feature sections come before Start")
         self.assertLess(start, order["footer"], "Start comes before the footer")
         start_links = [attrs.get("href") for tag, attrs, _, ancestors in self.page.elements if tag == "a" and ("section", "start") in ancestors]
-        self.assertEqual(start_links, [DOWNLOAD, TERMINAL], "Start: the download again, then the terminal link")
+        self.assertEqual(start_links, [TERMINAL], "Start: the command again, then what comes after it")
+        links = re.findall(rf'<a [^>]*href="{re.escape(TERMINAL)}"[^>]*>(.*?)</a>', self.html, re.S)
+        self.assertEqual([" ".join(t.split()) for t in links], [AFTER_SETUP])
         footer = [attrs.get("href") for n, (tag, attrs, _, _) in enumerate(self.page.elements) if tag == "a" and n > order["footer"]]
         self.assertIn(REFERENCE, footer)
         self.assertIn("Apache License 2.0", " ".join(b["text"] for b in self.page.blocks))
@@ -286,20 +292,39 @@ class LandingPageTests(unittest.TestCase):
     def hero(self):
         return [(tag, attrs) for tag, attrs, _, ancestors in self.page.elements if ("section", "top") in ancestors]
 
-    def test_the_hero_leads_with_the_app_download(self):
-        links = [attrs.get("href") for tag, attrs in self.hero() if tag == "a"]
-        self.assertTrue(links and links[0] == DOWNLOAD, "the hero's first link is the download")
-        self.assertRegex(self.html, rf'<a [^>]*href="{re.escape(DOWNLOAD)}"[^>]*>\s*Download for Mac\s*</a>')
-        top = self.html[self.html.find('id="top"') :]
-        top = top[: top.find("</section>")]
-        flat = " ".join(top.split())
-        self.assertNotIn(CLONE, flat, "the app is the one way in (T474)")
-        self.assertIn(FIRST_OPEN, flat.lower(), "the first-open step is next to it")
+    def test_the_page_offers_the_terminal_setup_command_not_the_app(self):
+        command = setup_command()
+        for place in ("top", "start"):
+            with self.subTest(place):
+                section = self.html[self.html.find(f'id="{place}"') :]
+                section = section[: section.find("</section>")]
+                shown = [html.unescape(code).strip() for code in re.findall(r"<code[^>]*>(.*?)</code>", section, re.S)]
+                self.assertEqual(shown, [command], "the command of README.md Start, whole")
+                self.assertRegex(section, r"</code>\s*<button [^>]*>\s*Copy\s*</button>")
+        self.assertNotIn("/releases", self.html, "nothing links a download")
+        self.assertNotRegex(self.html, r"(?i)download")
 
-    def test_the_hero_shows_the_desktop_app(self):
-        shots = [attrs for tag, attrs in self.hero() if tag == "img" and attrs.get("src") != LOGO]
-        self.assertTrue(shots and all(a["src"].startswith("app-") for a in shots), "the current app, not the old board")
-        self.assertTrue(any(tag == "source" and attrs.get("srcset", "").startswith("app-") for tag, attrs in self.hero()), "with its dark variant")
+    def test_copy_puts_the_command_on_the_clipboard(self):
+        buttons = [attrs for tag, attrs, _, _ in self.page.elements if tag == "button"]
+        self.assertEqual(len(buttons), 2, "one in the hero, one in Start")
+        for button in buttons:
+            self.assertEqual((button.get("type"), "copy" in button.get("class", "").split()), ("button", True))
+            self.assertIn("hidden", button, "without JavaScript there is no button, and the command can still be selected")
+        self.assertIn("copy.js", [attrs.get("src") for tag, attrs, _, _ in self.page.elements if tag == "script"])
+        script = (SITE / "copy.js").read_text()
+        for step in ("button.hidden = false", "navigator.clipboard.writeText(", "previousElementSibling.textContent", '"Copied"'):
+            self.assertIn(step, script)
+
+    def test_the_page_shows_one_board_screenshot_in_both_schemes(self):
+        shots = [attrs for tag, attrs, _, _ in self.page.elements if tag == "img" and attrs.get("src") != LOGO]
+        self.assertEqual([(a["src"], a["width"]) for a in shots], [("board-light.png", "1360")])
+        self.assertTrue(shots[0]["alt"].startswith("The Herdwright board in a browser"))
+        hero = [(tag, attrs) for tag, attrs, _, ancestors in self.page.elements if ("section", "top") in ancestors]
+        sources = [(a.get("srcset"), a.get("media")) for tag, a in hero if tag == "source"]
+        self.assertEqual(sources, [("board-dark.png", "(prefers-color-scheme: dark)")])
+        self.assertIn(("img", shots[0]), hero, "on the first screen")
+        for name in ("board-light.png", "board-dark.png"):
+            self.assertEqual(png_width(SITE / name), 1360, name)
 
     def rule(self, selector):
         return re.search(rf"^{re.escape(selector)} {{([^}}]*)}}", (SITE / "site.css").read_text(), re.M)[1]
@@ -329,12 +354,6 @@ class LandingPageTests(unittest.TestCase):
                     self.assertLessEqual(cap * top, natural)
         self.assertRegex(self.rule(".shot img"), r"max-width:\s*var\(--shot-max\)")
 
-    def test_the_second_screenshot_is_smaller_than_the_hero_one(self):
-        side = re.search(r"max-width:\s*calc\(var\(--shot-max\) \* ([\d.]+)\)", self.rule(".shot--side img"))
-        self.assertTrue(side and float(side[1]) <= 0.7, "clearly smaller than the hero's, which is the whole cap")
-        section = self.html[self.html.find('id="see-it-all"') :]
-        self.assertIn('class="shot shot--side"', section[: section.find("</section>")])
-
     def test_the_team_section_shows_the_four_roles_in_order(self):
         self.assertTrue('id="team"' in self.html, "a section id=team")
         section = self.html[self.html.find('id="team"') :]
@@ -345,10 +364,10 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(problems(self.html), [], "each block names its test")
 
     def test_the_requirements_are_next_to_the_call_to_action(self):
-        line = [b for b in self.page.blocks if "Apple silicon" in b["text"]]
+        line = [b for b in self.page.blocks if NEEDS in b["text"]]
         self.assertEqual(len(line), 1, "one line names the prerequisite")
         self.assertIn("setup installs the rest", line[0]["text"].lower(), "the tools come with setup, not before it")
-        self.assertLess(self.html.find("Apple silicon"), self.html.find("</section>"), "in the hero")
+        self.assertLess(self.html.find(NEEDS), self.html.find("</section>"), "in the hero")
 
     def test_the_faq_answers_the_objections_before_start(self):
         faq = self.position(lambda tag, attrs: attrs.get("id") == "faq")
@@ -357,37 +376,24 @@ class LandingPageTests(unittest.TestCase):
         questions = [
             " ".join(q.split()) for q in re.findall(r"<h3[^>]*>(.*?)</h3>", self.html[self.html.find('id="faq"') : self.html.find('id="start"')], re.S)
         ]
-        self.assertEqual(questions, ["Does it touch my main branch?", "What does it cost?", "What leaves my Mac?"], "OS and first open are in the hero (T474)")
+        self.assertEqual(questions, ["Does it touch my main branch?", "What does it cost?", "What leaves my Mac?"], "what it needs is in the hero (T474)")
         self.assertNotIn("Can my team use it?", questions)
         self.assertIn("Free and open source", self.html)
 
-    def test_the_call_to_action_links_to_the_repository(self):
-        start = self.html[self.html.find('id="start"') :]
-        self.assertIn(f'href="{TERMINAL}"', start[: start.find("</section>")], "the terminal install, in README.md")
-        self.assertNotIn(CLONE, " ".join(self.html.split()))
-
     def test_the_page_has_one_primary_call_to_action(self):
-        primary = [attrs for tag, attrs, _, _ in self.page.elements if "btn--primary" in attrs.get("class", "").split()]
-        self.assertTrue(primary)
-        self.assertEqual({a.get("href") for a in primary}, {DOWNLOAD}, "every primary button is the download")
-        self.assertEqual(len(re.findall(r'class="btn btn--primary"[^>]*>\s*Download for Mac\s*</a>', self.html)), len(primary))
-        self.assertNotIn(REPOSITORY, [attrs.get("href") for tag, attrs in self.hero() if tag == "a"], "no View on GitHub button in the hero (Q1423)")
-
-    def test_the_page_keeps_terminal_steps_to_one_link(self):
-        flat = " ".join(self.html.split())
-        for step in ("git clone", "bin/hw-setup", '<ol class="steps">'):
-            self.assertFalse(step in flat, f"{step} is on the page")
-        links = re.findall(rf'<a [^>]*href="{re.escape(TERMINAL)}"[^>]*>(.*?)</a>', self.html, re.S)
-        self.assertEqual([" ".join(t.split()) for t in links], ["Prefer the terminal?"])
+        primary = [(tag, attrs.get("class", "").split()) for tag, attrs, _, _ in self.page.elements if "btn--primary" in attrs.get("class", "").split()]
+        self.assertEqual([(tag, "copy" in classes) for tag, classes in primary], [("button", True)] * 2, "every primary button copies the command")
+        hero = [attrs.get("href") for tag, attrs, _, ancestors in self.page.elements if tag == "a" and ("section", "top") in ancestors]
+        self.assertNotIn(REPOSITORY, hero, "no View on GitHub button in the hero (Q1423)")
 
     def test_the_page_says_less_than_today(self):
         self.assertLess(len(VisibleWords(self.html).words), WORDS_BEFORE_ROUND_3)
         long = [" ".join(b["text"].split())[:60] for b in self.page.blocks if b["tag"] == "p" and len(b["text"].split()) > PARAGRAPH_WORDS]
         self.assertEqual(long, [], f"no paragraph over {PARAGRAPH_WORDS} words")
 
-    def test_the_one_prerequisite_is_next_to_the_download(self):
-        top = [b for b in self.page.blocks if b["line"] < self.position_line('id="top"', "</section>") and "Apple silicon" in b["text"]]
-        self.assertTrue(top, "a hero line names Apple silicon")
+    def test_the_one_prerequisite_is_next_to_the_command(self):
+        top = [b for b in self.page.blocks if b["line"] < self.position_line('id="top"', "</section>") and NEEDS in b["text"]]
+        self.assertTrue(top, "a hero line names what the command needs")
         self.assertIn(
             "test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool",
             test_refs(top[0]),
@@ -489,7 +495,7 @@ class LandingPageTests(unittest.TestCase):
         scripts = [
             (PAGE.parent / attrs["src"]).read_text()
             for tag, attrs, _, _ in page.elements
-            if tag == "script" and attrs.get("src") and not OUTSIDE.match(attrs["src"])
+            if tag == "script" and attrs.get("src") and attrs["src"] != "copy.js" and not OUTSIDE.match(attrs["src"])
         ]
         self.assertTrue(scripts and all("prefers-reduced-motion" in js for js in scripts))
 

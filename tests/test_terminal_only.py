@@ -10,7 +10,7 @@ from _e2e import World
 
 HOME = Path(__file__).resolve().parents[1]
 APP_VARIABLE = "HW_DESKTOP_APP"  # the app set it on its coordinator
-MENTIONS = r"desktop[- ]app|Herdwright\.app|HW_DESKTOP_APP|npm --prefix app|test_app|coordinator --serve|app-(board|chat)"
+MENTIONS = r"desktop[- ]app|Herdwright\.app|HW_DESKTOP_APP|npm --prefix app|test_app\b|coordinator --serve|app-(board|chat)"
 
 
 def git(*args):

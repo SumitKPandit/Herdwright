@@ -133,7 +133,17 @@ def command_head(command):
 
 
 def empty_counts():
-    return {"calls": Counter(), "commands": Counter(), "messages": {}, "models": Counter(), "start": None, "end": None, "context": None, "named": None, "prompted": False}
+    return {
+        "calls": Counter(),
+        "commands": Counter(),
+        "messages": {},
+        "models": Counter(),
+        "start": None,
+        "end": None,
+        "context": None,
+        "named": None,
+        "prompted": False,
+    }
 
 
 def last_context(counts):

@@ -102,7 +102,7 @@ class PlanTests(unittest.TestCase):
                 ["-C", str(repo), "checkout", "-qb", "feat"],
             ):
                 subprocess.run(["git", *cmd], check=True, env=env)
-            for name in ("app.py", "README.md", "tests/test_app.py"):
+            for name in ("app.py", "README.md", "tests/test_widget.py"):
                 (repo / name).parent.mkdir(exist_ok=True)
                 (repo / name).write_text("x\n")
             subprocess.run(["git", "-C", str(repo), "add", "."], check=True, env=env)

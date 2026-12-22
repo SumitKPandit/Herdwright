@@ -260,7 +260,7 @@ Your profile needs to know no repository yet. Then:
 4. The worker writes its plan file first and works through it (a task this small has no plan session of its own;
    a larger one starts with a plan session, and the coordinator checks its plan before the build). If it asks something, the coordinator puts the question
    to you with a number (`Q1`); answer in your own words.
-   <!-- test: test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged; test_e2e_loop.py::Relay.test_an_answer_is_relayed_verbatim_and_recorded_and_a_working_worker_is_not_interrupted ; test_hw_assign.py::FourStepTests.test_the_build_of_a_small_task_starts_without_a_plan_session_and_writes_its_own_plan; test_hw_assign.py::FourStepTests.test_a_build_waits_for_a_finished_plan_and_the_coordinators_check -->
+   <!-- test: test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged; test_e2e_loop.py::Relay.test_an_answer_is_relayed_verbatim_and_recorded_and_a_working_worker_is_not_interrupted; test_hw_assign.py::FourStepTests.test_the_build_of_a_small_task_starts_without_a_plan_session_and_writes_its_own_plan; test_hw_assign.py::FourStepTests.test_a_build_waits_for_a_finished_plan_and_the_coordinators_check -->
 5. When the worker reports done, the coordinator tells you what was done and how it was checked.
    <!-- test: test_e2e_loop.py::Watch.test_a_done_is_reported_once_and_the_session_closed -->
 6. Ask "what is in progress?" at any time: the answer comes from the database (`bin/hw status`), not from the model's
@@ -288,83 +288,6 @@ the database again every 3 s, so it shows each change without a reload. A second
 - **Another port**: set `"board_port": <port>` in `config/settings.json`. When the port is taken, `start` says so in one
   line and goes on without the board.
   <!-- test: test_hw_board.py::BoardStartTests.test_the_board_port_defaults_to_8378_and_follows_board_port; test_hw_board.py::BoardStartTests.test_start_says_when_the_board_did_not_start; test_hw_board.py::BoardStartTests.test_start_says_so_when_a_program_listens_on_every_address_at_the_port -->
-
-## The desktop app
-
-Herdwright also runs in one macOS window (Apple silicon), built from `app/` with
-`npm --prefix app ci && npm --prefix app run dist`. The dmg in `app/release/` is signed ad hoc and not notarised: open
-the app the first time with right-click > Open. It runs `bin/` from your Herdwright folder, so `git pull` still
-updates Herdwright; rebuild the app only for a new version of the app itself.
-<!-- steps -->
-
-- On first launch its screens find your Herdwright folder (`~/herdwright`, one you pick, or a fresh clone there),
-  run `bin/hw-setup` and, after one yes, `bin/hw-setup --yes`, which installs what is missing and signs in to GitHub and
-  Claude Code in the browser without a terminal. They settle the runtime, on OpenCode its model, then make your profile
-  from your short name and the assistant's name. A sign-in it cannot finish (OpenCode's) is shown with its command and
-  Check again. If the folder's profile is held by a live Herdwright session, setup changes nothing and offers to open
-  it read-only; the chat then offers to take over. The app ignores the Herdwright session variables of whatever
-  launched it, so it always uses the profile in the folder you chose.
-  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_setup.py::SetupCase.test_yes_without_a_terminal_installs_every_missing_tool -->
-- The chat talks to the coordinator on the install's runtime: on Claude Code through the Claude Agent SDK in
-  Herdwright's folder, with the same settings and hooks as `claude` there; on OpenCode through
-  `bin/hw coordinator --serve`, which opens the same proven session as `bin/hw coordinator` without the TUI and keeps
-  it until the app closes. A message typed while the coordinator works waits and goes after the turn; a turn a worker
-  event started is marked "woken by workers".
-  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_coordinator.py::ServeTests.test_serve_prints_the_proven_session_and_ends_its_server_when_stdin_closes -->
-- The coordinator's conversation is kept small. Once it holds 100,000 tokens the app has the runtime compact it at
-  the end of a turn, when no message of yours waits (one that arrives meanwhile goes after); the line above the box
-  says so. The size is `"coordinator_compact_tokens"` in `config/settings.json`; 0 switches it off. A session's start
-  after a compaction names every open thread again: questions, plans awaiting your approval, spawns waiting for a
-  slot. In a Claude Code terminal no program can compact the session: there the coordinator is told once, at the same size, to
-  ask you to type `/compact`. On Claude Code the app's coordinator also starts without six tools Herdwright never
-  calls (`Workflow`, `ScheduleWakeup`, `AskUserQuestion`, `ReportFindings`, `ShareOnboardingGuide`, `ListAgents`).
-  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_app.py::RealClaudeCode.test_the_apps_coordinator_compacts_its_conversation_past_the_size; test_app.py::RealOpenCode.test_the_opencode_driver_compacts_the_conversation_past_the_size; test_app.py::RealClaudeCode.test_the_apps_coordinator_starts_without_the_tools_it_never_called; test_hw_coordinator.py::CompactionLevelTests.test_the_level_is_100k_tokens_unless_the_profile_sets_it_and_0_switches_it_off; test_hw_coordinator.py::StartTests.test_the_start_after_a_compaction_names_every_open_thread; test_hw.py::HwTests.test_in_a_terminal_the_coordinator_is_told_once_when_its_context_reaches_the_compaction_level; test_hw.py::HwTests.test_the_app_a_session_without_the_lock_and_a_level_of_0_are_told_nothing -->
-- Everything that needs you comes in the conversation. Beside the name a count ("3 need you", hidden at 0) says how
-  much waits: questions, plans to approve (with their task's open questions, counted once), PRs ready for review.
-  Clicking it, or asking in your own words, has the coordinator bring the oldest item (`bin/hw next`): a question to
-  answer with a click or your own words, a plan drawn in full with Approve and a box for changes, a PR with its link.
-  Your answer goes to the coordinator, which relays it verbatim. The coordinator's own permission requests show in the
-  chat at once, with Allow and Deny. A link in the chat opens in your browser.
-  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass -->
-- When something new needs you (a new card on Needs you, or a permission request of the coordinator) the app plays
-  the Glass chime, also while its window is in front, and bounces its Dock icon while it is behind; several arriving
-  in one read chime once. Cards already waiting when the app opens, or seen before and put in Later, do not chime; a
-  card that left the board and comes back does. The Dock icon's badge counts every item waiting on you, Later and
-  permission requests included, and drops as you answer them. The app has no switch and shows no banner: macOS does
-  not let the ad-hoc-signed app post notifications.
-  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass -->
-- Settings, in the list's foot, opens one page with what `bin/hw configure` holds, in five groups and a fold: Team (the team mode
-  switch and the roster: Add a teammate, Edit and Remove on each teammate, and the former teammates with Bring back,
-  each in a dialog that runs one `bin/hw team` command and shows its sentence when it refuses), Models (the model and
-  effort of every session and of each step, each a choice from the runtime's own list, the effort following the model),
-  Go-aheads (plan approval and the three standing go-aheads), Sessions (how many may be open) and Skills (a row per
-  teammate with a box for each skill you installed at user level that no hat follows; the skills her work needs and the
-  repository's own come on their own and have no box, and a name already in her file that is not offered is kept, shown as
-  "also kept"). Under them a collapsed Advanced fold holds Levels (the model and effort each of junior, mid and senior
-  sets), and stays open across a redraw. A change to a level, a model, a go-ahead or a session limit is held
-  until its group's Save, which runs one `bin/hw configure` command per changed setting and shows what the command now
-  holds; Skills' Save runs one `bin/hw team edit <handle> --skills ...` per changed teammate, with her whole list; a value the
-  command refuses shows its words and changes nothing. The page copies no rule of the commands.
-  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_configure.py::ConfigureAsJson.test_a_refused_value_is_the_commands_own_words_and_stores_nothing; test_hw_team_hiring.py::EditSkillsTests.test_an_edit_writes_only_the_skills_line_and_clear_empties_it -->
-- The app starts herdr itself: when its window opens and every 30 s after, `bin/hw runner start` starts herdr's
-  server unless one runs, in a session of its own, so closing a terminal or quitting the app leaves it and the workers
-  running. A server you started yourself is used as it is. A server that does not come up is said in the chat once;
-  without herdr the window opens setup's Tools step, which installs it.
-  <!-- test: test_hw_runner.py::RunnerServerTests.test_start_starts_a_server_when_none_runs; test_hw_runner.py::RunnerServerTests.test_start_leaves_a_running_server_alone; test_hw_runner.py::RealRunnerServerTests.test_the_server_outlives_the_process_group_that_started_it; test_app.py::AppSuite.test_the_apps_own_tests_pass -->
-- Workers lists each running worker with its task, hat and state; a row shows its live screen, read-only. Quitting
-  with workers running asks first: they go on unwatched until you open the app again.
-  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_board.py::WorkerRouteTests.test_workers_json_lists_running_and_waiting_sessions_only; test_hw_board.py::WorkerRouteTests.test_screen_route_returns_the_workers_screen_and_404s_an_unknown_one -->
-- With team mode on, the list's heading reads Teammates and lists each teammate at work: their face in a circle (the
-  picture they uploaded, else the face drawn for them, else their first letter on their colour), their name and, under it, what they do (analysis, plan, build, review or QA) and the task; a click
-  shows the live screen as a Workers row does. A session with no teammate is listed below them as a worker. Under Team a
-  Team chat row opens the team chat's page (with team mode off there is no such row and the heading reads Workers).
-  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_board.py::WorkersTeammateTests.test_a_row_names_its_teammate_in_team_mode; test_hw_board.py::WorkersTeammateTests.test_a_session_with_no_teammate_has_none; test_hw_board.py::BoardTeamModeTests.test_the_board_says_whether_team_mode_is_on; test_hw_board.py::WorkersTeammateTests.test_a_row_carries_the_teammates_face_number_and_picture -->
-- The team chat's page lists one post per task, Zed's, with its picture, name, text, time and how many replies it has
-  ("12 replies", "1 reply", none for 0); a click on the replies opens that task's thread on the right (the post and its
-  replies, each with picture, name, text and time), another post's replies replace it and Close hides it. It reads the
-  board's `/chat.json` and `/chat/T<n>.json` every five seconds while the page is open and nothing while it is away; it
-  says why it is empty or cannot be read.
-  <!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_hw_board.py::ChatEndpointTests.test_the_channel_and_a_thread_are_served_read_only -->
 
 ## Model, effort and sessions
 
@@ -436,9 +359,9 @@ started with the team finishes with it, whichever way you switch.
 names and colours from the built-in list, made at once with no question. It happens only when the profile holds no teammate
 file at all: not one in `team/`, whether active, paused, leaving or not valid, and none in `team/.archive/` (a removed teammate's
 file is kept for a re-hire, so it counts). So switching off and on again, or switching on after everyone was removed, makes nobody:
-re-hire or add a teammate from Settings. The three are made whole or not at all, before team mode is set, and switching off keeps
+re-hire or add a teammate with `bin/hw team`. The three are made whole or not at all, before team mode is set, and switching off keeps
 them. A running task is not touched.
-<!-- test: test_hw_team_starter.py::StarterTeamTests.test_first_turn_on_makes_three_mid_all_rounders; test_hw_team_starter.py::StarterTeamTests.test_the_turn_on_names_the_team_and_json_stays_json; test_hw_team_starter.py::StarterTeamTests.test_a_second_turn_on_changes_nothing; test_hw_team_starter.py::StarterTeamTests.test_a_roster_with_an_active_teammate_is_left_as_it_is; test_hw_team_starter.py::StarterTeamTests.test_any_teammate_file_means_no_starter_team; test_hw_team_starter.py::StarterTeamTests.test_a_stray_memory_folder_refuses_and_makes_nothing; test_hw_team_starter.py::StarterTeamTests.test_a_failed_write_leaves_no_team_and_no_team_mode; test_hw_team_starter.py::StarterTeamTests.test_turning_off_keeps_the_team; test_hw_team_starter.py::StarterTeamTests.test_off_then_on_changes_nothing -->
+<!-- test: test_hw_team_starter.py::StarterTeamTests.test_first_turn_on_makes_three_mid_all_rounders; test_hw_team_starter.py::StarterTeamTests.test_the_turn_on_names_the_team; test_hw_team_starter.py::StarterTeamTests.test_a_second_turn_on_changes_nothing; test_hw_team_starter.py::StarterTeamTests.test_a_roster_with_an_active_teammate_is_left_as_it_is; test_hw_team_starter.py::StarterTeamTests.test_any_teammate_file_means_no_starter_team; test_hw_team_starter.py::StarterTeamTests.test_a_stray_memory_folder_refuses_and_makes_nothing; test_hw_team_starter.py::StarterTeamTests.test_a_failed_write_leaves_no_team_and_no_team_mode; test_hw_team_starter.py::StarterTeamTests.test_turning_off_keeps_the_team; test_hw_team_starter.py::StarterTeamTests.test_off_then_on_changes_nothing -->
 
 **A teammate is one file** you can edit by hand, `profile/team/<name>.md`, with her memory in the folder
 `profile/team/<name>/` beside it (a file you wrote by hand gets the folder when the first session starts for her; one
@@ -471,22 +394,12 @@ The text after the header is her voice card. `bin/hw team
 check` exits 1 naming each file that cannot be used and why, and `bin/hw team list` shows the team with each bad file
 marked, nothing skipped silently; a model or effort that comes from the level is marked with it, `(mid)`.
 <!-- test: test_hw_team.py::TeammateFileTests.test_each_bad_file_is_named_with_its_problem; test_hw_team_spawn.py::TeammateSkillsTests.test_her_skills_are_in_the_first_prompt_on_claude_code; test_hw_team_spawn.py::TeammateSkillsTests.test_her_skills_are_in_the_first_prompt_on_opencode; test_hw_team_spawn.py::TeammateSkillsTests.test_every_hat_keeps_its_own_skill_sentence_and_adds_hers; test_hw_team_spawn.py::TeammateSkillsTests.test_an_empty_list_leaves_the_prompt_as_it_is; test_hw_team_hiring.py::RosterListTests.test_the_list_says_where_a_models_comes_from; test_hw_team_spawn.py::LevelFollowTests.test_a_changed_level_moves_every_teammate_who_follows_it; test_hw_team_spawn.py::LevelFollowTests.test_a_teammates_own_model_or_effort_overrides_the_level_field_by_field; test_hw_team_spawn.py::LevelFollowTests.test_an_unset_level_leaves_the_steps_own_choice; test_hw_team_spawn.py::LevelFollowTests.test_a_running_session_keeps_the_model_it_started_with; test_hw_configure.py::ConfigureLevelsTests.test_a_level_is_stored_shown_and_cleared_beside_the_rest; test_hw_configure.py::ConfigureLevelsTests.test_each_refused_level_change_says_why_and_stores_nothing -->
-`bin/hw team list --json` and `bin/hw configure --json` print the same facts as one JSON object for a program, the
-colour and skills of each teammate included; the text output stays as it is. The list also carries what a program needs to draw the
-team without copying a rule: the `roles` there are, the word that means all of them (`all_roles_word`), each teammate's `open_steps` (the task and hat of each session not
-closed), `last_active` (removing them would leave no active teammate), `level_model` and `level_effort` (what their level
-sets, null when it sets none; `model` and `effort` stay the file's own), `tokens_this_month` (what she used in the sessions
-started this month: `input`, `output`, `cache_read`, `cache_write`, their `total`, and `tasks`, a row per task with its `task`, `title` and `tokens`,
-the task she started last first; null when none is counted, the figure the text list prints), the `former` teammates, and
-the `user_skills` there are: the skills installed at user level (a folder with a `SKILL.md` in `~/.claude/skills`) less every
-skill a hat follows, which is what a teammate's own `skills` may add. Both commands
-name a value a level holds that the runtime refuses (after a runtime switch, say) in `level_problems` (the level, the key,
-the value and why) and still print, so the Settings page opens and shows it; the text reports and a session start end with the sentence.
-<!-- test: test_hw_configure.py::StaleLevelTests.test_the_state_prints_the_stored_value_and_names_the_problem; test_hw_team.py::TeamListAsJson.test_a_level_the_runtime_refuses_is_listed_and_does_not_stop_the_list; test_hw_team.py::TeamListAsJson.test_each_teammate_with_colour_and_each_bad_file_with_its_problem; test_hw_team.py::TeamListAsJson.test_a_teammates_skills_are_listed_none_is_an_empty_list; test_hw_team.py::TeamListAsJson.test_no_team_folder_is_an_empty_list; test_hw_team.py::TeamListAsJson.test_the_list_names_the_word_for_all_roles; test_hw_team_hiring.py::RosterListTests.test_last_active_is_true_only_when_removing_them_leaves_no_active_teammate; test_hw_team_hiring.py::RosterListTests.test_the_list_names_the_roles_and_each_former_teammate; test_hw_team.py::TeamCommandTests.test_the_text_list_is_pinned_line_for_line; test_hw_configure.py::ConfigureAsJson.test_every_value_is_printed_as_stored_and_nothing_is_written; test_hw_configure.py::TeamModeTests.test_the_whole_text_report_of_a_fully_set_profile_is_pinned; test_hw_team.py::TeamListAsJson.test_each_teammates_month_total_is_the_figure_the_text_list_prints; test_hw_team.py::TeamListAsJson.test_a_teammate_with_no_counted_tokens_has_null; test_hw_team.py::TeamListAsJson.test_the_tasks_of_the_month_are_rows_newest_first_and_add_up_to_the_total; test_hw_team.py::TeamListAsJson.test_uncounted_and_earlier_month_sessions_make_no_row; test_hw_team.py::TeamListAsJson.test_json_keeps_every_existing_key_unchanged; test_hw_team.py::TeamListAsJson.test_the_user_level_skills_are_listed_without_the_ones_a_hat_follows -->
+A value a level holds that the runtime refuses (after a runtime switch, say) is named at the end of the text
+reports and of a session start.
+<!-- test: test_hw_team.py::TeamListTotalsTests.test_a_level_the_runtime_refuses_ends_the_list_with_its_fix; test_hw_configure.py::TeamModeTests.test_the_whole_text_report_of_a_fully_set_profile_is_pinned -->
 
-**Hire, change, remove and bring back a teammate** with `bin/hw team` (the Settings page's Team group runs these and copies
-none of their rules). `team propose [--json] [--not <handle>]…` gives a name from the built-in list that no teammate, former
-teammate or `--not` has, and a `#rrggbb` colour no teammate holds; it writes nothing. `team add --name N --colour #rrggbb
+**Hire, change, remove and bring back a teammate** with `bin/hw team`. `team propose` gives a name from the built-in list that no teammate, former
+teammate has, and a `#rrggbb` colour no teammate holds; it writes nothing. `team add --name N --colour #rrggbb
 --seniority S --roles R [--model M] [--effort E]` writes `team/<handle>.md` (the handle comes from the name; roles are any
 combination of the hats, or `all`; a model or effort only when given, else the teammate follows their level) and the
 folder for their memory. `team edit <handle>` changes only the header lines it names (`--name`, `--colour`, `--roles`,
@@ -495,26 +408,18 @@ memory; a new seniority never writes a model or effort, a changed role list appl
 already open is left alone. Each command prints one sentence, or `hw: <why>` and exits 1 with the team folder as it was:
 a name already on the team, a colour that is not `#rrggbb`, an effort the runtime does not take, an unknown role.
 Every write is a whole file or nothing.
-<!-- test: test_hw_team_hiring.py::ProposalTests.test_a_proposal_is_free_and_changes_nothing; test_hw_team_hiring.py::ProposalTests.test_another_proposal_skips_the_ones_already_shown; test_hw_team_hiring.py::ProposalTests.test_with_no_name_left_the_user_types_one; test_hw_team_hiring.py::ProposalTests.test_the_starting_colour_is_not_one_a_teammate_holds; test_hw_team_hiring.py::AddTeammateTests.test_an_added_teammate_is_a_valid_file_with_a_memory_folder_and_can_be_picked; test_hw_team_hiring.py::AddTeammateTests.test_roles_are_any_combination_of_the_hats_and_an_unknown_or_no_role_is_refused; test_hw_team_hiring.py::AddTeammateTests.test_a_new_teammate_holds_no_model_or_effort_and_follows_the_level; test_hw_team_hiring.py::AddTeammateTests.test_each_refusal_says_why_and_leaves_nothing_behind; test_hw_team_hiring.py::EditTeammateTests.test_an_edit_changes_only_what_it_names_and_keeps_the_file_and_memory; test_hw_team_hiring.py::EditTeammateTests.test_a_new_seniority_writes_no_model_or_effort_and_keeps_an_override; test_hw_team_hiring.py::EditTeammateTests.test_a_role_change_leaves_the_open_step_alone_and_applies_to_the_next; test_hw_team_hiring.py::EditTeammateTests.test_each_refused_edit_says_why_and_changes_nothing; test_hw_team_hiring.py::WriteSafetyTests.test_a_failed_add_leaves_no_half_written_teammate; test_hw_team_hiring.py::EditSkillsTests.test_an_edit_writes_only_the_skills_line_and_clear_empties_it; test_hw_team_hiring.py::EditSkillsTests.test_each_refused_skills_edit_says_why_and_changes_nothing; test_hw_team_hiring.py::EditSkillsTests.test_an_edit_of_another_flag_keeps_the_skills_line; test_hw_team_hiring.py::EditSkillsTests.test_clear_still_refuses_a_key_that_is_not_one_it_takes -->
+<!-- test: test_hw_team_hiring.py::ProposalTests.test_a_proposal_is_free_and_changes_nothing; test_hw_team_hiring.py::ProposalTests.test_with_no_name_left_the_user_types_one; test_hw_team_hiring.py::ProposalTests.test_the_starting_colour_is_not_one_a_teammate_holds; test_hw_team_hiring.py::AddTeammateTests.test_an_added_teammate_is_a_valid_file_with_a_memory_folder_and_can_be_picked; test_hw_team_hiring.py::AddTeammateTests.test_roles_are_any_combination_of_the_hats_and_an_unknown_or_no_role_is_refused; test_hw_team_hiring.py::AddTeammateTests.test_a_new_teammate_holds_no_model_or_effort_and_follows_the_level; test_hw_team_hiring.py::AddTeammateTests.test_each_refusal_says_why_and_leaves_nothing_behind; test_hw_team_hiring.py::EditTeammateTests.test_an_edit_changes_only_what_it_names_and_keeps_the_file_and_memory; test_hw_team_hiring.py::EditTeammateTests.test_a_new_seniority_writes_no_model_or_effort_and_keeps_an_override; test_hw_team_hiring.py::EditTeammateTests.test_a_role_change_leaves_the_open_step_alone_and_applies_to_the_next; test_hw_team_hiring.py::EditTeammateTests.test_each_refused_edit_says_why_and_changes_nothing; test_hw_team_hiring.py::WriteSafetyTests.test_a_failed_add_leaves_no_half_written_teammate; test_hw_team_hiring.py::EditSkillsTests.test_an_edit_writes_only_the_skills_line_and_clear_empties_it; test_hw_team_hiring.py::EditSkillsTests.test_each_refused_skills_edit_says_why_and_changes_nothing; test_hw_team_hiring.py::EditSkillsTests.test_an_edit_of_another_flag_keeps_the_skills_line; test_hw_team_hiring.py::EditSkillsTests.test_clear_still_refuses_a_key_that_is_not_one_it_takes -->
 
-**A teammate's voice and face are ticked, not typed.** Two more header lines are optional: `traits: direct, concise` (up to
+**A teammate's voice and face are chosen from a fixed list, not typed.** Two more header lines are optional: `traits: direct, concise` (up to
 three of `warm`, `dry`, `direct`, `concise`, `curious`, `careful`, `encouraging`, `playful`) and `face: 17` (a number from 0
-to 999999 that the app draws as a friendly face on her colour; no number and no picture is her first letter on her colour, as
-before). `team propose` also gives the two traits the fewest teammates hold and a face number in a block of six that none of
-the team's is in. `team add` and `team edit` take `--traits`, `--face` and `--face-image <file>` (`--clear traits|face|face-image`
+to 999999 that picks a drawn face; no screen draws one today). `team add` and `team edit` take `--traits`, `--face` and `--face-image <file>` (`--clear traits|face|face-image`
 in an edit); the voice card below the header is made from the traits: one line saying the voice is for chat lines and
 summaries only, never code, plans or findings, then one sentence per trait, and is replaced whole by the next `--traits`.
 Only a card made this way is changed: a file with card text and no `traits:` line is a card written by hand, and `--traits` and
 `--clear traits` refuse it. A picture is a PNG, square, at most 512 x 512 and 300 KB (judged by its first bytes, never its name;
 no SVG, which can hold script), kept as `team/<handle>/face.png` in her memory folder, so a removal archives it and a re-hire
-brings it back; a refused add leaves nothing behind and a refused edit keeps the old picture. `team list --json` carries each
-teammate's `traits`, `face`, `face_file` (the picture's path, or null), `card_by_hand`, and the `trait_names` there are with
-`max_traits`. In the app, the add and edit dialogs show the traits as boxes (a fourth cannot be ticked while three are, and a card
-written by hand shows none) and the face as six faces from the proposed one with Show others, Upload your own and Use the drawn
-face; nothing is written until Add or Save. The app turns any picture it can read (up to 20 MB) into a centred 256 x 256 PNG
-first, and the Team page, the sidebar and the team chat draw her face (a picture she uploaded wins over her number) and the Team
-page lists her traits.
-<!-- test: test_hw_team_voice.py::ProposalTests.test_two_traits_the_fewest_teammates_hold_and_a_face_nobody_holds; test_hw_team_voice.py::AddWithTraitsTests.test_traits_become_the_header_and_a_card_the_rules_hold; test_hw_team_voice.py::AddWithTraitsTests.test_an_empty_card_keeps_todays_rules_block; test_hw_team_voice.py::TraitCheckTests.test_traits_and_face_are_the_only_new_header_keys; test_hw_team_voice.py::TraitCheckTests.test_a_bad_trait_is_refused_with_the_traits_there_are_and_nothing_changes; test_hw_team_voice.py::EditTraitsTests.test_new_traits_replace_the_header_and_card_whole_and_nothing_else; test_hw_team_voice.py::EditTraitsTests.test_clearing_traits_leaves_no_traits_line_and_an_empty_card; test_hw_team_voice.py::HandWrittenCardTests.test_traits_are_refused_for_a_card_written_by_hand_and_the_file_is_unchanged; test_hw_team_voice.py::FaceNumberTests.test_a_face_number_is_written_changed_listed_and_cleared; test_hw_team_voice.py::FaceNumberTests.test_a_bad_number_is_refused_in_one_sentence_and_nothing_changes; test_hw_team_voice.py::UploadedFaceTests.test_a_picture_is_kept_in_her_memory_folder_and_listed; test_hw_team_voice.py::UploadedFaceRefusalTests.test_each_refusal_is_one_sentence_and_an_add_leaves_nothing_behind; test_hw_team_voice.py::UploadedFaceRefusalTests.test_a_refused_edit_keeps_the_old_picture; test_hw_team_voice.py::UploadedFaceRefusalTests.test_the_picture_goes_with_her_into_the_archive_and_back; test_hw_team_voice.py::ListTests.test_the_list_names_the_traits_to_offer_and_says_whose_card_is_by_hand; test_hw_chat.py::ThreadTests.test_each_message_carries_its_speakers_current_face_and_picture; test_app.py::AppSuite.test_the_apps_own_tests_pass -->
+brings it back; a refused add leaves nothing behind and a refused edit keeps the old picture.
+<!-- test: test_hw_team_voice.py::AddWithTraitsTests.test_traits_become_the_header_and_a_card_the_rules_hold; test_hw_team_voice.py::AddWithTraitsTests.test_an_empty_card_keeps_todays_rules_block; test_hw_team_voice.py::TraitCheckTests.test_traits_and_face_are_the_only_new_header_keys; test_hw_team_voice.py::TraitCheckTests.test_a_bad_trait_is_refused_with_the_traits_there_are_and_nothing_changes; test_hw_team_voice.py::EditTraitsTests.test_new_traits_replace_the_header_and_card_whole_and_nothing_else; test_hw_team_voice.py::EditTraitsTests.test_clearing_traits_leaves_no_traits_line_and_an_empty_card; test_hw_team_voice.py::HandWrittenCardTests.test_traits_are_refused_for_a_card_written_by_hand_and_the_file_is_unchanged; test_hw_team_voice.py::FaceNumberTests.test_a_face_number_is_written_changed_listed_and_cleared; test_hw_team_voice.py::FaceNumberTests.test_a_bad_number_is_refused_in_one_sentence_and_nothing_changes; test_hw_team_voice.py::UploadedFaceTests.test_a_picture_is_kept_in_her_memory_folder_and_listed; test_hw_team_voice.py::UploadedFaceRefusalTests.test_each_refusal_is_one_sentence_and_an_add_leaves_nothing_behind; test_hw_team_voice.py::UploadedFaceRefusalTests.test_a_refused_edit_keeps_the_old_picture; test_hw_team_voice.py::UploadedFaceRefusalTests.test_the_picture_goes_with_her_into_the_archive_and_back; test_hw_chat.py::ThreadTests.test_each_message_carries_its_speakers_current_face_and_picture -->
 
 **Removing a teammate archives their memory and a re-hire restores it.** `team remove <handle>` lets a teammate finish the
 step they are on: with a session open, their file's status becomes `leaving` and nothing moves; the last of their sessions
@@ -559,12 +464,9 @@ answer does not take a slot ahead of a queued step.
 **Give a step to one teammate** by telling the coordinator ("give the review of T9 to Ben"), which runs `bin/hw team pin
 T<id> <hat> <name>` (`unpin` takes it back). The pin is kept unless it breaks the rule above (she built the task, lacks the
 role, is paused or leaving, or is not on the team): then it is refused with the reason and nobody else is picked in her place. A
-pinned teammate who is busy is waited for. A pin holds for every later session of that step until it is taken back. In the
-app, a task's detail on the Board has a Pins section: each step offers the team, Pin and Unpin run the same two commands
-(the command's own sentence is shown when it refuses), and a pin shows while it holds, with whether it is ready, waiting
-on her or can no longer hold, and why. `bin/hw team pins [--json]` is what it reads: the pins on open tasks while team
-mode is on, each with what the picking rule does with it now; it writes nothing. `pin` and `unpin` need no coordinator lock,
-so the app can make them.
+pinned teammate who is busy is waited for. A pin holds for every later session of that step until it is taken back. `bin/hw team
+pins` lists the pins on open tasks while team mode is on, each with what the picking rule does with it now; it writes
+nothing. `pin` and `unpin` need no coordinator lock.
 <!-- test: test_hw_team.py::PinReadTests.test_the_pins_of_open_tasks_the_latest_wins_and_a_dash_removes; test_hw_team.py::PinReadTests.test_each_pin_says_what_it_is_doing_now_in_the_rules_words; test_hw_team.py::PinReadTests.test_a_task_that_is_over_shows_none; test_hw_team.py::PinReadTests.test_no_pin_no_team_or_team_mode_off_is_an_empty_list_and_nothing_is_written; test_hw_team.py::PinTests.test_a_session_that_is_not_the_coordinator_can_pin_and_unpin; test_hw_team.py::PinTests.test_pin_and_unpin_say_what_they_did_and_unpin_returns_to_ordinary_picking; test_hw_team.py::PinTests.test_a_pin_is_honoured_and_the_latest_wins; test_hw_team.py::PinTests.test_a_pin_that_breaks_the_rule_is_refused_with_its_reason; test_hw_team.py::PinTests.test_a_pin_and_an_unpin_are_kept_as_events; test_hw_team.py::PinTests.test_a_pinned_teammate_who_is_busy_is_waited_for -->
 
 **A session started for a teammate is hers.** Its handle is `<handle>-<hat>-t<id>` (`maya-review-t9`), it runs on her
@@ -573,7 +475,7 @@ runtimes, and the session records which teammate ran it. A teammate starts fresh
 finished step are added, by code, to `team/<handle>/learnings.md` as one dated line, once, and a new session starts with
 her working memory (below), at most 1,000 words, never cutting an entry. `bin/hw team list` also shows what each teammate used this month,
 from the token counts Herdwright already keeps.
-<!-- test: test_hw_team_spawn.py::SpawnForATeammateTests.test_a_session_uses_her_name_model_and_effort_and_records_her; test_hw_team_spawn.py::SpawnForATeammateTests.test_the_voice_card_is_in_the_rules_file_for_both_runtimes; test_hw_team_spawn.py::TeammateMemoryTests.test_a_report_learnings_are_added_to_her_memory_once; test_hw_team_spawn.py::TeammateMemoryTests.test_her_rules_hold_the_newest_memory_within_its_word_limit; test_hw_team.py::TeamCommandTests.test_list_shows_each_teammates_tokens_this_month ; test_hw_team_memory.py::WorkingMemoryTests.test_the_rules_file_of_a_started_step_holds_the_matching_topic -->
+<!-- test: test_hw_team_spawn.py::SpawnForATeammateTests.test_a_session_uses_her_name_model_and_effort_and_records_her; test_hw_team_spawn.py::SpawnForATeammateTests.test_the_voice_card_is_in_the_rules_file_for_both_runtimes; test_hw_team_spawn.py::TeammateMemoryTests.test_a_report_learnings_are_added_to_her_memory_once; test_hw_team_spawn.py::TeammateMemoryTests.test_her_rules_hold_the_newest_memory_within_its_word_limit; test_hw_team.py::TeamCommandTests.test_list_shows_each_teammates_tokens_this_month; test_hw_team_memory.py::WorkingMemoryTests.test_the_rules_file_of_a_started_step_holds_the_matching_topic -->
 
 **A teammate's memory is short-term, then folded into topics, then forgotten by use.** The lines she keeps wait in
 `team/<handle>/learnings.md`. When 5 or more wait, the next step started for her folds them in the background (it never
@@ -614,10 +516,8 @@ thread, the newest within 1,000 words, and `hw-employee chat` prints it again. A
 report to the coordinator is not posted.
 <!-- test: test_hw_employee.py::SayTests.test_a_teammate_posts_one_short_line_and_a_bad_line_is_refused; test_hw_employee.py::SayTests.test_a_session_with_no_teammate_cannot_post; test_hw_employee.py::SayTests.test_chat_prints_only_the_sessions_own_thread; test_hw_team_spawn.py::TeammateChatRulesTests.test_the_rules_name_the_four_moments_and_say_waiting_for_zed; test_hw_team_spawn.py::TeammateChatRulesTests.test_a_worker_without_a_team_gets_no_chat_rules; test_hw_team_spawn.py::TeammateChatRulesTests.test_a_session_holds_only_its_own_tasks_thread -->
 
-A message is silent: it adds no question, alert or event, and changes no count on the board. The board server shows the chat
-read only: `/chat.json` lists each task's post with its reply count and the time of its last reply, and `/chat/T<n>.json`
-lists one task's post and replies. `/board.json` says `team_mode`, true while team mode is on.
-<!-- test: test_hw_chat.py::SilentTests.test_a_message_changes_no_count_alert_or_event; test_hw_chat.py::ChannelTests.test_the_channel_lists_a_post_per_task_with_its_reply_count_and_last_reply; test_hw_board.py::ChatEndpointTests.test_the_channel_and_a_thread_are_served_read_only; test_hw_board.py::BoardTeamModeTests.test_the_board_says_whether_team_mode_is_on -->
+A message is silent: it adds no question, alert or event, and changes no count on the board.
+<!-- test: test_hw_chat.py::SilentTests.test_a_message_changes_no_count_alert_or_event -->
 
 Not established: whether herdr refuses two agents with the same name (a teammate's handle never repeats while a session
 of that name is open), and whether a voice card changes how a session works; this only carries it.
@@ -812,6 +712,14 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
   it), and deleting a task's branch after its merge (`git branch -d`). A merged branch stays until you delete it.
   <!-- test: test_hw_pretool.py::PretoolTests.test_file_writers; test_hw_pretool.py::PretoolTests.test_only_git_reads_run_in_a_project_repo -->
   <!-- note: that it hands these two to the user, and that a merged branch stays, was observed in the install test -->
+- **What needs you, one at a time.** Ask what needs you and the coordinator brings the oldest item (`bin/hw next`): a
+  question, a plan to approve with its task's open questions, or a PR with its link. Your answer goes back verbatim.
+  <!-- test: test_hw.py::HwTests.test_next_brings_the_oldest_question_as_a_block; test_hw.py::HwTests.test_next_brings_a_plan_with_its_open_questions_and_an_approve_block; test_hw.py::HwTests.test_next_brings_a_pr_with_its_link; test_hw.py::HwTests.test_next_says_when_nothing_needs_you -->
+- **The coordinator's conversation is kept small.** No program can compact a terminal session, so once it holds 100,000
+  tokens the coordinator is told once to ask you to type `/compact`. A session's start after a compaction names every
+  open thread again: questions, plans awaiting your approval, spawns waiting for a slot. The size is
+  `"coordinator_compact_tokens"` in `config/settings.json`; 0 switches it off.
+  <!-- test: test_hw_coordinator.py::CompactionLevelTests.test_the_level_is_100k_tokens_unless_the_profile_sets_it_and_0_switches_it_off; test_hw_coordinator.py::StartTests.test_the_start_after_a_compaction_names_every_open_thread; test_hw.py::HwTests.test_in_a_terminal_the_coordinator_is_told_once_when_its_context_reaches_the_compaction_level -->
 
 ## On OpenCode
 
@@ -942,24 +850,20 @@ at a merge. The check of the first-run rules against `profile/config/public-deny
 <!-- test: test_run_parallel.py::SuiteRecordTests.test_a_commit_of_only_plan_files_or_the_profile_reuses_the_pass; test_run_parallel.py::SuiteRecordTests.test_a_reuse_refuses_a_secret_added_to_a_plan_file; test_hw_gates.py::MergeGateTests.test_a_secret_added_to_a_plan_file_is_refused -->
 
 Nothing is recorded, and the run says why, when the checkout has uncommitted or untracked files, the code changed while
-the tests ran, an installed app package differs from the lockfile, or there is no profile folder. A killed run records
-nothing.
-<!-- test: test_run_parallel.py::SuiteRecordTests.test_uncommitted_and_untracked_changes_run_and_record_nothing; test_run_parallel.py::SuiteRecordTests.test_code_that_changes_during_the_run_records_nothing; test_run_parallel.py::SuiteRecordTests.test_installed_packages_that_differ_from_the_lockfile_record_nothing; test_run_parallel.py::SuiteRecordTests.test_without_a_profile_folder_nothing_is_recorded; test_run_parallel.py::SuiteRecordTests.test_a_killed_run_records_nothing; test_run_parallel.py::SuiteRecordTests.test_a_failed_run_records_nothing -->
+the tests ran, or there is no profile folder. A killed run records nothing.
+<!-- test: test_run_parallel.py::SuiteRecordTests.test_uncommitted_and_untracked_changes_run_and_record_nothing; test_run_parallel.py::SuiteRecordTests.test_code_that_changes_during_the_run_records_nothing; test_run_parallel.py::SuiteRecordTests.test_without_a_profile_folder_nothing_is_recorded; test_run_parallel.py::SuiteRecordTests.test_a_killed_run_records_nothing; test_run_parallel.py::SuiteRecordTests.test_a_failed_run_records_nothing -->
 
-A run does not reuse a pass made with other versions of Python, the system, git, Node, herdr, bash, zsh or OpenCode,
-with another OpenCode test model, or with `claude` there then and not now. Claude Code's own version does not count:
-the tests run the one the app's lockfile pins, and whether it is signed in is not recorded either. A merge or PR gate
-compares the code only and names any other tool.
+A run does not reuse a pass made with other versions of Python, the system, git, Node, herdr, bash or zsh, or with `claude` there
+then and not now. Claude Code's own version does not count, and neither does whether it is signed in. A merge or PR
+gate compares the code only and names any other tool.
 <!-- test: test_run_parallel.py::SuiteRecordTests.test_another_tool_version_runs_again_and_names_the_tool; test_run_parallel.py::SuiteRecordTests.test_a_claude_update_reuses_the_pass; test_hw_gates.py::MergeGateTests.test_a_record_made_with_other_tools_is_accepted_and_the_gate_names_them -->
 
 The record is a file: whoever can write to the profile can write or change one by hand, and the gates trust it.
 <!-- note: a stated limit; no guard closes it -->
 
-The desktop app's own tests (`app/test/`, Node's test runner) and its type check run in the suite too, through
-`tests/test_app.py`. They need Node and the app's packages, installed once with `npm --prefix app ci`. The app's
-coordinator is also run on the real runtimes in a scratch folder: on Claude Code when `claude` is logged in, on OpenCode
-when `SMOKE_OPENCODE_MODEL` names a model; each is skipped, with its reason, otherwise.
-<!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_app.py::AppSuite.test_the_apps_types_check -->
+`tests/test_real_claude.py` runs the real `claude` in a scratch folder when it is logged in, and is skipped, with its
+reason, otherwise.
+<!-- test: test_real_claude.py::RealClaudeCode.test_claude_runs_the_session_start_hook_and_starts_on_the_saved_model; test_real_claude.py::RealClaudeCode.test_an_async_rewake_stop_hook_wakes_the_idle_session -->
 
 ## Branches
 
@@ -1020,6 +924,13 @@ binary files are not scanned, and a push by URL instead of a remote name scans t
 <!-- note: the stated limit of the check -->
 
 ## Upgrading
+
+- **The desktop app is gone (December 2026).** Herdwright runs from a terminal, with the board in your browser. If you
+  used Herdwright.app: quit it before you update, then delete it. Update your Herdwright folder, run `bin/hw-setup`, run
+  `herdr`, and in its pane `cd` into the folder and start `claude` (on OpenCode, `bin/hw coordinator`); the app started
+  herdr for you, a terminal does not. `bin/hw start` prints the board's link. If it says another session holds the lock,
+  tell it to take over. Your profile, tasks and settings need no change.
+  <!-- test: test_terminal_only.py::NoDesktopApp.test_an_app_user_learns_what_to_do_instead -->
 
 `git merge main` on your profile branch works with an older profile: columns and arguments of removed features are
 migrated or refused, never silently used. `profile/employees/`, the `employees`, `queue`, `inbox`, `threads` and
@@ -1097,7 +1008,7 @@ migrated or refused, never silently used. `profile/employees/`, the `employees`,
   release's own code with `python3 tests/old_profiles/make.py <tag>`, holding no real data): the read commands of
   `bin/hw` and the board's data open each one, no row, setting or note is lost, the write commands still work on it, and
   a deliberately broken change (a renamed column, a settings key dropped) fails these tests.
-  <!-- test: test_hw_old_profiles.py::OpenedBy.test_every_read_command_opens_the_saved_profile; test_hw_old_profiles.py::OpenedBy.test_the_board_and_the_workers_the_app_reads_open_the_saved_profile; test_hw_old_profiles.py::NothingLostTests.test_opening_the_profile_loses_no_row_setting_or_file; test_hw_old_profiles.py::WriteOnSavedProfileTests.test_the_write_commands_add_rows_beside_the_saved_ones; test_hw_old_profiles.py::BreakingChangeIsCaughtTests.test_a_renamed_column_fails_the_commands_that_read_it; test_hw_old_profiles.py::SavedProfileTests.test_no_saved_file_holds_a_machine_path_an_email_or_a_deny_listed_term; test_hw_old_profiles.py::GeneratorTests.test_it_builds_the_tag_runs_its_commands_and_saves_the_profile_and_the_dump -->
+  <!-- test: test_hw_old_profiles.py::OpenedBy.test_every_read_command_opens_the_saved_profile; test_hw_old_profiles.py::OpenedBy.test_the_board_opens_the_saved_profile; test_hw_old_profiles.py::NothingLostTests.test_opening_the_profile_loses_no_row_setting_or_file; test_hw_old_profiles.py::WriteOnSavedProfileTests.test_the_write_commands_add_rows_beside_the_saved_ones; test_hw_old_profiles.py::BreakingChangeIsCaughtTests.test_a_renamed_column_fails_the_commands_that_read_it; test_hw_old_profiles.py::SavedProfileTests.test_no_saved_file_holds_a_machine_path_an_email_or_a_deny_listed_term; test_hw_old_profiles.py::GeneratorTests.test_it_builds_the_tag_runs_its_commands_and_saves_the_profile_and_the_dump -->
 
 ## New machine
 

@@ -169,17 +169,13 @@ Tell: `AGENTS.md` (Core directive 1), `manual.md`, `docs/reference.md`, `templat
 Checked by: `tests/test_hw_conductor.py: AutomaticMergeTests`, `tests/test_hw_assign.py: FourStepTests`,
 `tests/test_hw_configure.py`, `tests/test_hw_ready.py`
 
-## The coordinator's conversation is compacted
-Rule: at `compaction_level()` tokens (`coordinator_compact_tokens`, 100,000 when absent, 0 = off) the desktop app
-compacts at a turn's end with nothing queued and no card open, once per growth past the level; the compaction is a turn
-of the runtime's own on both (Claude Code: the prompt `/compact`; OpenCode: `POST /api/session/<id>/compact`), so the
-queue holds later messages. A Claude Code terminal coordinator (OpenCode has no such hook) is told once by `hook turn-start` (`compaction_notice`, mark file
-`.cache/compaction-told`). `render_brief` names plans awaiting approval and queued spawns for the start after it.
-Lives in: `app/src/main/coordinator/coordinator.ts: compactIfDue, startTurn`; `claude-code.ts` and `opencode.ts: compact`,
-the `context` driver event; `app/src/main/main-view.ts: openMainView` (asks `bin/hw compaction-level`);
-`bin/lib/hw/tasks.py: compaction_level, cmd_compaction_level, compaction_notice, render_brief`
-Checked by: `app/test/coordinator.test.ts`, `app/test/main-view.test.ts`, `tests/test_app.py: RealClaudeCode, RealOpenCode`,
-`tests/test_hw_coordinator.py: CompactionLevelTests, StartTests`, `tests/test_hw.py: HwTests` (turn-start)
+## The coordinator is told to compact its conversation
+Rule: at `compaction_level()` tokens (`coordinator_compact_tokens`, 100,000 when absent, 0 = off) a Claude Code
+coordinator that holds the lock is told once by `hook turn-start` to ask the user for `/compact` (`compaction_notice`,
+mark file `.cache/compaction-told`; OpenCode has no such hook). `render_brief` names plans awaiting approval and queued
+spawns for the start after it.
+Lives in: `bin/lib/hw/tasks.py: compaction_level, compaction_notice, render_brief`
+Checked by: `tests/test_hw_coordinator.py: CompactionLevelTests, StartTests`, `tests/test_hw.py: HwTests` (turn-start)
 
 ## A worker's turn end, as the watcher reports it
 Rule: each look reads a session's status file first, then judges its herdr state; a status-file report wins and the
@@ -256,9 +252,9 @@ test_an_idle_worker_without_a_wait_raises_no_stall, test_a_stall_that_lasts_is_r
 
 ## The team chat
 Rule: one task post by the coordinator per team task (the unique index `team_chat_one_post_per_task`), every other message a reply to it; a message is never updated or deleted (the two triggers in `store.py: SCHEMA`) and keeps the speaker's name and colour as said; posting adds no event and changes no count; a non-team task has no chat (`hwchat.is_team_task`).
-Lives in: `bin/lib/hwchat.py` (`post`, `post_task`, `thread`, `channel`), the table in `bin/lib/hw/store.py: SCHEMA`, `bin/lib/hw/chat.py` (`hw chat show|say`), `bin/lib/hw/board.py` (`/chat.json`, `/chat/T<n>.json`), `bin/lib/hw/status.py: board_data` (`team_mode`); the window's page `app/src/renderer/team-chat-model.ts`, `team-chat-view.ts`, `team-chat-words.ts` (tests `app/test/team-chat-model.test.ts`, `window-checks.ts`); `docs/reference.md` "Your team"; `hw help` in `bin/lib/hw/configure.py`.
+Lives in: `bin/lib/hwchat.py` (`post`, `post_task`, `thread`), the table in `bin/lib/hw/store.py: SCHEMA`, `bin/lib/hw/chat.py` (`hw chat show|say`); `docs/reference.md` "Your team"; `hw help` in `bin/lib/hw/configure.py`.
 Voice: the coordinator's lines are `hwchat.WORDS`, said through `hwchat.announce` (guarded) at `tasks.py: cmd_task`, `sessions.py: cmd_merge, plan_recorded, cmd_relay` and `hwconductor.py: replace_handed_over`; a teammate speaks with `hw-employee say|chat` (`hwemployee.py: say, chat`) and her rules get `hwchat.rules_text` (`hwteam.rules_block`, `spawn.py: hat_kit`).
-Tests: `tests/test_hw_chat.py`, `tests/test_hw_board.py: ChatEndpointTests, BoardTeamModeTests`, `tests/test_hw_employee.py: SayTests`, `tests/test_hw_team_spawn.py: TeammateChatRulesTests`, `ChatLineTests` in `test_hw_conductor.py`, `test_hw_gates.py`, and the relay and approval tests in `test_hw_coordinator.py`, `test_hw_assign.py`.
+Tests: `tests/test_hw_chat.py`, `tests/test_hw_employee.py: SayTests`, `tests/test_hw_team_spawn.py: TeammateChatRulesTests`, `ChatLineTests` in `test_hw_conductor.py`, `test_hw_gates.py`, and the relay and approval tests in `test_hw_coordinator.py`, `test_hw_assign.py`.
 Find all: `grep -rn "team_chat_messages\|hwchat" bin tests docs ai-workspace`
 
 ## What the README says
@@ -307,26 +303,20 @@ Checked by: `tests/test_hw.py: HwTests.test_status_prints_one_line_per_task_with
 ## A question's options
 Rule: a question's ask, then options, `* Label: why` the recommended one and `- Label: why` the others, all or
 nothing; recommended first. A worker's question is stored as text and parted by newlines or ` || ` only when the
-board is read: its Needs input item then has `text` `Q<n> <ask>` and `options`. `bin/hw next` brings it into the
-app's conversation as a `question Q<n>` block (T434); choosing one sends `answerMessage` as a typed answer does. Only
-Engineering questions carry options.
-Lives in: `bin/lib/hw/status.py: OPTION_PART, question_parts, question_item` — the board; `app/src/main/reply.ts: question` — the
-chat's block, the same rule; `bin/lib/hw/tasks.py: question_block, cmd_next` — the brought item; `templates/worker-rules.md`
+board is read: its Needs input item then has `text` `Q<n> <ask>`. `bin/hw next` prints it as a `question Q<n>` block
+(T434). Only Engineering questions carry options.
+Lives in: `bin/lib/hw/status.py: OPTION_PART, question_parts, question_item` — the board; `bin/lib/hw/tasks.py: question_block, cmd_next` — the brought item; `templates/worker-rules.md`
 ("Report status") — the form workers write.
-Find all: `grep -n "OPTION_PART\|question_parts\|\[\*-\]" bin/hw bin/lib/hw/*.py app/src/main/reply.ts`
-Checked by: `tests/test_hw_board.py: BoardColumnTests` (option tests), `tests/test_hw.py` (`test_next_*`),
-`app/test/reply.test.ts`, `app/test/reply-question.test.ts`, `app/test/window-checks.ts` (brought plan)
+Find all: `grep -n "OPTION_PART\|question_parts\|\[\*-\]" bin/hw bin/lib/hw/*.py`
+Checked by: `tests/test_hw_board.py: BoardColumnTests` (option tests), `tests/test_hw.py` (`test_next_*`)
 
 ## Board stage columns
 Rule: each open task sits in one stage column, from its state and its sessions' hats; the page draws the columns in
 the order `/board.json` lists them.
 Lives in: `bin/lib/hw/status.py: BOARD_COLUMNS, HAT_COLUMNS, NOT_STARTED, DONE_CARDS, board_column` — the rule; `board/index.html`
-— names no column. A new hat (`bin/lib/hwemployee.py: hat_names`) needs a `HAT_COLUMNS` entry. The desktop app draws
-the same columns a second time (`app/src/renderer/board-view.ts`, its five-cards-then-"+N more" rule in
-`app/src/renderer/board.ts: BoardModel.stage`, as `board/index.html: limited`) and names the in-progress stages for its
-Board row (`app/src/renderer/board.ts: IN_PROGRESS_STAGES`, T427 Q2a): a renamed or added stage changes it too.
-Find all: `grep -n "HAT_COLUMNS\|BOARD_COLUMNS" bin/hw bin/lib/hw/*.py; grep -rn "IN_PROGRESS_STAGES\|CARDS_SHOWN\|CARD_LIMIT" app/src board`
-Checked by: `tests/test_hw_board.py: BoardColumnTests`; `app/test/board-model.test.ts`, `app/test/window-checks.ts`
+— names no column. A new hat (`bin/lib/hwemployee.py: hat_names`) needs a `HAT_COLUMNS` entry.
+Find all: `grep -n "HAT_COLUMNS\|BOARD_COLUMNS" bin/hw bin/lib/hw/*.py`
+Checked by: `tests/test_hw_board.py: BoardColumnTests`
 
 ## Worktree setup recipe
 A repo's `"setup"` in `projects.json` (a shell command, or `{"cmd", "timeout"}`; `""` = asked, none needed) runs once in
@@ -440,7 +430,7 @@ MergeGateTests, HwCheckoutMergeTests, CoreTreeTests, MergeHookTests, MergeHookEn
 ## Saved profiles of older releases (T478)
 Rule: every change opens a profile and database made by an older release without losing or breaking anything.
 Lives in: `tests/old_profiles/<tag>/` — `profile/` (every file of a profile made by the tag's own `bin/hw`, but `.cache/` and
-the database) and `hw.sql` (its dump), paths as `/saved`, one fixed timestamp, nothing personal (the tags have no `app/`);
+the database) and `hw.sql` (its dump), paths as `/saved`, one fixed timestamp, nothing personal;
 `tests/old_profiles/make.py <tag>` — builds the tag (`git archive`), runs its `first-run`, `repo add`, `task add`, `q add`,
 `q answer`, `log`, `configure`, `name --set`, adds the closed sessions no command makes, and refuses to write a file holding a
 machine path, an email or a term of the profile's public deny list.
@@ -454,15 +444,15 @@ model call; the builder of a task never takes its review or QA, a pin is kept un
 replaces `max_running`. A task keeps the mode it started in (`is_team_task`). Off: no teammate, no pick, `require_capacity` as
 before. The builder rule is the per-person twin of the author's-verdict refusals (`hwemployee.finish`, `hwgates.independent`),
 which are by hat and stay.
-Lives in: `bin/lib/hwteam.py` — the files, the rule, pins, memory text; `bin/lib/hw/team.py` — `team list|check|pick|pin|unpin|pins` (`pin` and `unpin` hold no coordinator lock: the app's Board writes them, T509; `pins --json` is the app's read, with `pick_for`'s outcome and reason per pin),
+Lives in: `bin/lib/hwteam.py` — the files, the rule, pins, memory text; `bin/lib/hw/team.py` — `team list|check|pick|pin|unpin|pins` (`pin` and `unpin` hold no coordinator lock, T509; `pins` shows `pick_for`'s outcome and reason per pin),
 `team_task`, `require_teammate` (a wait queues as a full house does: `hwconductor.TEAM_WAIT`, which `start_waiting` does not stop at),
-`teammate_model`, `tokens_this_month` (the text list's figure and `team list --json`'s `tokens_this_month`, with a row per task; the Team page's `compactTokens`, `usage()` in `team-view.ts` read it, T510); `bin/lib/hw/spawn.py: cmd_spawn, hat_kit` — the pick before `require_capacity`, her name
+`teammate_model`, `tokens_this_month` (the text list's figure); `bin/lib/hw/spawn.py: cmd_spawn, hat_kit` — the pick before `require_capacity`, her name
 (`<handle>-<hat>-t<id>`), model, effort, voice card and memory in the rules, the `sessions.teammate` column
 (`hwlib.SESSION_COLUMNS`); `bin/lib/hw/sessions.py: hat_intro` — her `skills:` list, told after the hat's own skills sentence (T499; told, not held: nothing refuses a skill outside it, and an empty list adds nothing); `cmd_spawn` makes her memory folder with `hwroster.ensure_memory_folder` after the pick and capacity checks (T499; a file written by hand has none); `bin/lib/hwconductor.py: fresh_session_args` — a replacement build is hers; `bin/lib/hw/reports.py:
 keep_notes` — her Learnings go into `team/<handle>/learnings.md`; `bin/lib/hw/configure.py` — `--team-mode`, the report and
-digest lines. The app gives a step to one teammate in the Board's task detail (T509): `app/src/main/pin-change.ts` (`changePin`: one `team pin|unpin` command, `readPins`: `team pins --json`; IPC `pin:change`, `pin:read`), `app/src/renderer/pin-model.ts` (`pinsShown`: a row per hat of `team list --json`'s `roles`, every teammate offered, the command's reason kept), `pin-words.ts`, the "Pins" section of `board-view.ts: detail`, read and redrawn by `inbox-view.ts`. Like the Team page it holds no team rule.
+digest lines.
 Find all: `grep -rn "teammate\|team_mode\|hwteam" bin docs`
-Checked by: `tests/test_hw_team.py` (`PinTests`, `PinReadTests`), `app/test/pin-change.test.ts`, `pin-model.test.ts`, `window-checks.ts` (Pins), `tests/test_hw_team_spawn.py`, `tests/test_hw_configure.py: TeamModeTests`,
+Checked by: `tests/test_hw_team.py` (`PinTests`, `PinReadTests`), `tests/test_hw_team_spawn.py`, `tests/test_hw_configure.py: TeamModeTests`,
 `tests/test_hw_conductor.py: TeamSessionTests`, `tests/test_hw_old_profiles.py: TeamAddedTests`
 
 ## Restarting a failed teammate session once, and parking a waiting one (T500)
@@ -480,53 +470,40 @@ Checked by: `tests/test_hw_team_restart.py`, `tests/test_e2e_team.py`, `tests/te
 ## The starter team on the first team-mode turn-on (T507)
 Rule: `configure --team-mode on` makes three Mid all-rounders (`hwroster.start_team`, names and colours from `propose`, each by `hire`)
 only when `hwroster.has_teammate_files` is false: no `team/*.md` of any status or validity and no entry in `team/.archive/`; a bare
-memory folder is no profile. All or none, made before `team_mode` is stored; the text answer gains one `starter team made:` line, `--json` none.
+memory folder is no profile. All or none, made before `team_mode` is stored; the text answer gains one `starter team made:` line.
 Lives in: `bin/lib/hwroster.py` (`has_teammate_files`, `start_team`, `STARTER_SIZE`), `bin/lib/hw/configure.py: cmd_configure`.
 Find all: `grep -rn "start_team\|has_teammate_files" bin tests docs`
 Checked by: `tests/test_hw_team_starter.py`, `tests/test_hw_configure.py: TeamModeTests`
 
 ## A teammate's voice (traits) and face (T505)
-Rule: a teammate may hold `traits:` (up to three of the eight in `hwvoice.TRAITS`, ticked in the dialog, never typed) and `face:`
-(a number the window draws; none: her letter on her colour); a picture of her own is `team/<handle>/face.png` in her memory
+Rule: a teammate may hold `traits:` (up to three of the eight in `hwvoice.TRAITS`, never free text) and `face:`
+(a number that picks a drawn face; no screen draws one today); a picture of her own is `team/<handle>/face.png` in her memory
 folder, so `archive` and `rehire` carry it. The voice card of a teammate with traits is made by `hwvoice.voice_card` and replaced
 whole by the next `--traits`; a file with card text and no `traits:` is written by hand, so `--traits` refuses it
-(`card_by_hand` in the JSON tells the dialog). `bin/hw` judges every picture (first bytes, square, 512 x 512, 300 KB:
-`hwface.check_picture`); the app only makes a centred 256 x 256 PNG of what the user picks and never loads a path (CSP): the main
-process adds `face_image` (a data URL) in place of each `face_file` of `team list --json`, `/workers.json` and the chat JSON
-(`face-image.ts: addFaceImages, withFaceImages`). A chat message keeps the name and colour it was said with, but its face is read
-when the chat is read (`hwchat.with_faces`). One module decides what a face is: `face-look.ts: faceLook` (picture, else drawing of
-the number, else letter); `face.ts: face` draws it on all three circles (sidebar, Team page, team chat).
+`bin/hw` judges every picture (first bytes, square, 512 x 512, 300 KB:
+`hwface.check_picture`). A chat message keeps the name and colour it was said with, but its face is read when the chat
+is read (`hwchat.with_faces`).
 Lives in: `bin/lib/hwvoice.py` (traits, card, proposal), `bin/lib/hwface.py` (number and picture checks, proposed block of six, `face_file`, `faces_of`; not in hwroster.py, which hwchat could not import without a cycle),
 `bin/lib/hwteam.py` (`traits`, `face` header keys), `bin/lib/hwroster.py` (`hire`, `amend`, `read_picture`,
-`replace_card`, `propose`), `bin/lib/hw/team.py` (the flags, `team_list` keys `traits`, `face`, `face_file`, `card_by_hand`,
-`trait_names`, `max_traits`), `bin/lib/hwchat.py`, `bin/lib/hw/board.py: teammate_shown`; the app: `app/src/main/face-image.ts`
-(`Pictures`, `addFaceImages`), `team-change.ts` (`voiceAndFace`), `main.ts` (`team:pick-face`), `app/src/renderer/face-look.ts`,
-`face.ts`, `roster-model.ts` (`voice`, `face` of the dialog), `roster-view.ts`, `team-model.ts`, `team-view.ts`, `app.css`.
-Find all: `grep -rn "face_image\|face_file\|faceLook\|hwvoice\|hwface\|card_by_hand" bin app/src docs`
-Checked by: `tests/test_hw_team_voice.py`, `tests/test_hw_chat.py: ThreadTests`, `tests/test_hw_board.py: WorkersTeammateTests`,
-`app/test/face.test.ts`, `face-image.test.ts`, `roster-model.test.ts` ("voice and face"), `team-change.test.ts`, `team-model.test.ts`,
-`app/test/window-checks.ts` (the real dialogs, the Team page, the sidebar)
+`replace_card`, `propose`), `bin/lib/hw/team.py` (the flags), `bin/lib/hwchat.py`.
+Find all: `grep -rn "face_image\|face_file\|faceLook\|hwvoice\|hwface\|card_by_hand" bin docs`
+Checked by: `tests/test_hw_team_voice.py`, `tests/test_hw_chat.py: ThreadTests`
 
 ## Hiring, editing and removing a teammate; the levels (T489)
-Rule: `bin/hw team propose|add|edit|remove|rehire` are the only writers of `profile/team/` (the Settings page runs them and
-copies none of their rules; `spawn` also makes the empty memory folder of a teammate written by hand, `ensure_memory_folder`); a teammate's file is replaced whole or not at all, a removed teammate and their memory move to
+Rule: `bin/hw team propose|add|edit|remove|rehire` are the only writers of `profile/team/` (`spawn` also makes the empty memory folder of a teammate written by hand, `ensure_memory_folder`); a teammate's file is replaced whole or not at all, a removed teammate and their memory move to
 `team/.archive/<handle>/` (at once if idle, else `status: leaving` until their last session closes: `team_sweep`, called by
 `cmd_close` and `team remove`), and a teammate with no `model`/`effort` of their own follows their seniority level, read at
 each step start: for each of model and effort, given to `spawn`, then the file's own, then the level's, then the step's.
 Levels are `configure --level junior|mid|senior`, stored as `levels` beside `steps` in the runtime's config file.
 Lives in: `bin/lib/hwroster.py` (the writes), `bin/lib/hwteam.py` (`teammate_from_text`, `slug_for`, `COLOUR`, `PROPOSED_NAMES`),
-`bin/lib/hw/team.py` (`team_propose|add|edit|remove|rehire`, `team_sweep`, `team_list`'s `former`, `roles`, `open_steps`,
-`last_active`, `level_model`, `level_effort`, `teammate_model`), `bin/lib/hw/settings.py: level_own_read` (the one level
-lookup; `level_own_choice` ends the command on a refused value, `level_problems` lists them for the JSON), `bin/lib/hw/configure.py` (`--level`, `levels` and `level_problems` in `configure --json`), `bin/lib/hw/sessions.py: cmd_close` (the
-sweep); the app: `app/src/main/team-change.ts`, `settings.ts` (`level` flag), `app/src/renderer/roster-model.ts`,
-`roster-view.ts`, `settings-model.ts` (`GROUPS` levels, `levelProblems`), `settings-view.ts`, `settings-words.ts`, `app.css`.
-Find all: `grep -rn "level_own_read\|level_own_choice\|level_problems\|team_sweep\|hwroster\|level_model\|PROPOSED_NAMES" bin app/src docs`
+`bin/lib/hw/team.py` (`team_propose|add|edit|remove|rehire`, `team_sweep`, `teammate_model`), `bin/lib/hw/settings.py: level_own_read` (the one level
+lookup; `level_own_choice` ends the command on a refused value), `bin/lib/hw/configure.py` (`--level`), `bin/lib/hw/sessions.py: cmd_close` (the
+sweep).
+Find all: `grep -rn "level_own_read\|level_own_choice\|level_problems\|team_sweep\|hwroster\|level_model\|PROPOSED_NAMES" bin docs`
 Checked by: `tests/test_hw_team_hiring.py`, `tests/test_hw_configure.py: ConfigureLevelsTests, StaleLevelTests`,
-`tests/test_hw_team_spawn.py: LevelFollowTests`, `app/test/roster-model.test.ts`, `levels.test.ts`, `team-change.test.ts`,
-`app/test/window-checks.ts` (the real dialogs)
+`tests/test_hw_team_spawn.py: LevelFollowTests`
 
-## The Skills group and the Advanced fold of the Settings page (T508)
-Rule: a teammate's own `skills:` line is set only by `bin/hw team edit <handle> --skills a,b` (`--clear skills` empties it; a name's shape is the only check, as in `teammate_from_text`). The page offers only `team list --json`'s `user_skills`: folders with a `SKILL.md` in `hwlib.USER_SKILLS` less every skill a hat follows (`hwemployee.user_level_skills`, from `skill_names()` and `AIDLC_HAT_SKILLS`); hat skills and a repository's own are never offered. A name in her file that is not offered is kept, shown as "also kept", written back unchanged. Levels moved into a collapsed Advanced fold under the group list (`GroupDefinition.advanced`); the roster dialog's own "Advanced" override is a different thing.
-Lives in: `bin/lib/hw/team.py` (`EDIT_FLAGS`, `CLEARABLE`, `user_skills`), `bin/lib/hwroster.py: amend` (`list_text`), `bin/lib/hwemployee.py: user_level_skills`; the app: `team-change.ts` (`skills` of an edit), `settings-model.ts` (`skillsRows`, `SKILLS`, `Apply` takes a team change too), `settings-view.ts` (`skillRows`, `fold`), `settings-words.ts`, `app.css`.
-Find all: `grep -rn "user_skills\|user_level_skills\|skillsRows\|foldOpen" bin app/src docs`
-Checked by: `tests/test_hw_team_hiring.py: EditSkillsTests`, `tests/test_hw_team.py: TeamListAsJson`, `app/test/skills-group.test.ts`, `team-change.test.ts`, `settings-model.test.ts`, `app/test/window-checks.ts` (`skillsSave`, `advancedFold`, `advancedKept`)
+## A teammate's own skills (T508)
+Rule: a teammate's own `skills:` line is set only by `bin/hw team edit <handle> --skills a,b` (`--clear skills` empties it; a name's shape is the only check, as in `teammate_from_text`).
+Lives in: `bin/lib/hw/team.py` (`EDIT_FLAGS`, `CLEARABLE`), `bin/lib/hwroster.py: amend` (`list_text`).
+Checked by: `tests/test_hw_team_hiring.py: EditSkillsTests`

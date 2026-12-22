@@ -1,7 +1,7 @@
-"""A teammate's face (T505): a number the app draws as a friendly face on her colour, or the user's own picture, kept as
+"""A teammate's face (T505): a number that picks a drawn face, or the user's own picture, kept as
 `team/<slug>/face.png` in her memory folder (so the archive and a re-hire carry it). Pure checks, like hwteam.py; the writes
-are in hwroster.py. The app makes every picture a 256 x 256 PNG first; here nothing else is accepted: no SVG (it can hold
-script), nothing that is not a PNG by its first bytes. docs/reference.md describes the limits."""
+are in hwroster.py. No SVG is accepted (it can hold script), nothing that is not a PNG by its first bytes.
+docs/reference.md describes the limits."""
 
 import struct
 

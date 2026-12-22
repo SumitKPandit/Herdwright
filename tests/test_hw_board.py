@@ -403,7 +403,7 @@ class BoardServerTests(BoardServerCase):
 
 
 class BoardOnlyItsPageTests(BoardServerCase):
-    """T525: the board serves its page, its data and its fonts, and nothing that was the desktop app's."""
+    """T525: the board serves its page, its data and its fonts, and nothing else."""
 
     def test_the_board_serves_only_its_page_data_and_fonts(self):
         self.settings({"plan_approval": True, "team_mode": True})

@@ -188,7 +188,7 @@ class HwTests(unittest.TestCase):
         self.assertEqual(self.z.read_lock()["agent_session"], "theirs")
 
     def hold_lock_without_a_pane(self, pid):
-        """The lock as a coordinator outside herdr (the desktop app's headless session) writes it: no pane."""
+        """The lock as a coordinator outside herdr (a headless session) writes it: no pane."""
         self.z.LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
         self.z.LOCK_PATH.write_text(json.dumps({"pane": None, "agent_session": "theirs", "pid": pid}))
 

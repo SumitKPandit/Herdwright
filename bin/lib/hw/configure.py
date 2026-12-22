@@ -380,7 +380,7 @@ def cmd_help(args):
                                      token total and expected tokens
   log <T|-> <text...> [kind=note]
   q add <T|-> <question...> [session=S] | q answer <Q> [--herdwright] <answer...> | q list (first lines) | q show <Q> (whole)
-  next                               the oldest item that needs the user, as the app's blocks (`relay` skill)
+  next                               the oldest item that needs the user, as blocks to paste (`relay` skill)
   brief <T> repo= base= branch= [hat=analyst] [force]
                                      scaffold the brief from the task, projects.json, repo notes and plan
                                      block; leaves <FILL: …> for the model, which spawn refuses. hat=analyst: the

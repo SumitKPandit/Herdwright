@@ -66,7 +66,9 @@ def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_p
     if hat in emp.AIDLC_HAT_SKILLS and hwlib.aidlc_skills(worktree):  # the lifecycle skills, held to Herdwright's contract
         rules += "\n" + (HW_HOME / "templates" / "aidlc-layer.md").read_text()
     if teammate:  # who she is: her voice card, after the rules every worker has
-        rules += "\n\n" + hwteam.rules_block(teammate, hwteammemory.working_memory(PROFILE_DIR, teammate.slug, task), hwchat.rules_text(hwlib.assistant_name(), chat))
+        rules += "\n\n" + hwteam.rules_block(
+            teammate, hwteammemory.working_memory(PROFILE_DIR, teammate.slug, task), hwchat.rules_text(hwlib.assistant_name(), chat)
+        )
     kit["rules"].write_text(rules)
     identity = {
         "HW_HAT": hat,
@@ -543,7 +545,17 @@ def cmd_spawn(args):
         except hwroster.RosterError as e:
             die(f"refused: {e}")
     kit, env = hat_kit(
-        hat, sid, agent, worktree, runtime, scratch, analyst_paths, plan, mate, hwchat.thread_text(conn, tid) if mate else "", f"{t['title']} {t['description'] or ''}"
+        hat,
+        sid,
+        agent,
+        worktree,
+        runtime,
+        scratch,
+        analyst_paths,
+        plan,
+        mate,
+        hwchat.thread_text(conn, tid) if mate else "",
+        f"{t['title']} {t['description'] or ''}",
     )
     if mate and len(hwteammemory.waiting_lines(PROFILE_DIR, mate.slug)) >= hwteammemory.FOLD_AFTER_LINES:
         team_fold_in_background(mate.slug)  # her step does not wait for it; a failed fold is tried again at the next start

@@ -38,6 +38,7 @@
     <link rel="preload" href="fonts/RedHatDisplay.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="site.css" />
     <script src="herd.js" defer></script>
+    <script src="copy.js" defer></script>
     <noscript
       ><style>
         .herd {
@@ -76,24 +77,23 @@
             <p class="lead" data-feature="one-coordinator">
               Stop babysitting terminals: one coordinator hands each task to its own Claude Code or OpenCode sessions.<!-- test: test_e2e_loop.py::Record.test_a_task_is_recorded; test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief; test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run -->
             </p>
-            <div class="actions">
-              <a class="btn btn--primary" href="https://github.com/SumitKPandit/Herdwright/releases/latest">Download for Mac</a>
+            <div class="command">
+              <code>git clone https://github.com/SumitKPandit/Herdwright.git ~/herdwright &amp;&amp; cd ~/herdwright &amp;&amp; bin/hw-setup</code>
+              <button class="btn btn--primary copy" type="button" aria-live="polite" hidden>Copy</button>
             </div>
             <p class="needs" data-feature="setup-check">
-              Mac with Apple silicon. Setup installs the rest.<!-- test: test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run; test_hw_setup.py::SetupCase.test_a_complete_machine_passes_and_gets_the_guard_hooks -->
+              Paste into Terminal on a Mac with git. Setup installs the rest.<!-- test: test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run; test_hw_setup.py::SetupCase.test_a_complete_machine_passes_and_gets_the_guard_hooks -->
             </p>
-            <p class="needs" data-feature="desktop-app">
-              Free and open source. Not notarised yet: the first time, right-click &gt; Open.<!-- test: test_app.py::AppSuite.test_the_apps_own_tests_pass; test_app.py::AppSuite.test_the_apps_types_check; test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text -->
-            </p>
+            <p class="needs">Free and open source.<!-- test: test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text --></p>
             <!-- Pawel's quote goes here, only once the user confirms Pawel agreed (T467 round 2). -->
           </div>
           <picture class="shot">
-            <source srcset="app-board-dark.png" media="(prefers-color-scheme: dark)" />
+            <source srcset="board-dark.png" media="(prefers-color-scheme: dark)" />
             <img
-              src="app-board-light.png"
+              src="board-light.png"
               width="1360"
-              height="860"
-              alt="The Herdwright desktop app: one item needs you, the workers running each task, and the board of tasks from backlog through planning, building, verifying and reviewing to done"
+              height="440"
+              alt="The Herdwright board in a browser: what needs you, above tasks from backlog through planning, building, verifying and reviewing to done"
             />
           </picture>
         </div>
@@ -104,29 +104,17 @@
       <section class="part part--band" id="see-it-all">
         <div class="container stack">
           <h2>See who needs you</h2>
-          <div class="side">
-            <ul class="rows">
-              <li data-feature="question-once">
-                <span class="icon icon--chat-bubble-question" aria-hidden="true"></span>A question reaches you once; your answer goes back in your words<!-- test: test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged; test_e2e_loop.py::Relay.test_an_answer_is_relayed_verbatim_and_recorded_and_a_working_worker_is_not_interrupted -->
-              </li>
-              <li data-feature="live-board">
-                <span class="icon icon--view-columns-3" aria-hidden="true"></span>A live board of every task, on your machine<!-- test: test_hw_board.py::BoardStartTests.test_start_starts_the_board_and_prints_its_link; test_hw_board.py::BoardServerTests.test_the_board_follows_each_write -->
-              </li>
-              <li data-feature="tokens">
-                <span class="icon icon--coins" aria-hidden="true"></span>Every task’s tokens, counted at no model call<!-- test: test_hw_tokens.py::TokenTests.test_status_reads_each_transcript_at_most_once -->
-              </li>
-            </ul>
-            <picture class="shot shot--side">
-              <source srcset="app-chat-dark.png" media="(prefers-color-scheme: dark)" />
-              <img
-                src="app-chat-light.png"
-                width="1360"
-                height="860"
-                loading="lazy"
-                alt="A worker's question in the app's conversation, with the recommended answer marked and a field for your own"
-              />
-            </picture>
-          </div>
+          <ul class="rows">
+            <li data-feature="question-once">
+              <span class="icon icon--chat-bubble-question" aria-hidden="true"></span>A question reaches you once; your answer goes back in your words<!-- test: test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged; test_e2e_loop.py::Relay.test_an_answer_is_relayed_verbatim_and_recorded_and_a_working_worker_is_not_interrupted -->
+            </li>
+            <li data-feature="live-board">
+              <span class="icon icon--view-columns-3" aria-hidden="true"></span>A live board of every task, on your machine<!-- test: test_hw_board.py::BoardStartTests.test_start_starts_the_board_and_prints_its_link; test_hw_board.py::BoardServerTests.test_the_board_follows_each_write -->
+            </li>
+            <li data-feature="tokens">
+              <span class="icon icon--coins" aria-hidden="true"></span>Every task’s tokens, counted at no model call<!-- test: test_hw_tokens.py::TokenTests.test_status_reads_each_transcript_at_most_once -->
+            </li>
+          </ul>
         </div>
       </section>
 
@@ -213,10 +201,11 @@
       <section class="part part--start" id="start">
         <div class="container stack stack--center">
           <h2>Hand it your next task</h2>
-          <div class="actions">
-            <a class="btn btn--primary" href="https://github.com/SumitKPandit/Herdwright/releases/latest">Download for Mac</a>
-            <a class="nav__link" href="https://github.com/SumitKPandit/Herdwright#start">Prefer the terminal?</a>
+          <div class="command">
+            <code>git clone https://github.com/SumitKPandit/Herdwright.git ~/herdwright &amp;&amp; cd ~/herdwright &amp;&amp; bin/hw-setup</code>
+            <button class="btn btn--primary copy" type="button" aria-live="polite" hidden>Copy</button>
           </div>
+          <a class="nav__link" href="https://github.com/SumitKPandit/Herdwright#start">After setup: start herdr, then Herdwright</a>
         </div>
       </section>
     </main>

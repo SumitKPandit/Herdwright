@@ -165,21 +165,20 @@ class ReadmeClaims(unittest.TestCase):
         readme = (HOME / "README.md").read_text()
         start = re.search(r"^## Start\b.*?(?=^## |\Z)", readme, re.M | re.S)
         self.assertIsNotNone(start, "a `## Start` section")
-        self.assertEqual(len(re.findall(r"^\d+\. ", start.group(0), re.M)), 3)  # exactly three steps
+        self.assertEqual(len(re.findall(r"^\d+\. ", start.group(0), re.M)), 2)  # exactly two steps
         recording = [block for _, block in blocks(readme) if "](docs/demo-script.md)" in block and re.search(r"<!--\s*note:[^>]*recording", block)]
         self.assertTrue(recording, "a recording slot: a block marked as a note about the recording, linking the script")
         places = [readme.find(PROMISE), readme.find("\n## What you will see\n"), start.start(), readme.find(recording[0]), readme.find("](docs/reference.md")]
         self.assertNotIn(-1, places)
         self.assertEqual(places, sorted(places))  # in this order
 
-    def test_the_front_page_leads_with_the_app_download(self):
+    def test_the_front_page_starts_in_a_terminal(self):
         readme = (HOME / "README.md").read_text()
         start = re.search(r"^## Start\b.*?(?=^## |\Z)", readme, re.M | re.S).group(0)
         steps = re.findall(r"^\d+\. .*?(?=^\d+\. |\Z)", start, re.M | re.S)
-        self.assertIn("https://github.com/SumitKPandit/Herdwright/releases/latest", steps[0], "step 1 downloads the app")
-        self.assertIn("right-click", steps[0].lower(), "and names the first-open step")
-        self.assertNotIn("git clone", steps[0])
-        self.assertIn("git clone", start, "the clone is the second path")
+        self.assertIn("git clone", steps[0], "step 1 is the one setup command")
+        self.assertIn("bin/hw-setup", steps[0])
+        self.assertNotIn("/releases", readme, "nothing links a download")
 
 
 if __name__ == "__main__":

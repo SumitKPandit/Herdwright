@@ -1,5 +1,5 @@
 /* Hallmark · shape: Narrative Workflow · genre: modern-minimal · theme: Furrow (deal 3/3, seed herdwright-developer-tool-one-f041·1f7ce7ef·2026-12-12·r0), the board's softened manila and its Blueprint dark (by request) · job: sign up · draw: fbe130
- * hero: stacked, one column (layout A, T474) · nav: full-width bar · footer: letter close · imagery: the app's own screenshots, Iconoir icons, the herd lanes · signature: the labelled herd in the hero, two lanes · furrow: manila (light), cyanotype (dark)
+ * hero: stacked, one column (layout A, T474) · nav: full-width bar · footer: letter close · imagery: the board's own screenshot, Iconoir icons, the herd lanes · signature: the labelled herd in the hero, two lanes · furrow: manila (light), cyanotype (dark)
  * axes: light/grotesk-sans/warm · posture: committed · contrast: pass · fold: pass · copy: verbatim · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H4 E4 S5 R4 V4 · weakest: R, motion in five places; each lane tells a different moment and all stop off screen */
 @import url("./tokens.css");
@@ -128,6 +128,7 @@ a {
   color: var(--color-ink);
   font-weight: 600;
   text-decoration: none;
+  cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition:
     background-color var(--dur-micro) var(--ease-out),
@@ -149,10 +150,23 @@ a {
     background: color-mix(in oklab, var(--color-accent) 88%, var(--color-ink));
   }
 }
-.actions {
+/* the setup command and its Copy button, which copy.js shows */
+.command {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-sm);
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm) var(--space-md);
+  max-width: 100%;
+  padding: var(--space-sm);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+}
+.command code {
+  min-width: 0;
+  padding-inline: var(--space-xs);
 }
 
 /* layout A (T474): one column, the text then its screenshot */
@@ -233,19 +247,6 @@ a {
 .part {
   padding-block: var(--space-3xl);
 }
-/* "See who needs you": the rows beside a smaller still */
-.side {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--gap-columns) var(--space-2xl);
-  align-items: center;
-}
-.side .rows {
-  grid-template-columns: minmax(0, 1fr);
-}
-.shot--side img {
-  max-width: calc(var(--shot-max) * 0.6);
-}
 .part--band {
   background: var(--color-paper-3);
 }
@@ -265,11 +266,6 @@ a {
 .stack--center {
   justify-items: center;
   text-align: center;
-}
-.stack--center .actions {
-  justify-content: center;
-  align-items: center;
-  gap: var(--space-lg);
 }
 
 /* Iconoir (docs/icons/LICENSE), drawn in the text colour through a mask */
@@ -402,8 +398,7 @@ a {
 @media (max-width: 40rem) {
   .rows,
   .roles,
-  .faq,
-  .side {
+  .faq {
     grid-template-columns: minmax(0, 1fr);
   }
   .rows li {

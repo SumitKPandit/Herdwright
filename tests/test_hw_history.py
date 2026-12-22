@@ -68,7 +68,10 @@ class Fixture:
 
     def session(self, sid, task, hat, runtime_id, created="2026-11-01 09:00", model=None, runtime="claude", worktree=None, scratch=None):
         conn = sqlite3.connect(self.db)
-        conn.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?)", (sid, task, f"{hat}-t{task}", hat, model, runtime_id, created, created, runtime, worktree, scratch))
+        conn.execute(
+            "INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (sid, task, f"{hat}-t{task}", hat, model, runtime_id, created, created, runtime, worktree, scratch),
+        )
         conn.commit()
         conn.close()
 

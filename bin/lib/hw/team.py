@@ -268,7 +268,9 @@ def team_pins():
     pins = []
     if hwlib.team_mode_on():
         conn = db()
-        pinned = conn.execute("SELECT DISTINCT task_id FROM events e JOIN tasks t ON t.id=e.task_id WHERE e.kind='pin' AND t.status NOT IN ('done','cancelled') ORDER BY task_id")
+        pinned = conn.execute(
+            "SELECT DISTINCT task_id FROM events e JOIN tasks t ON t.id=e.task_id WHERE e.kind='pin' AND t.status NOT IN ('done','cancelled') ORDER BY task_id"
+        )
         for tid in [r["task_id"] for r in pinned]:
             for hat, slug in sorted(team_facts(conn, tid)[1].items()):
                 pick = pick_for(conn, tid, hat)

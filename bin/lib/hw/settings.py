@@ -98,7 +98,9 @@ def level_own_choice(runtime, level):
     chosen, problems = level_own_read(runtime, level)
     if problems:
         key = problems[0]["key"]
-        die(f"{MODEL_CONFIG[runtime][0]}, level {level}: {problems[0]['problem']}. Set it with `bin/hw configure --level {level} --{key} <{key}>`, or `--clear {key}`.")
+        die(
+            f"{MODEL_CONFIG[runtime][0]}, level {level}: {problems[0]['problem']}. Set it with `bin/hw configure --level {level} --{key} <{key}>`, or `--clear {key}`."
+        )
     return chosen
 
 
