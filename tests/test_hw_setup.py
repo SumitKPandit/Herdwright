@@ -70,6 +70,7 @@ esac
 FAKE_OPENCODE = """#!/bin/sh
 case "$1 $2" in
   "auth login") echo "opencode $*" >> "$FAKE_LOG"; [ -z "$FAKE_LOGIN_FAILS" ];;
+  "auth list") echo "${FAKE_LOGINS:-[]}";;
   *) echo 'opencode v9.9.9 (fake)';;
 esac
 """
@@ -226,8 +227,7 @@ class SetupCase(unittest.TestCase):
             self.assertIn(line, reference)  # each runtime's macOS line, word for word as the reference gives it
         self.assertRegex(
             r.stdout,
-            r"(?m)^MISSING +the runtime: Neither Claude Code nor OpenCode is installed, and an install uses one\. "
-            r"Choose it: bin/hw-setup --runtime claude\|opencode$",
+            r"(?m)^MISSING +the runtime: Neither Claude Code nor OpenCode is installed: install one with a line above$",
         )
 
     def test_elsewhere_a_missing_tool_points_to_its_site(self):
@@ -259,9 +259,11 @@ class SetupCase(unittest.TestCase):
         r = self.setup(runtimes=("opencode",))
         self.assertRegex(r.stdout, rf'(?m)^runtime +opencode \(the only one installed; "runtime" in {path}\)$')
         self.assertEqual(json.loads(path.read_text()), {"guard": {"protected": ["main"]}, "runtime": "opencode"})
-        r = self.setup(runtimes=("claude",))  # set once, it is the user's: a later run does not change it
+        r = self.setup(runtimes=RUNTIMES)  # set once, it is the user's: a later run does not change it
         self.assertRegex(r.stdout, r"(?m)^runtime +opencode \(as stored; ")
-        self.assertEqual(json.loads(path.read_text())["runtime"], "opencode")
+        r = self.setup(runtimes=("claude",))  # until it is gone: a stored runtime that is not installed traps nobody
+        self.assertRegex(r.stdout, r"(?m)^runtime +claude \(the only one installed; ")
+        self.assertEqual(json.loads(path.read_text())["runtime"], "claude")
 
     def test_with_both_runtimes_installed_it_asks_in_a_terminal_which_one_and_stores_the_answer(self):
         path = self.profile_settings({"assistant_name": "Ada"})
@@ -390,7 +392,7 @@ class SetupCase(unittest.TestCase):
                 self.assertRegex(r.stdout, rf"(?m)^FAILED +{runtime} \(exit 22\): curl -fsSL {re.escape(line)} \| bash$")
 
     def test_an_unknown_runtime_answer_is_said_and_installs_nothing(self):
-        r = self.in_a_terminal("Claude\n\n", runtimes=())  # the second Enter: bin/hw runtime asks
+        r = self.in_a_terminal("Claude\n", runtimes=())
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertRegex(r.stdout, r"(?m)^ +no runtime chosen: install one with a line above$")
         self.assertEqual(self.installs(), [])
@@ -430,8 +432,20 @@ class SetupCase(unittest.TestCase):
                 again = self.in_a_terminal("y\n", missing=["herdr"])  # the same terminal: its PATH still lacks the folder
                 self.assertNotIn("added", again.stdout)
                 self.assertEqual(zprofile.read_text(), kept + line)
+        (local / "claude").symlink_to(self.fakes() / "claude")  # there before this run, which installs nothing
+        for name in ("herdr", "claude"):
+            with self.subTest(already_there=name):
+                zprofile.unlink()
+                if name == "claude":
+                    (local / "herdr").unlink()
+                else:
+                    (local / "claude").rename(self.root / "claude.aside")
+                r = self.in_a_terminal("", missing=[name], runtimes=() if name == "claude" else ("claude",))
+                self.assertEqual((r.returncode, zprofile.read_text()), (0, line), r.stdout)
+                if name == "herdr":
+                    (self.root / "claude.aside").rename(local / "claude")
+        (local / "claude").unlink()
         zprofile.write_text("x\n")
-        (local / "herdr").unlink()
         r = self.in_a_terminal("y\n", missing=["herdr"], off_path=["herdr"], elsewhere_dir=local, extra_path=[local])
         self.assertEqual((r.returncode, zprofile.read_text()), (0, "x\n"), r.stdout)
 
@@ -467,6 +481,20 @@ class SetupCase(unittest.TestCase):
         r = self.in_a_terminal("opencode\ny\n", runtimes=())
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertRegex(r.stdout, r"(?m)^MISSING +OpenCode login\n +left for you: opencode auth login$")
+
+    def test_until_there_is_a_profile_an_opencode_without_a_login_is_offered_it_again_and_never_blocks(self):
+        def run(**env):
+            self.log.unlink(missing_ok=True)
+            self.env |= {"FAKE_LOGIN_FAILS": "", "FAKE_LOGINS": ""} | env
+            r = self.in_a_terminal("", runtimes=("opencode",))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            return self.installs()
+
+        self.assertEqual(run(), ["opencode auth login"])
+        self.assertEqual(run(FAKE_LOGIN_FAILS="1"), ["opencode auth login"])  # free and config-file models need none
+        self.assertEqual(run(FAKE_LOGINS='[{"id": "anthropic"}]'), [])
+        self.profile_settings({"assistant_name": "Ada"})
+        self.assertEqual(run(), [])  # set up: a run over it asks nothing
 
     def test_start_opens_herdwright_only_after_a_clean_run(self):
         calls = lambda: json.loads((self.root / "state.json").read_text())["calls"] if (self.root / "state.json").exists() else []

@@ -23,15 +23,18 @@ from _e2e import FAKES, clean_env, store
 HOME = Path(__file__).resolve().parents[1]
 SCRIPT = HOME / "docs" / "install.sh"
 UPSTREAM = "https://github.com/SumitKPandit/Herdwright.git"
-SHELL_TOOLS = ("dirname", "head", "env", "sh", "bash", "grep", "tail", "git", "python3")
+SHELL_TOOLS = ("dirname", "head", "env", "sh", "bash", "grep", "tail", "git", "python3", "ps", "tr", "tty")
 HERDR = "curl -fsSL https://herdr.dev/install.sh"
 AGAIN = "run the same command again"
 SECONDS = 60  # one run of the script: past this it is killed, with everything it started, and the test fails
 # the runtime, as the coordinator's pane runs it: what it was started with, and where
 FAKE_RUNTIME = """#!/bin/sh
-case "$1" in
-  --version) echo '9.9.9 (fake)';;
-  auth) echo "opencode $*" >> "$FAKE_LOG";;
+# Like the real ones on macOS, it cannot take keys from /dev/tty: the terminal must come by its own name.
+[ "$1" = --version ] && { echo '9.9.9 (fake)'; exit; }
+[ "$(tty)" = /dev/tty ] && exit 1
+case "$1 $2" in
+  "auth login") echo "opencode $*" >> "$FAKE_LOG";;
+  "auth list") echo "${FAKE_LOGINS:-[]}";;
   *) echo "$PWD: $*" >> "$FAKE_STARTED";;
 esac
 """
@@ -187,7 +190,7 @@ class InstallCase(unittest.TestCase):
             with self.subTest(have):
                 shutil.rmtree(self.checkout, ignore_errors=True)
                 (self.root / "calls.log").unlink(missing_ok=True)
-                r = self.run_script(typed, have=have)
+                r = self.run_script(typed, have=have, env={"FAKE_LOGINS": '[{"id": "anthropic"}]'})
                 self.opened(r)
                 self.assertEqual(self.installs(), installed)
                 self.assertEqual("Which runtime" in r.stderr, not {"claude", "opencode"} & set(have))
@@ -208,6 +211,20 @@ class InstallCase(unittest.TestCase):
         self.assertEqual((self.git("rev-parse", "HEAD"), (profile / "profile.md").read_bytes()), (head, b"# Mine"))
         self.assertNotIn(["workspace", "create"], [c[:2] for c in self.herdr_calls()])
         self.assertEqual(self.herdr_calls()[-1], [])
+
+    def test_pasted_in_a_herdr_pane_claude_code_starts_there_and_gets_the_terminal(self):
+        r = self.run_script(have=("herdr", "claude"), env={"HERDR_PANE_ID": "1"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.lines("started.log"), [f"{self.checkout}: Hello"])
+
+    def test_after_a_declined_or_failed_install_the_next_run_may_choose_the_other_runtime(self):
+        for first, env in (("claude\nn\n", {}), ("claude\ny\n", {"FAKE_FAIL": "claude"})):
+            with self.subTest(first):
+                shutil.rmtree(self.checkout, ignore_errors=True)
+                r = self.run_script(first, env=env, have=("herdr",))
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(AGAIN, r.stdout.splitlines()[-1])
+                self.assertEqual(self.opened(self.run_script("opencode\ny\n", have=("herdr",))), f"{self.checkout}/bin/hw coordinator --greet")
 
     def test_something_else_at_the_folder_is_named_and_left_alone(self):
         for make in (lambda: self.checkout.write_text("mine"), lambda: (self.checkout / "notes").mkdir(parents=True)):
@@ -238,7 +255,7 @@ class InstallCase(unittest.TestCase):
             self.assertEqual(self.herdr_calls(), [])
 
         with self.subTest("n at the question"):
-            last(self.run_script("claude\nn\n\n"), AGAIN)
+            last(self.run_script("claude\nn\n"), AGAIN)
         with self.subTest("a failed installer"):
             last(self.run_script("claude\ny\n", env={"FAKE_FAIL": "herdr"}), AGAIN)
         with self.subTest("Apple's dialog closed"):

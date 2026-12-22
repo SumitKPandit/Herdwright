@@ -197,11 +197,12 @@ By hand (on Linux, or to choose each step):
 1. Install the tools above and log in to your runtime. On macOS, setup (step 2) does this for you after one `y`: it runs
    the commands below for what is missing, and waits for Apple's installer. herdr and Claude Code install into
    `~/.local/bin`; when that is not on your PATH, setup adds one line to `~/.zprofile` and says so. It runs
-   `opencode auth login` after installing OpenCode; Claude Code asks for its login when it starts. When git has no name
+   `opencode auth login` after installing OpenCode, and offers it again while OpenCode lists no login and there is no
+   profile yet; Claude Code asks for its login when it starts. When git has no name
    or email, setup asks for each once. `gh` and Homebrew wait until your first pull request: `bin/hw-setup --github`
    installs them and runs `gh auth login`. The commands below are the ones each tool's own site gives for macOS; the
    version in brackets is the one Herdwright was tested with.
-   <!-- test: test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_setup.py::SetupCase.test_a_no_installs_nothing_and_names_each_install_line; test_hw_setup.py::SetupCase.test_herdr_and_claude_are_found_in_later_terminals_through_one_line_in_zprofile; test_hw_setup.py::SetupCase.test_with_no_runtime_it_asks_which_to_install_installs_it_and_logs_opencode_in; test_hw_setup.py::SetupCase.test_git_name_and_email_are_asked_for_only_when_git_has_none; test_hw_setup.py::SetupCase.test_github_installs_gh_and_homebrew_under_one_yes_then_logs_in -->
+   <!-- test: test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_setup.py::SetupCase.test_a_no_installs_nothing_and_names_each_install_line; test_hw_setup.py::SetupCase.test_herdr_and_claude_are_found_in_later_terminals_through_one_line_in_zprofile; test_hw_setup.py::SetupCase.test_with_no_runtime_it_asks_which_to_install_installs_it_and_logs_opencode_in; test_hw_setup.py::SetupCase.test_git_name_and_email_are_asked_for_only_when_git_has_none; test_hw_setup.py::SetupCase.test_github_installs_gh_and_homebrew_under_one_yes_then_logs_in; test_hw_setup.py::SetupCase.test_until_there_is_a_profile_an_opencode_without_a_login_is_offered_it_again_and_never_blocks -->
    - herdr (0.9.5): `curl -fsSL https://herdr.dev/install.sh | sh` ([herdr.dev](https://herdr.dev))
    - Claude Code (2.1.322): `curl -fsSL https://claude.ai/install.sh | bash`, then run `claude` once to log in
      ([setup](https://code.claude.com/docs/en/setup)); or OpenCode (v2.2.7):
@@ -220,7 +221,7 @@ By hand (on Linux, or to choose each step):
    <!-- test: test_hw_setup.py::SetupCase.test_with_both_runtimes_and_no_answer_nothing_is_chosen_and_the_run_fails_until_one_is_named -->
 3. Read what setup printed. It checks the tools (on macOS, in a terminal, installing what is missing after one `y`),
    says `later` for `gh` or its login when only pull requests still need it, installs Herdwright's git guard hooks in this
-   clone, and settles the runtime: the one that is installed. With neither installed it asks, in a terminal on macOS,
+   clone, and settles the runtime: one that is installed, never one that is not. With neither installed it asks, in a terminal on macOS,
    which one to install; with both it asks which one you use; outside a terminal it tells you to run
    `bin/hw-setup --runtime claude|opencode`. Do what it lists as `left for you` (`opencode auth login`)
    and run it again; a run with nothing missing asks nothing and changes nothing.

@@ -104,27 +104,33 @@ class RuntimeTests(CoordinatorCase):
         sid = self.spawn("qa")
         self.assertEqual((self.session(sid)["model"], self.server.calls), ("claude-opus-5-5", []))
 
-    def test_choosing_the_runtime_stores_the_one_installed_and_leaves_both_or_neither_to_the_user(self):
+    def test_choosing_the_runtime_stores_only_one_that_is_installed_and_leaves_both_to_the_user(self):
         path = self.profile / "config" / "settings.json"
-        for programs, found in ((("claude", "opencode"), "Claude Code and OpenCode are both installed"), ((), "Neither Claude Code nor OpenCode is installed")):
-            self.settings({"worker": {"deny_tools": ["x"]}})
-            with self.installed(*programs):  # no terminal here: nobody to ask
-                self.dies(lambda: self.z.cmd_runtime(["--choose"]))
-            self.assertIn(f"MISSING  the runtime: {found}, and an install uses one. Choose it: bin/hw-setup --runtime claude|opencode", self.output.getvalue())
-            self.assertNotIn("runtime", json.loads(path.read_text()))
-            with self.installed(*programs), patch.object(self.z, "ask_user", return_value="opencode") as ask:
-                self.z.cmd_runtime(["--choose"])
-            self.assertEqual(ask.call_args.args, (f"{found}, and an install uses one. Which one (claude or opencode)?",))
-            self.assertEqual(json.loads(path.read_text()), {"worker": {"deny_tools": ["x"]}, "runtime": "opencode"})
+        both, found = ("claude", "opencode"), "Claude Code and OpenCode are both installed"
+        self.settings({"worker": {"deny_tools": ["x"]}})
+        with self.installed(*both):  # no terminal here: nobody to ask
+            self.dies(lambda: self.z.cmd_runtime(["--choose"]))
+        self.assertIn(f"MISSING  the runtime: {found}, and an install uses one. Choose it: bin/hw-setup --runtime claude|opencode", self.output.getvalue())
+        with self.installed(), patch.object(self.z, "ask_user") as ask:  # nothing to choose from: no question
+            self.dies(lambda: self.z.cmd_runtime(["--choose"]), "MISSING  the runtime: Neither Claude Code nor OpenCode is installed")
+        ask.assert_not_called()
+        self.assertNotIn("runtime", json.loads(path.read_text()))
+        with self.installed(*both), patch.object(self.z, "ask_user", return_value="opencode") as ask:
+            self.z.cmd_runtime(["--choose"])
+        self.assertEqual(ask.call_args.args, (f"{found}, and an install uses one. Which one (claude or opencode)?",))
+        self.assertEqual(json.loads(path.read_text()), {"worker": {"deny_tools": ["x"]}, "runtime": "opencode"})
         self.settings({})
         with self.installed("opencode"):
             self.z.cmd_runtime(["--choose"])
         self.assertEqual(json.loads(path.read_text()), {"runtime": "opencode"})
-        with self.installed("claude"):  # set once, it is the user's
+        with self.installed(*both):  # set once, it is the user's
             self.z.cmd_runtime(["--choose"])
         self.assertEqual(json.loads(path.read_text()), {"runtime": "opencode"})
-        with self.installed("opencode"):  # until they name another
-            self.z.cmd_runtime(["--choose", "claude"])
+        with self.installed("claude"):  # until it is gone: a stored runtime that is not installed traps nobody
+            self.z.cmd_runtime(["--choose"])
+        self.assertEqual(json.loads(path.read_text()), {"runtime": "claude"})
+        with self.installed("claude"):  # and one that is not installed is never stored, even when named
+            self.dies(lambda: self.z.cmd_runtime(["--choose", "opencode"]), "MISSING  the runtime: opencode is not installed")
             self.dies(lambda: self.z.cmd_runtime(["--choose", "pi"]), "'pi' is not a runtime: claude or opencode")
         self.assertEqual(json.loads(path.read_text()), {"runtime": "claude"})
 

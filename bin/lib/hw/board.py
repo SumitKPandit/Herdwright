@@ -440,26 +440,34 @@ def choose_opencode_model():
 def cmd_runtime(args):
     """runtime [--choose [claude|opencode]] — print the runtime this install uses (`runtime` in the profile's
     config/settings.json). --choose (bin/hw-setup) settles and stores it: the one named, else the one already stored,
-    else the only one installed. With both or neither installed the choice is the user's: asked in a terminal, and
-    without an answer nothing is stored and the command exits 1."""
+    else the only one installed. Only an installed one is ever stored or kept. With both installed the choice is the
+    user's: asked in a terminal; without an answer, or with neither installed, nothing is stored and it exits 1."""
     if args[:1] != ["--choose"]:
         print(install_runtime())
         return
     path = PROFILE_DIR / "config" / "settings.json"
     stored = hwlib.settings().get("runtime")
-    runtime, why = (args[1], "as given") if args[1:] else (stored, "as stored") if stored else (None, None)
-    if not runtime:
-        installed = [r for r in RUNTIMES if shutil.which(r)]
-        found = ("Claude Code and OpenCode are both installed" if installed else "Neither Claude Code nor OpenCode is installed") + ", and an install uses one"
-        if len(installed) == 1:
-            runtime, why = installed[0], "the only one installed"
-        elif not (runtime := ask_user(f"{found}. Which one (claude or opencode)?")):
+    installed = [r for r in RUNTIMES if shutil.which(r)]
+    if named := args[1:]:
+        runtime, why = named[0], "as given"
+    elif stored in installed or stored and stored not in RUNTIMES:  # a word that is no runtime is said below
+        runtime, why = stored, "as stored"
+    elif len(installed) == 1:
+        runtime, why = installed[0], "the only one installed"
+    elif not installed:
+        print("MISSING  the runtime: Neither Claude Code nor OpenCode is installed: install one with a line above")
+        sys.exit(1)
+    else:
+        found = "Claude Code and OpenCode are both installed, and an install uses one"
+        if not (runtime := ask_user(f"{found}. Which one (claude or opencode)?")):
             print(f"MISSING  the runtime: {found}. Choose it: bin/hw-setup --runtime claude|opencode")
             sys.exit(1)
-        else:
-            why = "your answer"
+        why = "your answer"
     if runtime not in RUNTIMES:
         die(f"'{runtime}' is not a runtime: {' or '.join(RUNTIMES)}")
+    if runtime not in installed:
+        print(f"MISSING  the runtime: {runtime} is not installed")
+        sys.exit(1)
     derived = why == "the only one installed" and not (PROFILE_DIR / "profile.md").exists()  # nothing to keep before a profile
     if runtime != stored and not derived:
         store_config(path, {"runtime": runtime})

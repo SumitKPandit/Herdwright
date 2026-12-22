@@ -13,7 +13,8 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
   second one refuses; only `--session <name>` gives a separate socket (seen on 0.9.5, T441).
 - The one pasted command: `docs/install.sh` (served as `https://hw.sumitkpandit.com/install.sh` once published) gets
   Apple's tools and the code into `~/herdwright`, then `bin/hw-setup --start`, which ends in `bin/hw open`. Its questions
-  come from `/dev/tty`; `tests/test_hw_install.py` runs it for real, and reads the pty it gives it (unread output keeps
+  come from the terminal by its device name (`/dev/ttysNNN`): Claude Code and OpenCode cannot watch `/dev/tty` on macOS
+  (kqueue); `tests/test_hw_install.py` runs it for real, and reads the pty it gives it (unread output keeps
   macOS from ending the terminal's session leader: the run hangs past any signal).
 - Claude Code or OpenCode, the runtime of the coordinator and its workers (`runtime` in the profile's `config/settings.json`): `bin/lib/hw/spawn.py` (`claude_launch`, `start_opencode`).
 - `caffeinate` (macOS): only `bin/lib/hwawake.py` runs it. The watcher (`cmd_watch`) asks `Awake.keep(any session `running`)` at every look; the hold is `caffeinate -i -w <watcher pid>`, so it ends with the watcher even on `kill -9`, and `Awake` also ends it at exit, SIGTERM and SIGHUP. No tool or another system: one "KEEP AWAKE" event, told once (`alerts["keep_awake"]`). `tests/_load.py` replaces `Awake.keep` so no unit test holds the real computer awake; the e2e world has a fake `tests/fakes/bin/caffeinate` (`World.without` takes the tool away).

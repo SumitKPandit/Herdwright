@@ -10,11 +10,12 @@ while [ $# -gt 0 ]; do
       echo "the line that installs each missing one; on macOS, in a terminal, it asks once and installs what is missing"
       echo "(with no runtime it asks which one), waiting for Apple's installer, and logs OpenCode in when it installed it."
       echo "Elsewhere, or without a terminal, it only prints the lines. It installs its git guard hooks"
-      echo "(core.hooksPath=hooks) and settle the runtime the install uses: the one that is installed; with both or"
-      echo "neither installed it asks (in a terminal), or takes it from --runtime. With a profile it also asks once,"
+      echo "(core.hooksPath=hooks) and settle the runtime the install uses: an installed one; with both installed it"
+      echo "asks (in a terminal), or takes it from --runtime. With a profile it also asks once,"
       echo "in a terminal, what to call the assistant. It asks nothing about models: sessions run on the runtime's own"
       echo "default until you tell the assistant otherwise (bin/hw configure). Safe to re-run; what is set stays."
-      echo "In a terminal it asks for git's name and email when git has none."
+      echo "In a terminal it asks for git's name and email when git has none, and until there is a profile it offers"
+      echo "OpenCode's login again while OpenCode lists none."
       echo "GitHub waits until a pull request needs it: --github installs gh (with Homebrew) and runs gh auth login."
       echo "--start then opens Herdwright in herdr (bin/hw open)."
       echo "  hw-setup [--runtime claude|opencode] [--start] | --github"
@@ -128,8 +129,8 @@ install_tool() {
     fi
   elif found "$1"; then
     echo "ok       $name"
-    case "$1" in herdr|claude) [ -x "$HOME/.local/bin/$1" ] && add_to_zprofile;; esac
     if [ "$1" = opencode ]; then
+      login_offered=1
       echo "         log in to your model provider (opencode auth login)"
       opencode auth login || { echo "MISSING  OpenCode login"; echo "         left for you: opencode auth login"; login_missing=1; }
     fi
@@ -141,6 +142,7 @@ install_tool() {
 missing=0
 todo=
 login_missing=
+login_offered=
 for tool in $tools; do
   if present "$tool"; then
     echo "ok       $tool"
@@ -194,6 +196,8 @@ if [ -n "$asking" ] && [ -n "$todo" ]; then
       if tools_missing || [ -n "$login_missing" ]; then missing=1; else missing=0; fi;;
   esac
 fi
+# Installed by this run or before it: without the line a later terminal does not find them.
+if [ -n "$asking" ] && { [ -x "$HOME/.local/bin/herdr" ] || [ -x "$HOME/.local/bin/claude" ]; }; then add_to_zprofile; fi
 if [ -n "$github" ]; then
   present gh || exit 1
   gh auth status >/dev/null 2>&1 || { [ -t 0 ] && gh auth login; }
@@ -240,6 +244,13 @@ profile="${HW_PROFILE_DIR:-$PWD/profile}"  # where bin/hw looks for it
 if present python3; then
   # shellcheck disable=SC2086  # $chosen is empty or one word: empty must pass no argument
   HW_PROFILE_DIR="$profile" bin/hw runtime --choose $chosen || missing=1
+fi
+# Until Herdwright has a profile, an OpenCode login that failed or was skipped is offered again. Never a stop: free
+# models and providers set in OpenCode's config file work with none listed.
+if [ -n "$asking" ] && [ -z "$login_offered" ] && [ ! -f "$profile/profile.md" ] && present python3 &&
+  [ "$(HW_PROFILE_DIR="$profile" bin/hw runtime)" = opencode ] && [ "$(opencode auth list --format json --standalone 2>/dev/null)" = '[]' ]; then
+  echo "         OpenCode has no provider login yet (opencode auth login)"
+  opencode auth login || echo "later    OpenCode login: opencode auth login"
 fi
 if [ -f "$profile/profile.md" ]; then
   echo "ok       profile present at $profile (branch: $(git branch --show-current))"

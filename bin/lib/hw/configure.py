@@ -262,17 +262,20 @@ def cmd_start(args, from_hook=False):
     if hwlib.plan_approval():
         out.append("plan approval: on (a build waits for the user's approval of its plan)")
     watcher = watcher_alive()
-    if holds_lock():  # the long-lived watcher runs for as long as there is a Herdwright, whatever its turns do
-        pid = arm_watcher()
+    running = conn.execute("SELECT COUNT(*) FROM sessions WHERE status IN ('running','waiting_user')").fetchone()[0]
+    if record and holds_lock():  # OpenCode has no Stop hook to re-arm a watcher after each turn: one long-lived watcher
+        started = None if watcher else arm_watcher()
         out.append(
-            f"watcher: alive, pid {pid}"
-            if pid and pid == watcher
-            else f"watcher: was NOT RUNNING; started now, pid {pid}"
-            if pid
+            f"watcher: alive, pid {watcher}"
+            if watcher
+            else f"watcher: was NOT RUNNING; started now, pid {started}"
+            if started
             else f"watcher: NOT RUNNING and it did not start: read {PROFILE_DIR / '.cache' / 'watch.log'}"
         )
     else:
-        out.append(f"watcher: {'alive, pid ' + str(watcher) if watcher else 'NOT RUNNING'}")
+        out.append(
+            f"watcher: {'alive, pid ' + str(watcher) if watcher else 'NOT RUNNING' + ('; the Stop hook arms it at the end of this turn' if running and runtime == 'claude' else '')}"
+        )
     if holds_lock():  # the active Herdwright starts the board, as it does the watcher
         out.append(board_line())
     out.append(context_line())
@@ -360,7 +363,7 @@ def cmd_help(args):
                                      start); search: ranked, over every topic; fold: one earlier session's short-term
                                      file, which start runs. A topic unused for many folds leaves the index (still
                                      found by search); show and search count as use
-  hook arm | stop-guard | turn-start Claude hooks (.claude/settings.json): tokenless wake of the coordinator, a turn-end
+  hook arm | stop-guard | turn-start Claude hooks (.claude/settings.json): tokenless watcher re-arm, a turn-end
                                      guard and a turn-start mark; act only in the session holding the lock
   hook session-start [manual] [n]    Claude hook of a session's start: runs `start` itself; with n it prints the
                                      n-th start-of-session file, with manual n the manual's n-th part. Nothing in a
@@ -369,11 +372,10 @@ def cmd_help(args):
                                      read); un-acked ones are shown again (up to 3 times) and always by `start`
   closed-work-check                  the once-a-day look at closed sessions' worktrees (`start` and the watcher start
                                      it in the background): unlanded work found there becomes one wake event
-  watch [interval-seconds] [--once | --daemon | --keep]
+  watch [interval-seconds] [--once | --daemon]
                                      run under Monitor, or `watch --once` as a background shell: exits after the first
-                                     event(s). --daemon: long-lived, wakes the coordinator for each event. --keep
-                                     (`start` and the hooks run it): has a --daemon watcher run, and holds the computer
-                                     awake while there is work
+                                     event(s). --daemon (OpenCode; `start` runs it): long-lived, wakes the coordinator's
+                                     session through its server for each event and keeps the receipt
   doctor [--quiet]                   check the always-loaded context budget (2500 words; context_budget_words in
                                      config/settings.json); exits 1 when over. The pre-commit hook runs it
   tidy | tidy apply <n> ...          numbered proposals to drop duplicate lines, always-loaded lines citing a
@@ -401,7 +403,7 @@ def cmd_help(args):
                                      that proves the guard (Claude Code: start `claude` in Herdwright's home)
   runtime [--choose [claude|opencode]]
                                      the runtime this install uses (`runtime` in config/settings.json); --choose
-                                     (hw-setup) stores it, asking in a terminal when both or neither are installed
+                                     (hw-setup) stores an installed one, asking in a terminal when both are installed
   configure [--step S] [--model M] [--effort E | --variant V] [--max-sessions N] [--plan-approval on|off]
             [--clear <key>]…
                                      show, set or clear the model, its effort (Claude Code) or variant (OpenCode) and
