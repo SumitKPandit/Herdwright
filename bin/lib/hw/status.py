@@ -337,7 +337,7 @@ def question_line(q, width=200):
     return first + (" …" if len(lines) > 1 or len(lines[0]) > width else "")
 
 
-OPTION_PART = re.compile(r"^([*-])\s+(.+?)(?::\s+(.+))?$")  # the chat's rule: app/src/main/reply.ts, question
+OPTION_PART = re.compile(r"^([*-])\s+(.+?)(?::\s+(.+))?$")  # one option of a question: `* Label: why`
 
 
 def question_parts(text):
@@ -436,12 +436,9 @@ def board_data(conn):
         columns[name].append(board_card(conn, t, marks))
     done = conn.execute("SELECT * FROM tasks WHERE status='done' ORDER BY updated_at DESC, id DESC").fetchall()
     columns["Done"] = [board_card(conn, t, []) for t in done[:DONE_CARDS]]
-    needs = needs_input(conn, tasks)
     return {
         "updated": now(),
-        "needs_input": needs,
-        "needs_count": len(one_per_plan(needs)),
-        "team_mode": hwlib.team_mode_on(),  # the desktop app names its Workers heading and shows Team chat by it (T501)
+        "needs_input": needs_input(conn, tasks),
         "columns": [
             {
                 "name": name,
@@ -507,10 +504,10 @@ def one_per_plan(items):
 
 
 def question_item(q):
-    """An open question on the board: with its options as parts when it is in the option form (T423, Q1207)."""
+    """An open question on the board: one in the option form (T423, Q1207) shows its ask alone."""
     item = {"task": q["task_id"] and f"T{q['task_id']}", "kind": "question", "text": f"Q{q['id']} {question_line(q)}", "url": None, "since": q["asked_at"]}
     if parts := question_parts(q["question"]):
-        item.update(text=f"Q{q['id']} {parts[0]}", options=parts[1])
+        item["text"] = f"Q{q['id']} {parts[0]}"
     return item
 
 

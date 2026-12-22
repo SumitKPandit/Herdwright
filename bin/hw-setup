@@ -1,8 +1,6 @@
 #!/bin/sh
 # hw-setup — check Herdwright's prerequisites and, on macOS in a terminal after one yes, install the missing ones; install its git guard hooks. Safe to re-run.
-chosen='' yes=
-usage="usage: hw-setup [--yes] [--runtime claude|opencode]"
-while [ $# -gt 0 ]; do
+chosen=''
 case "$1" in
   -h|--help)
     echo "hw-setup: check Herdwright's prerequisites (herdr, git, gh, python3 and one runtime: claude or opencode) and name"
@@ -13,16 +11,11 @@ case "$1" in
     echo "neither installed it asks (in a terminal), or takes it from --runtime. With a profile it also asks once,"
     echo "in a terminal, what to call the assistant. It asks nothing about models: sessions run on the runtime's own"
     echo "default until you tell the assistant otherwise (bin/hw configure). Safe to re-run; what is set stays."
-    echo "--yes is the one yes given beforehand (the desktop app's setup screen, which has no terminal): it installs what"
-    echo "is missing on macOS without asking, the runtime --runtime names when none is installed, and signs in to GitHub"
-    echo "and Claude Code in the browser."
-    echo "  hw-setup [--yes] [--runtime claude|opencode]"
+    echo "  hw-setup [--runtime claude|opencode]"
     exit 0;;
-  --yes) yes=1; shift;;
-  --runtime) [ -n "$2" ] || { echo "$usage" >&2; exit 2; }; chosen=$2; shift 2;;
-  *) echo "$usage" >&2; exit 2;;
+  --runtime) [ -n "$2" ] && [ $# -eq 2 ] || { echo "usage: hw-setup [--runtime claude|opencode]" >&2; exit 2; }; chosen=$2;;
+  ?*) echo "usage: hw-setup [--runtime claude|opencode]" >&2; exit 2;;
 esac
-done
 cd "$(dirname "$0")/.." || exit 1
 darwin=; [ "$(uname -s)" = Darwin ] && darwin=1
 # Without Apple's command line tools, macOS's git and python3 are stubs that only open Apple's install dialog.
@@ -100,9 +93,7 @@ install_tool() {
     echo "         left for you: finish Apple's dialog, then run bin/hw-setup again"
   elif found "$1"; then
     echo "ok       $name"
-    if [ "$1" = claude ] && ! { [ -n "$yes" ] && claude auth login </dev/null; }; then
-      echo "         left for you: run claude once to log in"; runtime_login=1
-    fi
+    [ "$1" = claude ] && { echo "         left for you: run claude once to log in"; runtime_login=1; }
   else
     echo "MISSING  $name: installed, but not on PATH: open a new terminal and run bin/hw-setup again"
   fi
@@ -127,14 +118,11 @@ for runtime in claude opencode; do
 done
 # On macOS, in a terminal, setup installs what is missing after one yes; otherwise it only prints the lines.
 asking=; [ -n "$darwin" ] && [ -t 0 ] && asking=1
-installing=; [ -n "$darwin" ] && { [ -n "$asking" ] || [ -n "$yes" ]; } && installing=1
 if [ "$runtimes" -eq 0 ]; then
   echo "MISSING  a runtime: claude (Claude Code) or opencode (OpenCode)"
   echo "         install: $(install_line claude)"
   echo "         or: $(install_line opencode)"; missing=1
-  if [ -n "$yes" ] && { [ "$chosen" = claude ] || [ "$chosen" = opencode ]; }; then
-    todo="$todo $chosen"
-  elif [ -n "$asking" ]; then
+  if [ -n "$asking" ]; then
     printf 'Which runtime should setup install (claude or opencode)? ' >&2
     read -r runtime
     case "$runtime" in
@@ -148,12 +136,9 @@ for tool in $todo; do case "$tool" in gh|python3) brewed="${brewed:+$brewed and 
 if [ -n "$darwin" ] && [ -n "$brewed" ] && ! homebrew >/dev/null; then
   echo "MISSING  Homebrew (it installs $brewed)"; echo "         install: $(install_line brew)"; todo="$todo brew"
 fi
-if [ -n "$installing" ] && [ -n "$todo" ]; then
-  answer=yes
-  if [ -z "$yes" ]; then
-    printf 'Install what is missing now, with the lines above? [y/N] ' >&2
-    read -r answer
-  fi
+if [ -n "$asking" ] && [ -n "$todo" ]; then
+  printf 'Install what is missing now, with the lines above? [y/N] ' >&2
+  read -r answer
   case "$answer" in
     y|Y|yes|Yes|YES)
       for tool in git brew gh python3 herdr claude opencode; do
@@ -166,11 +151,7 @@ if [ -n "$installing" ] && [ -n "$todo" ]; then
   esac
 fi
 if present gh; then
-  if ! gh auth status >/dev/null 2>&1; then
-    if [ -t 0 ]; then gh auth login
-    elif [ -n "$yes" ]; then gh auth login --web --hostname github.com --git-protocol https </dev/null  # prints its code and URL
-    fi
-  fi
+  gh auth status >/dev/null 2>&1 || { [ -t 0 ] && gh auth login; }
   if gh auth status >/dev/null 2>&1; then
     echo "ok       GitHub login"
   else

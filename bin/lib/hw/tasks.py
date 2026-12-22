@@ -63,15 +63,10 @@ COMPACT_TOKENS = 100_000  # default size at which the coordinator's own session 
 
 
 def compaction_level():
-    """The context size, in tokens, at which the coordinator's session is compacted (the app does it; in a terminal
-    the coordinator is told: `hook turn-start`): `coordinator_compact_tokens` in the profile's settings, COMPACT_TOKENS
+    """The context size, in tokens, at which the coordinator's session is compacted (the coordinator is
+    told: `hook turn-start`): `coordinator_compact_tokens` in the profile's settings, COMPACT_TOKENS
     when absent; 0 switches it off."""
     return int(hwlib.settings().get("coordinator_compact_tokens", COMPACT_TOKENS))
-
-
-def cmd_compaction_level(args):
-    """compaction-level — print compaction_level(): the desktop app asks it when it starts the coordinator."""
-    print(compaction_level())
 
 
 def tokens_wanted(conn, sessions):
@@ -517,7 +512,7 @@ def answer_question(conn, q, ans, delivered=False, resume=None, by=None):
 
 
 def fenced(kind, body=""):
-    """A fenced block the app draws (app/src/main/reply.ts), its fence longer than any run of backticks inside."""
+    """A fenced block of the reply, its fence longer than any run of backticks inside."""
     fence = "`" * max(3, 1 + max((len(r) for r in re.findall(r"`+", body)), default=0))
     return f"{fence}{kind}\n{body + chr(10) if body else ''}{fence}\n"
 
@@ -534,7 +529,7 @@ def question_block(q):
 
 def cmd_next(args):
     """The oldest item that needs the user, ready to paste into the conversation as one message (T434): a question as
-    a block the app answers, a plan with its task's open questions and an approve block, a PR with its link."""
+    a fenced block, a plan with its task's open questions and an approve block, a PR with its link."""
     conn = db()
     tasks = conn.execute("SELECT * FROM tasks WHERE status NOT IN ('cancelled','done') ORDER BY id").fetchall()
     items = one_per_plan(needs_input(conn, tasks))

@@ -1256,7 +1256,6 @@ class HwTests(unittest.TestCase):
             )
         before = len(self.output.getvalue())
         with patch.dict(os.environ):
-            os.environ.pop("HW_DESKTOP_APP", None)
             os.environ.update(kw.pop("env", {}))
             self.hook("turn-start", data={"transcript_path": str(path)}, **kw)
         said = self.output.getvalue()[before:]  # warnings of other code land here too
@@ -1273,8 +1272,7 @@ class HwTests(unittest.TestCase):
         self.assertEqual(self.told_at_turn_start(30_000), "")  # compacted since
         self.assertIn("101,000 tokens", self.told_at_turn_start(101_000))  # and grown past it again
 
-    def test_the_app_a_session_without_the_lock_and_a_level_of_0_are_told_nothing(self):
-        self.assertEqual(self.told_at_turn_start(150_000, env={"HW_DESKTOP_APP": "1"}), "")  # the app compacts by itself
+    def test_a_session_without_the_lock_and_a_level_of_0_are_told_nothing(self):
         self.assertEqual(self.told_at_turn_start(150_000, lock=False), "")
         self.enterContext(patch.object(self.z.hwlib, "PROFILE_DIR", self.root))  # as start_digest does
         (self.root / "config").mkdir(exist_ok=True)

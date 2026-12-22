@@ -109,7 +109,7 @@ class TeamModeTests(ConfigureCase):
         )
 
     def test_the_whole_text_report_of_a_fully_set_profile_is_pinned(self):
-        """T487: `configure --json` is added beside the text, which the user reads and others rely on: every line stays as it is."""
+        """T487: the user reads this report and others rely on it: every line stays as it is."""
         self.configure("--model", "opus", "--effort", "high", "--max-sessions", "4", "--plan-approval", "on", "--team-mode", "on")
         self.configure("--token-cap", "off", "--auto-merge", "off", "--core-sync-after-merge", "off")
         self.configure("--step", "qa", "--model", "haiku", "--effort", "low")
@@ -429,77 +429,6 @@ class OnOpenCode(ConfigureCase):
         self.assertEqual(self.stored(), {"max_running": 2, "model": "acme/m-1"})
 
 
-def choices(model=None, effort=None, variant=None):
-    """What `configure --json` holds for one choice on each runtime's second key: unset is null."""
-    return {"model": model, "effort" if variant is None else "variant": effort if variant is None else variant}
-
-
-class ConfigureAsJson(ConfigureCase):
-    """T487: the Settings page reads and changes the settings only through `configure --json`: the stored values,
-    as they are (off as false, never set as null), and the command's own refusals."""
-
-    def state(self, *args):
-        return json.loads("\n".join(self.configure(*args, "--json")))
-
-    def files(self):
-        return {p.name: p.read_text() for p in sorted((self.profile / "config").glob("*.json"))}
-
-    def test_every_value_is_printed_as_stored_and_nothing_is_written(self):
-        self.configure("--model", "opus", "--effort", "high", "--max-sessions", "12", "--plan-approval", "on", "--team-mode", "on", "--auto-merge", "off")
-        self.configure("--step", "qa", "--model", "haiku", "--effort", "low")
-        before = self.files()
-        state = self.state()
-        self.assertEqual(self.files(), before)
-        self.assertEqual((state["runtime"], state["choice_keys"], state["efforts"]), ("claude", ["model", "effort"], hwlib.EFFORTS))
-        self.assertEqual(state["every_session"], choices("opus", "high"))
-        self.assertEqual(state["steps"]["qa"], choices("haiku", "low"))
-        self.assertEqual((state["max_sessions"], state["plan_approval"], state["team_mode"]), (12, True, True))
-        self.assertEqual(state["go_aheads"], {"auto_merge": False, "auto_plan_approval": True, "core_sync_after_merge": True})
-        self.assertEqual(state["notes"]["coordinator"], self.z.COORDINATOR_NOTE)
-
-    def test_nothing_set_reads_as_the_defaults_the_text_report_names(self):
-        state = self.state()
-        self.assertEqual(state["every_session"], choices())
-        self.assertEqual(state["steps"], {step: choices() for step in self.z.STEPS})
-        self.assertEqual((state["max_sessions"], state["plan_approval"], state["team_mode"]), (None, False, False))
-        self.assertEqual(state["go_aheads"], {"auto_merge": True, "auto_plan_approval": True, "core_sync_after_merge": True})
-
-    def test_a_change_is_stored_and_answered_with_the_new_state(self):
-        self.configure("--auto-merge", "on")
-        text_report = self.configure("--auto-merge", "off")
-        self.assertIn("automatic merge off", text_report[-2])  # without --json: today's text
-        self.configure("--auto-merge", "on")
-        state = self.state("--auto-merge", "off")
-        self.assertFalse(state["go_aheads"]["auto_merge"])
-        self.assertEqual(json.loads((self.profile / "config" / "settings.json").read_text())["auto_merge"], False)
-        self.assertEqual(self.state("--team-mode", "on")["team_mode"], True)
-        self.assertEqual(self.state("--step", "plan", "--model", "fable")["steps"]["plan"], choices("fable"))
-        self.assertEqual(self.state("--step", "plan", "--clear", "model")["steps"]["plan"], choices())
-
-    def test_a_refused_value_is_the_commands_own_words_and_stores_nothing(self):
-        before = self.files()
-        self.refused("'turbo' is not an effort of Claude Code: low, medium, high, xhigh, max", "--json", "--effort", "turbo")  # --json may stand anywhere
-        self.assertEqual(self.files(), before)
-        self.assertNotIn("{", self.output.getvalue())
-
-    def test_a_steps_own_choice_is_under_the_step(self):
-        self.configure("--step", "qa", "--model", "m", "--effort", "low")
-        state = self.state()
-        self.assertEqual(state["steps"]["qa"], choices("m", "low"))
-        self.assertEqual({step: own for step, own in state["steps"].items() if step != "qa"}, {s: choices() for s in self.z.STEPS if s != "qa"})
-        self.assertEqual(state["every_session"], choices())
-
-
-class OnOpenCodeAsJson(OnOpenCode):
-    def test_the_second_key_is_the_variant(self):
-        self.configure("--model", "acme/m-1", "--variant", "low")
-        self.configure("--step", "plan", "--variant", "high")
-        state = json.loads("\n".join(self.configure("--json")))
-        self.assertEqual((state["runtime"], state["choice_keys"], state["efforts"]), ("opencode", ["model", "variant"], None))
-        self.assertEqual(state["every_session"], choices("acme/m-1", variant="low"))
-        self.assertEqual(state["steps"]["plan"], choices(variant="high"))
-
-
 class LevelCase(ConfigureCase):
     def refused(self, text, *args):
         self.output.seek(0)
@@ -511,23 +440,22 @@ class ConfigureLevelsTests(LevelCase):
     """T489: what junior, mid and senior set (a model and an effort each), stored beside the steps in the runtime's config
     file; a teammate follows their level (test_hw_team_spawn.py: LevelFollowTests)."""
 
-    def state(self, *args):
-        return json.loads("\n".join(self.configure(*args, "--json")))
+    def level(self, name):
+        return (self.stored() or {}).get("levels", {}).get(name, {})
 
     def test_a_level_is_stored_shown_and_cleared_beside_the_rest(self):
         self.configure("--model", "claude-opus-5-5", "--max-sessions", "2")
         self.configure("--step", "build", "--model", "claude-haiku-5-5")
-        self.assertEqual(self.state()["levels"], {level: choices() for level in ("junior", "mid", "senior")})
         said = self.configure("--level", "junior", "--model", "claude-sonnet-5-5", "--effort", "medium")
-        self.assertEqual(self.state()["levels"]["junior"], choices("claude-sonnet-5-5", "medium"))
-        self.assertEqual((self.state()["levels"]["mid"], self.state()["levels"]["senior"]), (choices(), choices()))
+        self.assertEqual(self.level("junior"), {"model": "claude-sonnet-5-5", "effort": "medium"})
+        self.assertEqual((self.level("mid"), self.level("senior")), ({}, {}))
         self.assertIn("level junior   model claude-sonnet-5-5, effort medium", said)
         stored = self.stored()
         self.assertEqual((stored["model"], stored["max_running"], stored["steps"]), ("claude-opus-5-5", 2, {"build": {"model": "claude-haiku-5-5"}}))
         self.configure("--clear", "model", "--level", "junior")
-        self.assertEqual(self.state()["levels"]["junior"], choices(None, "medium"))
+        self.assertEqual(self.level("junior"), {"effort": "medium"})
         self.configure("--level", "junior", "--clear", "effort")
-        self.assertEqual(self.state()["levels"]["junior"], choices())
+        self.assertEqual(self.level("junior"), {})
         self.assertNotIn("levels", self.stored())  # a level with nothing left is dropped, as a step is
         self.assertFalse([line for line in self.configure() if line.startswith("level ")])
 
@@ -552,8 +480,7 @@ class ConfigureLevelsTests(LevelCase):
 class ConfigureLevelsOnOpenCode(LevelCase, OnOpenCode):
     def test_a_level_holds_a_model_and_a_variant_and_refuses_what_the_runtime_refuses(self):
         self.configure("--level", "senior", "--model", "acme/big", "--variant", "high")
-        state = json.loads("\n".join(self.configure("--json")))
-        self.assertEqual(state["levels"]["senior"], choices("acme/big", variant="high"))
+        self.assertEqual(self.stored()["levels"]["senior"], {"model": "acme/big", "variant": "high"})
         before = self.config.read_text()
         self.refused("provider/model", "--level", "mid", "--model", "big")
         self.refused("OpenCode has no effort", "--level", "mid", "--effort", "high")
@@ -561,8 +488,8 @@ class ConfigureLevelsOnOpenCode(LevelCase, OnOpenCode):
 
 
 class StaleLevelTests(LevelCase):
-    """T496: a level the runtime refuses (a model after a runtime switch) must not stop the Settings page opening: the
-    JSON still prints, carries the problem and the stored value, and the level can be corrected through the same command."""
+    """T496: a level the runtime refuses (a model after a runtime switch) is named with its fix, and can be corrected
+    through the same command."""
 
     KEY, VALUE, WHY = "effort", "turbo", "'turbo' is not an effort of Claude Code: low, medium, high, xhigh, max"
     FIX = ("--effort", "high")
@@ -570,24 +497,12 @@ class StaleLevelTests(LevelCase):
     def stale(self):
         self.config.write_text(json.dumps({"levels": {"mid": {self.KEY: self.VALUE}}}))
 
-    def state(self, *args):
-        return json.loads("\n".join(self.configure(*args, "--json")))
-
-    def test_the_state_prints_the_stored_value_and_names_the_problem(self):
-        self.stale()
-        state = self.state()
-        self.assertEqual(state["levels"]["mid"][self.KEY], self.VALUE)
-        self.assertEqual(state["level_problems"], [{"level": "mid", "key": self.KEY, "value": self.VALUE, "problem": self.WHY}])
-
-    def test_without_a_stale_level_there_is_no_problem(self):
-        self.configure("--level", "mid", *self.FIX)
-        self.assertEqual(self.state()["level_problems"], [])
-
-    def test_the_level_is_corrected_through_the_same_command(self):
-        self.stale()
-        self.assertEqual(self.state("--level", "mid", *self.FIX)["level_problems"], [])
-        self.stale()
-        self.assertEqual(self.state("--level", "mid", "--clear", self.KEY)["level_problems"], [])
+    def test_the_stored_value_is_corrected_or_cleared_by_the_text_command(self):
+        for args, level in ((self.FIX, {self.KEY: self.FIX[1]}), (("--clear", self.KEY), {})):
+            self.stale()
+            said = "\n".join(self.configure("--level", "mid", *args))
+            self.assertEqual(json.loads(self.config.read_text()).get("levels", {}).get("mid", {}), level)
+            self.assertNotIn(self.WHY, said)
 
     def test_the_text_report_still_ends_with_the_sentence(self):
         self.stale()

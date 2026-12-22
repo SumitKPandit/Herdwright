@@ -94,18 +94,12 @@ def level_own_read(runtime, level):
 
 def level_own_choice(runtime, level):
     """What the user set for this seniority level, ending the command on a value the runtime refuses: what a session start
-    and the text reports rely on. The Settings page's JSON reads through `level_own_read` and `level_problems` instead,
-    so a refused level can still be opened and corrected."""
+    and the reports rely on. `configure --level` does not, so a refused level can still be corrected."""
     chosen, problems = level_own_read(runtime, level)
     if problems:
         key = problems[0]["key"]
         die(f"{MODEL_CONFIG[runtime][0]}, level {level}: {problems[0]['problem']}. Set it with `bin/hw configure --level {level} --{key} <{key}>`, or `--clear {key}`.")
     return chosen
-
-
-def level_problems(runtime):
-    """The problems of every level, for the Settings page's JSON (empty: no level holds a value the runtime refuses)."""
-    return [problem for level in hwteam.SENIORITIES for problem in level_own_read(runtime, level)[1]]
 
 
 def step_choice(runtime, step):

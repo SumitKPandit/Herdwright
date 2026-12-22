@@ -1,5 +1,5 @@
 """The pull-request checks workflow (.github/workflows/checks.yml) is the one CONTRIBUTING.md describes: it runs on every
-pull request to main, as five jobs with fixed names (the maintainer makes them required), reads no secret, gives the
+pull request to main, as four jobs with fixed names (the maintainer makes them required), reads no secret, gives the
 pull request no write access, and pins every action and tool it downloads.
 
 The workflow is read as text: the standard library has no YAML parser, and the file keeps to a flat layout (a job's
@@ -11,7 +11,7 @@ from pathlib import Path
 
 HOME = Path(__file__).resolve().parents[1]
 WORKFLOW = HOME / ".github" / "workflows" / "checks.yml"
-JOBS = ("format", "lint", "typecheck", "tests", "secrets")
+JOBS = ("format", "lint", "tests", "secrets")
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 EXACT_VERSION = re.compile(r"(==|@)\d+\.\d+\.\d+")
 
@@ -52,13 +52,12 @@ class ChecksWorkflow(unittest.TestCase):
         self.assertRegex(self.text, r"(?m)^on:\n  pull_request:\n    branches: \[main\]$")
         self.assertNotIn("pull_request_target", self.text)
 
-    def test_installs_the_app_then_runs_the_full_suite(self):
+    def test_runs_the_full_suite_and_installs_no_package_for_it(self):
         contributing = (HOME / "CONTRIBUTING.md").read_text()
         command = re.search(r"Run `([^`]*run_parallel\.py)`", contributing).group(1)  # `cd tests && python3 -B run_parallel.py`
-        lines = run_lines(self.jobs["tests"])
-        install = lines.index("npm --prefix app ci")
         self.assertEqual(command, "cd tests && python3 -B run_parallel.py")
-        self.assertIn(command, lines[install + 1 :], "the suite runs after the app's packages are installed")
+        self.assertIn(command, run_lines(self.jobs["tests"]))
+        self.assertEqual([line for line in run_lines(self.text) if line.startswith("npm ")], [])
 
     def test_checkout_has_history_and_tags(self):
         # the saved-old-profile upgrade tests (T478) build old profiles from the v0.1.0 and v0.2.0 tags
@@ -85,14 +84,13 @@ class ChecksWorkflow(unittest.TestCase):
             if re.search(r"\bpip install\b|\bnpx\b", line):
                 self.assertRegex(line, EXACT_VERSION, f"`{line}` does not name an exact version")
 
-    def test_the_five_jobs_run_their_commands(self):
+    def test_the_four_jobs_run_their_commands(self):
         self.assertEqual(tuple(self.jobs), JOBS)
         commands = {name: "\n".join(run_lines(job)) for name, job in self.jobs.items()}
         for name, expected in {
             "format": ("ruff format --check", "prettier"),
             "lint": ("ruff check", "compileall", "shellcheck", "actionlint", "git diff --check"),
-            "typecheck": ("npm --prefix app ci", "npm --prefix app run typecheck"),
-            "tests": ("npm --prefix app ci", "cd tests && python3 -B run_parallel.py"),
+            "tests": ("cd tests && python3 -B run_parallel.py",),
             "secrets": ("gitleaks",),
         }.items():
             for command in expected:

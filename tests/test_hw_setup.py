@@ -255,10 +255,10 @@ class SetupCase(unittest.TestCase):
         r = self.setup(runtimes=RUNTIMES, args=("--runtime", "pi"))
         self.assertEqual((r.returncode, r.stderr), (1, "hw: 'pi' is not a runtime: claude or opencode\n"))
         r = self.setup(args=("--model", "opus"))  # models are not setup's business
-        self.assertEqual((r.returncode, r.stderr), (2, "usage: hw-setup [--yes] [--runtime claude|opencode]\n"))
-        for args in (("--runtime",), ("--runtime", ""), ("--runtime", "claude", "extra")):  # one value, nothing else
+        self.assertEqual((r.returncode, r.stderr), (2, "usage: hw-setup [--runtime claude|opencode]\n"))
+        for args in (("--yes",), ("--runtime",), ("--runtime", ""), ("--runtime", "claude", "extra")):  # one value, nothing else
             r = self.setup(runtimes=RUNTIMES, args=args)
-            self.assertEqual((r.returncode, r.stderr), (2, "usage: hw-setup [--yes] [--runtime claude|opencode]\n"), args)
+            self.assertEqual((r.returncode, r.stderr), (2, "usage: hw-setup [--runtime claude|opencode]\n"), args)
 
     def test_it_asks_nothing_about_models_and_writes_none(self):
         self.profile_settings({"runtime": "claude", "assistant_name": "Ada"})
@@ -287,15 +287,6 @@ class SetupCase(unittest.TestCase):
         self.assertEqual(r.stderr, self.QUESTION)
         self.assertEqual(self.installs(), ["brew install gh", "brew install python@3.14", self.HERDR])
         self.assertRegex(r.stdout, rf"(?m)^install +herdr: {re.escape(self.HERDR)} \| sh$")
-
-    def test_yes_without_a_terminal_installs_every_missing_tool(self):
-        """T417: the desktop app's setup screen has no terminal: its one yes is --yes."""
-        r = self.setup(missing=["herdr", "gh", "python3"], args=["--yes", "--runtime", "claude"])
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        for tool in ("herdr", "gh", "python3"):
-            self.assertRegex(r.stdout, rf"(?m)^ok +{tool}$")
-        self.assertEqual(r.stderr, "")  # nothing asked
-        self.assertEqual(self.installs(), ["brew install gh", "brew install python@3.14", self.HERDR])
 
     def test_a_no_installs_nothing_and_names_each_install_line(self):
         for typed in ("n\n", "\n"):

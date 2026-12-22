@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 from test_hw import throwaway_checkout
 from test_hw_assign import HOME, AssignCase, FakeOpenCodeServer
+from test_terminal_only import APP_VARIABLE
 
 
 class FakeProcess:
@@ -143,18 +144,12 @@ class RuntimeTests(CoordinatorCase):
 class CompactionLevelTests(CoordinatorCase):
     """T448: the context size at which the coordinator's session is compacted is the profile's to set."""
 
-    def printed(self):
-        self.output.seek(0)
-        self.output.truncate(0)
-        self.z.cmd_compaction_level([])
-        return self.output.getvalue()
-
     def test_the_level_is_100k_tokens_unless_the_profile_sets_it_and_0_switches_it_off(self):
-        self.assertEqual((self.z.compaction_level(), self.printed()), (100_000, "100000\n"))
+        self.assertEqual(self.z.compaction_level(), 100_000)
         settings = self.profile / "config" / "settings.json"
         for stored, level in ((150_000, 150_000), ("120000", 120_000), (0, 0)):
             settings.write_text(json.dumps({"coordinator_compact_tokens": stored}))
-            self.assertEqual((self.z.compaction_level(), self.printed()), (level, f"{level}\n"))
+            self.assertEqual(self.z.compaction_level(), level)
 
 
 class ModelQuestionTests(CoordinatorCase):
@@ -398,51 +393,6 @@ class CommandTests(CoordinatorCase):
         with self.installed():
             self.dies(lambda: self.z.cmd_coordinator([]), "`opencode` is not installed")
         self.assertEqual((self.processes, self.tui), ([], []))
-
-
-class ServeTests(CoordinatorCase):
-    """T417: `coordinator --serve` opens the same proven session for the desktop app, without a TUI."""
-
-    def serve(self):
-        """Run `coordinator --serve`; its stdin ends at once, as when the app closes it. Returns (exit code, lines it
-        printed on stdout, whether the record existed while it waited on stdin)."""
-        seen = []
-
-        class AppEnd:
-            def read(inner, *a):
-                seen.append(self.record.exists())
-                return ""
-
-            readline = read
-
-        self.output.seek(0)
-        self.output.truncate(0)
-        with self.installed("opencode"), patch.object(self.z.sys, "stdin", AppEnd()), self.assertRaises(SystemExit) as e:
-            self.z.cmd_coordinator(["--serve"])
-        return e.exception.code, self.output.getvalue().splitlines(), seen
-
-    def test_serve_prints_the_proven_session_and_ends_its_server_when_stdin_closes(self):
-        code, lines, seen = self.serve()
-        self.assertEqual(code, 0)
-        opened = [json.loads(line) for line in lines if line.startswith("{")]
-        self.assertEqual(len(opened), 1, lines)
-        self.assertEqual(opened[0]["session"], "ses_test1")
-        self.assertEqual(set(opened[0]), {"url", "password", "session"})
-        self.assertTrue(opened[0]["url"].startswith("http://127.0.0.1:"))
-        self.assertEqual(self.tui, [])  # no TUI
-        self.assertEqual(seen, [True])  # the record was there while the app held it open
-        self.assertTrue(self.processes[0].stopped)
-        self.assertFalse(self.record.exists())
-
-    def test_serve_opens_nothing_when_the_guard_is_not_proven(self):
-        self.server.guard = "dead"
-        code, lines, seen = self.serve()
-        self.assertEqual(code, 1)
-        self.assertFalse([line for line in lines if line.startswith("{")])
-        self.assertIn("the coordinator was not opened:", "\n".join(lines))
-        self.assertEqual((self.tui, seen), ([], []))
-        self.assertTrue(self.processes[0].stopped)
-        self.assertFalse(self.record.exists())
 
 
 class StartTests(CoordinatorCase):
@@ -768,14 +718,13 @@ class StartTests(CoordinatorCase):
             )
         self.start(env=self.CLAUDE | {"CLAUDE_CODE_ENTRYPOINT": "cli"}, hook=[]).assert_called_once_with(["acquire"])
 
-    def test_the_desktop_apps_coordinator_takes_the_lock_though_the_sdk_runs_it(self):
-        """T417 (user, Q1162: option 1): the app's coordinator runs under the Agent SDK, which names its entry point
-        `sdk-ts`, yet the user attends it in the app: HW_DESKTOP_APP, which the app sets, makes it an attended run."""
+    def test_an_sdk_run_that_claims_to_be_the_app_is_unattended(self):
+        """T525: the app's variable no longer makes an SDK run an attended one."""
         self.settings({"runtime": "claude"})
-        app = self.CLAUDE | {"CLAUDE_CODE_ENTRYPOINT": "sdk-ts", "HW_DESKTOP_APP": "1"}
+        app = self.CLAUDE | {"CLAUDE_CODE_ENTRYPOINT": "sdk-ts", APP_VARIABLE: "1"}
         for hook in ([], None):
-            self.start(env=app, hook=hook).assert_called_once_with(["acquire"])
-            self.assertNotIn("NON-INTERACTIVE RUN", self.output.getvalue())
+            self.start(env=app, hook=hook).assert_not_called()
+            self.assertIn("it takes no lock. Read-only", self.output.getvalue())
 
     def test_a_non_interactive_start_makes_no_copy(self):
         """T400 D6: the day's copy of the database is made only by an attended start; `claude -p` changes nothing."""

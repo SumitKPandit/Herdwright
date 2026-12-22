@@ -1,6 +1,6 @@
 # bin/hw part: team. It runs inside bin/hw's own namespace (see PARTS there), not as a module of its own.
 TEAM_USAGE = (
-    "usage: hw team list [--json] | check | pick T<id> <hat> | pin T<id> <hat> <name> | unpin T<id> <hat> | pins [--json] | propose [--json] [--not <name>]… | "
+    "usage: hw team list | check | pick T<id> <hat> | pin T<id> <hat> <name> | unpin T<id> <hat> | pins | propose | "
     "add --name N --colour #rrggbb --seniority S --roles R [--model M] [--effort E] [--traits T] [--face N] [--face-image FILE] | "
     "edit <name> [--name N] [--colour #rrggbb] [--roles R] [--seniority S] [--skills A,B | --clear skills] [--model M | --clear model] [--effort E | --clear effort] | "
     "    [--traits T | --clear traits] [--face N | --clear face] [--face-image FILE | --clear face-image] | "
@@ -21,21 +21,20 @@ CLEARABLE = ("model", "effort", "skills", "traits", "face", "face-image")
 
 
 def cmd_team(args):
-    """team list [--json] — the teammates (profile/team/<name>.md) and each file that is not valid; --json prints them as one
-    JSON object for a program (the desktop app's Settings page).
+    """team list — the teammates (profile/team/<name>.md) and each file that is not valid.
     team check — exit 1 naming each file that cannot be used and why.
     team pick T<id> <hat> — who would be given that step now, and why; starts nothing, writes nothing.
     team pin T<id> <hat> <name> | unpin T<id> <hat> — give a step to one teammate (kept unless the rule forbids it).
-    team pins [--json] — the pins that hold on open tasks while team mode is on, each with what it does now (ready, waits or refused, and why); writes nothing.
-    team propose [--json] [--not <name>]… — a name of the built-in list and a colour for the next teammate; writes nothing.
+    team pins — the pins that hold on open tasks while team mode is on, each with what it does now (ready, waits or refused, and why); writes nothing.
+    team propose — a name of the built-in list and a colour for the next teammate; writes nothing.
     team add | edit <name> | remove <name> | rehire <name> — write the team: a teammate with no model or effort of their own
     follows their seniority level (`configure --level`); remove lets a teammate finish the step they are on, then archives
     their file and memory in team/.archive/<name>/; rehire brings them back.
     team fold <name> — fold a teammate's waiting lines (learnings.md) into topic files with the model (T506); the next step
     started for a teammate does it by itself when 5 lines wait. Each write is one sentence, or `hw: <why>` and
     exit 1 with nothing changed. The slug (the file's name) comes from the name, never from the caller."""
-    if args[:1] == ["list"] and args[1:] in ([], ["--json"]):
-        return team_list(as_json=bool(args[1:]))
+    if args == ["list"]:
+        return team_list()
     if args[:1] == ["check"] and len(args) == 1:
         return team_check()
     if args[:1] == ["pick"] and len(args) == 3:
@@ -44,10 +43,10 @@ def cmd_team(args):
         return team_pin(task_number(args[1]), args[2], args[3])
     if args[:1] == ["unpin"] and len(args) == 3:
         return team_pin(task_number(args[1]), args[2], hwteam.NO_PIN)
-    if args[:1] == ["pins"] and args[1:] in ([], ["--json"]):
-        return team_pins(as_json=bool(args[1:]))
-    if args[:1] == ["propose"]:
-        return team_propose(args[1:])
+    if args == ["pins"]:
+        return team_pins()
+    if args == ["propose"]:
+        return team_propose()
     if args[:1] == ["add"]:
         return team_add(args[1:])
     if args[:1] == ["edit"] and len(args) > 1:
@@ -61,10 +60,10 @@ def cmd_team(args):
     die(TEAM_USAGE)
 
 
-def level_choice(runtime, mate, tolerant=False):
+def level_choice(runtime, mate):
     """(model, effort) the seniority level of `mate` sets, None for each it does not (an OpenCode variant is its effort).
-    A value the runtime refuses ends the command, or with `tolerant` (the JSON list) is returned for the page to show."""
-    own = level_own_read(runtime, mate.seniority)[0] if tolerant else level_own_choice(runtime, mate.seniority)
+    A value the runtime refuses ends the command."""
+    own = level_own_choice(runtime, mate.seniority)
     return own.get("model"), own.get(MODEL_CONFIG[runtime][1][1])
 
 
@@ -75,56 +74,12 @@ def open_steps(conn, slug):
     return [{"task": r["task_id"], "hat": r["hat"]} for r in rows]
 
 
-def team_list(as_json=False):
+def team_list():
     runtime = install_runtime()
     problems = hwteam.check_team(PROFILE_DIR, runtime)
     team = [mate for mate in hwteam.read_team(PROFILE_DIR) if f"{mate.slug}.md" not in dict(problems)]
     former = hwroster.former_teammates(PROFILE_DIR)
-    levels = {m.slug: level_choice(runtime, m, tolerant=as_json) for m in team}
-    if as_json:
-        conn = db() if team else None  # nobody to ask about: read only files, as before
-        spent = tokens_this_month(conn) if conn else {}
-        mates = [
-            {
-                "slug": m.slug,
-                "name": m.name,
-                "colour": m.colour,
-                "seniority": m.seniority,
-                "roles": sorted(m.roles),
-                "status": m.status,
-                "model": m.model or None,
-                "effort": m.effort or None,
-                "open_steps": open_steps(conn, m.slug),
-                "last_active": m.status == "active" and not any(o.status == "active" for o in team if o is not m),
-                "level_model": levels[m.slug][0],
-                "level_effort": levels[m.slug][1],
-                "skills": list(m.skills),
-                "tokens_this_month": spent.get(m.slug),
-                "traits": list(m.traits),
-                **hwface.faces_of(PROFILE_DIR, m),
-                "card_by_hand": bool(m.voice_card) and not m.traits,
-            }
-            for m in team
-        ]
-        gone = [{"slug": m.slug, "name": m.name, "colour": m.colour, "seniority": m.seniority} for m in former]
-        listed = {
-            "teammates": mates,
-            "problems": [{"file": name, "problem": problem} for name, problem in problems],
-            "level_problems": level_problems(runtime),
-        }
-        return print(
-            json.dumps(
-                listed
-                | {
-                    "former": gone,
-                    "roles": list(emp.hat_names()),
-                    "all_roles_word": hwteam.ALL_ROLES,
-                    "user_skills": emp.user_level_skills(),
-                    "trait_names": list(hwvoice.TRAITS),
-                    "max_traits": hwvoice.MAX_TRAITS,
-                }
-            )
-        )
+    levels = {m.slug: level_choice(runtime, m) for m in team}
     if not team and not problems and not former:
         return print("no team: a teammate is one file, profile/team/<name>.md (docs/reference.md has the template)")
     spent = tokens_this_month(db()) if team else {}
@@ -169,11 +124,9 @@ def model_word(runtime, key, value):
     return value
 
 
-def team_propose(args):
-    as_json = "--json" in args
-    shown = team_flags([a for a in args if a != "--json"], {"--not"}, repeated={"--not"}).get("--not", [])
-    proposal = hwroster.propose(PROFILE_DIR, shown)
-    print(json.dumps(proposal) if as_json else f"{proposal['name'] or 'no name left in the list: type one'} {proposal['colour']}")
+def team_propose():
+    proposal = hwroster.propose(PROFILE_DIR)
+    print(f"{proposal['name'] or 'no name left in the list: type one'} {proposal['colour']}")
 
 
 def team_add(args):
@@ -302,7 +255,7 @@ def team_pin(tid, hat, slug):
     """Keep `slug` as the teammate of the `hat` step of T<tid> (or, with `-`, take the pin back), unless the rule forbids her."""
     require_hat(hat)
     conn = db()
-    get_task(conn, tid)  # no coordinator lock: the app's Board pins from its own process (T509), as the roster commands write the team
+    get_task(conn, tid)  # no coordinator lock (T509), as the roster commands write the team
     if slug != hwteam.NO_PIN and (pick := pick_for(conn, tid, hat, slug)).outcome == "refuse":
         die(f"refused: {pick.reason}")
     log_event(conn, tid, "pin", f"{hat}: {slug}")
@@ -311,7 +264,7 @@ def team_pin(tid, hat, slug):
     print(f"T{tid} {hat}: " + ("no longer pinned" if slug == hwteam.NO_PIN else f"pinned to {slug}"))
 
 
-def team_pins(as_json=False):
+def team_pins():
     pins = []
     if hwlib.team_mode_on():
         conn = db()
@@ -320,8 +273,6 @@ def team_pins(as_json=False):
             for hat, slug in sorted(team_facts(conn, tid)[1].items()):
                 pick = pick_for(conn, tid, hat)
                 pins.append({"task": f"T{tid}", "hat": hat, "teammate": slug, "outcome": pick.outcome, "reason": pick.reason})
-    if as_json:
-        return print(json.dumps({"pins": pins}))
     for p in pins:
         print(f"{p['task']} {p['hat']}: {p['teammate']} ({p['outcome']}: {p['reason']})")
     if not pins:
@@ -383,25 +334,13 @@ def teammate_model(mate, runtime, model, effort, why):
 
 
 def tokens_this_month(conn):
-    """{teammate: {the four kinds, "total", "tasks"}} of the sessions each started this month, from the counts Herdwright
-    already keeps (session_tokens). "tasks" is a row per task, her sessions of it added up, the task she started last first.
-    A teammate with none counted is not in it."""
+    """{teammate: the four kinds of token} of the sessions each started this month, from the counts Herdwright already keeps
+    (session_tokens). A teammate with none counted is not in it."""
     spent = {}
-    sessions = conn.execute(
-        "SELECT s.*, t.title AS task_title FROM sessions s LEFT JOIN tasks t ON t.id = s.task_id WHERE s.teammate IS NOT NULL AND s.created_at LIKE ?",
-        (now()[:7] + "%",),
-    )
-    for s in sessions:
+    for s in conn.execute("SELECT * FROM sessions WHERE teammate IS NOT NULL AND created_at LIKE ?", (now()[:7] + "%",)):
         if not (used := session_tokens(s)):
             continue
-        month = spent.setdefault(s["teammate"], {**dict.fromkeys(history.TOKEN_KEYS, 0), "total": 0, "tasks": {}})
-        row = month["tasks"].setdefault(s["task_id"], {"task": s["task_id"], "title": s["task_title"], "tokens": 0, "started": ""})
+        month = spent.setdefault(s["teammate"], dict.fromkeys(history.TOKEN_KEYS, 0))
         for key in history.TOKEN_KEYS:
             month[key] += used.get(key, 0)
-            month["total"] += used.get(key, 0)
-            row["tokens"] += used.get(key, 0)
-        row["started"] = max(row["started"], s["created_at"])
-    for month in spent.values():
-        newest_first = sorted(month["tasks"].values(), key=lambda row: (row["started"], row["task"]), reverse=True)
-        month["tasks"] = [{key: row[key] for key in ("task", "title", "tokens")} for row in newest_first]
     return spent

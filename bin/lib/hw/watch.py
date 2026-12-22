@@ -358,11 +358,10 @@ def hook_input():
 
 def compaction_notice(data):
     """The line that tells a terminal coordinator its context reached compaction_level(), or None. Once each time the
-    context grows past the level (a mark file remembers it was told), and never in the desktop app, which compacts by
-    itself. `data` is the hook's input: its `transcript_path` is this session's transcript, whose last model call's
+    context grows past the level (a mark file remembers it was told). `data` is the hook's input: its `transcript_path` is this session's transcript, whose last model call's
     context is the figure (hw-history)."""
     level = compaction_level()
-    if not level or os.environ.get("HW_DESKTOP_APP"):
+    if not level:
         return None
     try:
         context = history.last_context(history.read_claude_file(Path(data.get("transcript_path") or ""))) or 0

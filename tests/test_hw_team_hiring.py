@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import _load  # noqa: F401  (puts bin/lib on sys.path)
 
-import hwemployee as emp
+import hwroster
 import hwteam
 from test_hw_team import HATS, TeamCase
 
@@ -44,8 +44,19 @@ class HiringCase(TeamCase):
         self.assertEqual(sorted(p.name for p in self.team_dir.rglob("*.tmp*")), [], args)
         return said
 
-    def listed(self):
-        return json.loads(self.team_command("list", "--json"))
+    def mate(self, slug):
+        """The teammate as `team/<slug>.md` holds them."""
+        return next(m for m in hwteam.read_team(self.profile) if m.slug == slug)
+
+    def slugs(self):
+        return [m.slug for m in hwteam.read_team(self.profile)]
+
+    def former(self):
+        return [m.slug for m in hwroster.former_teammates(self.profile)]
+
+    def line(self, slug):
+        """The teammate's line of `team list`."""
+        return next(line for line in self.team_command("list").splitlines() if line.startswith(f"{slug}  "))
 
     def level(self, level, model=None, effort=None):
         args = ["--level", level]
@@ -62,8 +73,8 @@ class HiringCase(TeamCase):
 
 
 class ProposalTests(HiringCase):
-    def propose(self, *args):
-        return json.loads(self.team_command("propose", "--json", *args))
+    def propose(self):
+        return hwroster.propose(self.profile)
 
     def test_a_proposal_is_free_and_changes_nothing(self):
         self.teammate("maya", name="Kai", colour="#2f9e8f")  # holds the first name of the list
@@ -75,6 +86,7 @@ class ProposalTests(HiringCase):
         self.assertEqual(proposal["name"], "Noor")  # not Kai, who is a teammate (any letter case below too)
         self.assertEqual(proposal["slug"], "noor")
         self.assertRegex(proposal["colour"], HEX)
+        self.assertEqual(self.team_command("propose"), f"Noor {proposal['colour']}\n")
         self.assertEqual(self.tree(), before)
 
     def test_a_name_in_another_letter_case_is_not_free(self):
@@ -86,16 +98,13 @@ class ProposalTests(HiringCase):
         self.remove_for_good("kai")
         self.assertEqual(self.propose()["name"], "Noor")
 
-    def test_another_proposal_skips_the_ones_already_shown(self):
-        self.assertEqual(self.propose()["name"], "Kai")
-        self.assertEqual(self.propose("--not", "kai")["name"], "Noor")
-        self.assertEqual(self.propose("--not", "kai", "--not", "noor")["name"], "Ravi")
-
     def test_with_no_name_left_the_user_types_one(self):
-        proposal = self.propose("--not", "kai", "--not", "noor", "--not", "ravi")
+        for name in hwteam.PROPOSED_NAMES:
+            self.teammate(hwteam.slug_for(name), name=name)
+        proposal = self.propose()
         self.assertIsNone(proposal["name"])
         self.assertIsNone(proposal["slug"])
-        self.assertRegex(proposal["colour"], HEX)
+        self.assertRegex(self.team_command("propose"), r"^no name left in the list: type one #[0-9a-f]{6}$")
 
     def test_the_starting_colour_is_not_one_a_teammate_holds(self):
         self.teammate("maya", colour="#2f9e8f")
@@ -116,7 +125,7 @@ class AddTeammateTests(HiringCase):
             (kai.name, kai.colour, kai.seniority, kai.roles, kai.status, kai.skills, kai.voice_card), ("Kai", "#2f9e8f", "mid", HATS, "active", (), "")
         )
         self.assertTrue((self.team_dir / "kai").is_dir())
-        self.assertIn("kai", [m["slug"] for m in self.listed()["teammates"]])
+        self.assertTrue(self.line("kai"))
         self.assertIn("team ok", self.team_command("check"))
         self.assertIn("T20 build: kai", self.team_command("pick", "T20", "build"))
 
@@ -131,8 +140,7 @@ class AddTeammateTests(HiringCase):
         self.team_command("add", "--name", "Kai", "--colour", "#2f9e8f", "--seniority", "senior", "--roles", "all")
         self.assertNotIn("model", self.header("kai"))
         self.assertNotIn("effort", self.header("kai"))
-        [kai] = self.listed()["teammates"]
-        self.assertEqual((kai["model"], kai["effort"], kai["level_model"], kai["level_effort"]), (None, None, "claude-sonnet-5-5", "high"))
+        self.assertIn("model claude-sonnet-5-5 (senior) · effort high (senior)", self.line("kai"))
 
     def test_an_override_replaces_the_levels_model_and_effort_and_a_bad_effort_is_refused(self):
         self.level("mid", "claude-sonnet-5-5", "low")
@@ -171,7 +179,7 @@ class AddTeammateTests(HiringCase):
         self.settings()
         self.assertFalse(self.team_dir.exists())
         self.team_command(*self.ADD)
-        self.assertEqual([m["slug"] for m in self.listed()["teammates"]], ["kai"])
+        self.assertEqual(self.slugs(), ["kai"])
         self.assertFalse(json.loads((self.profile / "config" / "settings.json").read_text()).get("team_mode"))
 
 
@@ -187,7 +195,7 @@ class EditTeammateTests(HiringCase):
         self.assertEqual(after.__dict__ | {"name": "", "colour": ""}, before.__dict__ | {"name": "", "colour": ""})
         self.assertTrue((self.team_dir / "maya.md").is_file())
         self.assertEqual((self.team_dir / "maya" / "learnings.md").read_bytes(), memory_before)
-        self.assertEqual(self.listed()["teammates"][0]["name"], "Mia")
+        self.assertIn("maya  Mia · ", self.line("maya"))
 
     def test_a_new_seniority_writes_no_model_or_effort_and_keeps_an_override(self):
         self.teammate("ben")
@@ -201,17 +209,15 @@ class EditTeammateTests(HiringCase):
             after = (self.team_dir / f"{slug}.md").read_text().splitlines()
             self.assertEqual([line for line in after if line not in before], [f"seniority: {'senior' if slug == 'ben' else 'junior'}"], slug)
             self.assertEqual(len(after), len(before), slug)
-        by = {m["slug"]: m for m in self.listed()["teammates"]}
-        self.assertEqual((by["ben"]["level_model"], by["ben"]["level_effort"]), ("claude-sonnet-5-5", "high"))
-        self.assertEqual((by["maya"]["model"], by["maya"]["level_model"], by["maya"]["level_effort"]), ("claude-opus-5-5", "claude-haiku-5-5", "low"))
+        self.assertIn("model claude-sonnet-5-5 (senior) · effort high (senior)", self.line("ben"))
+        self.assertIn("model claude-opus-5-5 · effort low (junior)", self.line("maya"))
 
     def test_clearing_a_model_or_an_effort_returns_to_the_level_then_the_steps_own(self):
         self.teammate("ben", model="claude-opus-5-5", effort="max")
         self.level("mid", "claude-sonnet-5-5", "high")
         self.team_command("edit", "ben", "--clear", "model", "--clear", "effort")
         self.assertEqual(set(self.header("ben")) & {"model", "effort"}, set())
-        [ben] = self.listed()["teammates"]
-        self.assertEqual((ben["model"], ben["effort"], ben["level_model"], ben["level_effort"]), (None, None, "claude-sonnet-5-5", "high"))
+        self.assertIn("model claude-sonnet-5-5 (mid) · effort high (mid)", self.line("ben"))
         self.assertIn("model", self.refusal("edit", "ben", "--model", "claude-opus-5-5", "--clear", "model"))
 
     def test_a_role_change_leaves_the_open_step_alone_and_applies_to_the_next(self):
@@ -221,7 +227,7 @@ class EditTeammateTests(HiringCase):
         self.team_command("edit", "ben", "--roles", "plan,qa")
         self.assertEqual(next(m for m in hwteam.read_team(self.profile) if m.slug == "ben").roles, {"plan", "qa"})
         self.assertEqual(self.session_status(sid), "running")
-        self.assertEqual(self.listed()["teammates"][0]["open_steps"], [{"task": 21, "hat": "build"}])
+        self.assertEqual(self.z.open_steps(self.conn, "ben"), [{"task": 21, "hat": "build"}])
         self.assertIn("no active teammate has the build role", self.team_command("pick", "T20", "build"))
         self.assertIn("Ben has no review role", self.team_command("pick", "T20", "review"))
         self.assertIn("roles", self.refusal("edit", "ben", "--roles", ""))
@@ -265,10 +271,10 @@ class EditSkillsTests(HiringCase):
         self.team_command("edit", "maya", "--skills", "plan-change,implement-change")
         after = (self.team_dir / "maya.md").read_text()
         self.assertEqual(after, before.replace("skills: plan-change\n", "skills: plan-change, implement-change\n"))
-        self.assertEqual(self.listed()["teammates"][0]["skills"], ["plan-change", "implement-change"])
+        self.assertEqual(self.mate("maya").skills, ("plan-change", "implement-change"))
         self.team_command("edit", "maya", "--clear", "skills")
         self.assertNotIn("skills", self.header("maya"))
-        self.assertEqual(self.listed()["teammates"][0]["skills"], [])
+        self.assertEqual(self.mate("maya").skills, ())
 
     def test_each_refused_skills_edit_says_why_and_changes_nothing(self):
         self.teammate("maya")
@@ -298,9 +304,7 @@ class RemoveTeammateTests(HiringCase):
         self.assertFalse((self.team_dir / "ben").exists())
         archive = self.team_dir / ".archive" / "ben"
         self.assertEqual(((archive / "ben.md").read_bytes(), (archive / "learnings.md").read_text()), (card, memory))
-        listed = self.listed()
-        self.assertEqual([m["slug"] for m in listed["teammates"]], ["maya"])
-        self.assertEqual([f["slug"] for f in listed["former"]], ["ben"])
+        self.assertEqual((self.slugs(), self.former()), (["maya"], ["ben"]))
         self.assertIn("no teammate ben", self.team_command("pin", "T20", "build", "ben", code=1))
 
     def test_a_teammate_on_a_step_is_marked_leaving_and_not_moved(self):
@@ -311,8 +315,7 @@ class RemoveTeammateTests(HiringCase):
         self.assertIn("after the build of T21", said)
         self.assertEqual(self.header("ben")["status"], "leaving")
         self.assertEqual({k: v for k, v in self.tree().items() if k != "ben.md"}, {k: v for k, v in before.items() if k != "ben.md"})
-        [ben] = self.listed()["teammates"]
-        self.assertEqual((ben["status"], ben["open_steps"]), ("leaving", [{"task": 21, "hat": "build"}]))
+        self.assertEqual((self.mate("ben").status, self.z.open_steps(self.conn, "ben")), ("leaving", [{"task": 21, "hat": "build"}]))
 
     def test_a_late_report_for_a_removed_teammate_makes_no_folder(self):
         self.teammate("ben")
@@ -360,8 +363,7 @@ class RemoveTeammateTests(HiringCase):
     def test_removing_the_last_teammate_leaves_a_valid_empty_team(self):
         self.teammate("maya")
         self.team_command("remove", "maya")
-        self.assertEqual(self.listed()["teammates"], [])
-        self.assertIn("former", self.listed())
+        self.assertEqual((self.slugs(), self.former()), ([], ["maya"]))
         self.team_command("check")
         self.assertIn("no active teammate has the build role", self.team_command("pick", "T20", "build"))
         self.output.seek(0)
@@ -385,7 +387,7 @@ class LeavingSweepTests(HiringCase):
         self.z.cmd_close([f"S{second}", "keep-worktree"])
         self.assertFalse((self.team_dir / "ben.md").exists())
         self.assertTrue((self.team_dir / ".archive" / "ben" / "ben.md").is_file())
-        self.assertEqual([m["slug"] for m in self.listed()["teammates"]], ["maya"])
+        self.assertEqual(self.slugs(), ["maya"])
 
     def test_a_leaving_teammate_with_a_parked_step_is_not_archived(self):
         """T500: a step that waits on the user frees its teammate for new work, but it is still hers until it closes."""
@@ -396,8 +398,7 @@ class LeavingSweepTests(HiringCase):
         self.team_command("remove", "ben")
         self.z.cmd_close([f"S{other}", "keep-worktree"])  # runs the sweep
         self.assertTrue((self.team_dir / "ben.md").is_file())
-        ben = next(m for m in self.listed()["teammates"] if m["slug"] == "ben")
-        self.assertEqual(ben["open_steps"], [{"task": 21, "hat": "build"}])
+        self.assertEqual(self.z.open_steps(self.conn, "ben"), [{"task": 21, "hat": "build"}])
 
     def test_closing_a_worker_session_creates_nothing_in_the_team_folder(self):
         self.settings()
@@ -417,8 +418,7 @@ class RehireTests(HiringCase):
         [iris] = hwteam.read_team(self.profile)
         self.assertEqual((iris.status, iris.seniority, iris.voice_card), ("active", "senior", "You are exact."))
         self.assertEqual((self.team_dir / "iris" / "learnings.md").read_text(), memory)
-        listed = self.listed()
-        self.assertEqual(([m["slug"] for m in listed["teammates"]], listed["former"]), (["iris"], []))
+        self.assertEqual((self.slugs(), self.former()), (["iris"], []))
         self.assertFalse((self.team_dir / ".archive" / "iris").exists())
 
     def test_a_rehire_that_cannot_happen_says_why_and_changes_nothing(self):
@@ -452,32 +452,21 @@ class RosterListTests(HiringCase):
         archive.mkdir(parents=True)
         (archive / "ben.md").write_text("---\nname: Ben\nroles: all\n---\nHi\n")
         (self.team_dir / ".archive" / "junk.md").write_text("not a teammate")
-        listed = self.listed()
-        self.assertEqual(([m["slug"] for m in listed["teammates"]], listed["problems"]), (["maya"], []))
+        said = self.team_command("list")
+        self.assertEqual([line.split("  ")[0] for line in said.splitlines()], ["maya", "former: ben"], said)  # junk.md is no one
         self.assertIn("team ok: 1", self.team_command("check"))
 
-    def test_the_list_names_the_roles_and_each_former_teammate(self):
+    def test_the_list_names_each_former_teammate(self):
         self.teammate("maya")
         self.teammate("iris", colour="#7a5af8", seniority="senior")
         self.team_command("remove", "iris")
-        listed = self.listed()
-        self.assertEqual(listed["roles"], list(emp.hat_names()))
-        self.assertEqual(listed["former"], [{"slug": "iris", "name": "Iris", "colour": "#7a5af8", "seniority": "senior"}])
         self.assertIn("iris", self.team_command("list"))  # the text list gains a line only for a former teammate
         self.team_command("rehire", "iris")
         self.assertNotIn("former", self.team_command("list"))
 
     def test_a_list_of_nobody_opens_no_database(self):
         with patch.object(self.z, "db", side_effect=AssertionError("the database was opened")):
-            self.assertEqual(self.listed()["teammates"], [])
-
-    def test_last_active_is_true_only_when_removing_them_leaves_no_active_teammate(self):
-        self.teammate("maya")
-        self.teammate("ben", status="leaving")
-        self.teammate("iris", status="paused")
-        self.assertEqual({m["slug"]: m["last_active"] for m in self.listed()["teammates"]}, {"ben": False, "iris": False, "maya": True})
-        self.teammate("ben", status="active")
-        self.assertEqual({m["slug"]: m["last_active"] for m in self.listed()["teammates"]}, {"ben": False, "iris": False, "maya": False})
+            self.assertIn("no team:", self.team_command("list"))
 
     def test_the_list_says_where_a_models_comes_from(self):
         self.teammate("ben")
@@ -488,6 +477,3 @@ class RosterListTests(HiringCase):
         self.assertIn("model claude-sonnet-5-5 (mid) · effort high (mid)", lines["ben"])
         self.assertIn("model claude-opus-5-5 · effort high (mid)", lines["maya"])
         self.assertIn("model default · effort default", lines["cara"])
-        by = {m["slug"]: m for m in self.listed()["teammates"]}
-        self.assertEqual((by["ben"]["model"], by["ben"]["level_model"], by["maya"]["model"]), (None, "claude-sonnet-5-5", "claude-opus-5-5"))
-        self.assertEqual((by["cara"]["level_model"], by["cara"]["level_effort"]), (None, None))

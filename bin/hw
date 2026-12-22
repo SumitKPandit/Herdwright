@@ -53,7 +53,6 @@ import hwawake  # noqa: E402
 import hwchat  # noqa: E402
 import hwconductor  # noqa: E402
 import hwdeny  # noqa: E402
-import hwface  # noqa: E402
 import hwemployee as emp  # noqa: E402
 import hwgates  # noqa: E402
 import hwlib  # noqa: E402
@@ -64,7 +63,6 @@ import hwteam  # noqa: E402
 import hwteammemory  # noqa: E402
 import hwtidy  # noqa: E402
 import hwuse  # noqa: E402
-import hwvoice  # noqa: E402
 
 # The code lives in parts under bin/lib/hw/, run here in this order inside this one namespace, as if written in this
 # file: a part uses any name another defines, and a test that patches a name on the loaded `hw` reaches every part.
@@ -108,13 +106,11 @@ COMMANDS = {
     "setup-done": cmd_setup_done,
     "coordinator": cmd_coordinator,
     "runtime": cmd_runtime,
-    "compaction-level": cmd_compaction_level,
     "memory": cmd_memory,
     "configure": cmd_configure,
     "team": cmd_team,
     "chat": cmd_chat,
     "name": cmd_name,
-    "runner": cmd_runner,
     "lock": cmd_lock,
     "help": cmd_help,
 }

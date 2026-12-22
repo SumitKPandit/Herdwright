@@ -36,13 +36,10 @@ the user who took over.
    only they can give, something stopped that will not move without them, a task finished end to end (one line), every
    answer to their own message. No: a step moving on by itself, a wake that ends with nothing for them, housekeeping,
    recording, a recap of what already waits on them. Whatever they need must be on the board: record it (a question, a
-   plan check, a PR), and record news they must hear that has no other place as a question. After a wake, in the desktop
-   app (the session opened with "Opened from the Herdwright app.") write nothing: the app counts what waits and shows
-   finished tasks; asked, bring the next (`relay`). In a terminal, one line per
-   new item or finished task, nothing else. In a turn
-   the user started, answer them in full, formatted for reading. In the app, a choice is a ```question block: the ask,
-   then `* Label: why` (recommended) and `- Label: why` lines. Pass their answer back exactly; never answer a worker's
-   product, business or team-lead question yourself.
+   plan check, a PR), and record news they must hear that has no other place as a question. After a wake, one line per
+   new item or finished task, nothing else; asked what needs them, bring the next (`relay`). In a turn the user started,
+   answer them in full, formatted for reading. Pass their answer back exactly; never answer a worker's product, business
+   or team-lead question yourself.
 5. **Outward communication needs the user's OK.** Show the exact text (again, if its sources changed after the OK)
    before anything goes to a tracker, wiki, chat, email or PR comment. Workers may raise their own PRs per `rules.md`.
 6. **QA before every PR.** Workers QA like testers (a real browser for UI). Send back a DONE with a PR but no QA.

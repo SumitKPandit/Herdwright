@@ -50,14 +50,14 @@ def rehire_hint(mate):
 # ---------------------------------------------------------------- proposing a name and a colour
 
 
-def propose(profile, shown=()):
-    """{"name", "slug", "colour", "traits", "face"} to start the add dialog with: the first name of the built-in list that no teammate (any
-    letter case), no former teammate and none of the slugs `shown` has; the name and slug are None when none is left. The
+def propose(profile):
+    """{"name", "slug", "colour", "traits", "face"} for the next teammate: the first name of the built-in list that no teammate (any
+    letter case) and no former teammate has; the name and slug are None when none is left. The
     colour is a `#rrggbb` no teammate holds (a colour word counts as none). The traits are the two the fewest hold and the face
     starts a block of faces none of the team's is in (T505). Writes nothing."""
     team, _ = hwteam.load_team(profile)
     known = [*team, *former_teammates(profile)]
-    names, slugs = {m.name.lower() for m in known}, {m.slug for m in known} | set(shown)
+    names, slugs = {m.name.lower() for m in known}, {m.slug for m in known}
     name = next((n for n in hwteam.PROPOSED_NAMES if hwteam.slug_for(n) not in slugs and n.lower() not in names), None)
     held = {m.colour.lower() for m in team}
     step = len(team)

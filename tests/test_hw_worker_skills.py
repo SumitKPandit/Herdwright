@@ -31,8 +31,8 @@ RULE_COUNT = 21
 # the code rules a script can check on a diff, each with the words of its row and the `hw-review prep` fact that
 # checks it. This repo's commands print their output, so `print(` is not a leftover here.
 SCRIPT_CHECKED_RULES = {10: ("debug output", "debug_leftovers"), 13: ("No new dependency", "new_dependencies"), 18: ("no secret in code or logs", "secrets")}
-# dependencies a brief or plan records, which rule 13 allows: the desktop app's (T417 plan, "New dependencies")
-RECORDED_DEPENDENCIES = {("app/package.json", name) for name in ("@anthropic-ai/claude-agent-sdk", "electron", "electron-builder", "marked", "typescript")}
+# dependencies a brief or plan records, which rule 13 allows: (file, name)
+RECORDED_DEPENDENCIES = set()
 BASE_BRANCHES = ("herdwright", "origin/herdwright", "main", "origin/main")
 QA_REPORT = """# QA report: T9
 

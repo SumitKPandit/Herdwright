@@ -2,15 +2,13 @@
 fits (`bin/lib/hwteam.py`, `bin/hw team`). The picking rule is tested pure, then through `bin/hw team` and `spawn`."""
 
 import json
+import re
 import unittest
 from unittest.mock import patch
 
 import _load  # noqa: F401  (puts bin/lib on sys.path)
 
-import hwemployee as emp
-import hwlib
 import hwteam
-import hwvoice
 from test_hw_assign import AssignCase
 
 HATS = {"plan", "build", "qa", "review", "analyst"}
@@ -264,7 +262,7 @@ class PinTests(TeamCase):
     def test_reading_a_pick_or_the_pins_asks_for_no_lock(self):
         self.teammate("ben")
         self.team_command("pick", "T20", "review")
-        self.team_command("pins", "--json")
+        self.team_command("pins")
         self.mock_require_lock.assert_not_called()
 
     def test_a_session_that_is_not_the_coordinator_can_pin_and_unpin(self):  # scenario 2.5 (T509): the app's click is such a session
@@ -285,7 +283,7 @@ class PinTests(TeamCase):
 
 
 class PinReadTests(TeamCase):
-    """T509: the Board's task detail reads each open task's pins through `team pins --json`; the words of why are the rule's own."""
+    """T509: `team pins` names each open task's pins; the words of why are the rule's own."""
 
     def task(self, tid, status="active"):
         self.conn.execute("INSERT INTO tasks(id,title,status,created_at,updated_at) VALUES (?,?,?,'x','x')", (tid, f"T{tid}", status))
@@ -297,7 +295,11 @@ class PinReadTests(TeamCase):
         self.conn.commit()
 
     def pins(self):
-        return json.loads(self.team_command("pins", "--json"))["pins"]
+        lines = self.team_command("pins").splitlines()
+        if lines == ["no pin holds"]:
+            return []
+        parts = ("task", "hat", "teammate", "outcome", "reason")
+        return [dict(zip(parts, re.fullmatch(r"(T\d+) (\w+): (\S+) \((\w+): (.*)\)", line).groups())) for line in lines]
 
     def test_the_pins_of_open_tasks_the_latest_wins_and_a_dash_removes(self):  # scenario 1.1
         for slug in ("maya", "ben", "cara"):
@@ -332,7 +334,7 @@ class PinReadTests(TeamCase):
         self.assertEqual([p["task"] for p in self.pins()], ["T11"])
 
     def test_no_pin_no_team_or_team_mode_off_is_an_empty_list_and_nothing_is_written(self):  # scenario 1.4
-        self.assertEqual(self.team_command("pins", "--json"), json.dumps({"pins": []}) + "\n")  # no teammate, no pin
+        self.assertEqual(self.team_command("pins"), "no pin holds\n")  # no teammate, no pin
         self.teammate("ben")
         self.pin_events(20, "review: ben")
         self.settings()  # team mode off
@@ -370,89 +372,8 @@ class TaskModeTests(TeamCase):
         self.assertIn(reviewer, {"maya", "ben"} - {builder})
 
 
-class TeamListAsJson(TeamCase):
-    """T487: the Settings page lists the team through `team list --json`: what the file says, plus the colour the text omits."""
-
-    def listed(self):
-        return json.loads(self.team_command("list", "--json"))
-
-    def test_each_teammate_with_colour_and_each_bad_file_with_its_problem(self):
-        self.teammate("maya", seniority="senior", colour="teal", model="claude-sonnet-5-5", effort="high")
-        self.teammate("ben", roles="build, qa", status="paused")
-        (self.profile / "team" / "noname.md").write_text("---\ncolour: teal\nroles: all\n---\nHi\n")
-        listed = self.listed()
-        self.assertEqual(
-            listed["teammates"],
-            [
-                {
-                    "slug": "ben",
-                    "name": "Ben",
-                    "colour": "teal",
-                    "seniority": "mid",
-                    "roles": ["build", "qa"],
-                    "status": "paused",
-                    "model": None,
-                    "effort": None,
-                    "open_steps": [],
-                    "last_active": False,
-                    "level_model": None,
-                    "level_effort": None,
-                    "skills": [],
-                    "tokens_this_month": None,
-                    "traits": [],
-                    "face": None,
-                    "face_file": None,
-                    "card_by_hand": True,
-                },
-                {
-                    "slug": "maya",
-                    "name": "Maya",
-                    "colour": "teal",
-                    "seniority": "senior",
-                    "roles": sorted(HATS),
-                    "status": "active",
-                    "model": "claude-sonnet-5-5",
-                    "effort": "high",
-                    "open_steps": [],
-                    "last_active": True,
-                    "level_model": None,
-                    "level_effort": None,
-                    "skills": [],
-                    "tokens_this_month": None,
-                    "traits": [],
-                    "face": None,
-                    "face_file": None,
-                    "card_by_hand": True,
-                },
-            ],
-        )
-        self.assertEqual(listed["problems"], [{"file": "noname.md", "problem": "the header has no `name:`"}])
-
-    def test_json_keeps_every_existing_key_unchanged(self):
-        """T510: the month's tokens are one added key; every key `team list --json` had keeps its value."""
-        self.teammate("maya", seniority="senior", colour="teal", model="claude-sonnet-5-5", effort="high")
-        [maya] = self.listed()["teammates"]
-        maya.pop("tokens_this_month", None)  # the key T510 adds
-        for added in ("traits", "face", "face_file", "card_by_hand"):  # the keys T505 adds
-            maya.pop(added)
-        self.assertEqual(
-            maya,
-            {
-                "slug": "maya",
-                "name": "Maya",
-                "colour": "teal",
-                "seniority": "senior",
-                "roles": sorted(HATS),
-                "status": "active",
-                "model": "claude-sonnet-5-5",
-                "effort": "high",
-                "open_steps": [],
-                "last_active": True,
-                "level_model": None,
-                "level_effort": None,
-                "skills": [],
-            },
-        )
+class TeamListTotalsTests(TeamCase):
+    """T510, T496: what `team list` says of a teammate's month, and of a level the runtime refuses."""
 
     def month_sessions(self, slug, *sessions):
         """One closed session of `slug` per (task, month offset, start time, tokens or None); the tokens `session_tokens` is made to give."""
@@ -471,8 +392,10 @@ class TeamListAsJson(TeamCase):
     def kinds(input, output=0, cache_read=0, cache_write=0):
         return {"input": input, "output": output, "cache_read": cache_read, "cache_write": cache_write}
 
-    def test_each_teammates_month_total_is_the_figure_the_text_list_prints(self):
-        """T510 Story 1: the JSON total is the text list's figure, so the app and `hw team list` never disagree."""
+    def line(self, slug):
+        return next(line for line in self.team_command("list").splitlines() if line.startswith(f"{slug}  "))
+
+    def test_a_teammates_month_total_is_the_sum_of_their_sessions_of_this_month(self):
         self.teammate("maya")
         with self.month_sessions(
             "maya",
@@ -480,99 +403,34 @@ class TeamListAsJson(TeamCase):
             (31, False, "06 09:00", self.kinds(3000, 300, 10, 20)),
             (32, True, "05 09:00", self.kinds(900000, 9)),
         ):
-            [maya] = self.listed()["teammates"]
-            line = next(l for l in self.team_command("list").splitlines() if "Maya" in l)
-        month = maya["tokens_this_month"]
-        four = {"input": 4000, "output": 500, "cache_read": 15, "cache_write": 27}
-        self.assertEqual({k: month[k] for k in four}, four)
-        self.assertEqual(month["total"], sum(four.values()))
-        self.assertIn(self.z.fmt_usage(four), line)
+            line = self.line("maya")
+        self.assertIn("this month " + self.z.fmt_usage({"input": 4000, "output": 500, "cache_read": 15, "cache_write": 27}), line)
 
-    def test_a_teammate_with_no_counted_tokens_has_null(self):
-        """T510 Story 1: nothing counted is null, as the text list says "no tokens counted"."""
+    def test_a_teammate_with_no_counted_tokens_says_so(self):
         self.teammate("ben")
         self.teammate("iris")
         with self.month_sessions("ben", (30, False, "05 09:00", None)):
-            listed = self.listed()["teammates"]
             lines = self.team_command("list").splitlines()
-        self.assertEqual({m["slug"]: m["tokens_this_month"] for m in listed}, {"ben": None, "iris": None})
-        self.assertTrue(all(l.endswith("no tokens counted") for l in lines))
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(all(line.endswith("no tokens counted") for line in lines), lines)
 
-    def test_the_tasks_of_the_month_are_rows_newest_first_and_add_up_to_the_total(self):
-        """T510 Story 2: one row per task, her sessions of it summed, the task started latest first."""
-        self.teammate("maya")
-        sessions = [
-            (40, False, "03 09:00", self.kinds(1000, 100)),  # the plan session of T40
-            (41, False, "09 09:00", self.kinds(2000, 50, 4, 6)),
-            (40, False, "04 09:00", self.kinds(500, 10, 1, 2)),  # the build session of T40
-        ]
-        with self.month_sessions("maya", *sessions):
-            [maya] = self.listed()["teammates"]
-        month = maya["tokens_this_month"]
-        self.assertEqual(
-            month["tasks"],
-            [{"task": 41, "title": "Title of T41", "tokens": 2060}, {"task": 40, "title": "Title of T40", "tokens": 1613}],
-        )
-        self.assertEqual(sum(row["tokens"] for row in month["tasks"]), month["total"])
-
-    def test_uncounted_and_earlier_month_sessions_make_no_row(self):
-        """T510 Story 2: a task with only uncounted sessions, or only earlier months, has no row."""
-        self.teammate("maya")
-        with self.month_sessions("maya", (50, False, "05 09:00", None), (51, True, "05 09:00", self.kinds(700)), (52, False, "06 09:00", self.kinds(10))):
-            [maya] = self.listed()["teammates"]
-        self.assertEqual([row["task"] for row in maya["tokens_this_month"]["tasks"]], [52])
-
-    def test_a_teammates_skills_are_listed_none_is_an_empty_list(self):
-        """T488 Story 3: the Team view shows skills, so the app reads them here and keeps no team rule."""
-        self.teammate("maya", skills="plan-change, implement-change")
-        self.teammate("ben")
-        skills = {m["slug"]: m["skills"] for m in self.listed()["teammates"]}
-        self.assertEqual(skills, {"ben": [], "maya": ["plan-change", "implement-change"]})
-
-    def test_the_user_level_skills_are_listed_without_the_ones_a_hat_follows(self):
-        """T508: the Skills group offers what the user installed that no hat follows, never a repository's own skill."""
-        user = self.root / "user-skills"
-        for name in ("hallmark", "plan-change", "raise-pr", "verify-change"):
-            (user / name).mkdir(parents=True)
-            (user / name / "SKILL.md").write_text("x")
-        (user / "not-a-skill").mkdir()
-        repo = self.root / "repo" / ".claude" / "skills" / "repo-only"
-        repo.mkdir(parents=True)
-        (repo / "SKILL.md").write_text("x")
-        self.teammate("maya")
-        with patch.object(hwlib, "USER_SKILLS", user):
-            self.assertEqual(self.listed()["user_skills"], ["hallmark"])
-        with patch.object(hwlib, "USER_SKILLS", self.root / "nowhere"):
-            self.assertEqual(self.listed()["user_skills"], [])
-
-    def test_the_list_names_the_word_for_all_roles(self):
-        """T497: the app copies no team word, so the list says which word means every role."""
-        self.teammate("maya")
-        self.assertEqual(self.listed()["all_roles_word"], hwteam.ALL_ROLES)
-
-    def test_no_team_folder_is_an_empty_list(self):
-        self.assertEqual(
-            self.listed(),
-            {"teammates": [], "problems": [], "level_problems": [], "former": [], "roles": list(emp.hat_names()), "all_roles_word": hwteam.ALL_ROLES}
-            | {"trait_names": list(hwvoice.TRAITS), "max_traits": hwvoice.MAX_TRAITS, "user_skills": []},  # T505; T508 (the test home holds no user-level skills)
-        )
+    def test_no_team_folder_says_there_is_no_team(self):
+        self.assertIn("no team:", self.team_command("list"))
         self.assertFalse((self.profile / "team").exists())
 
-    def test_a_level_the_runtime_refuses_is_listed_and_does_not_stop_the_list(self):
-        """T496: the Settings page must open to correct the level, so the list names the problem instead of ending."""
+    def test_a_level_the_runtime_refuses_ends_the_list_with_its_fix(self):
         self.teammate("ben")
         (self.profile / "config" / "claude.json").write_text(json.dumps({"levels": {"mid": {"effort": "turbo"}}}))
-        listed = self.listed()
-        self.assertEqual(listed["teammates"][0]["level_effort"], "turbo")
-        why = "'turbo' is not an effort of Claude Code: low, medium, high, xhigh, max"
-        self.assertEqual(listed["level_problems"], [{"level": "mid", "key": "effort", "value": "turbo", "problem": why}])
+        said = self.team_command("list", code=1)
+        self.assertIn("level mid: 'turbo' is not an effort of Claude Code: low, medium, high, xhigh, max", said)
+        self.assertIn("`bin/hw configure --level mid --effort <effort>`", said)
 
     def test_the_list_is_the_same_with_team_mode_on_or_off(self):
         self.teammate("maya")
-        on = self.listed()
+        on = self.team_command("list")
         self.settings()
-        self.assertEqual(self.listed(), on)
-        self.assertEqual(len(on["teammates"]), 1)
+        self.assertEqual(self.team_command("list"), on)
+        self.assertEqual(len(on.splitlines()), 1)
 
 
 class TeamCommandTests(TeamCase):
@@ -589,7 +447,7 @@ class TeamCommandTests(TeamCase):
         self.assertEqual(self.herdr_calls, [])
 
     def test_the_text_list_is_pinned_line_for_line(self):
-        """T487: `team list --json` is added beside the text, which stays as it is: a line per teammate, then each bad file."""
+        """T487: a line per teammate, then each bad file."""
         self.teammate("maya", seniority="senior", model="claude-sonnet-5-5", effort="high")
         self.teammate("ben", roles="build, qa", status="paused")
         (self.profile / "team" / "noname.md").write_text("---\ncolour: teal\nroles: all\n---\nHi\n")

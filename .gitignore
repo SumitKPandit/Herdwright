@@ -12,3 +12,7 @@ __pycache__/
 .vscode/
 *.swp
 tests/.timings.json
+# left on disk by builds from before app/ was removed: kept ignored so an updated checkout stays clean
+app/node_modules/
+app/dist/
+app/release/

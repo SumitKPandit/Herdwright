@@ -48,27 +48,6 @@ def configure_report(runtime):
     return lines + [f"stored in     {path}"]
 
 
-def configure_state(runtime):
-    """What `configure_report` reads, for a program (`configure --json`, the desktop app's Settings page): every value as
-    stored, off as false and a choice never made as null, with the words the text report adds in `notes`."""
-    keys = MODEL_CONFIG[runtime][1]
-    choice = lambda own: {key: own.get(key) for key in keys}  # noqa: E731
-    return {
-        "runtime": runtime,
-        "choice_keys": list(keys),
-        "efforts": hwlib.EFFORTS if runtime == "claude" else None,
-        "every_session": choice(model_choice(runtime)),
-        "steps": {step: choice(step_own_choice(runtime, step)) for step in STEPS},
-        "levels": {level: choice(level_own_read(runtime, level)[0]) for level in hwteam.SENIORITIES},
-        "level_problems": level_problems(runtime),
-        "max_sessions": runtime_config(runtime).get("max_running"),
-        "plan_approval": hwlib.plan_approval(),
-        "team_mode": hwlib.team_mode_on(),
-        "go_aheads": {key: getattr(hwlib, key + "_on")() for key, _ in GO_AHEADS.values()},
-        "notes": {"coordinator": COORDINATOR_NOTE, "team_mode": TEAM_MODE_LINE},
-    }
-
-
 def go_aheads_line():
     """configure's line on the standing go-aheads: each by name, on or off."""
     return "standing go-aheads  " + " · ".join(f"{name} {'on' if getattr(hwlib, key + '_on')() else 'off'}" for key, name in GO_AHEADS.values())
@@ -95,7 +74,7 @@ def store_step(runtime, step, values):
 def cmd_configure(args):
     """configure [--model <model>] [--effort <effort> | --variant <variant>] [--max-sessions <n>] [--step <step>]
     [--plan-approval on|off] [--team-mode on|off] [--token-cap on|off] [--auto-merge on|off] [--auto-plan-approval on|off]
-    [--core-sync-after-merge on|off] [--clear <key>]… [--json]
+    [--core-sync-after-merge on|off] [--clear <key>]…
     — show, set or clear what the user chose for the sessions Herdwright starts: the model, its effort (Claude Code)
     or variant (OpenCode), and how many sessions may be open at once. Herdwright ships no model, effort or variant:
     what is not set is not passed, so Claude Code's own default applies; OpenCode needs a model, which `coordinator`
@@ -113,10 +92,8 @@ def cmd_configure(args):
     holds each task's own cap again. The standing go-aheads, each on by default: --auto-merge off stops the conductor
     merging a task whose review and QA are clean; --auto-plan-approval off makes every plan wait for the user when plan
     approval is on; --core-sync-after-merge off stops it carrying the merged core commits to the local main.
-    --clear <key> (model, effort, variant, max-sessions) removes a choice. Prints what now holds; --json (anywhere in the
-    arguments) prints it as one JSON object for a program instead of the text."""
+    --clear <key> (model, effort, variant, max-sessions) removes a choice. Prints what now holds."""
     runtime = install_runtime()
-    as_json, args = "--json" in args, [arg for arg in args if arg != "--json"]
     path, keys = MODEL_CONFIG[runtime]
     values, step, level, approval, team, caps, go_aheads = {}, None, None, None, None, None, {}
     while args:
@@ -226,8 +203,6 @@ def cmd_configure(args):
         if runtime == "opencode" and values.keys() & {"model", "variant"} and not (runtime_config(runtime) | values).get("model"):
             die(NO_OPENCODE_MODEL)
         store_config(path, values)
-    if as_json:
-        return print(json.dumps(configure_state(runtime)))
     starter = [f"starter team made: {', '.join(f'{m.name} ({m.seniority})' for m in started)}, all roles"] if started else []
     print("\n".join(configure_report(runtime) + starter + ([COORDINATOR_NOTE] if step == COORDINATOR else [])))
 
@@ -245,27 +220,6 @@ def cmd_name(args):
         require_profile()
         store_config(PROFILE_DIR / "config" / "settings.json", {"assistant_name": name})
     print(hwlib.assistant_name())
-
-
-RUNNER_START_SECONDS = 15  # how long `runner start` waits for herdr's server to answer (about 1 s on 0.9.5)
-
-
-def cmd_runner(args):
-    """runner start — start the runner's server (herdr's headless `herdr server`) unless one runs, whoever started it,
-    detached so closing a terminal or the app does not stop it. The desktop app runs it when its main view opens and
-    every 30 s after (T441). Exit 0: it runs; 1: it did not come up, in herdr's words; 3: herdr is not installed."""
-    if args != ["start"]:
-        die("usage: hw runner start")
-    if not hwrunner.installed():
-        print("hw: herdr is not installed (bin/hw-setup installs it)", file=sys.stderr)
-        sys.exit(3)
-    log = PROFILE_DIR / ".cache" / "runner-server.log"
-    log.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        state = hwrunner.start_server(log, timeout=RUNNER_START_SECONDS)
-    except hwrunner.ServerDidNotStart as e:
-        die(f"the runner's server did not come up: {e}")
-    print("the runner's server already runs" if state == "running" else "started the runner's server")
 
 
 def cmd_start(args, from_hook=False):
@@ -513,8 +467,6 @@ def cmd_help(args):
   runtime [--choose [claude|opencode]]
                                      the runtime this install uses (`runtime` in config/settings.json); --choose
                                      (hw-setup) stores it, asking in a terminal when both or neither are installed
-  compaction-level                   the context size, in tokens, at which the coordinator's session is compacted
-                                     (`coordinator_compact_tokens` in config/settings.json; 100000 when absent, 0: never)
   configure [--step S | --level junior|mid|senior] [--model M] [--effort E | --variant V] [--max-sessions N] [--plan-approval on|off]
             [--team-mode on|off] [--token-cap on|off] [--clear <key>]…
                                      show, set or clear the model, its effort (Claude Code) or variant (OpenCode) and
@@ -538,8 +490,6 @@ def cmd_help(args):
                                      coordinator says one line (no chat for a task that began without team mode)
   name [--set <name> | --ask]        what the assistant is called (`assistant_name` in config/settings.json;
                                      "Herdwright" when it is not set); --ask (hw-setup) asks for it in a terminal
-  runner start                       start herdr's server unless one runs, detached (the desktop app runs it); exit
-                                     1 it did not come up, 3 herdr is not installed
   paths                              (Herdwright home, profile dir, DB/STATUS/config/briefs locations)
   lock status | lock acquire [--take-over] | lock release
                                      one active Herdwright per profile; without the lock only

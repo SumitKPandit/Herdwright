@@ -2,9 +2,9 @@
 #   ruff format . && ruff check .
 target-version = "py312"  # the lowest the code runs on: bin/hw-plan uses 3.12 f-string syntax. A later target rewrites `except (A, B):` to a form only 3.14 reads, and tests run the scripts with the system python
 line-length = 160  # the width that changes the fewest lines of the existing code
-# Python scripts without a .py name; bin/hw-setup is a shell script. The desktop app has no Python.
+# Python scripts without a .py name; bin/hw-setup is a shell script.
 extend-include = ["bin/hw", "bin/hw-*", "tests/fakes/bin/*"]
-extend-exclude = ["bin/hw-setup", "app"]
+extend-exclude = ["bin/hw-setup"]
 
 [format]
 quote-style = "preserve"

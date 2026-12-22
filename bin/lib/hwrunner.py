@@ -6,20 +6,9 @@ means stays with the caller. `run` is unbounded, as bin/hw ran herdr before; rea
 hang on go through hwlib.run_bounded with the limit they had.
 """
 
-import json
-import shutil
 import subprocess
-import time
-from pathlib import Path
 
 import hwlib
-
-HERDR = ["herdr"]  # the command line herdr runs as; a test names a throwaway session with `--session`
-
-
-class ServerDidNotStart(Exception):
-    """herdr's server did not come up; the message is what herdr said, or how long it was given."""
-
 
 def run(cmd):
     return subprocess.run(cmd, capture_output=True, text=True)
@@ -80,40 +69,3 @@ def pane_bounded(*args):
 
 def read_recent(agent, lines):
     return hwlib.run_bounded(["herdr", "agent", "read", agent, "--source", "recent-unwrapped", "--lines", str(lines)], timeout=15)
-
-
-# the runner's server: herdr's headless server, which every command above needs (T441)
-
-
-def installed(herdr=HERDR):
-    return shutil.which(herdr[0]) is not None
-
-
-def server_running(herdr=HERDR):
-    """Whether herdr's server runs: `herdr status --json`, `server.running` (`status server` exits 0 either way)."""
-    try:
-        return json.loads(hwlib.run_bounded([*herdr, "status", "--json"], timeout=10).stdout)["server"]["running"] is True
-    except (ValueError, KeyError, TypeError):
-        return False
-
-
-def start_server(log, herdr=HERDR, timeout=15):
-    """Start herdr's server unless one runs, whoever started it: "running" or "started". It runs in a session of its
-    own, so it outlives the process group that started it (a terminal, the app); its output goes to `log`.
-    Raises ServerDidNotStart with herdr's words when it ends, or when it does not answer within `timeout` s."""
-    if server_running(herdr):
-        return "running"
-    log = Path(log)
-    with log.open("a") as out:
-        written = out.tell()
-        server = subprocess.Popen([*herdr, "server"], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if server_running(herdr):
-            return "started"
-        if server.poll() is not None:
-            said = log.read_bytes()[written:].decode(errors="replace").strip()
-            raise ServerDidNotStart(said or f"herdr server ended with exit {server.returncode}")
-        time.sleep(0.2)
-    server.kill()
-    raise ServerDidNotStart(f"herdr server did not answer within {timeout:g} s (its log: {log})")

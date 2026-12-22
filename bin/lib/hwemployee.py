@@ -122,14 +122,6 @@ def skill_names(hat=None, worktree=None):
     return sorted(names)
 
 
-def user_level_skills():
-    """The skills installed at user level (a folder with a SKILL.md in `hwlib.USER_SKILLS`) that no hat follows: what a
-    teammate's own `skills:` may add. A hat's skills come with its work, and a repository's own come with the repository."""
-    installed = {p.parent.name for p in hwlib.USER_SKILLS.glob("*/SKILL.md")}
-    followed = set(skill_names()).union(*AIDLC_HAT_SKILLS.values())
-    return sorted(installed - followed)
-
-
 # ---------------------------------------------------------------- the task DB
 
 

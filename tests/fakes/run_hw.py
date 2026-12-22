@@ -8,9 +8,7 @@ Three things differ from the shipped program: `spawn` waits 2 s instead of 30 s 
 (PANE_SHELL_SECONDS), so a test of a shell that never becomes free waits little; it gives no pause to a new pane's
 shell before an OpenCode start (SPAWN_SHELL_SECONDS), as a pane of the fake herdr has no shell to wait for; and the
 long-lived watcher `start` arms looks every 0.1 s instead of 3 s (WATCH_SECONDS), so a test waiting for its looks
-waits little; and `runner start` waits 2 s instead of 15 s for a server that does not answer
-(RUNNER_START_SECONDS). Every other wait is
-the product's own.
+waits little. Every other wait is the product's own.
 
 `start` starts no board server: a real one would hold a port on this machine and outlive the world (tests/test_hw_board.py
 starts and stops its own).
@@ -39,7 +37,6 @@ hw = importlib.util.module_from_spec(importlib.util.spec_from_loader("hw", loade
 loader.exec_module(hw)
 hw.PANE_SHELL_SECONDS = 2  # still above the 1 s a test's two busy answers take
 hw.SPAWN_SHELL_SECONDS = 0
-hw.RUNNER_START_SECONDS = 2  # a server that never answers is given up on soon
 hw.WATCH_SECONDS = float(os.environ.get("FAKE_WATCH_SECONDS", 0.1))  # a test that needs the user's 3 s says so
 hw.board_line = lambda: "board: (not started in the fake world)"  # a real one would hold a port and outlive the world
 if os.environ.get("FAKE_NO_WATCHER"):

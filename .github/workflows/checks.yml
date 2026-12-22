@@ -1,5 +1,5 @@
-# Checks on every pull request to main: formatting, lint, types, the test suite and a secret scan.
-# The five job names are what the maintainer makes required in the repo's settings: do not rename them.
+# Checks on every pull request to main: formatting, lint, the test suite and a secret scan.
+# The four job names are what the maintainer makes required in the repo's settings: do not rename them.
 # Reads no secret and holds no write access (the pull request's code runs here); every action is pinned to a full commit
 # and every downloaded tool to an exact version, because a moved tag must not change what runs. The same commands run
 # on your machine: see CONTRIBUTING.md.
@@ -30,7 +30,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - run: pip install ruff==0.17.8
       - run: ruff format --check .
-      - run: npx --yes prettier@3.10.3 --check "app/src/**/*.ts" "app/test/**/*.ts" "app/scripts/*.mjs" "docs/*.{css,html,js}" board/index.html
+      - run: npx --yes prettier@3.10.3 --check "docs/*.{css,html,js}" board/index.html
 
   lint:
     runs-on: ubuntu-latest
@@ -60,20 +60,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: git diff --check "$BASE_SHA" HEAD
 
-  typecheck:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - run: npm --prefix app ci
-      - run: npm --prefix app run typecheck
-
   # macOS: the suite does not pass on Linux. bin/hw-setup runs its install lines with `set -o pipefail` under /bin/sh, which is
   # dash there and refuses it, so test_hw_setup fails and hangs on a prompt; other classes fail on Linux too (git's
-  # --remerge-diff on old git, the Electron window test with no display, timing). Full history and tags: tests build old
+  # --remerge-diff on old git, timing). Full history and tags: tests build old
   # profiles from release tags.
   tests:
     runs-on: macos-latest
@@ -88,7 +77,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - run: npm --prefix app ci
       - run: cd tests && python3 -B run_parallel.py
 
   secrets:

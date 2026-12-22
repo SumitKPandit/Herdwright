@@ -59,13 +59,8 @@ class ThreadTests(ChatCase):
         post, reply = self.shown()
         self.assertEqual((reply["face"], reply["face_file"]), (7, str(picture)))
         self.assertEqual((post["face"], post["face_file"]), (None, None))  # the coordinator has none
-        [channel_post] = json.loads(self.request_channel())
-        self.assertEqual((channel_post["face"], channel_post["face_file"]), (None, None))
         self.teammate("maya")
         self.assertEqual(self.shown()[1]["face"], None)  # a face taken away is gone from what she said before
-
-    def request_channel(self):
-        return json.dumps(hwchat.with_faces(hwchat.channel(self.conn)))
 
     def test_a_thread_holds_only_its_tasks_messages_in_the_order_posted(self):
         self.new_task(21)
@@ -141,22 +136,6 @@ class SystemLineTests(ChatCase):
         self.assertEqual([m["text"] for m in self.shown()][1:], [hwchat.WORDS["approved"]])
 
 
-class ChannelTests(ChatCase):
-    def test_the_channel_lists_a_post_per_task_with_its_reply_count_and_last_reply(self):
-        self.new_task(21, "Second")
-        self.new_task(22, "Third")
-        for n in range(12):
-            hwchat.post(self.conn, 20, "maya", f"line {n}")
-        hwchat.post(self.conn, 21, "maya", "only one")
-        hwchat.post_task(self.conn, 22)
-        channel = hwchat.channel(self.conn)
-        self.assertEqual([(p["task"], p["replies"]) for p in channel], [("T20", 12), ("T21", 1), ("T22", 0)])
-        self.assertRegex(channel[0]["last_reply"], SECONDS)
-        self.assertIsNone(channel[2]["last_reply"])
-        self.assertEqual(channel[0]["speaker"], hwchat.COORDINATOR)
-        self.assertIn("Role guard", channel[0]["text"])
-
-
 class NeverDeletedTests(ChatCase):
     def test_the_database_refuses_a_delete_or_an_update(self):
         hwchat.post(self.conn, 20, "maya", "kept")
@@ -184,7 +163,7 @@ class SilentTests(ChatCase):
         before = self.z.board_data(self.conn)
         hwchat.post(self.conn, 20, "maya", "Found a problem.")
         after = self.z.board_data(self.conn)
-        for key in ("needs_count", "needs_input", "columns"):
+        for key in ("needs_input", "columns"):
             self.assertEqual(after[key], before[key], key)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events").fetchone()[0], events)
 
@@ -202,7 +181,6 @@ class TeamTaskOnlyTests(ChatCase):
         self.conn.commit()  # it began as a worker's task: it keeps that mode
         self.assertIsNone(hwchat.post(self.conn, 20, "maya", "old task"))
         self.assertEqual(self.messages(), [])
-        self.assertEqual(hwchat.channel(self.conn), [])
 
 
 if __name__ == "__main__":

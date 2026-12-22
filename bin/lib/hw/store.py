@@ -266,9 +266,8 @@ OLD_PROFILE_VARIABLE = OLD_VARIABLES + "PROFILE_DIR"
 def non_interactive():
     """Whether Claude Code runs this session with nobody attending (`claude -p`, the SDK): it names its entry point
     `sdk-…` then and `cli` in a terminal (seen on 2.1.328; not in its documentation, so without the variable a
-    session counts as attended, as it did before). The desktop app runs its coordinator through the SDK and sets
-    HW_DESKTOP_APP: the user attends it there (user, T417 Q1162)."""
-    return os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk") and not os.environ.get("HW_DESKTOP_APP")
+    session counts as attended, as it did before)."""
+    return os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk")
 
 
 def old_variables_note():

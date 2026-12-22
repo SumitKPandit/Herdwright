@@ -136,7 +136,7 @@ class SavedProfileTests(unittest.TestCase):
                 self.assertEqual(make.leaks(texts, make.deny_terms()), {})
 
 
-# What a user's coordinator and the desktop app read from a profile: each command exits 0 and prints no traceback.
+# What a user's coordinator reads from a profile: each command exits 0 and prints no traceback.
 READS = [
     ["start"],
     ["status", "--brief"],
@@ -159,7 +159,6 @@ READS = [
     ["memory", "search", "digest"],
     ["tidy"],
     ["ready", "1"],
-    ["compaction-level"],
     ["team", "list"],
     ["team", "check"],
     ["chat", "show", "1"],
@@ -179,7 +178,7 @@ SHOWS = {
 ELSEWHERE = {c: "written to a saved profile below (WriteOnSavedProfileTests)" for c in ("task", "q", "log", "name", "configure", "setup-done", "ack")}
 ELSEWHERE |= {
     c: "needs a live herdr pane or agent session: tests/test_e2e_*.py and test_hw_assign.py run it in the fake world"
-    for c in ("spawn", "prompt", "relay", "relay-post", "adopt", "close", "watch", "hook", "coordinator", "runner")
+    for c in ("spawn", "prompt", "relay", "relay-post", "adopt", "close", "watch", "hook", "coordinator")
 }
 ELSEWHERE |= {
     c: "acts on a repo's worktree and plan files, which a saved profile has none of (its sessions are closed)"
@@ -253,7 +252,7 @@ class SavedProfileCase(unittest.TestCase):
         return results
 
     def in_hw(self, expression):
-        """The value of a Python expression about the loaded `bin/hw`, as the board's server and the app's reads see it."""
+        """The value of a Python expression about the loaded `bin/hw`, as the board's server sees it."""
         r = subprocess.run(
             [sys.executable, "-c", BOARD_DATA, PROGRAM or str(HOME / "bin" / "hw"), expression], env=self.w.env(), capture_output=True, text=True
         )
@@ -265,10 +264,8 @@ class OpenedBy(SavedProfileCase):
     def test_every_read_command_opens_the_saved_profile(self):
         self.run_all(READS)
 
-    def test_the_board_and_the_workers_the_app_reads_open_the_saved_profile(self):
-        data = self.in_hw('{"board": hw.board_data_now(), "workers": hw.running_workers()}')
-        self.assertIn("Add the digest", json.dumps(data["board"]))
-        self.assertEqual(data["workers"], [])  # both of its sessions are closed
+    def test_the_board_opens_the_saved_profile(self):
+        self.assertIn("Add the digest", json.dumps(self.in_hw("hw.board_data_now()")))
 
     def test_every_command_is_read_here_or_named_with_its_reason(self):
         commands = set(self.in_hw("sorted(hw.COMMANDS)"))

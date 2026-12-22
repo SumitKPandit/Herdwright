@@ -2,12 +2,13 @@
 number and the user's own picture; `bin/lib/hwvoice.py` makes the voice card from the traits and `bin/lib/hwface.py` holds the
 picture. Existing teammates and a teammate added with none of these are written exactly as before."""
 
-import json
 import struct
 import zlib
 
 import _load  # noqa: F401  (puts bin/lib on sys.path)
 
+import hwface
+import hwroster
 import hwteam
 import hwvoice
 from test_hw_team_hiring import HiringCase
@@ -48,8 +49,8 @@ class VoiceCase(HiringCase):
 
 
 class ProposalTests(VoiceCase):
-    def propose(self, *args):
-        return json.loads(self.team_command("propose", "--json", *args))
+    def propose(self):
+        return hwroster.propose(self.profile)
 
     def test_two_traits_the_fewest_teammates_hold_and_a_face_nobody_holds(self):
         self.teammate("maya", traits="warm, direct", face="3")
@@ -83,16 +84,14 @@ class AddWithTraitsTests(VoiceCase):
         )
         self.assertIn("never in code, plans or findings", self.rules("kai"))
         self.assertIn("- Concise:", self.rules("kai"))
-        [kai] = self.listed()["teammates"]
-        self.assertEqual(kai["traits"], ["direct", "concise"])
+        self.assertEqual(self.mate("kai").traits, ("direct", "concise"))
 
     def test_an_empty_card_keeps_todays_rules_block(self):
         self.team_command(*ADD)
         self.assertEqual(self.card("kai"), "")
         self.assertEqual(self.rules("kai"), "# You are Kai\n\n")
         self.assertEqual((self.team_dir / "kai.md").read_text().count("\n"), 7)  # the header only, as before
-        [kai] = self.listed()["teammates"]
-        self.assertEqual((kai["traits"], kai["face"], kai["face_file"]), ([], None, None))
+        self.assertEqual((self.mate("kai").traits, self.mate("kai").face, hwface.face_file(self.profile, "kai")), ((), None, None))
 
 
 class TraitCheckTests(VoiceCase):
@@ -125,7 +124,7 @@ class TraitCheckTests(VoiceCase):
 
     def test_a_repeated_trait_counts_once(self):
         self.team_command(*ADD, "--traits", "warm,warm,dry,direct")
-        self.assertEqual(self.listed()["teammates"][0]["traits"], ["warm", "dry", "direct"])
+        self.assertEqual(self.mate("kai").traits, ("warm", "dry", "direct"))
 
 
 class EditTraitsTests(VoiceCase):
@@ -147,7 +146,7 @@ class EditTraitsTests(VoiceCase):
         self.team_command("edit", "kai", "--clear", "traits")
         self.assertNotIn("traits", self.header("kai"))
         self.assertEqual(self.card("kai"), "")
-        self.assertEqual(self.listed()["teammates"][0]["traits"], [])
+        self.assertEqual(self.mate("kai").traits, ())
 
     def test_traits_on_a_file_with_an_empty_card_and_no_traits_are_allowed(self):
         self.teammate("maya", voice="")
@@ -174,12 +173,12 @@ class FaceNumberTests(VoiceCase):
     def test_a_face_number_is_written_changed_listed_and_cleared(self):
         self.team_command(*ADD, "--face", "17")
         self.assertEqual(self.header("kai")["face"], "17")
-        self.assertEqual(self.listed()["teammates"][0]["face"], 17)
+        self.assertEqual(self.mate("kai").face, 17)
         self.team_command("edit", "kai", "--face", "18")
         self.assertEqual(self.header("kai")["face"], "18")
         self.team_command("edit", "kai", "--clear", "face")
         self.assertNotIn("face", self.header("kai"))
-        self.assertIsNone(self.listed()["teammates"][0]["face"])
+        self.assertIsNone(self.mate("kai").face)
 
     def test_a_bad_number_is_refused_in_one_sentence_and_nothing_changes(self):
         self.teammate("maya")
@@ -194,12 +193,12 @@ class UploadedFaceTests(VoiceCase):
         self.team_command(*ADD, "--face-image", picked)
         kept = self.team_dir / "kai" / "face.png"
         self.assertEqual(kept.read_bytes(), png())
-        self.assertEqual(self.listed()["teammates"][0]["face_file"], str(kept))
+        self.assertEqual(hwface.face_file(self.profile, "kai"), str(kept))
         self.team_command("edit", "kai", "--face-image", self.picture(width=300, height=300))
         self.assertEqual(kept.read_bytes(), png(300, 300))
         self.team_command("edit", "kai", "--clear", "face-image")
         self.assertFalse(kept.exists())
-        self.assertIsNone(self.listed()["teammates"][0]["face_file"])
+        self.assertIsNone(hwface.face_file(self.profile, "kai"))
 
     def test_a_picture_for_a_hand_made_teammate_makes_her_memory_folder(self):
         self.teammate("maya")
@@ -253,16 +252,4 @@ class UploadedFaceRefusalTests(VoiceCase):
         self.assertEqual((self.team_dir / ".archive" / "kai" / "face.png").read_bytes(), png())
         self.team_command("rehire", "kai")
         self.assertEqual((self.team_dir / "kai" / "face.png").read_bytes(), png())
-        self.assertEqual(self.listed()["teammates"][0]["face_file"], str(self.team_dir / "kai" / "face.png"))
-
-
-class ListTests(VoiceCase):
-    def test_the_list_names_the_traits_to_offer_and_says_whose_card_is_by_hand(self):
-        """The dialog offers what `bin/hw` gives: the eight traits and how many may be ticked; a card with no traits is hers by hand."""
-        self.teammate("maya", voice="You are warm.")
-        self.team_command(*ADD, "--traits", "dry")
-        self.teammate("ben", voice="")
-        listed = self.listed()
-        self.assertEqual(listed["trait_names"], list(hwvoice.TRAITS))
-        self.assertEqual(listed["max_traits"], 3)
-        self.assertEqual({m["slug"]: m["card_by_hand"] for m in listed["teammates"]}, {"ben": False, "kai": False, "maya": True})
+        self.assertEqual(hwface.face_file(self.profile, "kai"), str(self.team_dir / "kai" / "face.png"))

@@ -111,16 +111,7 @@ class BoardCase(unittest.TestCase):
 
 class BoardShapeTests(BoardCase):
     def test_the_board_keeps_every_key_it_has(self):
-        self.assertLessEqual({"columns", "needs_count", "needs_input", "updated"}, set(self.board()), "keys may be added, none taken away")
-
-
-class BoardTeamModeTests(BoardCase):
-    def test_the_board_says_whether_team_mode_is_on(self):
-        for on in (False, True):
-            self.settings({"team_mode": on})
-            board = self.board()
-            self.assertIs(board["team_mode"], on)
-            self.assertEqual(set(board) - {"team_mode"}, {"columns", "needs_count", "needs_input", "updated"})
+        self.assertLessEqual({"columns", "needs_input", "updated"}, set(self.board()), "keys may be added, none taken away")
 
 
 class BoardColumnTests(BoardCase):
@@ -160,11 +151,7 @@ class BoardColumnTests(BoardCase):
         self.assertEqual((item["task"], item["kind"]), (None, "question"))
         self.assertIn(f"Q{q} Shall I tidy the profile?", item["text"])
 
-    def test_a_plain_question_gives_no_options(self):
-        self.question(None, "Shall I tidy the profile?\nIt has three stale briefs.")
-        self.assertNotIn("options", self.needs()[0])
-
-    # T423: a question in the option form (plan, "The option form") gives the board its ask and options.
+    # T423: a question in the option form (plan, "The option form") gives the board its ask.
     ASK = "Engineering: Which cache?"
     OPTIONS = [
         {"label": "Redis", "why": "already deployed", "recommended": True},
@@ -179,31 +166,26 @@ class BoardColumnTests(BoardCase):
         self.conn.commit()
         return self.needs()[0]
 
-    def test_a_question_with_options_gives_the_board_its_ask_and_options(self):
+    def test_a_question_with_options_gives_the_board_its_ask_alone(self):
         line = f"needs-decision: {self.ASK} || - Memcached: lighter || * Redis: already deployed || - None: the pages are fast enough"
-        item = self.recorded(self.z.status_blocks([line])[0])
-        self.assertEqual(item["text"], f"Q1 {self.ASK}")
-        self.assertEqual(item["options"], [self.OPTIONS[0], self.OPTIONS[1], self.OPTIONS[2]])
+        self.assertEqual(self.recorded(self.z.status_blocks([line])[0])["text"], f"Q1 {self.ASK}")
 
-    def test_a_block_question_with_options_gives_the_board_the_same_options(self):
+    def test_a_block_question_with_options_gives_the_board_its_ask_alone(self):
         screen = f"HW:QUESTION\n1. {self.ASK}\n   - Memcached: lighter\n   * Redis: already deployed\n   - None: the pages are fast enough\n"
-        item = self.recorded(self.z.parse_block(screen))
-        self.assertEqual(item["text"], f"Q1 {self.ASK}")
-        self.assertEqual(item["options"], self.OPTIONS)
+        self.assertEqual(self.recorded(self.z.parse_block(screen))["text"], f"Q1 {self.ASK}")
 
     def test_a_question_whose_options_do_not_parse_stays_text(self):
         text = f"{self.ASK} || * Redis: already deployed || Memcached, which is lighter"
         q = self.question(None, text)
         item = self.needs()[0]
-        self.assertNotIn("options", item)
         self.assertEqual(item["text"], f"Q{q} {text}")
 
-    def test_the_worker_rules_option_example_gives_options(self):
+    def test_the_worker_rules_option_example_is_in_the_option_form(self):
         rules = (HOME / "templates" / "worker-rules.md").read_text()
         example = re.search(r"`(needs-decision: [^`]*\|\|[^`]*)`", rules)
         self.assertIsNotNone(example, "the worker rules show a needs-decision line in the option form")
         item = self.recorded(self.z.status_blocks([example.group(1)])[0])
-        self.assertTrue(item.get("options"), item)
+        self.assertNotIn("||", item["text"], item)
 
     def planned_and_checked(self):
         t = self.task()
@@ -238,14 +220,7 @@ class BoardColumnTests(BoardCase):
         self.question(t, "Which log entry keeps one?")
         self.question(t, "Merge or keep?")
         self.question(self.task(), "Another task's question")
-        self.assertEqual(self.board()["needs_count"], 2)
-
-    def test_an_approved_plan_leaves_the_count(self):
-        self.settings({"plan_approval": True})
-        t = self.planned_and_checked()
-        self.assertEqual(self.board()["needs_count"], 1)
-        self.event(t, "plan-approve", hwlib.plan_event_text("/w/plan.md", 'approved: "ok"'))
-        self.assertEqual(self.board()["needs_count"], 0)
+        self.assertEqual(len(self.z.one_per_plan(self.needs())), 2)
 
     def test_a_checked_plan_needs_no_input_when_approval_is_off(self):
         self.planned_and_checked()
@@ -427,172 +402,28 @@ class BoardServerTests(BoardServerCase):
             self.assertEqual(self.request(path=path)[0], 404, path)
 
 
-class ChatEndpointTests(BoardServerCase):
-    """T501: the channel and a thread are read from the board server, read only."""
+class BoardOnlyItsPageTests(BoardServerCase):
+    """T525: the board serves its page, its data and its fonts, and nothing that was the desktop app's."""
 
-    def test_the_channel_and_a_thread_are_served_read_only(self):
-        self.settings({"team_mode": True})
-        one, two, bare = self.task(title="One"), self.task(title="Two"), self.task(title="Bare")
-        hwchat.post(self.conn, one, hwchat.COORDINATOR, "Merged.")
-        hwchat.post(self.conn, one, hwchat.COORDINATOR, "Again.")
-        hwchat.post(self.conn, two, hwchat.COORDINATOR, "Merged.")
-        status, body = self.request(path="/chat.json")
-        self.assertEqual(status, 200)
-        self.assertEqual([(p["task"], p["replies"]) for p in json.loads(body)], [(f"T{one}", 2), (f"T{two}", 1)])
-        status, body = self.request(path=f"/chat/T{two}.json")
-        self.assertEqual(status, 200)
-        self.assertEqual([m["text"] for m in json.loads(body)][1:], ["Merged."])
-        for path in (f"/chat/T{bare}.json", "/chat/T999.json", "/chat/x.json", "/chat/T1"):
-            self.assertEqual(self.request(path=path)[0], 404, path)
-        for path in ("/chat.json", f"/chat/T{two}.json"):
-            for method in ("POST", "PUT", "DELETE", "PATCH"):
-                self.assertEqual(self.request(method, path)[0], 405, (method, path))
-            self.assertEqual(self.request(path=path, host="evil.example")[0], 403, path)
-
-
-class WorkersTeammateTests(BoardServerCase):
-    """T501: in team mode each row of `/workers.json` names the teammate who runs it (the sidebar draws a letter circle)."""
-
-    def teammate(self, slug, name, colour):
-        (self.root / "team").mkdir(exist_ok=True)
-        (self.root / "team" / f"{slug}.md").write_text(
-            f"---\nname: {name}\ncolour: {colour}\nseniority: mid\nroles: all\nskills:\nstatus: active\n---\nVoice.\n"
-        )
-
-    def named_session(self, task, slug, hat="build", status="running"):
-        s = self.session(task, hat, status)
-        self.conn.execute("UPDATE sessions SET teammate=? WHERE id=?", (slug, s["id"]))
-        self.conn.commit()
-        return s
-
-    def rows(self):
-        return json.loads(self.request(path="/workers.json")[1])
-
-    def test_a_row_names_its_teammate_in_team_mode(self):
-        self.settings({"team_mode": True})
-        self.teammate("maya", "Maya", "teal")
-        one, two = self.task(title="One"), self.task(title="Two")
-        s1, s2 = self.named_session(one, "maya"), self.named_session(two, "ben", "review", "waiting_user")
-        self.assertEqual(
-            self.rows(),
-            [
-                {
-                    "session": f"S{s1['id']}",
-                    "task": f"T{one}",
-                    "title": "One",
-                    "hat": "build",
-                    "state": "running",
-                    "teammate": "Maya",
-                    "colour": "teal",
-                    "face": None,
-                    "face_file": None,
-                },
-                {
-                    "session": f"S{s2['id']}",
-                    "task": f"T{two}",
-                    "title": "Two",
-                    "hat": "review",
-                    "state": "waiting_user",
-                    "teammate": "ben",
-                    "colour": None,
-                    "face": None,
-                    "face_file": None,
-                },
-            ],
-            "a teammate whose file cannot be read is shown by the slug, with no colour",
-        )
-
-    def test_a_row_carries_the_teammates_face_number_and_picture(self):
-        """T505 (D4): the sidebar draws the teammate's face instead of the letter circle."""
-        self.settings({"team_mode": True})
-        self.teammate("maya", "Maya", "teal")
-        (self.root / "team" / "maya.md").write_text((self.root / "team" / "maya.md").read_text().replace("status: active", "status: active\nface: 9"))
-        (self.root / "team" / "maya").mkdir()
-        (self.root / "team" / "maya" / "face.png").write_bytes(b"png")
-        self.named_session(self.task(title="One"), "maya")
-        [row] = self.rows()
-        self.assertEqual((row["face"], row["face_file"]), (9, str(self.root / "team" / "maya" / "face.png")))
-
-    def test_a_session_with_no_teammate_has_none(self):
-        self.settings({"team_mode": True})
-        s = self.session(self.task(title="Old"), "build")
-        self.assertEqual([(r["session"], r["teammate"], r["colour"]) for r in self.rows()], [(f"S{s['id']}", None, None)])
-
-
-class WorkerRouteTests(BoardServerCase):
-    """T417: the desktop app's Workers pane reads the running workers and a worker's screen from the board server."""
-
-    def test_workers_json_lists_running_and_waiting_sessions_only(self):
-        one, two, done = self.task(title="One"), self.task(title="Two"), self.task(title="Done one")
-        s1, s2 = self.session(one, "build", "running"), self.session(two, "review", "waiting_user")
-        self.session(done, "build", "finished")
-        self.session(done, "qa", "closed")
-        status, body = self.request(path="/workers.json")
-        self.assertEqual(status, 200)
-        self.assertEqual(
-            json.loads(body),
-            [
-                {"session": f"S{s1['id']}", "task": f"T{one}", "title": "One", "hat": "build", "state": "running"},
-                {"session": f"S{s2['id']}", "task": f"T{two}", "title": "Two", "hat": "review", "state": "waiting_user"},
-            ],
-        )
-
-    def test_screen_route_returns_the_workers_screen_and_404s_an_unknown_one(self):
-        t = self.task()
-        s = self.session(t, "build", "running")
-        gone = self.session(t, "qa", "closed")
-        with patch.object(self.z, "read_screen", side_effect=lambda agent, *a: f"screen of {agent}\n") as read:
-            status, body = self.request(path=f"/screen/S{s['id']}")
-            self.assertEqual((status, body.decode()), (200, f"screen of {s['agent']}\n"))
-            for path in (f"/screen/S{gone['id']}", "/screen/S999", "/screen/x", "/screen/"):
-                self.assertEqual(self.request(path=path)[0], 404, path)
-        read.assert_called_once_with(s["agent"])
-
-    def test_new_routes_refuse_another_host_and_writes(self):
-        s = self.session(self.task(), "build", "running")
-        with patch.object(self.z, "read_screen", return_value="secret screen"):
-            for path in ("/workers.json", f"/screen/S{s['id']}"):
-                status, body = self.request(path=path, host="evil.example")
-                self.assertEqual(status, 403, path)
-                self.assertNotIn(b"secret", body)
-                self.assertNotIn(b"Widget", body)
-                for method in ("POST", "PUT", "DELETE", "PATCH"):
-                    self.assertEqual(self.request(method, path)[0], 405, (method, path))
-
-
-class PlanRouteTests(BoardServerCase):
-    """T422 (design F4): a plan card shows the plan it asks the user to approve, read from the board while it awaits approval."""
-
-    def plan_awaiting(self, text="# Plan\n\n1. Add the test.\n"):
-        self.settings({"plan_approval": True})
+    def test_the_board_serves_only_its_page_data_and_fonts(self):
+        self.settings({"plan_approval": True, "team_mode": True})
         plan = self.root / "plan.md"
-        plan.write_text(text)
+        plan.write_text("# Plan\n")
         t = self.task()
-        s = self.session(t, "plan", status="finished", plan=str(plan))
-        self.event(t, "finish", hwlib.finish_event_text(s["id"], "plan"))
+        planned = self.session(t, "plan", status="finished", plan=str(plan))
+        self.event(t, "finish", hwlib.finish_event_text(planned["id"], "plan"))
         self.event(t, "plan-check", hwlib.plan_event_text(str(plan), "checked"))
-        return t, plan
-
-    def test_the_plan_awaiting_approval_is_served_as_text(self):
-        t, plan = self.plan_awaiting()
-        status, body = self.request(path=f"/plan/T{t}")
-        self.assertEqual((status, body.decode()), (200, "# Plan\n\n1. Add the test.\n"))
-
-    def test_no_plan_is_served_once_approved_or_for_another_task(self):
-        t, plan = self.plan_awaiting()
-        other = self.task()
-        for path in (f"/plan/T{other}", "/plan/T999", "/plan/x", "/plan/", f"/plan/T{t}/../hw"):
-            self.assertEqual(self.request(path=path)[0], 404, path)
-        self.event(t, "plan-approve", hwlib.plan_event_text(str(plan), 'approved: "ok"'))
-        self.assertEqual(self.request(path=f"/plan/T{t}")[0], 404)
-
-    def test_the_plan_route_refuses_another_host_and_writes(self):
-        t, _ = self.plan_awaiting("secret plan")
-        status, body = self.request(path=f"/plan/T{t}", host="evil.example")
-        self.assertEqual(status, 403)
-        self.assertNotIn(b"secret", body)
-        for method in ("POST", "PUT", "DELETE", "PATCH"):
-            self.assertEqual(self.request(method, f"/plan/T{t}")[0], 405, method)
+        running = self.session(self.task(), "build", "running")
+        self.z.record_block(self.conn, running, self.z.status_blocks(["needs-decision: Which? || * One: a || - Two: b"])[0])
+        self.conn.commit()
+        hwchat.post(self.conn, t, hwchat.COORDINATOR, "Merged.")
+        with patch.object(self.z, "read_screen", return_value="screen"):
+            for path in ("/workers.json", "/chat.json", f"/chat/T{t}.json", f"/screen/S{running['id']}", f"/plan/T{t}"):
+                self.assertEqual(self.request(path=path)[0], 404, path)
+        board = json.loads(self.request()[1])
+        self.assertEqual(set(board), {"columns", "needs_input", "updated"})
+        self.assertEqual(len(board["needs_input"]), 2)
+        self.assertEqual([item for item in board["needs_input"] if "options" in item], [])
 
 
 class BoardPageTests(BoardCase):

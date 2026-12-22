@@ -24,13 +24,9 @@ description: Pass the user's answers or new instructions to the right worker ses
 5. If the answer is durable beyond this task, record it per the `learn` skill. Commit the profile.
 6. If the answer concerns a PR, check it with `bin/hw-pr state <url>` rather than by hand.
 
-## In the desktop app: bring the next item
+## Bring the next item
 
-The app shows only a count of what waits on the user; nothing is answered elsewhere. When they ask ("Bring me the next
-thing that needs me, from the app.", or in their own words), run `bin/hw next` and paste its output as your whole reply,
-unchanged: one item per message. It draws as blocks the user answers with a click or their own words: a question
-(```question Q<id>```), a plan to approve with its task's open questions (```plan T<id>```, read by the app, then
-```approve T<id>```), a PR ready for review with its link. The answers come back as:
-- "Answer to Q<id>, from the conversation, relay verbatim: <answer>" → step 2 with that answer.
-- "Approve T<id>'s plan (bin/hw plan approve), from the conversation." (the app's fixed message, not typed) → `bin/hw plan approve T<id> "Approve T<id>'s plan, from the conversation"`.
-- "Changes to T<id>'s plan, relay verbatim: <text>" → send the plan back to a plan session with the text.
+When the user asks what needs them next, run `bin/hw next` and paste its output as your whole reply, unchanged: one
+item per message. A `plan T<id>` block is empty: add the plan's path, which `bin/hw plan check T<id>` prints first.
+Their answer goes back as any answer does: a question by step 2 with its Q-id; an approval by
+`bin/hw plan approve T<id> "<their words>"`; changes to a plan to a plan session, verbatim.

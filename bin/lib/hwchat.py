@@ -90,16 +90,6 @@ def with_faces(messages):
     return [m | hwface.faces_of(hwlib.PROFILE_DIR, team.get(m["speaker"])) for m in messages]
 
 
-def channel(conn):
-    """Each task's post with its reply count and the time of its last reply (None for none), oldest post first."""
-    rows = conn.execute(
-        "SELECT p.task_id, p.id, p.speaker, p.name, p.colour, p.text, p.at, COUNT(r.id) AS replies, MAX(r.at) AS last_reply "
-        "FROM team_chat_messages p LEFT JOIN team_chat_messages r ON r.reply_to = p.id WHERE p.reply_to IS NULL GROUP BY p.id ORDER BY p.id"
-    )
-    posts = [{"task": f"T{r['task_id']}", **{k: r[k] for k in r.keys() if k != "task_id"}} for r in rows]
-    return posts
-
-
 def announce(conn, task_id, key, **fields):
     """The coordinator says one of WORDS on the task. A failure is said on stderr and never raised: a chat line must not
     stop a merge, a hand-over, an approval or a relay."""

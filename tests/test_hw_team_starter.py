@@ -21,10 +21,10 @@ class StarterCase(HiringCase):
         self.settings()
         shutil.rmtree(self.team_dir, ignore_errors=True)
 
-    def turn_on(self, *args):
+    def turn_on(self):
         self.output.seek(0)
         self.output.truncate(0)
-        self.z.cmd_configure(["--team-mode", "on", *args])
+        self.z.cmd_configure(["--team-mode", "on"])
         return self.output.getvalue()
 
     def refused_turn_on(self):
@@ -74,20 +74,15 @@ class StarterTeamTests(StarterCase):
             self.assertTrue((self.team_dir / mate.slug).is_dir(), mate.slug)
         self.assertEqual(len({m.name for m in team}), 3)
         self.assertEqual(len({m.colour for m in team}), 3)
-        self.assertEqual(sorted(m["slug"] for m in self.listed()["teammates"]), sorted(m.slug for m in team))
+        self.assertEqual(len(self.team_command("list").splitlines()), 3)
         self.assertTrue(self.team_mode())
 
-    def test_the_turn_on_names_the_team_and_json_stays_json(self):
+    def test_the_turn_on_names_the_team(self):
         said = self.turn_on()
         [line] = [line for line in said.splitlines() if "starter team" in line]
         for mate in hwteam.read_team(self.profile):
             self.assertIn(mate.name, line)
         self.assertEqual(line.count("mid"), 3)
-        shutil.rmtree(self.team_dir)
-        self.settings()
-        state = json.loads(self.turn_on("--json"))
-        self.assertTrue(state["team_mode"])
-        self.assertEqual(len(self.listed()["teammates"]), 3)
 
     def test_a_second_turn_on_changes_nothing(self):
         self.turn_on()

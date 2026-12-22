@@ -11,14 +11,8 @@ _board_lock = None
 _board_tokens = {"at": 0.0, "lock": threading.Lock()}
 
 
-BOARD_SCREEN_PATH = re.compile(r"/screen/S([0-9]+)")
-BOARD_PLAN_PATH = re.compile(r"/plan/T([0-9]+)")
-BOARD_CHAT_PATH = re.compile(r"/chat/T([0-9]+)\.json")
-
-
 class BoardHandler(BaseHTTPRequestHandler):
-    """The board's reads: the page and its data, read from the database on every request, and for the desktop app the
-    running workers and one worker's screen (T417), and the team chat (T501). Nothing else."""
+    """The board's reads: the page, its fonts and its data, read from the database on every request. Nothing else."""
 
     def do_GET(self):
         self.answer(with_body=True)
@@ -39,16 +33,6 @@ class BoardHandler(BaseHTTPRequestHandler):
             body, kind = BOARD_PAGE.read_bytes(), "text/html; charset=utf-8"
         elif self.path == "/board.json":
             body, kind = json.dumps(board_data_now()).encode(), "application/json"
-        elif self.path == "/workers.json":
-            body, kind = json.dumps(running_workers()).encode(), "application/json"
-        elif self.path == "/chat.json":
-            body, kind = json.dumps(read_chat(hwchat.channel)).encode(), "application/json"
-        elif (chat := BOARD_CHAT_PATH.fullmatch(self.path)) and (messages := read_chat(hwchat.thread, int(chat.group(1)))):
-            body, kind = json.dumps(messages).encode(), "application/json"
-        elif (screen := BOARD_SCREEN_PATH.fullmatch(self.path)) and (agent := running_agent(int(screen.group(1)))):
-            body, kind = read_screen(agent).encode(), "text/plain; charset=utf-8"
-        elif (plan := BOARD_PLAN_PATH.fullmatch(self.path)) and (text := plan_to_approve(int(plan.group(1)))) is not None:
-            body, kind = text.encode(), "text/markdown; charset=utf-8"
         elif (font := BOARD_FONT_PATH.fullmatch(self.path)) and (BOARD_FONTS / font.group(1)).is_file():
             body, kind = (BOARD_FONTS / font.group(1)).read_bytes(), "font/ttf"
         else:
@@ -72,55 +56,6 @@ def board_data_now():
             _board_tokens["at"] = time.time()
     with contextlib.closing(db()) as conn:
         return board_data(conn)
-
-
-def read_chat(read, *args):
-    """What the team chat holds (hwchat.channel or hwchat.thread), from a fresh connection: the desktop app's Team chat page."""
-    with contextlib.closing(db()) as conn:
-        return hwchat.with_faces(read(conn, *args))
-
-
-def running_workers():
-    """The worker sessions that run or wait on the user, oldest first: the desktop app's Workers pane. In team mode each
-    row also names its teammate and colour (null for a session with none), for the sidebar's Teammates rows (T501)."""
-    with contextlib.closing(db()) as conn:
-        rows = conn.execute(
-            "SELECT s.id, s.task_id, t.title, s.hat, s.status, s.teammate FROM sessions s JOIN tasks t ON t.id=s.task_id "
-            "WHERE s.status IN ('running','waiting_user') ORDER BY s.id"
-        ).fetchall()
-    team = {m.slug: m for m in hwteam.read_team(PROFILE_DIR)} if hwlib.team_mode_on() else None
-    return [
-        {"session": f"S{r['id']}", "task": f"T{r['task_id']}", "title": r["title"], "hat": r["hat"], "state": r["status"]}
-        | ({} if team is None else teammate_shown(team, r["teammate"]))
-        for r in rows
-    ]
-
-
-def teammate_shown(team, slug):
-    """The `teammate`, `colour`, `face` and `face_file` of a /workers.json row: the name and colour of the teammate's file and
-    her face (T505), the slug alone when the file cannot be read, nothing for a session with no teammate."""
-    mate = team.get(slug)
-    return {"teammate": mate.name if mate else slug, "colour": (mate.colour or None) if mate else None} | hwface.faces_of(PROFILE_DIR, mate)
-
-
-def plan_to_approve(task):
-    """The text of the task's plan that waits on the user's approval, or None: the desktop app's plan card shows it
-    before Approve (T422 design F4). The file is the one the plan session recorded, never a path from the request."""
-    with contextlib.closing(db()) as conn:
-        if not plan_awaits_approval(conn, task):
-            return None
-        path = Path(hwlib.written_plans(conn, task)[0]["plan"])
-    try:
-        return path.read_text()
-    except OSError:
-        return None
-
-
-def running_agent(session):
-    """The herdr agent of a worker session that runs or waits on the user, or None."""
-    with contextlib.closing(db()) as conn:
-        row = conn.execute("SELECT agent FROM sessions WHERE id=? AND status IN ('running','waiting_user')", (session,)).fetchone()
-    return row and row["agent"]
 
 
 def board_server(port):
@@ -347,12 +282,9 @@ def coordinator_record():
 def cmd_coordinator(args):
     """coordinator — open Herdwright's own session on OpenCode (the Claude Code equivalent is `claude` in Herdwright's home): writes
     the session's config, starts its server, proves the guard with a canary and opens the TUI on the session. A
-    session whose guard is not proven is not opened. The server stops when the TUI is closed.
-    coordinator --serve — the same, for the desktop app: no TUI; prints one JSON line {url, password, session} and keeps
-    the server until its stdin closes."""
-    serve = args == ["--serve"]
-    if args and not serve:
-        die("usage: hw coordinator [--serve]")
+    session whose guard is not proven is not opened. The server stops when the TUI is closed."""
+    if args:
+        die("usage: hw coordinator")
     if os.environ.get("HW_SESSION"):
         die(f"this is worker session {os.environ['HW_SESSION']}, not Herdwright: `coordinator` is for the user's own terminal.")
     if install_runtime() != "opencode":
@@ -378,22 +310,13 @@ def cmd_coordinator(args):
     kit = coordinator_kit()
     for sig in (signal.SIGHUP, signal.SIGTERM):  # a closed terminal must not leave the server behind
         signal.signal(sig, lambda number, frame: sys.exit(128 + number))
-    print(
-        f"starting the coordinator on {kit['model']} ({kit['variant'] or 'its default variant'}) and proving its guard: one model turn …",
-        file=sys.stderr if serve else sys.stdout,
-        flush=True,
-    )
+    print(f"starting the coordinator on {kit['model']} ({kit['variant'] or 'its default variant'}) and proving its guard: one model turn …", flush=True)
     process, session, problem = open_coordinator(kit)
     try:
         if problem:
             die(f"the coordinator was not opened: {problem}")
-        if serve:  # the desktop app talks to the session through the server until it closes our stdin
-            print(json.dumps({"url": kit["server"]["url"], "password": kit["server"]["password"], "session": session}), flush=True)
-            sys.stdin.read()
-            code = 0
-        else:
-            tui = os.environ | {"OPENCODE_CONFIG_DIR": str(kit["config_dir"]), "OPENCODE_PASSWORD": kit["server"]["password"]}
-            code = subprocess.call(["opencode", "--server", kit["server"]["url"], "--session", session], env=tui, cwd=HW_HOME)
+        tui = os.environ | {"OPENCODE_CONFIG_DIR": str(kit["config_dir"]), "OPENCODE_PASSWORD": kit["server"]["password"]}
+        code = subprocess.call(["opencode", "--server", kit["server"]["url"], "--session", session], env=tui, cwd=HW_HOME)
     finally:
         process.terminate()
         try:

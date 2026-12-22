@@ -187,18 +187,10 @@ class ToolInsideItselfTests(AssignCase):
         self.assertTrue(MANUAL.read_text().startswith("# Herdwright — operating manual\n"))
         self.assertNotIn("You are a personal assistant", (HOME / "AGENTS.md").read_text())
 
-    def test_the_manual_names_the_apps_question_block(self):
-        """T452: the coordinator writes a choice in the app as the block `app/src/main/reply.ts: question` reads."""
+    def test_directive_4_says_one_line_after_a_wake_and_the_user_asks_for_the_next(self):
+        """T434, T525: the sentence of the approved plan, word for word."""
         self.assertIn(
-            "formatted for reading. In the app, a choice is a ```question block: the ask, then `* Label: why` (recommended) and `- Label: why` lines.",
-            " ".join(MANUAL.read_text().split()),
-        )
-
-    def test_directive_4_says_the_app_counts_and_the_user_asks(self):
-        """T434 D5: the sentence the user approved (Q1240), word for word."""
-        self.assertIn(
-            'After a wake, in the desktop app (the session opened with "Opened from the Herdwright app.") '
-            "write nothing: the app counts what waits and shows finished tasks; asked, bring the next (`relay`).",
+            "After a wake, one line per new item or finished task, nothing else; asked what needs them, bring the next (`relay`).",
             " ".join(MANUAL.read_text().split()),
         )
 
