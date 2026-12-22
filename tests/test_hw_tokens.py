@@ -86,12 +86,12 @@ class ProfileCase(unittest.TestCase):
         self.conn.commit()
         return cur.lastrowid
 
-    def session(self, task, runtime_id=None, hat="build", status="closed"):
+    def session(self, task, runtime_id=None, hat="build", status="closed", pane=None):
         worktree = self.root / "worktrees" / f"t{task}"
         cur = self.conn.execute(
             "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,brief,hat,status,"
             "claude_session_id,created_at,updated_at) VALUES (?,'widget','main','feature/w',?,?,'ws',?,?,?,?,?,?,?)",
-            (task, str(worktree), f"{hat}-t{task}", None, str(self.root / "profile.md"), hat, status, runtime_id, self.z.now(), self.z.now()),
+            (task, str(worktree), f"{hat}-t{task}", pane, str(self.root / "profile.md"), hat, status, runtime_id, self.z.now(), self.z.now()),
         )  # started now: the watcher's stall check has nothing to say
         self.conn.commit()
         return self.conn.execute("SELECT * FROM sessions WHERE id=?", (cur.lastrowid,)).fetchone()
