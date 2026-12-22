@@ -492,7 +492,7 @@ def cmd_spawn(args):
         f"Your worker rules are already in your instructions (they begin '# You are a Herdwright worker'). "
         f"Read your brief at {brief}, then "
         f"{PROFILE_DIR}/knowledge/repos/{kv['repo']}.md if it exists. "
-        f"Report done, blocked or needs-decision with `{HW_HOME}/bin/hw-employee report` (see 'Report status' in your rules). "
+        f"Report with `{HW_HOME}/bin/hw-employee report` (see 'Report status' in your rules). "
     )
     text += hat_intro(conn, hat, tid, plan, analyst_paths, worktree)
     if scratch:

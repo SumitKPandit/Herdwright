@@ -163,7 +163,7 @@ class DbTests(ProfileCase):
 
 
 class ReportTests(ProfileCase):
-    """`report` saves a worker's own done, blocked or needs-decision; one it cannot use is refused with the reason."""
+    """`report` saves what a worker says about itself; one it cannot use is refused with the reason."""
 
     def setUp(self):
         super().setUp()

@@ -43,8 +43,8 @@ BRIEF = (
     "You are the engineering worker, NOT the Herdwright coordinator, for session S1 / task T1. Do not onboard, acquire the "
     "coordinator lock, or change the coordinator's task database. Herdwright's home is {home}; the user's profile is "
     "{profile}. Your worker rules are already in your instructions (they begin '# You are a Herdwright worker'). Read your "
-    "brief at {profile}/briefs/T1-demo.md, then {profile}/knowledge/repos/demo.md if it exists. Report done, blocked "
-    "or needs-decision with `{home}/bin/hw-employee report` (see 'Report status' in your rules). "
+    "brief at {profile}/briefs/T1-demo.md, then {profile}/knowledge/repos/demo.md if it exists. Report with "
+    "`{home}/bin/hw-employee report` (see 'Report status' in your rules). "
 )
 CANARY = (
     "Startup check. Call the shell tool exactly once with exactly this command: hw-deny-canary {nonce}\n"
