@@ -222,6 +222,7 @@ class HwTests(unittest.TestCase):
         self.assertTrue({"model", "effort", "brief", "external"} <= columns)
         self.assertTrue({"hat", "verdict", "verdict_tree", "core_start"} <= columns)
         self.assertFalse({"employee", "origin", "verdict_sha"} & columns)  # a new DB has no column for a removed identity
+        self.assertNotIn("token_cap", {r["name"] for r in conn.execute("PRAGMA table_info(tasks)")})  # nor for the removed cap
         self.z.db().close()  # migrating twice is harmless
 
     def test_token_index_uses_bin_hw_own_db_and_profile_paths(self):

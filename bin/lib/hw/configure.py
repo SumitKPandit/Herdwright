@@ -1,7 +1,6 @@
 # bin/hw part: configure. It runs inside bin/hw's own namespace (see PARTS there), not as a module of its own.
 CONFIGURE_KEYS = ("model", "effort", "variant", "max-sessions")
 PLAN_APPROVAL = {"on": True, "off": None}
-TOKEN_CAPS = {"on": None, "off": False}  # settings.json `token_caps`: off lifts every task's cap; on holds each again
 # the standing go-aheads: option -> (settings.json key, what configure calls it); each on unless the key holds false
 GO_AHEADS = {
     "auto-merge": ("auto_merge", "automatic merge"),
@@ -33,8 +32,6 @@ def configure_report(runtime):
     )
     if hwlib.plan_approval():
         lines.append("plan approval on: a build starts only after you approved its plan")
-    if not token_caps_on():
-        lines.append("token caps    lifted for every task (`--token-cap on` holds each task's own cap again)")
     lines.append(go_aheads_line())
     return lines + [f"stored in     {path}"]
 
@@ -57,7 +54,7 @@ def store_step(runtime, step, values):
 
 def cmd_configure(args):
     """configure [--model <model>] [--effort <effort> | --variant <variant>] [--max-sessions <n>] [--step <step>]
-    [--plan-approval on|off] [--token-cap on|off] [--auto-merge on|off] [--auto-plan-approval on|off]
+    [--plan-approval on|off] [--auto-merge on|off] [--auto-plan-approval on|off]
     [--core-sync-after-merge on|off] [--clear <key>]…
     — show, set or clear what the user chose for the sessions Herdwright starts: the model, its effort (Claude Code)
     or variant (OpenCode), and how many sessions may be open at once. Herdwright ships no model, effort or variant:
@@ -68,19 +65,18 @@ def cmd_configure(args):
     coordinator's own choice holds from its next start (Claude Code: also written to .claude/settings.local.json in
     Herdwright's home, which `claude` reads; without one it runs the model you start it with). --plan-approval on
     makes every build wait for the user's approval of its plan (`plan approve`); off, the default, for Herdwright's
-    check alone. --token-cap off lifts every task's token cap (`task set T<id> token_cap=`) at once; on, the default,
-    holds each task's own cap again. The standing go-aheads, each on by default: --auto-merge off stops the conductor
+    check alone. The standing go-aheads, each on by default: --auto-merge off stops the conductor
     merging a task whose review and QA are clean; --auto-plan-approval off makes every plan wait for the user when plan
     approval is on; --core-sync-after-merge off stops it carrying the merged core commits to the local main.
     --clear <key> (model, effort, variant, max-sessions) removes a choice. Prints what now holds."""
     runtime = install_runtime()
     path, keys = MODEL_CONFIG[runtime]
-    values, step, approval, caps, go_aheads = {}, None, None, None, {}
+    values, step, approval, go_aheads = {}, None, None, {}
     while args:
         flag = args.pop(0)
         value = args.pop(0) if args else None
         key = flag[2:] if flag.startswith("--") else None
-        if value is None or key not in (*CONFIGURE_KEYS, "clear", "step", "plan-approval", "token-cap", *GO_AHEADS):
+        if value is None or key not in (*CONFIGURE_KEYS, "clear", "step", "plan-approval", *GO_AHEADS):
             die(cmd_configure.__doc__.split(" — ")[0].replace("configure", "usage: hw configure", 1))
         if key == "step":
             if value not in STEPS:
@@ -93,11 +89,6 @@ def cmd_configure(args):
             if value not in PLAN_APPROVAL:
                 die(f"--plan-approval takes on or off, not '{value}'")
             approval = value
-            continue
-        if key == "token-cap":
-            if value not in TOKEN_CAPS:
-                die(f"--token-cap takes on or off, not '{value}'")
-            caps = value
             continue
         if key in GO_AHEADS:
             if value not in ("on", "off"):
@@ -127,8 +118,6 @@ def cmd_configure(args):
         die("--plan-approval holds for every build: it is not a step's (leave --step out)")
     if step and go_aheads:
         die(f"--{next(o for o, (k, _) in GO_AHEADS.items() if k in go_aheads)} holds for every task: it is not a step's (leave --step out)")
-    if step and caps:
-        die("--token-cap holds for every task: it is not a step's (leave --step out)")
     if step and not values:
         die(f"--step {step} needs what to set or clear for it: --{', --'.join(keys)} or --clear <key>")
     if runtime == "claude" and step == COORDINATOR and values.get("effort") == SESSION_ONLY_EFFORT:
@@ -136,14 +125,12 @@ def cmd_configure(args):
             f"Claude Code keeps the effort '{SESSION_ONLY_EFFORT}' for one session only, never as a setting: "
             f"start the coordinator with `claude --effort {SESSION_ONLY_EFFORT}`, or set a lower one here"
         )
-    if values or approval or caps or go_aheads:
+    if values or approval or go_aheads:
         require_profile()
     if go_aheads:
         store_config(PROFILE_DIR / "config" / "settings.json", go_aheads)
     if approval:
         store_config(PROFILE_DIR / "config" / "settings.json", {"plan_approval": PLAN_APPROVAL[approval]})
-    if caps:
-        store_config(PROFILE_DIR / "config" / "settings.json", {"token_caps": TOKEN_CAPS[caps]})
     if step:
         if runtime == "opencode" and "model" not in values and "variant" in values and not step_choice(runtime, step).get("model"):
             die(NO_OPENCODE_MODEL)
@@ -315,11 +302,9 @@ def cmd_help(args):
     print(__doc__)
     print(
         """Commands
-  task add title=... [ticket=] [worktype=] [description=] [status=] [size=normal|small] [token_cap=]
-  task set <T> key=value...          (title ticket worktype description status size token_cap); size: a normal task
-                                     runs plan, build, qa, review; the build of a small one writes its own plan.
-                                     token_cap=<n>|<n>k|<n>M|<n>G|off: tokens (all four kinds) the task may use; at
-                                     the cap the watcher stops its workers at their step's end and asks the user
+  task add title=... [ticket=] [worktype=] [description=] [status=] [size=normal|small]
+  task set <T> key=value...          (title ticket worktype description status size); size: a normal task
+                                     runs plan, build, qa, review; the build of a small one writes its own plan
   plan check <T> [repo=<repo>] [ok]  the task's plan, read mechanically, with its test sections to compare with the
                                      brief; `ok` records Herdwright's check: a build of a normal task waits for it
   plan approve <T> [repo=<repo>] "<words>"   the user's approval of the plan, needed only when they switched it on
@@ -418,14 +403,13 @@ def cmd_help(args):
                                      the runtime this install uses (`runtime` in config/settings.json); --choose
                                      (hw-setup) stores it, asking in a terminal when both or neither are installed
   configure [--step S] [--model M] [--effort E | --variant V] [--max-sessions N] [--plan-approval on|off]
-            [--token-cap on|off] [--clear <key>]…
+            [--clear <key>]…
                                      show, set or clear the model, its effort (Claude Code) or variant (OpenCode) and
                                      the number of sessions open at once. Nothing is shipped: what is not set is
                                      not passed (Claude Code's own default applies; OpenCode needs a model).
                                      --step plan|build|qa|review|coordinator: that step's own model and effort or
                                      variant (the coordinator's from its next start). --plan-approval on: a build
-                                     waits for the user's approval of its plan. --token-cap off: every task's
-                                     token cap lifted at once; on: each task's own cap holds again
+                                     waits for the user's approval of its plan.
   name [--set <name> | --ask]        what the assistant is called (`assistant_name` in config/settings.json;
                                      "Herdwright" when it is not set); --ask (hw-setup) asks for it in a terminal
   paths                              (Herdwright home, profile dir, DB/STATUS/config/briefs locations)

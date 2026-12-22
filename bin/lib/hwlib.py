@@ -179,8 +179,6 @@ def ensure_session_schema(conn):
     tasks = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
     if tasks and "size" not in tasks:  # a task from before the four steps has none: it keeps the flow it started in
         conn.execute("ALTER TABLE tasks ADD COLUMN size TEXT")
-    if tasks and "token_cap" not in tasks:  # no cap: NULL, as for every task until the user sets one
-        conn.execute("ALTER TABLE tasks ADD COLUMN token_cap INTEGER")
     asked = {r[1] for r in conn.execute("PRAGMA table_info(questions)")}
     if asked and "delivered_at" not in asked:
         conn.execute("ALTER TABLE questions ADD COLUMN delivered_at TEXT")

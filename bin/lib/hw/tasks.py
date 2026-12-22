@@ -1,51 +1,8 @@
 # bin/hw part: tasks. It runs inside bin/hw's own namespace (see PARTS there), not as a module of its own.
 # ---------------------------------------------------------------- commands
 
-TASK_FIELDS = ("title", "ticket", "worktype", "description", "status", "size", "token_cap")
-TOKEN_CAP_FORM = re.compile(r"([0-9]+(?:\.[0-9]+)?)([kMG]?)")
-TOKEN_UNITS = {"": 1, "k": 1_000, "M": 1_000_000, "G": 1_000_000_000}
-
-
-def parse_token_cap(value):
-    """A cap as `task set` takes it (`20M`, `500k`, `2G`, `1500000`, or `off`) in tokens; None for off."""
-    if value == "off":
-        return None
-    m = TOKEN_CAP_FORM.fullmatch(value)
-    return int(float(m.group(1)) * TOKEN_UNITS[m.group(2)]) if m else None
-
-
-def cap_text(n):
-    """A cap as the user writes it: 20M, 1.5M, 500k."""
-    for unit in ("G", "M", "k"):
-        if n >= TOKEN_UNITS[unit]:
-            return f"{n / TOKEN_UNITS[unit]:g}{unit}"
-    return str(n)
-
-
-def token_caps_on():
-    """False once the user lifted the cap for every task (`configure --token-cap off`); each task's own cap holds again
-    with `configure --token-cap on`."""
-    return hwlib.settings().get("token_caps") is not False
-
-
-CAP_QUESTION = "TOKEN CAP"  # how the watcher's question about a task at its cap starts
+TASK_FIELDS = ("title", "ticket", "worktype", "description", "status", "size")
 TOKEN_REFRESH_SECONDS = 60  # the watcher brings the token index up to date at most this often, only when tokens_wanted
-
-
-def task_over_cap(conn, tid):
-    """(task, its total tokens) when the task's cap holds and its total reached it; None otherwise."""
-    t = conn.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone()
-    if not t or t["token_cap"] is None or not token_caps_on():
-        return None
-    tt = task_tokens(conn, tid)
-    total = sum(tt["total"].values())
-    return (t, tt["total"]) if total >= t["token_cap"] else None
-
-
-def task_over_cap_possible(conn, tid):
-    """Whether the task has a cap that holds: only then does the watcher need fresh token figures."""
-    t = conn.execute("SELECT token_cap FROM tasks WHERE id=?", (tid,)).fetchone()
-    return bool(t) and t["token_cap"] is not None and token_caps_on()
 
 
 HANDOVER_TOKENS = 300_000  # default hand-over level (T392 D1): above every non-build peak, below where builds ran out
@@ -69,9 +26,9 @@ def compaction_level():
     return int(hwlib.settings().get("coordinator_compact_tokens", COMPACT_TOKENS))
 
 
-def tokens_wanted(conn, sessions):
-    """Whether the watcher needs fresh token figures: a task's cap holds, or a build runs while hand-over is on."""
-    return any(task_over_cap_possible(conn, s["task_id"]) or (s["hat"] == "build" and handover_level()) for s in sessions)
+def tokens_wanted(sessions):
+    """Whether the watcher needs fresh token figures: a build runs while hand-over is on."""
+    return any(s["hat"] == "build" and handover_level() for s in sessions)
 
 
 def handover_check(conn, s, state, alerts):
@@ -118,78 +75,12 @@ def handover_check(conn, s, state, alerts):
     return None
 
 
-def token_cap_hold(conn, tid):
-    """Why no session of the task may be started or prompted (it reached its token cap, which is not lifted), or None."""
-    if not (over := task_over_cap(conn, tid)):
-        return None
-    t, total = over
-    return (
-        f"T{tid} is stopped at its token cap ({history.compact(sum(total.values()))} of {cap_text(t['token_cap'])}): "
-        f"nothing is started or prompted for it until the cap is lifted (`bin/hw task set T{tid} token_cap=off` or a "
-        "higher cap) or lifted for every task (`bin/hw configure --token-cap off`)"
-    )
-
-
-def token_cap_check(conn, s, state, alerts):
-    """The watcher's cap check for one live session: each time the task's total crosses its cap, one question for the
-    user; then each session of the task seen `working` is told, once per crossing, to stop at the end of its current
-    step. A new cap value, or a cap that holds again after it was lifted or its question answered, is a new crossing.
-    Idle sessions are not prompted: the hold (token_cap_hold) keeps them idle. Returns an event or None."""
-    asked = alerts.setdefault("token_cap", {})
-    if not (over := task_over_cap(conn, s["task_id"])):
-        asked.pop(str(s["task_id"]), None)
-        return None
-    t, total = over
-    tid, cap, event = t["id"], t["token_cap"], None
-    cap_was, qid = asked.get(str(tid)) or [None, None]
-    still_open = qid and conn.execute("SELECT 1 FROM questions WHERE id=? AND status='open'", (qid,)).fetchone()
-    if cap_was != cap or not still_open:  # a new cap, or its question answered while the cap holds: a new crossing
-        qid = add_question(
-            conn,
-            tid,
-            None,
-            (
-                f"{CAP_QUESTION} T{tid}: the task has used {fmt_usage(total)}, at or over its token cap of {cap_text(cap)}. "
-                "Its working sessions were told to stop at the end of their current step, and nothing new is started or "
-                f"prompted for it. To go on, lift the cap for this task (`bin/hw task set T{tid} token_cap=off`, or a higher "
-                "cap) or for every task (`bin/hw configure --token-cap off`), then answer this question with `bin/hw relay`."
-            ),
-        )
-        asked[str(tid)] = [cap, qid]  # the crossing: its cap and its question
-        event = f"T{tid} · reached its token cap ({history.compact(sum(total.values()))} of {cap_text(cap)}): stopped, Q{qid} asks the user"
-    seen = alerts.setdefault(s["id"], {})
-    if state == "working" and seen.get("cap_stopped") != asked[str(tid)]:
-        seen["cap_stopped"] = asked[str(tid)]
-        try:
-            ok, error = prompt_worker(
-                s["agent"],
-                (
-                    f"Your task T{tid} reached its token cap ({history.compact(sum(total.values()))} of {cap_text(cap)}). "
-                    "Stop at the end of your current plan step: tick it, record where you are, and end your turn with "
-                    "HW:WAITING (token cap). Do not start the next step: Herdwright tells you when to go on."
-                ),
-            )
-        except (Exception, SystemExit) as e:
-            ok, error = False, f"{type(e).__name__}: {e}"
-        log_event(conn, tid, "prompt", f"S{s['id']} told to stop at its step's end: token cap" + ("" if ok else f" (the prompt failed: {error.strip()[:200]})"))
-    return event
-
-
-def cap_note(t):
-    """How a task's cap shows: `20M`, with a note when every cap is lifted; empty without a cap."""
-    if t["token_cap"] is None:
-        return ""
-    return cap_text(t["token_cap"]) + ("" if token_caps_on() else " (lifted for every task)")
-
-
 def task_field_problem(key, value):
     """Why a task's `key` cannot be `value`, or None."""
     if key not in TASK_FIELDS:
         return f"cannot set '{key}' on a task"
     if key == "status" and value not in TASK_STATES:
         return f"status must be one of {TASK_STATES}"
-    if key == "token_cap" and value != "off" and not parse_token_cap(value):
-        return f"token_cap is a number of tokens, all four kinds together: <n>, <n>k, <n>M or <n>G (e.g. 20M), or off for no cap; not '{value}'"
     if key == "size" and value not in hwlib.TASK_SIZES:
         return (
             f"size is {' or '.join(hwlib.TASK_SIZES)}, not '{value}': a normal task runs plan, build, qa and review; "
@@ -214,7 +105,7 @@ def cmd_task(args):
                 die(problem)
         ts = now()
         cur = conn.execute(
-            "INSERT INTO tasks(title,ticket,worktype,description,status,size,token_cap,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO tasks(title,ticket,worktype,description,status,size,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
             (
                 kv["title"],
                 kv.get("ticket"),
@@ -222,7 +113,6 @@ def cmd_task(args):
                 kv.get("description"),
                 kv.get("status", "intake"),
                 kv.get("size", hwlib.TASK_SIZES[0]),
-                parse_token_cap(kv.get("token_cap", "off")),
                 ts,
                 ts,
             ),
@@ -235,7 +125,7 @@ def cmd_task(args):
         for k, v in kv.items():
             if problem := task_field_problem(k, v):
                 die(problem)
-            conn.execute(f"UPDATE tasks SET {k}=? WHERE id=?", (parse_token_cap(v) if k == "token_cap" else v, tid))
+            conn.execute(f"UPDATE tasks SET {k}=? WHERE id=?", (v, tid))
             log_event(conn, tid, "update", f"{k} → {v}")
         touch_task(conn, tid)
     elif sub == "show":
@@ -245,8 +135,7 @@ def cmd_task(args):
         print(
             f"T{t['id']} · {t['ticket'] or 'no-ticket'} · {t['title']}\n"
             f"status {t['status']} · worktype {t['worktype'] or '-'} · size {t['size'] or '-'}"
-            + (f" · token cap {cap_note(t)}" if cap_note(t) else "")
-            + f" · created {t['created_at']}"
+            f" · created {t['created_at']}"
             f" · updated {t['updated_at']}" + (f"\n{t['description']}" if t["description"] else "")
         )
         sessions = conn.execute("SELECT * FROM sessions WHERE task_id=? ORDER BY id", (tid,)).fetchall()

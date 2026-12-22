@@ -122,6 +122,25 @@ class OnClaudeCode(ConfigureCase):
         )
         self.assertIsNone(self.stored())  # showing and spawning write nothing
 
+    def test_the_whole_text_report_of_a_fully_set_profile_is_pinned(self):
+        """T487: the user reads this report and others rely on it: every line stays as it is."""
+        self.configure("--model", "opus", "--effort", "high", "--max-sessions", "4", "--plan-approval", "on")
+        self.configure("--auto-merge", "off", "--core-sync-after-merge", "off")
+        self.configure("--step", "qa", "--model", "haiku", "--effort", "low")
+        self.assertEqual(
+            self.configure(),
+            [
+                "runtime       claude (Claude Code)",
+                "model         opus",
+                "effort        high",
+                "step qa       model haiku, effort low",
+                "max sessions  4 open Claude Code sessions at once, Herdwright's and yours included",
+                "plan approval on: a build starts only after you approved its plan",
+                "standing go-aheads  automatic merge off · plan approval by rule on · core sync after merge off",
+                f"stored in     {self.config}",
+            ],
+        )
+
     def test_what_the_user_asked_for_is_stored_confirmed_and_used_by_every_later_worker(self):
         said = self.configure("--model", "opus", "--effort", "high", "--max-sessions", "4")
         self.assertEqual(

@@ -52,7 +52,7 @@ Sources
   The coordinator: `bin/hw lock acquire` records the runtime session id of each session that takes the lock in
   coordinators.json next to the index; those are indexed as C<n> entries (never a task DB session's id), kept out of
   `usage`, and summed by coordinator_tokens for `bin/hw status`. Each entry also keeps its tokens per local day.
-  `bin/hw` loads this file as a module: every token figure it shows (status, task show, a DONE, the token cap) comes
+  `bin/hw` loads this file as a module: every token figure it shows (status, task show, a DONE) comes
   from this index.
 """
 

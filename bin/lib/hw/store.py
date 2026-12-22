@@ -109,7 +109,6 @@ CREATE TABLE IF NOT EXISTS tasks (
   description TEXT,
   status TEXT NOT NULL DEFAULT 'intake',
   size TEXT,  -- normal: plan, build, qa, review; small: the build writes its own plan (hwlib.TASK_SIZES)
-  token_cap INTEGER,  -- tokens (all four kinds) the task may use before the watcher stops it and asks; NULL: no cap
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

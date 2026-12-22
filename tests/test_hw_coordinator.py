@@ -1095,16 +1095,18 @@ class RelayTests(CoordinatorCase):
         self.conn.execute("UPDATE sessions SET task_id=21 WHERE id=?", (other,))
         self.conn.execute("UPDATE questions SET task_id=21 WHERE id=?", (q3,))
         self.conn.commit()
-        capped = lambda conn, tid: "T21 is stopped at its token cap" if tid == 21 else None  # noqa: E731
-        with patch.object(self.z, "token_cap_hold", side_effect=capped):
-            self.dies(
-                lambda: self.z.cmd_relay([f"Q{self.q1}", "use port 9196", f"Q{q3}", "eu"]),
-                "T21 is stopped at its token cap",
-                "Nothing was sent and nothing recorded.",
-            )
+        self.conn.execute("UPDATE sessions SET external=1 WHERE id=?", (other,))  # the user's own: never prompted
+        self.conn.commit()
+        self.dies(
+            lambda: self.z.cmd_relay([f"Q{self.q1}", "use port 9196", f"Q{q3}", "eu"]),
+            "is external",
+            "Nothing was sent and nothing recorded.",
+        )
         self.mock_prompt_worker.assert_not_called()
         self.assertEqual([self.question(q)["status"] for q in (self.q1, q3)], ["open", "open"])
         self.assertNotIn("9196", self.brief.read_text())
+        self.conn.execute("UPDATE sessions SET external=0 WHERE id=?", (other,))
+        self.conn.commit()
         self.state.stop()
         with patch.object(self.z, "session_agent_state", side_effect=lambda s: "working" if s["id"] == other else "idle"):
             self.z.cmd_relay([f"Q{self.q1}", "use port 9196", f"Q{q3}", "eu"])  # one idle, one working: only the idle one is prompted

@@ -117,18 +117,12 @@ def not_counted_note(n):
 
 
 def tokens_part(conn, t):
-    """The digest's token part of a task line: its total so far, kept apart by kind, against its cap when it has one;
-    empty for a task with no session and no cap."""
-    tt, cap = task_tokens(conn, t["id"]), cap_note(t)
+    """The digest's token part of a task line: its total so far, kept apart by kind; empty for a task with no session."""
+    tt = task_tokens(conn, t["id"])
     if not tt["counted"] and not tt["not_counted"]:
-        return f" · token cap {cap}" if cap else ""
+        return ""
     figure = f"tokens {fmt_usage(tt['total'])}" if tt["counted"] else "tokens"
-    return (
-        f" · {figure}"
-        + (f" of {cap}" if cap and tt["counted"] else "")
-        + (f" ({not_counted_note(tt['not_counted'])})" if tt["not_counted"] else "")
-        + (f" · token cap {cap}" if cap and not tt["counted"] else "")
-    )
+    return f" · {figure}" + (f" ({not_counted_note(tt['not_counted'])})" if tt["not_counted"] else "")
 
 
 def coordinator_line():

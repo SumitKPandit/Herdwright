@@ -225,15 +225,15 @@ def start_waiting(conn, cli, closed):
     return [(f"{', '.join(closed)} closed: " if closed else "") + "a slot is free; " + "; ".join(parts)]
 
 
-def held_answers(conn, idle, may_prompt):
+def held_answers(conn, idle):
     """Whether a worker waiting on the user has answers it was not yet given and the watcher can give now (its turn has
-    ended, in `idle`, and `may_prompt` allows its task): they take the next free slot (T456, the user: the answered
-    session goes before a queued spawn). One it cannot give (pane gone or working, task at its token cap) holds no slot."""
+    ended, in `idle`): they take the next free slot (T456, the user: the answered session goes before a queued spawn).
+    One it cannot give (pane gone or working) holds no slot."""
     rows = conn.execute(
-        "SELECT DISTINCT s.id, s.task_id FROM questions q JOIN sessions s ON s.id=q.session_id "
+        "SELECT DISTINCT s.id FROM questions q JOIN sessions s ON s.id=q.session_id "
         "WHERE s.status='waiting_user' AND q.status='answered' AND q.delivered_at IS NULL"
     ).fetchall()
-    return any(sid in idle and may_prompt(tid) for sid, tid in rows)
+    return any(sid in idle for (sid,) in rows)
 
 
 def close_failed(mine, s, rc, out, starts_checks):
@@ -317,18 +317,16 @@ def merge_clean(conn, cli, sync, home, tid, mine):
     return []
 
 
-def tick(
-    conn, alerts, cli, clock=time.time, idle=frozenset(), at_work=frozenset(), free=lambda: False, may_prompt=lambda tid: True, sync=None, home=hwlib.HW_HOME
-):
+def tick(conn, alerts, cli, clock=time.time, idle=frozenset(), at_work=frozenset(), free=lambda: False, sync=None, home=hwlib.HW_HOME):
     """One conductor pass for the watcher. Replaces each handed-over build whose turn ended (idle: the ids of sessions
     idle or done at this look) with a fresh one (replace_handed_over). Closes finished sessions that ran `finish`
     (keeping their worktree: review and QA read it), but not one whose turn has not ended (`at_work`: its `done:` line was
     read before its HW block was on the screen, and closing it first loses the block) and flags one that has not after FINISH_WAIT. A close that frees a slot while a spawn waits for one
     starts the waiting spawns (start_waiting) and says what it did in one line; so does a slot freed otherwise (`free`:
-    a worker started waiting on the user), unless a held answer the watcher can give now (may_prompt: the task is not
-    stopped at its token cap) waits for it. Then each closed build's review and QA are started (start_review_and_qa),
-    unless its DONE went to the coordinator (takes_done). A task whose review or QA closed is merged when clean
-    (merge_clean; sync: runs `hw-core-sync`, by default in `home`). Returns the lines that need Herdwright."""
+    a worker started waiting on the user), unless a held answer the watcher can give now waits for it. Then each
+    closed build's review and QA are started (start_review_and_qa), unless its DONE went to the coordinator
+    (takes_done). A task whose review or QA closed is merged when clean (merge_clean;
+    sync: runs `hw-core-sync`, by default in `home`). Returns the lines that need Herdwright."""
     mine = alerts.setdefault("conductor", {})
     waiting_since = mine.setdefault("finishing", {})
     told = mine.setdefault("told", {})  # builds whose DONE the coordinator has: it starts their review and QA
@@ -351,7 +349,7 @@ def tick(
         told.pop(str(s["id"]), None)
         builds += [s] if starts_checks else []
         checked += [s["task_id"]] if s["hat"] in hwgates.GATE_HATS and s["task_id"] not in checked else []
-    if (closed or waiting_for_slot(conn) and free()) and not held_answers(conn, idle, may_prompt):
+    if (closed or waiting_for_slot(conn) and free()) and not held_answers(conn, idle):
         wakes += start_waiting(conn, cli, closed)
     wakes += [line for s in builds if (line := start_review_and_qa(conn, cli, s))]
     for tid in checked:

@@ -407,8 +407,6 @@ def cmd_spawn(args):
     conn = db()
     require_lock()
     t = get_task(conn, tid)
-    if hold := token_cap_hold(conn, tid):
-        die(hold)
     is_first_session = not conn.execute("SELECT 1 FROM sessions WHERE task_id=?", (tid,)).fetchone()
     p = project(kv["repo"])
     repo_path = expand(p["path"])

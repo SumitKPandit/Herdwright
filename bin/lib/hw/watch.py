@@ -70,7 +70,7 @@ def cmd_watch(args):
                 events.append(f"KEEP AWAKE: the computer cannot be held awake here ({why_not}), so it may sleep while workers run")
             live = live_agents()
             idle = set()  # sessions whose turn has ended at this look: the conductor may replace a handed-over build
-            if time.monotonic() - token_refreshed >= TOKEN_REFRESH_SECONDS and tokens_wanted(conn, sessions):
+            if time.monotonic() - token_refreshed >= TOKEN_REFRESH_SECONDS and tokens_wanted(sessions):
                 token_index(refresh=True)
                 token_refreshed = time.monotonic()
             for s in sessions:
@@ -145,7 +145,6 @@ def cmd_watch(args):
                 idle=idle,
                 at_work=finished_at_work(conn),
                 free=lambda: slot_free(conn),
-                may_prompt=lambda tid: not token_cap_hold(conn, tid),
             )
             first = False
             conn.commit()
@@ -307,8 +306,8 @@ def gone_events(conn, s, live, alerts):
 
 def health_events(conn, s, a, state, alerts):
     """Deterministic checks the watcher runs on every live session: no plan progress (while working, or idle on its
-    HW:WAITING past STALL_MINUTES: a hung background run never starts the worker's next turn, T425), the task's token
-    cap (token_cap_check), a build's hand-over (handover_check), long blocks."""
+    HW:WAITING past STALL_MINUTES: a hung background run never starts the worker's next turn, T425), a build's
+    hand-over (handover_check), long blocks."""
     out, seen = [], alerts.setdefault(s["id"], {})
     tag = f"S{s['id']} T{s['task_id']} {s['agent']}"
     now = datetime.now()
@@ -338,9 +337,8 @@ def health_events(conn, s, a, state, alerts):
         seen.pop("blocked_since", None)
         seen.pop("block_reminded", None)
     note_session_id(conn, s, a)  # the transcript's id, kept so the spend ledger can find it after the session closes
-    for check in (token_cap_check, handover_check):
-        if line := check(conn, s, state, alerts):
-            out.append(f"{tag} · {line}")
+    if line := handover_check(conn, s, state, alerts):
+        out.append(f"{tag} · {line}")
     return out
 
 

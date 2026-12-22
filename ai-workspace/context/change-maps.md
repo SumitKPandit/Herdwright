@@ -34,20 +34,13 @@ Find all: `grep -rn "claude_session_id\|note_session_id\|brief_names_session\|na
 Checked by: `tests/test_hw_history.py: IndexTests`, `tests/test_hw_tokens.py: SessionIdTests`,
 `tests/test_hw_assign.py: SpawnTests.test_the_first_prompt_names_the_session_in_the_words_the_history_reader_matches`
 
-## Token cap hold
-Rule: a task at its token cap (cap set, caps not lifted, total reached) gets no new session and no prompt.
-Lives in: `bin/lib/hw/tasks.py: token_cap_hold` — the rule; `cmd_spawn`, `send_prompt`, `deliver_answers`, `cmd_relay` — each
-refuses or skips a held task; `token_cap_check` — the watcher's question and stop prompt, once per crossing (a new cap, a cap holding again after a lift, or its question answered).
-Find all: `grep -n "token_cap_hold\|task_over_cap" bin/hw bin/lib/hw/*.py`
-Checked by: `tests/test_hw_tokens.py`
-
 ## Per-session token checks in the watcher
-Rule: the watcher checks every live session's tokens on each look: the task's cap (`token_cap_check`) and a build's
-hand-over level (`handover_check`); each prompts a working session once and keeps what it did in the `alerts` dict.
-Lives in: `bin/lib/hw/watch.py: health_events` — calls both; `tokens_wanted` — when the index is refreshed; `handover_level`,
+Rule: the watcher checks a build's tokens on each look against the hand-over level (`handover_check`): it prompts a
+working session once and keeps what it did in the `alerts` dict.
+Lives in: `bin/lib/hw/watch.py: health_events` — calls it; `tokens_wanted` — when the index is refreshed; `handover_level`,
 `HANDOVER_TOKENS`, `HANDOVER_IGNORED`; `bin/lib/hwemployee.py: handover`; `bin/lib/hwconductor.py: handed_over_sessions,
 replace_handed_over` (needs the watcher's `idle` set); `bin/lib/hw/sessions.py: hat_intro` — the fresh build's note line.
-Find all: `grep -rn "handover\|token_cap_check" bin`
+Find all: `grep -rn "handover" bin`
 Checked by: `tests/test_hw_tokens.py`, `tests/test_hw_handover.py`, `tests/test_hw_employee.py: HandoverTests`,
 `tests/test_hw_conductor.py: HandoverTests`
 

@@ -181,10 +181,10 @@ class ReviewAndQaAfterBuildTests(ConductorCase):
 
     def test_a_review_or_qa_that_cannot_start_wakes_the_coordinator_once(self):
         sid = self.finished_build()
-        cli = self.cli(spawn=[(1, "hw: refused:\nhw: refused: T20 is stopped at its token cap"), (0, "ok")])
+        cli = self.cli(spawn=[(1, "hw: refused:\nhw: refused: T20 has no brief"), (0, "ok")])
         wake = self.tick(cli)
         self.assertEqual(len(wake), 1)
-        for part in (f"S{sid} T20", "review not started: hw: refused: T20 is stopped at its token cap", f"(bin/hw spawn {' '.join(self.args('review'))})"):
+        for part in (f"S{sid} T20", "review not started: hw: refused: T20 has no brief", f"(bin/hw spawn {' '.join(self.args('review'))})"):
             self.assertIn(part, wake[0])
         self.assertNotIn("qa not started", wake[0])
         self.assertEqual(self.tick(cli), [])  # once
@@ -302,8 +302,8 @@ class FreedSlotTests(ConductorCase):
         self.conn.commit()
         return sid
 
-    def free_tick(self, cli, free, idle=frozenset(), may_prompt=lambda tid: True):
-        return hwconductor.tick(self.conn, self.alerts, cli, clock=lambda: self.clock[0], idle=idle, free=lambda: free, may_prompt=may_prompt)
+    def free_tick(self, cli, free, idle=frozenset()):
+        return hwconductor.tick(self.conn, self.alerts, cli, clock=lambda: self.clock[0], idle=idle, free=lambda: free)
 
     def test_a_worker_that_asks_frees_its_slot_for_a_waiting_spawn(self):
         self.asked()
@@ -324,16 +324,13 @@ class FreedSlotTests(ConductorCase):
         self.assertEqual([(r[0], r[1]) for r in hwconductor.waiting_for_slot(self.conn)], [(21, "qa")])
 
     def test_a_held_answer_the_watcher_cannot_give_now_does_not_stop_the_queue(self):
-        """S1730#1, S1731#1/#2: a pane that is gone or still working, or a task at its token cap, gets no answer this
-        look, so its held answer must not keep a free slot from a queued spawn."""
-        sid = self.asked(answered=True)
+        """S1730#1, S1731#1/#2: a pane that is gone or still working gets no answer this look, so its held answer must
+        not keep a free slot from a queued spawn."""
+        self.asked(answered=True)
         self.waits(21, "qa")
-        for idle, may_prompt in ((set(), lambda tid: True), ({sid}, lambda tid: tid != 20)):
-            with self.subTest(idle=idle):
-                cli = self.cli(spawn=(0, "ok"))
-                self.free_tick(cli, True, idle=idle, may_prompt=may_prompt)
-                self.assertEqual(self.spawns(cli), [["spawn", *self.args(21, "qa")]])
-                self.waits(21, "qa")
+        cli = self.cli(spawn=(0, "ok"))
+        self.free_tick(cli, True, idle=set())
+        self.assertEqual(self.spawns(cli), [["spawn", *self.args(21, "qa")]])
 
     def test_a_finished_builds_own_review_and_qa_start_after_the_waiting_spawns(self):
         self.waits(21, "qa")
@@ -560,12 +557,12 @@ class HandoverTests(ConductorCase):
 
     def test_a_refused_fresh_spawn_wakes_once(self):
         sid = self.handed_over()
-        cli = self.cli(spawn=(1, "hw: refused: T20 is stopped at its token cap"))
+        cli = self.cli(spawn=(1, "hw: refused: T20 has no brief"))
         wake = self.tick(cli, idle={sid})
         self.assertEqual(cli.words(), ["close", "spawn"])
         self.assertEqual(len(wake), 1)
         self.assertIn(f"S{sid}", wake[0])
-        self.assertIn("token cap", wake[0])
+        self.assertIn("no brief", wake[0])
         self.assertEqual(self.tick(cli, idle={sid}), [])
         self.assertEqual(cli.words(), ["close", "spawn"])
 

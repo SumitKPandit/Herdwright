@@ -231,8 +231,6 @@ def send_prompt(conn, s, text, redirect, what, check_open_questions=False):
     `check_open_questions` (only `cmd_prompt` asks for it): refuse while the session or its task has an open
     question, so a manual prompt cannot deliver an answer without recording it. Relay prompts before it records
     its answers, so it does not ask."""
-    if hold := token_cap_hold(conn, s["task_id"]):
-        die(hold)
     state, problem = prompt_problem(s, redirect)
     if problem:
         die(problem)
@@ -290,8 +288,8 @@ def note_decision(brief, line, heading=DECISIONS_HEADING):
 def cmd_relay(args):
     """relay <Q> <answer> [<Q> <answer> …] [--redirect] [--herdwright] — the user's answers (with --herdwright Herdwright's
     own: recorded, noted under HERDWRIGHT_DECISIONS_HEADING and sent as Herdwright's) to workers' questions, in one command and
-    in this order: every worker concerned is checked first (an external one, or a task at its token cap, refuses the
-    whole command: nothing is sent and nothing recorded); then each worker that is not `working` is prompted with its answers
+    in this order: every worker concerned is checked first (an external one refuses the whole command: nothing is sent
+    and nothing recorded); then each worker that is not `working` is prompted with its answers
     verbatim (one prompt per worker) and, once its prompt went through, its answers are recorded (as `q answer`) and
     noted in its brief. A `working` worker is not interrupted: its answers are recorded and noted, it reads them
     between steps with `hw-employee answers`, and the watcher prompts it with what it has not read once it is idle
@@ -322,8 +320,7 @@ def cmd_relay(args):
         by_session.setdefault(q["session_id"], []).append((q, ans))
     sessions = {sid: resolve_session(conn, sid) for sid in by_session if sid is not None}
     states = {sid: prompt_problem(s, redirect=True) for sid, s in sessions.items()}  # `working` is no problem here: see below
-    holds = {hold for q, _ in answers if q["task_id"] and (hold := token_cap_hold(conn, q["task_id"]))}
-    if problems := [problem for state, problem in states.values() if problem and state != "gone"] + sorted(holds):
+    if problems := [problem for state, problem in states.values() if problem and state != "gone"]:
         die("; ".join(problems) + ". Nothing was sent and nothing recorded.")
     recorded, left = [], []
     for sid, pairs in by_session.items():  # a session's record follows its own prompt: a later failure cannot undo or repeat it
@@ -360,9 +357,6 @@ def cmd_relay(args):
         write_status(conn)
         if gone:
             left.append(replace_gone(conn, s))
-    for q, ans in answers:  # the cap question is the task's, not one session's: every session it stopped goes on
-        if q["question"].startswith(CAP_QUESTION) and not q["session_id"]:
-            left += resume_after_cap(conn, q, ans)
     print("\n".join(["recorded " + ", ".join(recorded), *left]))
 
 
@@ -388,19 +382,6 @@ def replace_gone(conn, s):
     if new:
         return f"{tag}: closed it, keeping its worktree, and started {new} ({hat}) on T{s['task_id']}, which reads the answer with `hw-employee answers --task`"
     return f"{tag}: closed it, keeping its worktree; its fresh {hat} session did not start: {why} (bin/hw spawn {shlex.join(args)})"
-
-
-def resume_after_cap(conn, q, ans):
-    """Prompt each live session of the task, except a working one, with the answer to its cap question. Returns what was
-    not prompted, and why."""
-    skipped = []
-    for s in conn.execute("SELECT * FROM sessions WHERE task_id=? AND status IN ('running','waiting_user') ORDER BY id", (q["task_id"],)):
-        state, problem = prompt_problem(s, redirect=False)
-        if problem:
-            skipped.append(f"S{s['id']} not prompted with Q{q['id']}: {problem}")
-            continue
-        send_prompt(conn, s, hwlib.answer_line(q, ans) + "\nContinue.", False, f"relay: Q{q['id']} (token cap)")
-    return skipped
 
 
 def cmd_relay_post(args):

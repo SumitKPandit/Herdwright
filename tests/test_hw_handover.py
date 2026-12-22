@@ -91,9 +91,9 @@ class AskTests(unittest.TestCase):
 
     def test_the_index_is_refreshed_while_a_build_runs(self):
         s = self.build(100_000)
-        self.assertTrue(self.z.tokens_wanted(self.conn, [s]))
+        self.assertTrue(self.z.tokens_wanted([s]))
         self.level("off")
-        self.assertFalse(self.z.tokens_wanted(self.conn, [s]))
+        self.assertFalse(self.z.tokens_wanted([s]))
 
     def test_an_ignored_ask_wakes_the_coordinator_once(self):
         s = self.build(310_000)

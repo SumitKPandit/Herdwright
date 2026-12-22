@@ -374,13 +374,6 @@ runtimes' transcripts, which reads a transcript again only when it changed. No f
   output and its re-reads of one file in characters, each with the fix that would have saved most. The tokens of a
   single result are not recorded, so they are named "not measured", never estimated; no file path or text is printed.
   <!-- test: test_hw_insights.py::TokenRowTests.test_starts_sum_each_sessions_first_call; test_hw_insights.py::TokenRowTests.test_cache_reads_against_new_input; test_hw_insights.py::TokenRowTests.test_rows_are_largest_first_within_their_unit; test_hw_insights.py::CharacterRowTests.test_long_output_is_counted_in_characters; test_hw_insights.py::CharacterRowTests.test_rereads_count_read_and_shell_reads_of_one_path; test_hw_insights.py::NotMeasuredTests.test_unmeasured_figures_are_named_not_guessed; test_hw_insights.py::FixTests.test_each_fix_names_its_figure; test_hw_insights.py::FixTests.test_no_content_path_or_secret_in_the_output -->
-- **A token cap per task** is optional and off until you set one: `bin/hw task set T<id> token_cap=20M` (`<n>`,
-  `<n>k`, `<n>M`, `<n>G`; `off` removes it). It counts all four kinds together. When a task reaches it, the watcher
-  asks you once, tells the task's working sessions to stop at the end of their current step, and starts or prompts
-  nothing more for it. Lift it for that task (`token_cap=off`, or a higher cap) or for every task
-  (`bin/hw configure --token-cap off`; `on` holds each task's cap again), then answer the question: its sessions go on.
-  A cap that holds again later is reached again: you are asked again and its working sessions told to stop again.
-  <!-- test: test_hw_tokens.py::TokenTests.test_a_cap_that_holds_again_after_lifting_for_every_task_asks_again; test_hw_tokens.py::TokenTests.test_the_same_cap_set_again_after_lifting_asks_again; test_hw_tokens.py::TokenTests.test_a_cap_lifted_and_set_again_between_two_looks_asks_again; test_hw_tokens.py::TokenTests.test_a_token_cap_can_be_set_and_is_shown; test_hw_tokens.py::TokenTests.test_a_bad_token_cap_is_refused; test_hw_tokens.py::TokenTests.test_no_cap_raises_no_event; test_hw_tokens.py::TokenTests.test_reaching_the_cap_stops_the_workers_and_asks_once; test_hw_tokens.py::TokenTests.test_a_task_stopped_at_its_cap_starts_and_prompts_nothing; test_hw_tokens.py::TokenTests.test_lifting_one_tasks_cap_resumes_it; test_hw_tokens.py::TokenTests.test_lifting_the_cap_for_every_task -->
 - **A build that runs out of context hands over by itself.** When a working build's context (the size of the last
   call of its own transcript, sub-agents apart; Claude Code and OpenCode) reaches the hand-over level, the watcher tells
   it once to write its note at `profile/briefs/T<id>-handover-S<n>.md`, run `hw-employee handover` (it appends the
@@ -764,10 +757,14 @@ binary files are not scanned, and a push by URL instead of a remote name scans t
   <!-- test: test_terminal_only.py::NoDesktopApp.test_an_app_user_learns_what_to_do_instead -->
 
 `git merge main` on your profile branch works with an older profile: columns and arguments of removed features are
-migrated or refused, never silently used. `profile/employees/`, the `employees`, `queue`, `inbox`, `threads` and
-`messages` tables are unused now; delete them when you like.
-<!-- test: test_hw.py::HwTests.test_schema_migrates_old_sessions; test_hw_assign.py::SpawnTests.test_the_arguments_of_removed_features_are_refused_not_ignored; test_hw_employee.py::DbTests.test_a_database_from_before_hats_lost_their_identities_keeps_working -->
+migrated or refused, never silently used. `profile/employees/` and the `employees`, `queue`, `inbox`, `threads`,
+`thread_members`, `messages`, `receipts` and `msg_audit` tables are unused now; delete them when you like.
+<!-- test: test_e2e_upgrade.py::UpgradedProfile.test_the_old_message_tables_are_left_as_they_are; test_hw.py::HwTests.test_schema_migrates_old_sessions; test_hw_assign.py::SpawnTests.test_the_arguments_of_removed_features_are_refused_not_ignored; test_hw_employee.py::DbTests.test_a_database_from_before_hats_lost_their_identities_keeps_working -->
 
+- **Token caps are gone (December 2026).** `token_cap=` on a task and `configure --token-cap` are refused. A cap stored
+  on a task and a `token_caps` setting are ignored and left where they are. Answering a cap question still open only
+  records the answer: send that task's workers on with `bin/hw prompt`.
+  <!-- test: test_e2e_upgrade.py::UpgradedProfile.test_the_cap_field_and_flag_are_refused; test_e2e_upgrade.py::UpgradedProfile.test_a_task_with_a_stored_cap_starts_a_worker; test_e2e_upgrade.py::UpgradedProfile.test_a_stored_cap_raises_no_question_and_no_stop_prompt; test_e2e_upgrade.py::UpgradedProfile.test_an_answer_reaches_a_worker_of_a_task_with_a_stored_cap; test_e2e_upgrade.py::UpgradedProfile.test_a_profile_that_holds_the_cap_setting_starts_and_keeps_it; test_e2e_upgrade.py::UpgradedProfile.test_an_open_cap_question_is_recorded_and_prompts_nobody -->
 - **Connector tools denied by name.** A profile from before the rename has no `worker.deny_tools` in
   `config/settings.json` (the old code kept that list in code), so its workers are denied only the
   built-in tools Herdwright turns off and may call a connector's write tools. `bin/hw start` warns when the setting is missing or empty; copy the

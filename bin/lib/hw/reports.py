@@ -498,7 +498,7 @@ def deliver_answers(conn, s, seq, alerts):
     failed (herdr refusing ends `prompt_worker` with `die`): the claim is given back at once, so the answers stay
     recorded and unread, and are not tried again until the worker's state changes."""
     seen = alerts.setdefault(s["id"], {})
-    if seen.get("answers_failed") == seq or token_cap_hold(conn, s["task_id"]):
+    if seen.get("answers_failed") == seq:
         return None
     if s["status"] == "waiting_user" and not slot_free(conn):
         return None  # held until a slot frees (T456: a waiting session holds none)
