@@ -21,7 +21,6 @@ from unittest.mock import patch
 
 import _load  # noqa: F401  (drops a worker session's HW_* variables; puts bin/lib on sys.path)
 
-import hwchat
 import hwlib
 from test_hw_tokens import ONE, ONE_FIGURE, assistant
 
@@ -406,7 +405,7 @@ class BoardOnlyItsPageTests(BoardServerCase):
     """T525: the board serves its page, its data and its fonts, and nothing else."""
 
     def test_the_board_serves_only_its_page_data_and_fonts(self):
-        self.settings({"plan_approval": True, "team_mode": True})
+        self.settings({"plan_approval": True})
         plan = self.root / "plan.md"
         plan.write_text("# Plan\n")
         t = self.task()
@@ -416,7 +415,6 @@ class BoardOnlyItsPageTests(BoardServerCase):
         running = self.session(self.task(), "build", "running")
         self.z.record_block(self.conn, running, self.z.status_blocks(["needs-decision: Which? || * One: a || - Two: b"])[0])
         self.conn.commit()
-        hwchat.post(self.conn, t, hwchat.COORDINATOR, "Merged.")
         with patch.object(self.z, "read_screen", return_value="screen"):
             for path in ("/workers.json", "/chat.json", f"/chat/T{t}.json", f"/screen/S{running['id']}", f"/plan/T{t}"):
                 self.assertEqual(self.request(path=path)[0], 404, path)

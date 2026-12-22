@@ -6,20 +6,14 @@ ANSWER_BLOCKERS = (
 )
 
 
-def hat_intro(conn, hat, tid, plan=None, analyst_paths=None, worktree=None, teammate=None):
+def hat_intro(conn, hat, tid, plan=None, analyst_paths=None, worktree=None):
     """The hat's paragraph of the first prompt: the hat, its skills, a review's or QA's own plan file, the task's plan
     for a plan session to write and for a build to follow from its first unticked step (never a ticked one again), the
     hand-over note of the build it replaces (T392), and the findings drafts earlier sessions on this task left (a fix or
-    a re-review starts from them, not from anyone's memory of the work), and for a build the blockers it answers, by name.
-    A teammate's session is told her own skills (T499) after the hat's: the hat's stay, her list adds to them."""
+    a re-review starts from them, not from anyone's memory of the work), and for a build the blockers it answers, by name."""
     text = (
         f"You wear the {hat} hat. "
         f"Skills load when they apply (`hw-employee skill show <name>`): {', '.join(emp.hat_skills(hat, worktree))}. "
-        + (
-            f"{teammate.name}'s skills: {', '.join(teammate.skills)} (a skill your hat cannot load is not for this step). "
-            if teammate and teammate.skills
-            else ""
-        )
         + repo_skills_line(worktree)
         + f"Herdwright's scripts (`hw-employee`, `hw-checks`, ...) are in {HW_HOME / 'bin'}: call them by that path when they are "
         f"not on your PATH. "
@@ -133,8 +127,6 @@ def plan_recorded(conn, tid, plan, kind, said, quiet=False):
     """Record Herdwright's check or the user's approval of `plan` and say what its build still waits for (unless quiet)."""
     require_lock()
     log_event(conn, tid, kind, hwlib.plan_event_text(plan, said))
-    if kind == "plan-approve":
-        hwchat.announce(conn, tid, "approved")
     conn.commit()
     if not quiet:
         print(hwlib.build_wait_problem(conn, tid, plan) or f"recorded; a build may start on T{tid}")
@@ -340,9 +332,7 @@ def cmd_relay(args):
         gone = bool(s) and states[sid][0] == "gone"
         busy = bool(s) and states[sid][0] == "working" and not redirect
         waits_for_slot = bool(s) and not busy and not gone and not redirect and s["status"] == "waiting_user" and not slot_free(conn)
-        waits_for_teammate = bool(s) and not busy and not gone and not redirect and s["status"] == "waiting_user" and teammate_on_other_step(conn, s)
-        held = waits_for_slot or waits_for_teammate
-        if s and not busy and not held and not gone:
+        if s and not busy and not waits_for_slot and not gone:
             try:
                 send_prompt(conn, s, "\n".join(hwlib.answer_line(q, ans, by) for q, ans in pairs) + "\nContinue.", redirect, f"relay: {ids}")
             except SystemExit:
@@ -354,7 +344,7 @@ def cmd_relay(args):
                 )
                 raise
         for q, ans in pairs:
-            answer_question(conn, q, ans, delivered=not busy and not held and not gone, resume=not held and not gone, by=by)
+            answer_question(conn, q, ans, delivered=not busy and not waits_for_slot and not gone, resume=not waits_for_slot and not gone, by=by)
             recorded.append(f"Q{q['id']}")
             if s and s["brief"] and Path(s["brief"]).is_file():
                 said = " ".join(ans.split())  # one list item, whatever line breaks the answer has
@@ -364,14 +354,8 @@ def cmd_relay(args):
             left.append(
                 f"S{sid} is working, so it was not prompted with {ids}: it reads them with `hw-employee answers`, or the watcher prompts it once it is idle"
             )
-        if held:
-            left.append(
-                f"S{sid}: every slot is taken, so the answers to {ids} are held; the watcher gives them when a slot frees"
-                if waits_for_slot
-                else f"S{sid}: its teammate is on another step, so the answers to {ids} are held; the watcher gives them when she is free"
-            )
-        if s:
-            hwchat.announce(conn, s["task_id"], "relayed", session=f"S{sid}")
+        if waits_for_slot:
+            left.append(f"S{sid}: every slot is taken, so the answers to {ids} are held; the watcher gives them when a slot frees")
         conn.commit()
         write_status(conn)
         if gone:
@@ -404,34 +388,6 @@ def replace_gone(conn, s):
     if new:
         return f"{tag}: closed it, keeping its worktree, and started {new} ({hat}) on T{s['task_id']}, which reads the answer with `hw-employee answers --task`"
     return f"{tag}: closed it, keeping its worktree; its fresh {hat} session did not start: {why} (bin/hw spawn {shlex.join(args)})"
-
-
-def restart_once(conn, s):
-    """A teammate's session `s` died (its agent stayed gone, and `gone_events` closed it): start a fresh session of its
-    hat for the same teammate, once per task and hat (counted from the `conductor` events that say `<hat> restart…`, also
-    when the restart was refused or queued: it never repeats). A second failure asks the user instead. Returns what to
-    tell Herdwright."""
-    hat, tid, slug = s["hat"] or "build", s["task_id"], s["teammate"]
-    conn.commit()  # the spawn child writes the same DB
-    if conn.execute("SELECT 1 FROM events WHERE task_id=? AND kind='conductor' AND text LIKE ?", (tid, f"{hat} restart%")).fetchone():
-        mate = next((m.name for m in hwteam.read_team(PROFILE_DIR) if m.slug == slug), slug)
-        args = shlex.join(hwconductor.fresh_session_args(s, hat))
-        q = add_question(
-            conn,
-            tid,
-            None,
-            f"{mate}'s {hat} session S{s['id']} of T{tid} died again after its one restart (its agent was gone). Run it again by hand with `bin/hw spawn {args}`, or say what to do.",
-        )
-        conn.commit()
-        return f"restart not started: it already restarted once; asked the user (Q{q})"
-    new, why, args = spawn_fresh(s, hat)
-    if new:
-        log_event(conn, tid, "conductor", f"{hat} restarted: S{s['id']} → {new} ({slug}); its agent was gone")
-        conn.commit()
-        return f"restarted as {new} ({hat}, {slug})"
-    log_event(conn, tid, "conductor", f"{hat} restart of S{s['id']} not started ({slug}): {why}")
-    conn.commit()
-    return f"restart not started: {why} (bin/hw spawn {shlex.join(args)})"
 
 
 def resume_after_cap(conn, q, ans):
@@ -591,8 +547,6 @@ def cmd_merge(args):
             "merge",
             f"{args[0]} {sha[:10]} into {into}" + (f"; gate overridden: {override}" if problems else "; gate passed") + relied,
         )
-        if row:
-            hwchat.announce(conn, row["task_id"], "merged", branch=args[0], into=into)
         conn.commit()
     sys.exit(r.returncode)
 
@@ -833,7 +787,6 @@ def cmd_close(args):
     print(f"closed S{s['id']}")
     for r in report:
         print(f"  {r}")
-    team_sweep(conn)
 
 
 def cmd_adopt(args):

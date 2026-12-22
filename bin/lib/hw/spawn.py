@@ -49,14 +49,11 @@ def worker_connectors_off(hat):
     return [name for name, hats in connectors.items() if isinstance(hats, list) and hat not in hats]
 
 
-def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None, plan=None, teammate=None, chat="", task=""):
+def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_paths=None, plan=None):
     """What a hat session starts with, written under profile/.cache/hats/: the rules (worker rules and the hat's
     charter) and the hat's deny policy (bin/hw-deny as a Claude hook, or as an OpenCode plugin when `runtime` is
     opencode). Returns the kit for claude_launch or start_opencode, plus the env that identifies the session to its
     hooks and scripts.
-    `teammate`: the Teammate the session is for (team mode): her voice card is the rules' last block, then her memory and
-    the team chat's rules with `chat`, the thread of her task (T501). Her memory is her waiting lines and the topics that
-    share words with `task`, the task's title and description (hwteammemory.working_memory, T506).
     OpenCode: the kit's directory is the OPENCODE_CONFIG_DIR of the worker's own server. Its AGENTS.md (the rules) is
     loaded as OpenCode's global instruction file, next to the repository's own AGENTS.md, which is never touched."""
     out = PROFILE_DIR / ".cache" / "hats"
@@ -65,10 +62,6 @@ def hat_kit(hat, sid, agent, worktree, runtime="claude", scratch=None, analyst_p
     rules = worker_rules_text(hat) + "\n\n" + emp.hat_charter(hat)
     if hat in emp.AIDLC_HAT_SKILLS and hwlib.aidlc_skills(worktree):  # the lifecycle skills, held to Herdwright's contract
         rules += "\n" + (HW_HOME / "templates" / "aidlc-layer.md").read_text()
-    if teammate:  # who she is: her voice card, after the rules every worker has
-        rules += "\n\n" + hwteam.rules_block(
-            teammate, hwteammemory.working_memory(PROFILE_DIR, teammate.slug, task), hwchat.rules_text(hwlib.assistant_name(), chat)
-        )
     kit["rules"].write_text(rules)
     identity = {
         "HW_HAT": hat,
@@ -378,7 +371,7 @@ def cmd_brief(args):
 PANE_SHELL_SECONDS = 30  # how long spawn waits for a new pane's shell to finish its startup files (measured 2.0-3.4 s)
 PANE_SHELL_RETRY_SECONDS = 0.5
 SPAWN_SHELL_SECONDS = 1.5  # what spawn gives a new pane's shell before OpenCode's `pane run`, which is not retried
-SPAWN_KEYS = {"repo", "base", "branch", "brief", "name", "model", "effort", "kind", "from", "hat", "runtime", "teammate"}
+SPAWN_KEYS = {"repo", "base", "branch", "brief", "name", "model", "effort", "kind", "from", "hat", "runtime"}
 
 
 def start_in_free_shell(start):
@@ -397,7 +390,6 @@ def cmd_spawn(args):
     """spawn <task-id> repo=<repo> base=<branch> branch=<branch> brief=<path> [name=<agent>]
     [model=] [effort=] [kind=<worktype|investigation|design…>] [from=<start point>]
     [hat=plan|build|review|qa|analyst]   the hat the session wears (default build)
-    [teammate=<name>]   the teammate who takes the step (team mode: picked by rule when not given; refused when the rule forbids her)
     [runtime=claude|opencode]   the install's runtime by default. Model and effort come from config/claude.json, on
                                 OpenCode model and variant from config/opencode.json (model= overrides the model; no
                                 effort=). What is set in neither place is not passed: Claude Code then runs its own default; OpenCode
@@ -448,11 +440,7 @@ def cmd_spawn(args):
     if hat_kind in (runtime_config("claude").get("effort_by_kind") or {}) and "kind" not in kv:
         kind = hat_kind  # the hat's own kind, when claude.json has an effort for it
     queue_args = [str(tid), *(f"{k}={brief if k == 'brief' else v}" for k, v in kv.items())]
-    mate, mate_why = None, ""
-    if team_task(conn, tid, kv):  # the team's size is the only limit: max_running is the workers'
-        mate, mate_why = require_teammate(conn, tid, hat, kv.get("teammate"), queue_args)
-    else:
-        require_capacity(conn, tid, runtime, hat, queue_args)
+    require_capacity(conn, tid, runtime, hat, queue_args)
     if runtime == "claude":
         model, effort = pick_model(kind, hat)
     else:  # claude.json names Claude models and efforts: an OpenCode worker's model and variant are in opencode.json
@@ -464,8 +452,6 @@ def cmd_spawn(args):
         if model or effort
         else f"nothing set in {config_name}: Claude Code's own default"
     )
-    if mate:
-        model, effort, model_why = teammate_model(mate, runtime, model, effort, model_why)
     if "model" in kv:
         model, model_why = kv["model"], "given to spawn"
     if "effort" in kv:
@@ -476,7 +462,7 @@ def cmd_spawn(args):
     if runtime == "opencode" and not model:
         die(NO_OPENCODE_MODEL)
 
-    agent = kv.get("name") or (f"{mate.slug}-{hat}-t{tid}" if mate else f"{hat}-t{tid}")
+    agent = kv.get("name") or f"{hat}-t{tid}"
     if "name" not in kv and conn.execute("SELECT 1 FROM sessions WHERE agent=? AND status!='closed'", (agent,)).fetchone():
         agent = f"{agent}-{sid}"  # an earlier session of the same name is still open (finished, not yet closed)
     if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", agent):
@@ -539,26 +525,7 @@ def cmd_spawn(args):
 
     # 2. herdr workspace + agent CLI
     require_lock()
-    if mate:  # her memory has a folder before her session can keep anything in it (the pick is settled: a refused step made none)
-        try:
-            hwroster.ensure_memory_folder(PROFILE_DIR, mate.slug)
-        except hwroster.RosterError as e:
-            die(f"refused: {e}")
-    kit, env = hat_kit(
-        hat,
-        sid,
-        agent,
-        worktree,
-        runtime,
-        scratch,
-        analyst_paths,
-        plan,
-        mate,
-        hwchat.thread_text(conn, tid) if mate else "",
-        f"{t['title']} {t['description'] or ''}",
-    )
-    if mate and len(hwteammemory.waiting_lines(PROFILE_DIR, mate.slug)) >= hwteammemory.FOLD_AFTER_LINES:
-        team_fold_in_background(mate.slug)  # her step does not wait for it; a failed fold is tried again at the next start
+    kit, env = hat_kit(hat, sid, agent, worktree, runtime, scratch, analyst_paths, plan)
     label = f"T{tid} {t['ticket'] or ''} {kv['repo']}".strip()
     ws = herdr_json(["workspace", "create", "--cwd", str(worktree), "--label", label, "--no-focus", *[a for e in env for a in ("--env", e)]])["result"]
     ws_id, pane_id = ws["workspace"]["workspace_id"], ws["root_pane"]["pane_id"]
@@ -585,7 +552,7 @@ def cmd_spawn(args):
     ts = now()
     cur = conn.execute(
         "INSERT INTO sessions(id,task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,claude_session_id,status,"
-        "model,effort,brief,scratch,hat,plan,core_start,teammate,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "model,effort,brief,scratch,hat,plan,core_start,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             sid,
             tid,
@@ -606,7 +573,6 @@ def cmd_spawn(args):
             hat,
             str(plan),
             session_start_state(conn, hat, worktree, scratch, plan),
-            mate.slug if mate else None,
             ts,
             ts,
         ),
@@ -620,7 +586,6 @@ def cmd_spawn(args):
         f"S{sid} {agent} on {kv['repo']} {kv['branch']} ← {kv['base']} ({worktree}); "
         f"model {model or 'default'} {'variant' if runtime == 'opencode' else 'effort'} {effort or 'default'} ({model_why})"
         + f"; wearing {hat}"
-        + (f"; teammate {mate.name} ({mate_why})" if mate else "")
         + (f"; runtime {runtime}, session {runtime_session}" if runtime == "opencode" else "")
         + (f"; FAILED to start: {failure.splitlines()[0]}" if failure else ""),
     )
@@ -655,7 +620,7 @@ def cmd_spawn(args):
         f"{PROFILE_DIR}/knowledge/repos/{kv['repo']}.md if it exists. "
         f"Your status file is {STATUS_DIR}/S{sid}.log (see 'Report status' in your rules). "
     )
-    text += hat_intro(conn, hat, tid, plan, analyst_paths, worktree, mate)
+    text += hat_intro(conn, hat, tid, plan, analyst_paths, worktree)
     if scratch:
         text += (
             f"Your scratch folder is {scratch}: keep every clone, download and temporary file there and nowhere "
@@ -688,7 +653,6 @@ def cmd_spawn(args):
                 "model_choice": model_why,
                 "prompt_ok": prompt_ok,
             }
-            | ({"teammate": mate.slug, "teammate_choice": mate_why} if mate else {})
         )
     )
     if not prompt_ok:

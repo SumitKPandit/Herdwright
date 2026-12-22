@@ -25,10 +25,10 @@ def mentions(home=HOME):
     return git("grep", "-I", "-l", "-i", "-E", MENTIONS, "--", ".", ":!ai-workspace/changes", ":!profile", cwd=home)
 
 
-def upgrade_note():
-    """The bullet of docs/reference.md "Upgrading" for an app user, or "" when there is none."""
+def upgrade_note(title="The desktop app is gone"):
+    """The bullet of docs/reference.md "Upgrading" that starts with `title`, or "" when there is none."""
     upgrading = (HOME / "docs" / "reference.md").read_text().split("\n## Upgrading\n", 1)[1].split("\n## ", 1)[0]
-    found = re.search(r"(?ms)^- \*\*The desktop app is gone.*?(?=^- \*\*|\Z)", upgrading)
+    found = re.search(rf"(?ms)^- \*\*{title}.*?(?=^- \*\*|\Z)", upgrading)
     return found[0] if found else ""
 
 
@@ -54,6 +54,34 @@ class NoDesktopApp(unittest.TestCase):
             self.assertIn(part, note)
 
 
+class NoTeamMode(unittest.TestCase):
+    """T522: there is no team, team chat, level or teammate to ask for."""
+
+    def test_the_team_and_chat_commands_are_unknown_and_nothing_names_them(self):
+        world = World(self)
+        world.start()
+        world.task()
+        for args in (("team", "list"), ("chat", "show", "1")):
+            r = world.hw(*args, check=False)
+            self.assertEqual(r.returncode, 2, f"{args}: {r.stdout}{r.stderr}")
+            self.assertIn("Commands\n  task add", r.stdout, args)
+        for args in (("help",), ("start",), ("configure",)):
+            out = world.hw(*args).stdout.replace(str(HOME), "")  # a checkout's folder name may hold any word
+            self.assertEqual(re.findall(r"(?i)\bteam\w*|--level|\bpin\b|\bchat\b|^level .*", out, re.M), [], args)
+
+    def test_a_team_user_learns_what_runs_now_and_how_to_keep_the_notes(self):
+        note = " ".join(upgrade_note("Teammates and levels are gone").split())
+        for part in (
+            "`steps.<step>`",
+            "`config/claude.json`",
+            "`config/opencode.json`",
+            "`team/*/learnings.md`",
+            "`team/.archive/`",
+            "`knowledge/repos/<repo>.md`",
+        ):
+            self.assertIn(part, note)
+
+
 class TheAppsInterfaces(unittest.TestCase):
     def files(self, world):
         return {p: p.read_bytes() for p in world.profile.rglob("*") if p.is_file()}
@@ -65,16 +93,12 @@ class TheAppsInterfaces(unittest.TestCase):
         before = self.files(world)
         for args, usage in (
             (("configure", "--json"), "hw: usage: hw configure "),
-            (("team", "list", "--json"), "hw: usage: hw team list | "),
-            (("team", "pins", "--json"), "hw: usage: hw team list | "),
-            (("team", "propose", "--json"), "hw: usage: hw team list | "),
-            (("team", "propose", "--not", "x"), "hw: usage: hw team list | "),
             (("coordinator", "--serve"), "hw: usage: hw coordinator\n"),
         ):
             r = world.hw(*args, check=False)
             self.assertEqual((r.returncode, r.stdout), (1, ""), f"{args}: {r.stderr}")
             self.assertIn(usage, r.stderr, args)
-        for args in (("compaction-level",), ("runner", "start")):  # no such command: hw's help, as for any other
+        for args in (("compaction-level",), ("runner", "start"), ("team", "list", "--json")):  # no such command: hw's help, as for any other
             r = world.hw(*args, check=False)
             self.assertEqual(r.returncode, 2, f"{args}: {r.stdout}{r.stderr}")
             self.assertIn("Commands\n  task add", r.stdout, args)

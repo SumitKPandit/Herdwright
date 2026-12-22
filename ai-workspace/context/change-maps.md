@@ -250,13 +250,6 @@ test_a_long_wait_is_reported_again_every_hour, test_a_long_wait_that_still_write
 test_an_idle_worker_without_a_wait_raises_no_stall, test_a_stall_that_lasts_is_reported_again_every_hour`;
 `tests/test_e2e_loop.py: Watch.test_a_worker_waiting_past_the_stall_limit_wakes_the_coordinator`
 
-## The team chat
-Rule: one task post by the coordinator per team task (the unique index `team_chat_one_post_per_task`), every other message a reply to it; a message is never updated or deleted (the two triggers in `store.py: SCHEMA`) and keeps the speaker's name and colour as said; posting adds no event and changes no count; a non-team task has no chat (`hwchat.is_team_task`).
-Lives in: `bin/lib/hwchat.py` (`post`, `post_task`, `thread`), the table in `bin/lib/hw/store.py: SCHEMA`, `bin/lib/hw/chat.py` (`hw chat show|say`); `docs/reference.md` "Your team"; `hw help` in `bin/lib/hw/configure.py`.
-Voice: the coordinator's lines are `hwchat.WORDS`, said through `hwchat.announce` (guarded) at `tasks.py: cmd_task`, `sessions.py: cmd_merge, plan_recorded, cmd_relay` and `hwconductor.py: replace_handed_over`; a teammate speaks with `hw-employee say|chat` (`hwemployee.py: say, chat`) and her rules get `hwchat.rules_text` (`hwteam.rules_block`, `spawn.py: hat_kit`).
-Tests: `tests/test_hw_chat.py`, `tests/test_hw_employee.py: SayTests`, `tests/test_hw_team_spawn.py: TeammateChatRulesTests`, `ChatLineTests` in `test_hw_conductor.py`, `test_hw_gates.py`, and the relay and approval tests in `test_hw_coordinator.py`, `test_hw_assign.py`.
-Find all: `grep -rn "team_chat_messages\|hwchat" bin tests docs ai-workspace`
-
 ## What the README says
 Rule: every block of the README and `docs/reference.md` names what backs it, and some tests hold its exact sentences and commands.
 Lives in: `tests/test_readme_claims.py: ReadmeClaims` — markers, table paths, stated limits; `tests/test_hw_worker_skills.py:
@@ -330,23 +323,6 @@ Find all: `grep -rn "setup_worktree\|WORKTREE_SETUP_PENDING\|repo setup" bin .cl
 Checked by: `tests/test_hw_assign.py: SpawnTests` (recipe tests), `tests/test_hw.py: RepoAddTests`,
 `tests/test_hw_repo_instructions.py: ToolInsideItselfTests.test_new_task_asks_a_repos_recipe_once`
 
-## A teammate's memory (T506)
-Rule: a teammate's `Learnings:` wait as dated lines in `team/<handle>/learnings.md` (short-term); when `FOLD_AFTER_LINES`
-(5) wait, the next step started for her runs `team fold <handle>` detached, which sets the file aside, has the model gather the
-lines into topic files `team/<handle>/memory/<topic>.md` (long-term), and deletes the lines only after every write succeeded
-(a failed fold puts them back in front of newer ones; a fold never makes her folder). Use is counted by code in
-`profile/.cache/team-memory/<handle>.db` (`UseRecord`, not archived with her): a topic is used when built into a working
-memory or added to by a fold; unused for `FORGET_AFTER_FOLDS` (5) folds it is condensed once and its file kept. A session's
-working memory (`working_memory`, no model) is her newest waiting lines, then topics sharing words with the task, within
-`TEAMMATE_MEMORY_WORDS`, whole entries. `keep_notes` remembers a learning only the first time its event is logged, so a folded
-line is not added again. Zed's own memory is separate (next section) and shares only `write_topics`, `condense_forgotten_topics`,
-`fold_answer`, `ask_model` and `UseRecord`.
-Lives in: `bin/lib/hwteammemory.py` (topics, ranking, working memory, use record; pure); `bin/lib/hw/memory.py: team_fold,
-team_fold_model, team_fold_in_background, put_back`; `bin/lib/hw/team.py: cmd_team` (`fold`); `bin/lib/hw/spawn.py: cmd_spawn,
-hat_kit`; `bin/lib/hw/reports.py: keep_notes`; `bin/lib/hwteam.py: memory_text, remember`.
-Find all: `grep -rn "learnings.md\|team_fold\|working_memory\|hwteammemory" bin tests`
-Checked by: `tests/test_hw_team_memory.py`, `tests/test_hw_team_spawn.py: TeammateMemoryTests`
-
 ## Coordinator memory (T460)
 Rule: the coordinator's conversation is kept without being asked, folded at the next start into topics (rules to
 `lessons.md`, facts to `knowledge/`, never core), deleted only after every write; the start index stays inside the
@@ -358,7 +334,7 @@ in `memory search`. The record is `profile/.cache/memory-use.db` (not committed)
 Lives in: `bin/lib/hw/memory.py: remember_prompt, remember_reply` (from `bin/lib/hw/watch.py: cmd_hook` turn-start and arm); `previous_memories,
 fold_in_background, memory_fold, fold_answer, write_lessons, write_topics, consolidate, write_index, forgotten_topics,
 condense_forgotten_topics, use_record` (from `bin/lib/hw/configure.py: cmd_start`, which words the forgotten-topics note);
-`bin/lib/hwuse.py: UseRecord` (counts folds and use; names nothing of memory, so a teammate's memory reuses it, T506);
+`bin/lib/hwuse.py: UseRecord` (counts folds and use; names nothing of memory);
 `memory_index, memory_search, cmd_memory`; `bin/lib/hw/watch.py: start_reading` names `profile/memory/index.md`, so `.claude/settings.json`
 has a third start-file hook. OpenCode has no capture yet.
 Find all: `grep -rn "memory" bin/hw bin/lib/hw .claude/settings.json`
@@ -437,73 +413,3 @@ machine path, an email or a term of the profile's public deny list.
 Find all: `ls tests/old_profiles; grep -n "READS\|ELSEWHERE" tests/test_hw_old_profiles.py`
 Add a release: `python3 tests/old_profiles/make.py <tag>`, add it to `TAGS` in the test. A new command of `bin/hw` is read in `READS` or named in `ELSEWHERE` with its reason (a test fails until it is).
 Checked by: `tests/test_hw_old_profiles.py` (`BreakingChangeIsCaughtTests` proves a renamed column or a dropped settings key fails it)
-
-## Teammates and the picking rule (T483)
-Rule: with team mode on, `spawn` gives each step to a free teammate whose roles include it, by `hwteam.pick_teammate`, with no
-model call; the builder of a task never takes its review or QA, a pin is kept unless that rule forbids it, and the team's size
-replaces `max_running`. A task keeps the mode it started in (`is_team_task`). Off: no teammate, no pick, `require_capacity` as
-before. The builder rule is the per-person twin of the author's-verdict refusals (`hwemployee.finish`, `hwgates.independent`),
-which are by hat and stay.
-Lives in: `bin/lib/hwteam.py` — the files, the rule, pins, memory text; `bin/lib/hw/team.py` — `team list|check|pick|pin|unpin|pins` (`pin` and `unpin` hold no coordinator lock, T509; `pins` shows `pick_for`'s outcome and reason per pin),
-`team_task`, `require_teammate` (a wait queues as a full house does: `hwconductor.TEAM_WAIT`, which `start_waiting` does not stop at),
-`teammate_model`, `tokens_this_month` (the text list's figure); `bin/lib/hw/spawn.py: cmd_spawn, hat_kit` — the pick before `require_capacity`, her name
-(`<handle>-<hat>-t<id>`), model, effort, voice card and memory in the rules, the `sessions.teammate` column
-(`hwlib.SESSION_COLUMNS`); `bin/lib/hw/sessions.py: hat_intro` — her `skills:` list, told after the hat's own skills sentence (T499; told, not held: nothing refuses a skill outside it, and an empty list adds nothing); `cmd_spawn` makes her memory folder with `hwroster.ensure_memory_folder` after the pick and capacity checks (T499; a file written by hand has none); `bin/lib/hwconductor.py: fresh_session_args` — a replacement build is hers; `bin/lib/hw/reports.py:
-keep_notes` — her Learnings go into `team/<handle>/learnings.md`; `bin/lib/hw/configure.py` — `--team-mode`, the report and
-digest lines.
-Find all: `grep -rn "teammate\|team_mode\|hwteam" bin docs`
-Checked by: `tests/test_hw_team.py` (`PinTests`, `PinReadTests`), `tests/test_hw_team_spawn.py`, `tests/test_hw_configure.py: TeamModeTests`,
-`tests/test_hw_conductor.py: TeamSessionTests`, `tests/test_hw_old_profiles.py: TeamAddedTests`
-
-## Restarting a failed teammate session once, and parking a waiting one (T500)
-Rule: a teammate's `running` session whose agent stayed gone (`watch.py: gone_events`) is closed and restarted once per task and
-hat for the same teammate (`sessions.py: restart_once`, counted from `conductor` events `<hat> restart…`; a refused or queued restart
-counts); a second failure asks the user (`add_question`, task-level). A session waiting on the user or on Herdwright is `parked`
-(`hwteam.PARKED_SESSION`, set by `team.py: team_facts` unless herdr shows the pane working) and does not keep her busy in
-`pick_teammate`; `open_steps` and `team_sweep` still count it (it is still hers). Her answer is held while she has another open
-step that is not parked (`hwconductor.on_other_step`, used by `reports.py: deliver_answers`, `sessions.py: cmd_relay` and
-`hwconductor.held_answers`). Not restarts: a finished session, a waiting one (`replace_gone` on its answer), a usage limit, the
-token cap. Team mode off: a gone worker is only closed and told.
-Find all: `grep -rn "PARKED_SESSION\|on_other_step\|restart_once\|teammate_on_other_step" bin`
-Checked by: `tests/test_hw_team_restart.py`, `tests/test_e2e_team.py`, `tests/test_hw_team.py: PickingRuleTests`
-
-## The starter team on the first team-mode turn-on (T507)
-Rule: `configure --team-mode on` makes three Mid all-rounders (`hwroster.start_team`, names and colours from `propose`, each by `hire`)
-only when `hwroster.has_teammate_files` is false: no `team/*.md` of any status or validity and no entry in `team/.archive/`; a bare
-memory folder is no profile. All or none, made before `team_mode` is stored; the text answer gains one `starter team made:` line.
-Lives in: `bin/lib/hwroster.py` (`has_teammate_files`, `start_team`, `STARTER_SIZE`), `bin/lib/hw/configure.py: cmd_configure`.
-Find all: `grep -rn "start_team\|has_teammate_files" bin tests docs`
-Checked by: `tests/test_hw_team_starter.py`, `tests/test_hw_configure.py: TeamModeTests`
-
-## A teammate's voice (traits) and face (T505)
-Rule: a teammate may hold `traits:` (up to three of the eight in `hwvoice.TRAITS`, never free text) and `face:`
-(a number that picks a drawn face; no screen draws one today); a picture of her own is `team/<handle>/face.png` in her memory
-folder, so `archive` and `rehire` carry it. The voice card of a teammate with traits is made by `hwvoice.voice_card` and replaced
-whole by the next `--traits`; a file with card text and no `traits:` is written by hand, so `--traits` refuses it
-`bin/hw` judges every picture (first bytes, square, 512 x 512, 300 KB:
-`hwface.check_picture`). A chat message keeps the name and colour it was said with, but its face is read when the chat
-is read (`hwchat.with_faces`).
-Lives in: `bin/lib/hwvoice.py` (traits, card, proposal), `bin/lib/hwface.py` (number and picture checks, proposed block of six, `face_file`, `faces_of`; not in hwroster.py, which hwchat could not import without a cycle),
-`bin/lib/hwteam.py` (`traits`, `face` header keys), `bin/lib/hwroster.py` (`hire`, `amend`, `read_picture`,
-`replace_card`, `propose`), `bin/lib/hw/team.py` (the flags), `bin/lib/hwchat.py`.
-Find all: `grep -rn "face_image\|face_file\|faceLook\|hwvoice\|hwface\|card_by_hand" bin docs`
-Checked by: `tests/test_hw_team_voice.py`, `tests/test_hw_chat.py: ThreadTests`
-
-## Hiring, editing and removing a teammate; the levels (T489)
-Rule: `bin/hw team propose|add|edit|remove|rehire` are the only writers of `profile/team/` (`spawn` also makes the empty memory folder of a teammate written by hand, `ensure_memory_folder`); a teammate's file is replaced whole or not at all, a removed teammate and their memory move to
-`team/.archive/<handle>/` (at once if idle, else `status: leaving` until their last session closes: `team_sweep`, called by
-`cmd_close` and `team remove`), and a teammate with no `model`/`effort` of their own follows their seniority level, read at
-each step start: for each of model and effort, given to `spawn`, then the file's own, then the level's, then the step's.
-Levels are `configure --level junior|mid|senior`, stored as `levels` beside `steps` in the runtime's config file.
-Lives in: `bin/lib/hwroster.py` (the writes), `bin/lib/hwteam.py` (`teammate_from_text`, `slug_for`, `COLOUR`, `PROPOSED_NAMES`),
-`bin/lib/hw/team.py` (`team_propose|add|edit|remove|rehire`, `team_sweep`, `teammate_model`), `bin/lib/hw/settings.py: level_own_read` (the one level
-lookup; `level_own_choice` ends the command on a refused value), `bin/lib/hw/configure.py` (`--level`), `bin/lib/hw/sessions.py: cmd_close` (the
-sweep).
-Find all: `grep -rn "level_own_read\|level_own_choice\|level_problems\|team_sweep\|hwroster\|level_model\|PROPOSED_NAMES" bin docs`
-Checked by: `tests/test_hw_team_hiring.py`, `tests/test_hw_configure.py: ConfigureLevelsTests, StaleLevelTests`,
-`tests/test_hw_team_spawn.py: LevelFollowTests`
-
-## A teammate's own skills (T508)
-Rule: a teammate's own `skills:` line is set only by `bin/hw team edit <handle> --skills a,b` (`--clear skills` empties it; a name's shape is the only check, as in `teammate_from_text`).
-Lives in: `bin/lib/hw/team.py` (`EDIT_FLAGS`, `CLEARABLE`), `bin/lib/hwroster.py: amend` (`list_text`).
-Checked by: `tests/test_hw_team_hiring.py: EditSkillsTests`

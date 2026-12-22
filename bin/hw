@@ -50,7 +50,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import hwawake  # noqa: E402
-import hwchat  # noqa: E402
 import hwconductor  # noqa: E402
 import hwdeny  # noqa: E402
 import hwemployee as emp  # noqa: E402
@@ -58,15 +57,12 @@ import hwgates  # noqa: E402
 import hwlib  # noqa: E402
 import hwpr  # noqa: E402
 import hwrunner  # noqa: E402
-import hwroster  # noqa: E402
-import hwteam  # noqa: E402
-import hwteammemory  # noqa: E402
 import hwtidy  # noqa: E402
 import hwuse  # noqa: E402
 
 # The code lives in parts under bin/lib/hw/, run here in this order inside this one namespace, as if written in this
 # file: a part uses any name another defines, and a test that patches a name on the loaded `hw` reaches every part.
-PARTS = ("store", "lock", "settings", "status", "tasks", "spawn", "sessions", "reports", "watch", "memory", "doctor", "board", "configure", "team", "chat")
+PARTS = ("store", "lock", "settings", "status", "tasks", "spawn", "sessions", "reports", "watch", "memory", "doctor", "board", "configure")
 for _part in PARTS:
     _path = Path(__file__).resolve().parent / "lib" / "hw" / f"{_part}.py"
     exec(compile(_path.read_text(), str(_path), "exec"))
@@ -108,8 +104,6 @@ COMMANDS = {
     "runtime": cmd_runtime,
     "memory": cmd_memory,
     "configure": cmd_configure,
-    "team": cmd_team,
-    "chat": cmd_chat,
     "name": cmd_name,
     "lock": cmd_lock,
     "help": cmd_help,

@@ -72,104 +72,34 @@ class ConfigureCase(AssignCase):
         self.addCleanup(patcher.stop)
         return path
 
+    def stored_levels_are_not_read(self, refused_value, model):
+        """An install that had levels: `levels` stays in the file, and no report, spawn or check reads it."""
+        levels = {"mid": refused_value}
+        self.config.write_text(json.dumps({"levels": levels}))
+        self.assertEqual([line for line in self.configure() if line.startswith("level ")], [])
+        self.configure("--model", model)
+        sid = self.spawn("build")
+        self.assertEqual(self.session(sid)["model"], model)
+        self.assertEqual(self.stored()["levels"], levels)
+
     def launch(self):
         """The arguments the runtime's CLI was started with for the last worker."""
         start = [c for c in self.herdr_calls if c[:3] == ["herdr", "agent", "start"]][-1]
         return start[start.index("--") + 1 :]
 
 
-class TeamModeTests(ConfigureCase):
-    def test_the_report_and_the_digest_have_no_team_line_while_team_mode_is_off(self):
-        self.assertNotIn("team mode", " ".join(self.configure()).lower())
-        self.output.seek(0)
-        self.output.truncate(0)
-        with (
-            patch.object(self.z, "holds_lock", return_value=True),
-            patch.object(self.z, "cmd_lock"),
-            patch.object(self.z, "live_agents", return_value={}),
-            patch.object(self.z, "watcher_alive", return_value=None),
-            patch.object(self.z, "queue_pending", return_value=[]),
-            patch.object(self.z, "script_findings", return_value=[]),
-        ):
-            self.z.cmd_start([])
-        self.assertNotIn("team mode", self.output.getvalue().lower())
-
-    def test_team_mode_is_off_by_default_and_the_report_is_unchanged(self):
-        self.assertFalse(hwlib.team_mode_on())
-        self.assertEqual(
-            self.configure(),
-            [
-                "runtime       claude (Claude Code)",
-                "model         not set: Claude Code's own default applies",
-                "effort        not set: Claude Code's own default applies",
-                "max sessions  not set: no limit",
-                ALL_GO_AHEADS_ON,
-                f"stored in     {self.config}",
-            ],
-        )
-
-    def test_the_whole_text_report_of_a_fully_set_profile_is_pinned(self):
-        """T487: the user reads this report and others rely on it: every line stays as it is."""
-        self.configure("--model", "opus", "--effort", "high", "--max-sessions", "4", "--plan-approval", "on", "--team-mode", "on")
-        self.configure("--token-cap", "off", "--auto-merge", "off", "--core-sync-after-merge", "off")
-        self.configure("--step", "qa", "--model", "haiku", "--effort", "low")
-        self.assertEqual(
-            self.configure(),
-            [
-                "runtime       claude (Claude Code)",
-                "model         opus",
-                "effort        high",
-                "step qa       model haiku, effort low",
-                "max sessions  4 open Claude Code sessions at once, Herdwright's and yours included",
-                "plan approval on: a build starts only after you approved its plan",
-                self.z.TEAM_MODE_LINE,
-                "token caps    lifted for every task (`--token-cap on` holds each task's own cap again)",
-                "standing go-aheads  automatic merge off · plan approval by rule on · core sync after merge off",
-                f"stored in     {self.config}",
-            ],
-        )
-
-    def test_team_mode_switches_on_and_off_and_changes_no_other_setting(self):
-        settings = self.profile / "config" / "settings.json"
-        said = self.configure("--team-mode", "on")
-        self.assertTrue(any(line.startswith("team mode on:") for line in said))
-        self.assertTrue(any("starter team" in line for line in said))  # T507: the first turn-on makes the team
-        self.assertTrue(hwlib.team_mode_on())
-        self.assertEqual(json.loads(settings.read_text()), {"runtime": "claude", "team_mode": True})
-        self.assertEqual(len(list((self.profile / "team").glob("*.md"))), 3)
-        self.assertFalse(any("team mode" in line for line in self.configure("--team-mode", "off")))
-        self.assertFalse(hwlib.team_mode_on())
-        self.assertEqual(json.loads(settings.read_text()), {"runtime": "claude"})
-        self.assertEqual(len(list((self.profile / "team").glob("*.md"))), 3)  # turning off keeps them
-
-    def test_a_value_other_than_on_or_off_is_refused(self):
-        settings = self.profile / "config" / "settings.json"
-        before = settings.read_text()
-        self.refused("--team-mode takes on or off, not 'maybe'", "--team-mode", "maybe")
-        self.assertEqual(settings.read_text(), before)
-
-    def test_the_digest_has_one_team_line_only_when_team_mode_is_on(self):
-        (self.profile / "team").mkdir()
-        (self.profile / "team" / "maya.md").write_text("---\nname: Maya\nroles: all\n---\nYou are brisk.\n")
-        self.configure("--team-mode", "on")
-        self.output.seek(0)
-        self.output.truncate(0)
-        with (
-            patch.object(self.z, "holds_lock", return_value=True),
-            patch.object(self.z, "cmd_lock"),
-            patch.object(self.z, "live_agents", return_value={}),
-            patch.object(self.z, "watcher_alive", return_value=None),
-            patch.object(self.z, "queue_pending", return_value=[]),
-            patch.object(self.z, "script_findings", return_value=[]),
-        ):
-            self.z.cmd_start([])
-        lines = [line for line in self.output.getvalue().splitlines() if "team mode" in line]
-        self.assertEqual(len(lines), 1)
-        self.assertIn("Maya", lines[0])
-        self.assertIn("team pin", lines[0])
-
-
 class OnClaudeCode(ConfigureCase):
+    def test_stored_levels_are_neither_shown_nor_checked_and_stay_in_the_file(self):
+        self.stored_levels_are_not_read({"effort": "turbo"}, "claude-sonnet-5-5")
+
+    def test_the_level_and_team_mode_options_are_refused_and_write_nothing(self):
+        for args in (("--level", "mid", "--model", "claude-sonnet-5-5"), ("--team-mode", "on")):
+            self.output.seek(0)
+            self.output.truncate(0)
+            self.refused("usage: hw configure", *args)
+        self.assertIsNone(self.stored())
+        self.assertFalse((self.profile / "team").exists())
+
     def test_with_nothing_set_a_worker_is_started_without_model_or_effort_so_claude_codes_own_default_applies(self):
         self.assertEqual(
             self.configure(),
@@ -364,6 +294,9 @@ class OnOpenCode(ConfigureCase):
     def created(self):
         return [body for method, path, body in self.server.calls if (method, path) == ("POST", "/session")][-1]
 
+    def test_stored_levels_are_neither_shown_nor_checked_and_stay_in_the_file(self):
+        self.stored_levels_are_not_read({"model": "big"}, "acme/m-1")
+
     def test_what_the_user_asked_for_is_stored_confirmed_and_used_by_the_next_worker(self):
         said = self.configure("--model", "acme/m-1", "--variant", "low", "--max-sessions", "2")
         self.assertEqual(
@@ -429,91 +362,6 @@ class OnOpenCode(ConfigureCase):
         self.assertEqual(self.stored(), {"max_running": 2, "model": "acme/m-1"})
 
 
-class LevelCase(ConfigureCase):
-    def refused(self, text, *args):
-        self.output.seek(0)
-        self.output.truncate(0)  # the words must be this command's, not an earlier one's
-        super().refused(text, *args)
-
-
-class ConfigureLevelsTests(LevelCase):
-    """T489: what junior, mid and senior set (a model and an effort each), stored beside the steps in the runtime's config
-    file; a teammate follows their level (test_hw_team_spawn.py: LevelFollowTests)."""
-
-    def level(self, name):
-        return (self.stored() or {}).get("levels", {}).get(name, {})
-
-    def test_a_level_is_stored_shown_and_cleared_beside_the_rest(self):
-        self.configure("--model", "claude-opus-5-5", "--max-sessions", "2")
-        self.configure("--step", "build", "--model", "claude-haiku-5-5")
-        said = self.configure("--level", "junior", "--model", "claude-sonnet-5-5", "--effort", "medium")
-        self.assertEqual(self.level("junior"), {"model": "claude-sonnet-5-5", "effort": "medium"})
-        self.assertEqual((self.level("mid"), self.level("senior")), ({}, {}))
-        self.assertIn("level junior   model claude-sonnet-5-5, effort medium", said)
-        stored = self.stored()
-        self.assertEqual((stored["model"], stored["max_running"], stored["steps"]), ("claude-opus-5-5", 2, {"build": {"model": "claude-haiku-5-5"}}))
-        self.configure("--clear", "model", "--level", "junior")
-        self.assertEqual(self.level("junior"), {"effort": "medium"})
-        self.configure("--level", "junior", "--clear", "effort")
-        self.assertEqual(self.level("junior"), {})
-        self.assertNotIn("levels", self.stored())  # a level with nothing left is dropped, as a step is
-        self.assertFalse([line for line in self.configure() if line.startswith("level ")])
-
-    def test_each_refused_level_change_says_why_and_stores_nothing(self):
-        self.configure("--level", "mid", "--model", "claude-sonnet-5-5")
-        before = self.config.read_text()
-        for words, args in (
-            ("--level takes one of junior, mid, senior", ("--level", "guru", "--model", "m")),
-            ("--level", ("--level", "mid", "--step", "build", "--model", "m")),
-            ("the model is a word", ("--level", "mid", "--model", "two words")),
-            ("not an effort of Claude Code", ("--level", "mid", "--effort", "extreme")),
-            ("max-sessions", ("--level", "mid", "--max-sessions", "2")),
-            ("--level mid needs", ("--level", "mid")),
-        ):
-            self.refused(words, *args)
-            self.assertEqual(self.config.read_text(), before, args)
-
-    def test_the_help_lists_the_flag(self):
-        self.assertIn("--level", self.z.cmd_configure.__doc__)
-
-
-class ConfigureLevelsOnOpenCode(LevelCase, OnOpenCode):
-    def test_a_level_holds_a_model_and_a_variant_and_refuses_what_the_runtime_refuses(self):
-        self.configure("--level", "senior", "--model", "acme/big", "--variant", "high")
-        self.assertEqual(self.stored()["levels"]["senior"], {"model": "acme/big", "variant": "high"})
-        before = self.config.read_text()
-        self.refused("provider/model", "--level", "mid", "--model", "big")
-        self.refused("OpenCode has no effort", "--level", "mid", "--effort", "high")
-        self.assertEqual(self.config.read_text(), before)
-
-
-class StaleLevelTests(LevelCase):
-    """T496: a level the runtime refuses (a model after a runtime switch) is named with its fix, and can be corrected
-    through the same command."""
-
-    KEY, VALUE, WHY = "effort", "turbo", "'turbo' is not an effort of Claude Code: low, medium, high, xhigh, max"
-    FIX = ("--effort", "high")
-
-    def stale(self):
-        self.config.write_text(json.dumps({"levels": {"mid": {self.KEY: self.VALUE}}}))
-
-    def test_the_stored_value_is_corrected_or_cleared_by_the_text_command(self):
-        for args, level in ((self.FIX, {self.KEY: self.FIX[1]}), (("--clear", self.KEY), {})):
-            self.stale()
-            said = "\n".join(self.configure("--level", "mid", *args))
-            self.assertEqual(json.loads(self.config.read_text()).get("levels", {}).get("mid", {}), level)
-            self.assertNotIn(self.WHY, said)
-
-    def test_the_text_report_still_ends_with_the_sentence(self):
-        self.stale()
-        self.refused(f"level mid: {self.WHY}. Set it with `bin/hw configure --level mid --{self.KEY} <{self.KEY}>`, or `--clear {self.KEY}`.")
-
-
-class StaleLevelOnOpenCode(StaleLevelTests, OnOpenCode):
-    KEY, VALUE, WHY = "model", "big", "an OpenCode model is written provider/model, not 'big'"
-    FIX = ("--model", "acme/big")
-
-
 class StartSaysWhatWorkersRunOn(LoopCase):
     """The real command, as the assistant runs it in its session, on each runtime."""
 
@@ -533,6 +381,11 @@ class StartSaysWhatWorkersRunOn(LoopCase):
         said = self.w.start().stdout.splitlines()
         self.assertIn(f"per step: plan model {model}, {level[1]} high · qa {level[1]} low", said)
         self.assertIn("plan approval: on (a build waits for the user's approval of its plan)", said)
+
+    def test_start_runs_over_stored_levels_even_a_refused_value_and_names_none(self):
+        config = self.w.profile / "config" / f"{self.RUNTIME}.json"
+        config.write_text(json.dumps(MODELS[self.RUNTIME] | {"levels": {"mid": {"model": "two words"}}}))
+        self.assertNotIn("level", self.w.start().stdout)
 
     def test_with_nothing_set_start_says_what_applies_on_this_runtime(self):
         (self.w.profile / "config" / f"{self.RUNTIME}.json").write_text("{}")

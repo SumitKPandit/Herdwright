@@ -10,12 +10,10 @@ import unittest
 
 import _load  # noqa: F401  (puts bin/lib on sys.path)
 
-import hwchat
 import hwconductor
 import hwlib
 from _stamp import stamp_suite
-from test_hw_assign import AssignCase
-from test_hw_team import TeamCase
+from test_hw_assign import AssignCase, had_a_teammate
 
 CLEAN = (0, "ok")
 
@@ -596,50 +594,54 @@ class HandoverTests(ConductorCase):
         self.assertEqual({p: (self.worktree / p).read_text() for p in before}, before)
 
 
-class TeamSessionTests(ConductorCase):
-    def team(self, *slugs):
+class UpgradedTeamTests(ConductorCase):
+    """T522: work that named a teammate before the upgrade carries on as a worker's."""
+
+    def setUp(self):
+        super().setUp()
         (self.profile / "config" / "settings.json").write_text(json.dumps({"runtime": "claude", "team_mode": True}))
-        for slug in slugs:
-            (self.profile / "team").mkdir(exist_ok=True)
-            (self.profile / "team" / f"{slug}.md").write_text(f"---\nname: {slug.capitalize()}\nroles: all\n---\nYou are brisk.\n")
+        (self.profile / "team").mkdir()
+        (self.profile / "team" / "maya.md").write_text("---\nname: Maya\nroles: all\n---\nYou are brisk.\n")
 
     def real(self, args):
         """The real `close` and `spawn`, as the conductor's child process runs them."""
+        self.output.seek(0)
+        self.output.truncate(0)
         try:
             getattr(self.z, "cmd_" + args[0])(args[1:])
             return 0, self.output.getvalue()
         except SystemExit as e:
             return e.code or 0, self.output.getvalue()
 
-    def test_without_a_teammate_the_spawn_arguments_are_unchanged(self):
+    def teammates_session(self, tid):
+        for n in (tid, 21):
+            self.conn.execute("INSERT OR IGNORE INTO tasks(id,title,status,created_at,updated_at) VALUES (?,'t','active','x','x')", (n,))
+        sid = self.conn.execute(
+            "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,created_at,updated_at) "
+            "VALUES (?,'api','main','other','/w','maya-build-t21','running','build','x','x')",
+            (tid,),
+        ).lastrowid
+        had_a_teammate(self.conn, sid, "maya")
+        return sid
+
+    def test_a_hand_overs_fresh_build_is_spawned_without_a_teammate(self):
         sid = self.spawn("build")
-        s = self.session(sid)
+        had_a_teammate(self.conn, sid, "maya")
         self.assertEqual(
-            hwconductor.fresh_session_args(s, "build"), ["20", "repo=api", "base=main", f"branch={self.branch}", f"brief={self.brief}", "hat=build"]
+            hwconductor.fresh_session_args(self.session(sid), "build"),
+            ["20", "repo=api", "base=main", f"branch={self.branch}", f"brief={self.brief}", "hat=build"],
         )
 
-    def test_a_replacement_build_is_the_same_teammates_and_a_retry_picks_again(self):
-        self.team("maya", "ben")
-        first = self.session(self.spawn("build"))
-        builder = first["teammate"]
-        self.assertEqual(hwconductor.fresh_session_args(first, "build")[-1], f"teammate={builder}")
-        self.assertIsNone(hwconductor.replace_handed_over(self.conn, self.real, first, {}))  # closes her session first, then spawns
-        again = self.conn.execute("SELECT * FROM sessions WHERE task_id=20 AND status!='closed'").fetchone()
-        self.assertEqual((again["teammate"], again["hat"]), (builder, "build"))
-
-    def test_a_step_waiting_for_a_teammate_does_not_hold_back_the_next(self):
-        self.team("maya")
-        for tid in (20, 21):
-            self.conn.execute("INSERT OR IGNORE INTO tasks(id,title,ticket,status,created_at,updated_at) VALUES (?,'t','ABC','active','x','x')", (tid,))
-            self.conn.execute(
-                "INSERT INTO events(task_id, ts, kind, text) VALUES (?, 'x', 'queued', ?)", (tid, hwconductor.queue_text("build", self.args("build", tid)))
-            )
+    def test_a_step_queued_before_the_upgrade_starts_as_a_workers_and_one_naming_a_teammate_is_refused_once(self):
+        self.teammates_session(21)  # every teammate was busy: that is why the step was queued
+        for tid, args in ((20, self.args("build")), (21, [*self.args("review", 21), "teammate=maya"])):
+            self.conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (?, 'x', 'queued', ?)", (tid, hwconductor.queue_text(args[5][4:], args)))
         self.conn.commit()
-        cli = self.cli(spawn=[(75, f"hw: queued: T20 {hwconductor.TEAM_WAIT}"), CLEAN])
-        wake = hwconductor.start_waiting(self.conn, cli, ["S1"])
-        self.assertEqual(cli.words(), ["spawn", "spawn"])  # the second was tried: a slot-less break would have stopped at the first
-        self.assertIn("T21 build", wake[0])
-        self.assertIn("still waiting", wake[0])
+        wake = hwconductor.start_waiting(self.conn, self.real, ["S1"])
+        self.assertIn("started T20 build", wake[0])
+        self.assertIn("T21 review not started: hw: spawn does not take teammate=", wake[0])
+        self.assertEqual([r[0] for r in self.conn.execute("SELECT agent FROM sessions WHERE task_id=20")], ["build-t20"])
+        self.assertEqual(hwconductor.start_waiting(self.conn, self.real, []), [])
 
 
 class Sync:
@@ -835,18 +837,3 @@ class AutomaticMergeTests(ConductorCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class ChatLineTests(TeamCase, ConductorCase):
-    """T501: the coordinator says in the team chat what the conductor does on its own."""
-
-    def test_a_hand_over_posts_zeds_line(self):
-        self.teammate("maya")
-        sid = self.spawn("build")
-        self.conn.execute(
-            "INSERT INTO events(task_id, ts, kind, text) VALUES (20,'x','handover',?)", (f"S{sid} handed over: note {hwlib.handover_note(20, sid)}",)
-        )
-        self.conn.commit()
-        self.assertEqual(hwconductor.tick(self.conn, self.alerts, self.cli(), clock=lambda: self.clock[0], idle={sid}), [])
-        thread = hwchat.thread(self.conn, 20)
-        self.assertEqual([(m["speaker"], m["text"]) for m in thread][1:], [(hwchat.COORDINATOR, hwchat.WORDS["handover"].format(session=f"S{sid}"))])

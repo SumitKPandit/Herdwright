@@ -159,9 +159,6 @@ READS = [
     ["memory", "search", "digest"],
     ["tidy"],
     ["ready", "1"],
-    ["team", "list"],
-    ["team", "check"],
-    ["chat", "show", "1"],
 ]
 # Commands of `bin/hw` (COMMANDS) that are not in READS, and where they are checked instead or why they are left out.
 # What each shows of the saved profile (the open question only: `q list` lists open ones; the answered one is `q show 1`).
@@ -171,7 +168,6 @@ SHOWS = {
     "q show 1": ["Which day does the digest cover?", "The day before."],
     "name": ["Maple"],
     "runtime": ["claude"],  # the saved profile stores none: the install's default
-    "team list": ["no team"],
     "configure": ["claude-test", "high", "3 open Claude Code sessions", "plan approval on:"],
     "task show 1": ["Add the digest", "build-t1", "review-t1"],
 }
@@ -290,18 +286,56 @@ class NothingLostTests(SavedProfileCase):
         self.assertEqual(self.files(), self.saved_files)
 
 
-class TeamAddedTests(SavedProfileCase):
-    """T483: the team engine adds one empty column and nothing else to an old profile with team mode off."""
+class NoTeamAddedTests(SavedProfileCase):
+    """T522: opening an old profile adds nothing of the removed team mode."""
 
-    def test_an_old_profile_gains_only_the_empty_teammate_column_and_no_team_files_or_settings(self):
+    def test_an_old_profile_gains_no_team_column_table_file_or_setting(self):
         self.run_all(READS)
-        self.assertEqual(set(self.columns()["sessions"]) - set(self.saved_columns["sessions"]), {"teammate"}, self.TAG)
+        self.assertEqual(self.columns()["sessions"], self.saved_columns["sessions"], self.TAG)
         conn = sqlite3.connect(self.database)
-        self.assertEqual(conn.execute("SELECT COUNT(*) FROM sessions WHERE teammate IS NOT NULL").fetchone()[0], 0)
+        self.assertEqual(conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 'team_chat%'").fetchall(), [])
         conn.close()
         self.assertFalse((self.w.profile / "team").exists())
         self.assertNotIn("team_mode", self.settings())
-        self.assertIn("no team", self.w.hw("team", "list").stdout)
+
+
+class TeamDataKeptTests(SavedProfileCase):
+    """T522: a profile that had a team opens, and keeps every file, row and setting the team left."""
+
+    def seed(self):
+        team = self.w.profile / "team"
+        (team / "maya").mkdir(parents=True)
+        (team / "maya.md").write_text("---\nname: Maya\nroles: all\n---\nYou are brisk.\n")
+        (team / "maya" / "learnings.md").write_text("2026-12-01 T1 S1: the suite needs npm ci first\n")
+        for name, values in (("settings.json", {"team_mode": True}), ("claude.json", {"levels": {"mid": {"effort": "turbo"}}})):
+            path = self.w.profile / "config" / name
+            path.write_text(json.dumps(json.loads(path.read_text()) | values))
+        conn = sqlite3.connect(self.database)
+        conn.executescript(
+            "CREATE TABLE team_chat_messages (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, reply_to INTEGER, speaker TEXT NOT NULL,"
+            " text TEXT NOT NULL, ts TEXT NOT NULL);"
+            "INSERT INTO team_chat_messages(task_id, speaker, text, ts) VALUES (1, 'maya', 'Starting.', '2026-12-01 10:00');"
+            "ALTER TABLE sessions ADD COLUMN teammate TEXT;"
+            "UPDATE sessions SET teammate='maya' WHERE id=1;"
+            "INSERT INTO events(task_id, ts, kind, text) VALUES (1, '2026-12-01 10:00', 'pin', 'build maya');"
+        )
+        conn.commit()
+        conn.close()
+
+    def kept(self):
+        conn = sqlite3.connect(self.database)
+        rows = [
+            conn.execute(q).fetchall() for q in ("SELECT * FROM team_chat_messages", "SELECT teammate FROM sessions", "SELECT * FROM events WHERE kind='pin'")
+        ]
+        conn.close()
+        team = {p: p.read_bytes() for p in (self.w.profile / "team").rglob("*") if p.is_file()}
+        return rows, team, self.settings(), json.loads((self.w.profile / "config" / "claude.json").read_text())
+
+    def test_every_read_command_runs_and_nothing_of_the_team_changes(self):
+        self.seed()
+        before = self.kept()
+        self.run_all(READS)
+        self.assertEqual(self.kept(), before)
 
 
 class WriteOnSavedProfileTests(SavedProfileCase):
@@ -323,10 +357,10 @@ class WriteOnSavedProfileTests(SavedProfileCase):
 
 
 for _tag in TAGS:  # one class per saved profile: each runs in a process of its own
-    for _case in (OpenedBy, NothingLostTests, WriteOnSavedProfileTests, TeamAddedTests):
+    for _case in (OpenedBy, NothingLostTests, WriteOnSavedProfileTests, NoTeamAddedTests, TeamDataKeptTests):
         _name = f"{_case.__name__}_{_tag.replace('.', '_')}"
         globals()[_name] = type(_name, (_case,), {"TAG": _tag, "__module__": __name__, "__qualname__": _name})
-for _case in (OpenedBy, NothingLostTests, WriteOnSavedProfileTests, TeamAddedTests):
+for _case in (OpenedBy, NothingLostTests, WriteOnSavedProfileTests, NoTeamAddedTests, TeamDataKeptTests):
     del globals()[_case.__name__]
 del _case, _name, _tag  # a leftover name would be collected as a test class itself
 

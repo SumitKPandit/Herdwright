@@ -82,28 +82,6 @@ def step_own_choice(runtime, step):
     return chosen
 
 
-def level_own_read(runtime, level):
-    """({key: value} of what the user set for this seniority level (`configure --level`), holding only what is set, and the
-    problems in it: one {"level", "key", "value", "problem"} for each value the runtime refuses, e.g. after a runtime switch)."""
-    keys = MODEL_CONFIG[runtime][1]
-    own = (runtime_config(runtime).get("levels") or {}).get(level) or {}
-    chosen = {key: value for key in keys if (value := own.get(key))}
-    problems = [{"level": level, "key": key, "value": value, "problem": p} for key, value in chosen.items() if (p := model_problem(runtime, key, value))]
-    return chosen, problems
-
-
-def level_own_choice(runtime, level):
-    """What the user set for this seniority level, ending the command on a value the runtime refuses: what a session start
-    and the reports rely on. `configure --level` does not, so a refused level can still be corrected."""
-    chosen, problems = level_own_read(runtime, level)
-    if problems:
-        key = problems[0]["key"]
-        die(
-            f"{MODEL_CONFIG[runtime][0]}, level {level}: {problems[0]['problem']}. Set it with `bin/hw configure --level {level} --{key} <{key}>`, or `--clear {key}`."
-        )
-    return chosen
-
-
 def step_choice(runtime, step):
     """What a session of `step` runs on: the step's own choice, and for what it lacks the choice for every session."""
     return model_choice(runtime) | step_own_choice(runtime, step)

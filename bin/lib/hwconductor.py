@@ -19,10 +19,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import hwchat  # noqa: E402
 import hwgates  # noqa: E402
 import hwlib  # noqa: E402
-import hwteam  # noqa: E402
 
 FINISH_WAIT = 60  # seconds a DONE session may wait for its `hw-employee finish` before Herdwright is told
 
@@ -70,7 +68,6 @@ def replace_handed_over(conn, cli, s, mine):
     if rc == 0:
         new = conn.execute("SELECT text FROM events WHERE task_id=? AND kind='spawn' ORDER BY id DESC", (s["task_id"],)).fetchone()
         _event(conn, s["task_id"], f"S{s['id']} handed over: closed; started {new[0].split()[0] if new else 'a fresh build'} on its worktree")
-        hwchat.announce(conn, s["task_id"], "handover", session=f"S{s['id']}")
         return None
     why = "it waits for a slot (queued)" if rc == 75 else (out.strip().splitlines() or [f"spawn exited {rc}"])[-1]
     _event(conn, s["task_id"], f"S{s['id']} handed over: closed; fresh build not started: {why}")
@@ -79,7 +76,7 @@ def replace_handed_over(conn, cli, s, mine):
 
 def fresh_session_args(s, hat):
     """`bin/hw spawn` arguments for a fresh `hat` session in closed session `s`'s place: its task, repo, base, branch,
-    brief, runtime and, for a teammate's, the teammate (the build goes on in her hands)."""
+    brief and runtime."""
     rid = s["claude_session_id"] or ""
     runtime = ["runtime=" + ("opencode" if rid.startswith("ses_") else "claude")] if rid else []  # unknown: the install's
     return [
@@ -90,7 +87,6 @@ def fresh_session_args(s, hat):
         f"brief={s['brief']}",
         f"hat={hat}",
         *runtime,
-        *([f"teammate={s['teammate']}"] if s["teammate"] else []),
     ]
 
 
@@ -124,7 +120,6 @@ def start_review_and_qa(conn, cli, s):
 
 
 QUEUED_AS = "; queued as: spawn "
-TEAM_WAIT = "waits for a teammate"  # what `spawn` says when every teammate who could take the step is busy (not a full house)
 
 
 def queue_text(hat, args):
@@ -212,9 +207,6 @@ def start_waiting(conn, cli, closed):
         args, why = queued_spawn(text)
         if args:
             rc, out = _run(conn, cli, ["spawn", *args])
-            if rc == 75 and TEAM_WAIT in out:  # waits for her, not for a slot: the next may start
-                left.append(f"T{tid} {hat}")
-                continue
             if rc == 75:
                 left += [f"T{t} {h}" for t, h, _ in waiting[i:]]
                 break
@@ -233,25 +225,15 @@ def start_waiting(conn, cli, closed):
     return [(f"{', '.join(closed)} closed: " if closed else "") + "a slot is free; " + "; ".join(parts)]
 
 
-def on_other_step(conn, sid, teammate, parked):
-    """Whether `teammate` has a session other than `sid` that is open and not in `parked` (the ids of her sessions waiting
-    on the user or on Herdwright): she is on that step, and an answer to `sid` waits until it closes or parks."""
-    marks = ",".join("?" * len(hwteam.ENDED_SESSION))
-    ids = conn.execute(f"SELECT id FROM sessions WHERE teammate=? AND id!=? AND status NOT IN ({marks})", (teammate, sid, *hwteam.ENDED_SESSION))
-    return bool(teammate) and any(r["id"] not in parked for r in ids)
-
-
 def held_answers(conn, idle, may_prompt):
     """Whether a worker waiting on the user has answers it was not yet given and the watcher can give now (its turn has
-    ended, in `idle`, and `may_prompt` allows its task, and its teammate is not on another step): they take the next free
-    slot (T456, the user: the answered session goes before a queued spawn). One it cannot give (pane gone or working,
-    task at its token cap, teammate busy elsewhere) holds no slot. A session waiting with its turn ended is parked."""
+    ended, in `idle`, and `may_prompt` allows its task): they take the next free slot (T456, the user: the answered
+    session goes before a queued spawn). One it cannot give (pane gone or working, task at its token cap) holds no slot."""
     rows = conn.execute(
-        "SELECT DISTINCT s.id, s.task_id, s.teammate FROM questions q JOIN sessions s ON s.id=q.session_id "
+        "SELECT DISTINCT s.id, s.task_id FROM questions q JOIN sessions s ON s.id=q.session_id "
         "WHERE s.status='waiting_user' AND q.status='answered' AND q.delivered_at IS NULL"
     ).fetchall()
-    waiting = {r[0] for r in conn.execute("SELECT id FROM sessions WHERE status='waiting_user'")}
-    return any(sid in idle and may_prompt(tid) and not on_other_step(conn, sid, mate, waiting & set(idle)) for sid, tid, mate in rows)
+    return any(sid in idle and may_prompt(tid) for sid, tid in rows)
 
 
 def close_failed(mine, s, rc, out, starts_checks):

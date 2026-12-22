@@ -16,7 +16,6 @@ from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import hwchat  # noqa: E402
 import hwlib  # noqa: E402
 import hwrunner  # noqa: E402
 
@@ -218,31 +217,6 @@ def answers(session, today=None, task=False):
     with database() as conn:
         taken = hwlib.take_answers(conn, session, today or datetime.now().strftime("%Y-%m-%d %H:%M"))
     return [hwlib.answer_line(q) for q in taken] or ["no new answers"]
-
-
-def teammate_of(conn, session):
-    """(the session's task id, its teammate's slug); a session with no teammate has no voice in the team chat."""
-    s = conn.execute("SELECT task_id, teammate FROM sessions WHERE id=?", (session_number(session),)).fetchone()
-    if not s or not s["teammate"]:
-        raise HatError("this session has no teammate: only a teammate speaks in the team chat")
-    return s["task_id"], s["teammate"]
-
-
-def say(session, line):
-    """Post `line` in the session's task thread as its teammate (`hw-employee say`): one short line, no line break."""
-    if not line.strip() or "\n" in line or len(line) > hwchat.LINE_LIMIT:
-        raise HatError(f"say takes one short line: not empty, no line break, at most {hwchat.LINE_LIMIT} characters")
-    with database() as conn:
-        task, teammate = teammate_of(conn, session)
-        posted = hwchat.post(conn, task, teammate, line.strip())
-    return f"said on T{task}" if posted else f"T{task} has no team chat: nothing was said"
-
-
-def chat(session):
-    """The lines of the session's own task thread, the newest within hwteam.TEAMMATE_MEMORY_WORDS (`hw-employee chat`)."""
-    with database() as conn:
-        task, _ = teammate_of(conn, session)
-        return hwchat.thread_text(conn, task).splitlines() or ["nothing has been said on this task yet"]
 
 
 def handover(session):

@@ -990,21 +990,11 @@ class RelayTests(CoordinatorCase):
     def question(self, qid):
         return self.conn.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
 
-    def test_a_relay_closes_the_loop_in_the_thread_and_sends_the_users_words_verbatim(self):
-        import hwchat
-
-        (self.profile / "team").mkdir()
-        (self.profile / "team" / "maya.md").write_text("---\nname: Maya\ncolour: teal\nseniority: mid\nroles: all\nskills:\nstatus: active\n---\nVoice.\n")
-        (self.profile / "config" / "settings.json").write_text(json.dumps({"runtime": "claude", "team_mode": True}))
-        self.conn.execute("UPDATE sessions SET teammate='maya' WHERE id=?", (self.sid,))
-        self.conn.commit()
+    def test_a_relay_sends_the_users_words_verbatim(self):
         words = "use port 9196, not 9000"
         self.z.cmd_relay([f"Q{self.q1}", words])
         ((_, text),) = [c.args for c in self.mock_prompt_worker.call_args_list]
-        self.assertIn(f": {words}\nContinue.", text)  # the worker has the user's words as they were, unchanged by the chat line
-        said = [m["text"] for m in hwchat.thread(self.conn, 20)][1:]
-        self.assertEqual(said, [hwchat.WORDS["relayed"].format(session=f"S{self.sid}")])
-        self.assertNotIn(words, said[0])  # the loop is closed in Zed's words, not by a copy of the user's
+        self.assertIn(f": {words}\nContinue.", text)
 
     def test_one_command_prompts_the_worker_records_the_answers_and_notes_them_in_the_brief(self):
         self.assertEqual(self.session(self.sid)["status"], "waiting_user")

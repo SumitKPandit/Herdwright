@@ -23,7 +23,7 @@ COMPACTION_TOLD_PATH = PROFILE_DIR / ".cache" / "compaction-told"  # a terminal 
 RUNTIMES = ("claude", "opencode")  # an install runs on one of them, Herdwright and its workers alike: install_runtime()
 RUNTIME_NAMES = {"claude": "Claude Code", "opencode": "OpenCode"}
 # Claude Code workers: the model, effort ceiling and capacity live in <profile>/config/claude.json.
-EFFORTS = hwlib.EFFORTS  # in hwlib: hwteam checks a teammate's effort against it too
+EFFORTS = hwlib.EFFORTS
 # What the user may choose per runtime: the profile's file and its two keys. Herdwright ships no value for either
 # and never fills one in: a key that is not set is not passed (model_choice()). Claude Code then runs the user's own
 # default; OpenCode's server would pick a model of its own, so there a model must be chosen once (choose_opencode_model()).
@@ -154,22 +154,6 @@ CREATE TABLE IF NOT EXISTS events (
   kind TEXT NOT NULL,
   text TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS team_chat_messages (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  task_id INTEGER NOT NULL REFERENCES tasks(id),
-  reply_to INTEGER REFERENCES team_chat_messages(id),  -- NULL: the task's post; else the post this message answers
-  speaker TEXT NOT NULL,  -- a teammate's slug, or 'coordinator'
-  name TEXT NOT NULL,  -- the speaker's name and colour as they were when it was said
-  colour TEXT,
-  text TEXT NOT NULL,
-  at TEXT NOT NULL  -- to the second
-);
-CREATE UNIQUE INDEX IF NOT EXISTS team_chat_one_post_per_task ON team_chat_messages(task_id) WHERE reply_to IS NULL;
-CREATE INDEX IF NOT EXISTS team_chat_replies ON team_chat_messages(reply_to);
-CREATE TRIGGER IF NOT EXISTS team_chat_keeps_messages_unchanged BEFORE UPDATE ON team_chat_messages
-BEGIN SELECT RAISE(ABORT, 'a team chat message is never changed'); END;
-CREATE TRIGGER IF NOT EXISTS team_chat_keeps_messages BEFORE DELETE ON team_chat_messages
-BEGIN SELECT RAISE(ABORT, 'a team chat message is never deleted'); END;
 """
 
 

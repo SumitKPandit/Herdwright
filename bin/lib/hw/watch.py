@@ -302,7 +302,7 @@ def gone_events(conn, s, live, alerts):
     if code:
         return [f"{tag}, but the session could not be closed: {(out.strip().splitlines() or [f'exit {code}'])[0]}"]
     closed = f"{tag}; closed the session, worktree kept at {s['worktree']}"
-    return [closed + "; " + restart_once(conn, s)] if s["teammate"] and s["status"] == "running" else [closed]
+    return [closed]
 
 
 def health_events(conn, s, a, state, alerts):

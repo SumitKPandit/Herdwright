@@ -228,7 +228,6 @@ def cmd_task(args):
             ),
         )
         log_event(conn, cur.lastrowid, "created", kv["title"])
-        hwchat.announce_task(conn, cur.lastrowid)  # the coordinator posts the task in the team chat (a team task only)
         print(f"T{cur.lastrowid}")
     elif sub == "set":
         tid, kv = task_number(rest[0]), parse_kv(rest[1:])

@@ -147,6 +147,11 @@ class CapturedOutputTests(AssignCase):
 
 
 class SpawnTests(AssignCase):
+    def test_spawn_no_longer_takes_a_teammate_and_starts_nothing(self):
+        self.refused("build", "spawn does not take teammate=", teammate="maya")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
+        self.assertEqual(self.herdr_calls, [])
+
     def test_spawn_on_an_unknown_repo_is_refused_naming_the_known_ones(self):
         self.output.truncate(0)
         with self.assertRaises(SystemExit) as e:
@@ -613,21 +618,6 @@ class FourStepTests(AssignCase):
         self.assertEqual(len(self.approvals()), 1)
         self.assertIn("approved by rule: no product, design or business decision open", self.approvals()[0])
         self.assertEqual(self.session(self.spawn("build"))["hat"], "build")
-
-    def test_a_plan_approval_posts_zeds_line_and_a_failed_post_never_stops_it(self):
-        import hwchat
-
-        (self.profile / "team").mkdir()
-        (self.profile / "team" / "maya.md").write_text("---\nname: Maya\ncolour: teal\nseniority: mid\nroles: all\nskills:\nstatus: active\n---\nVoice.\n")
-        (self.profile / "config" / "settings.json").write_text(
-            json.dumps({"runtime": "claude", "team_mode": True, "plan_approval": True, "auto_plan_approval": False})
-        )
-        self.planned()
-        self.hw(self.z.cmd_plan, "approve", "T20", "go")
-        self.assertEqual([(m["speaker"], m["text"]) for m in hwchat.thread(self.conn, 20)][1:], [(hwchat.COORDINATOR, hwchat.WORDS["approved"])])
-        with patch.object(hwchat, "post", side_effect=sqlite3.OperationalError("database is locked")):
-            self.hw(self.z.cmd_plan, "approve", "T20", "go again")
-        self.assertEqual(len(self.approvals()), 2)  # recorded, whatever the chat did
 
     def test_a_plan_with_an_open_decision_still_waits_for_the_user(self):
         self.planned()
@@ -1289,6 +1279,141 @@ class RenderedPolicyTests(AssignCase):
         (self.profile / "config" / "settings.json").write_text(json.dumps({"worker": {"deny_tools": tools}}))
         kit, _ = self.kit("build")
         self.assertEqual(json.loads(kit["claude_settings"].read_text())["permissions"]["deny"], CORE_TOOLS_OFF + tools)
+
+
+class PlainWorkerTests(AssignCase):
+    """Existing behaviour to protect (plan T522): what a worker's spawn, its end and its answers do."""
+
+    def test_the_rules_file_of_a_worker_is_the_worker_rules_and_the_charter(self):
+        self.spawn("build")
+        rules = (self.profile / ".cache" / "hats" / "build-t20-rules.md").read_text()
+        self.assertEqual(rules, self.z.worker_rules_text("build") + "\n\n" + self.z.emp.hat_charter("build"))
+
+    def test_a_spawn_records_its_session_event_and_prints_its_keys(self):
+        sid = self.spawn("build")
+        s = self.session(sid)
+        self.assertEqual((s["agent"], s["model"], s["effort"], s["hat"], s["status"]), ("build-t20", "claude-opus-5-5", "high", "build", "running"))
+        self.assertIsNone(dict(s).get("teammate"))
+        text = self.conn.execute("SELECT text FROM events WHERE task_id=20 AND kind='spawn'").fetchone()["text"]
+        self.assertEqual(
+            text, f"S{sid} build-t20 on api {self.branch} ← main ({self.worktree}); model claude-opus-5-5 effort high (claude.json); wearing build"
+        )
+        printed = json.loads(self.output.getvalue().strip().splitlines()[-1])
+        self.assertEqual(sorted(printed), ["agent", "effort", "model", "model_choice", "pane", "prompt_ok", "session", "task", "workspace", "worktree"])
+
+    def test_a_spawn_makes_nothing_in_the_team_folder(self):
+        team = self.profile / "team"
+        team.mkdir()
+        (team / "ben.md").write_text("---\nname: Ben\ncolour: amber\nseniority: mid\nroles: all\nskills: \nstatus: active\n---\nYou are brisk.\n")
+        before = sorted(p.relative_to(team) for p in team.rglob("*"))
+        self.spawn("build")
+        self.assertEqual(sorted(p.relative_to(team) for p in team.rglob("*")), before)
+
+    def test_the_handle_of_a_worker_is_hat_and_task(self):
+        first = self.spawn("build")
+        self.assertEqual(self.session(first)["agent"], "build-t20")
+        self.conn.execute("UPDATE sessions SET status='finished' WHERE id=?", (first,))
+        self.conn.commit()
+        second = self.spawn("build")  # an earlier one of the name is open (finished, not closed): suffixed with its id
+        self.assertEqual(self.session(second)["agent"], f"build-t20-{second}")
+
+    def test_a_gone_worker_is_only_closed_and_told(self):
+        sid = self.spawn("build")
+        calls, alerts = [], {}
+        herd = {"w9:p9": {"agent_status": "working"}}  # herdr answered: the coordinator's pane is listed, the session's is not
+        with patch.object(self.z, "hw_cli", side_effect=lambda args: calls.append(args) or (0, "closed")):
+            self.conn.commit()
+            lines = [line for _ in range(self.z.GONE_LOOKS) for line in self.z.gone_events(self.conn, self.session(sid), herd, alerts)]
+        self.assertEqual([c[0] for c in calls], ["close"])
+        self.assertEqual(len(lines), 1)
+        self.assertIn("GONE", lines[0])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events WHERE kind='conductor'").fetchone()[0], 0)
+
+    def test_an_answer_to_an_idle_worker_is_delivered(self):
+        sid = self.spawn("build")
+        self.mock_prompt_worker.reset_mock()  # the start's own prompt
+        q = self.z.add_question(self.conn, 20, sid, "Which port?")
+        self.z.answer_question(self.conn, self.conn.execute("SELECT * FROM questions WHERE id=?", (q,)).fetchone(), "9196")
+        self.conn.commit()
+        self.assertIsNone(self.z.deliver_answers(self.conn, self.session(sid), 1, {}))
+        self.mock_prompt_worker.assert_called_once()
+        self.assertEqual(self.session(sid)["status"], "running")
+
+
+def had_a_teammate(conn, sid, slug):
+    """Session `sid` as a database from before T522 holds it: with the teammate it was for."""
+    if "teammate" not in {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}:
+        conn.execute("ALTER TABLE sessions ADD COLUMN teammate TEXT")
+    conn.execute("UPDATE sessions SET teammate=? WHERE id=?", (slug, sid))
+    conn.commit()
+
+
+class UpgradedTeamTests(AssignCase):
+    """T522: a profile that had team mode. Its teammate files and columns stay, and nothing reads them."""
+
+    def setUp(self):
+        super().setUp()
+        (self.profile / "config" / "settings.json").write_text(json.dumps({"runtime": "claude", "team_mode": True}))
+        self.team = self.profile / "team"
+        (self.team / "maya").mkdir(parents=True)
+        (self.team / "maya.md").write_text("---\nname: Maya\ncolour: teal\nseniority: mid\nroles: all\nskills:\nstatus: active\n---\nYou are brisk.\n")
+        (self.team / "maya" / "learnings.md").write_text("2026-12-01 T1 S1: the suite needs npm ci first\n")
+
+    def files(self):
+        return {p: p.read_bytes() for p in self.team.rglob("*") if p.is_file()}
+
+    def teammates_session(self, hat="build"):
+        sid = self.spawn(hat)
+        had_a_teammate(self.conn, sid, "maya")
+        return sid
+
+    def busy_elsewhere(self):
+        """Maya's open session on another task."""
+        self.conn.execute("INSERT INTO tasks(id,title,status,created_at,updated_at) VALUES (21,'Other','active','x','x')")
+        sid = self.conn.execute(
+            "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,created_at,updated_at) "
+            "VALUES (21,'api','main','other','/w','maya-build-t21','running','build','x','x')"
+        ).lastrowid
+        had_a_teammate(self.conn, sid, "maya")
+
+    def test_max_sessions_is_the_only_limit(self):
+        (self.profile / "config" / "claude.json").write_text(json.dumps({"model": "claude-opus-5-5", "max_running": 5}))
+        self.busy_elsewhere()
+        self.assertEqual(self.session(self.spawn("build"))["agent"], "build-t20")
+        self.mock_require_capacity.assert_called_once()
+
+    def test_a_teammates_gone_session_is_closed_and_told_once_with_no_restart(self):
+        sid = self.teammates_session()
+        calls, alerts = [], {}
+        with patch.object(self.z, "hw_cli", side_effect=lambda args: calls.append(args) or (0, "closed")):
+            herd = {"w9:p9": {"agent_status": "working"}}
+            lines = [line for _ in range(2 * self.z.GONE_LOOKS) for line in self.z.gone_events(self.conn, self.session(sid), herd, alerts)]
+        self.assertEqual([c[0] for c in calls], ["close"])
+        self.assertEqual(len(lines), 1)
+        self.assertNotIn("restart", lines[0])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0], 0)
+
+    def test_an_answer_to_a_teammates_session_is_delivered_while_she_has_other_work(self):
+        sid = self.teammates_session()
+        self.busy_elsewhere()
+        self.mock_prompt_worker.reset_mock()
+        q = self.z.add_question(self.conn, 20, sid, "Which port?")
+        self.z.answer_question(self.conn, self.conn.execute("SELECT * FROM questions WHERE id=?", (q,)).fetchone(), "9196")
+        self.conn.execute("UPDATE sessions SET status='waiting_user' WHERE id=?", (sid,))
+        self.conn.commit()
+        self.assertIsNone(self.z.deliver_answers(self.conn, self.session(sid), 1, {}))
+        self.mock_prompt_worker.assert_called_once()
+
+    def test_a_reports_learnings_go_to_the_tasks_record_and_not_to_a_teammate(self):
+        sid = self.teammates_session()
+        before = self.files()
+        self.z.keep_notes(self.conn, self.session(sid), {"kind": "DONE", "fields": {"Learnings": "herdr needs a login shell"}})
+        self.assertEqual(self.conn.execute("SELECT text FROM events WHERE kind='learnings'").fetchone()[0], f"S{sid}: herdr needs a login shell")
+        self.assertEqual(self.files(), before)
+
+    def test_a_new_database_has_no_team_chat_and_no_teammate_column(self):
+        self.assertEqual(self.conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 'team_chat%'").fetchall(), [])
+        self.assertNotIn("teammate", {r[1] for r in self.conn.execute("PRAGMA table_info(sessions)")})
 
 
 if __name__ == "__main__":

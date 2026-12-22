@@ -122,6 +122,29 @@ class Brief(LoopCase):
         self.refused(brief, "no worker starts without a plan")
 
 
+class Upgraded(LoopCase):
+    """T522: a profile that had team mode and seniority levels starts plain workers."""
+
+    def test_a_team_profile_starts_a_plain_worker_on_the_steps_model(self):
+        (self.w.profile / "config" / "settings.json").write_text(json.dumps({"runtime": self.RUNTIME, "team_mode": True}))
+        team = self.w.profile / "team"
+        (team / "maya").mkdir(parents=True)
+        (team / "maya.md").write_text("---\nname: Maya\ncolour: teal\nseniority: mid\nroles: all\nskills:\nstatus: active\n---\nYou are brisk.\n")
+        (team / "maya" / "learnings.md").write_text("2026-12-01 T1 S1: the suite needs npm ci first\n")
+        levels = {"mid": {"model": {"claude": "claude-haiku-5-5", "opencode": "acme/small"}[self.RUNTIME]}}
+        (self.w.profile / "config" / f"{self.RUNTIME}.json").write_text(json.dumps(MODELS[self.RUNTIME] | {"levels": levels}))
+        before = {p: p.read_bytes() for p in team.rglob("*") if p.is_file()}
+        s = self.w.started(BRANCH)
+        self.assertEqual(s["agent"], f"build-t{s['tid']}")
+        self.assertEqual(self.w.session(s["session"])["model"], MODELS[self.RUNTIME]["model"])
+        rules = self.w.worker_rules(s["agent"]).read_text()
+        self.assertIn("Hat: build", rules)
+        for gone in ("You are brisk", "npm ci first", "team chat", "hw-employee say"):
+            self.assertNotIn(gone, rules)
+        self.assertNotIn("teammate", self.w.events("spawn")[0])
+        self.assertEqual({p: p.read_bytes() for p in team.rglob("*") if p.is_file()}, before)
+
+
 class Spawn(LoopCase):
     def test_a_worker_starts_in_its_own_worktree_with_its_brief(self):
         s = self.w.started(BRANCH)
@@ -1090,7 +1113,7 @@ class DatabaseFailure(LoopCase):
         self.assertIn("Keep me", self.w.hw("task", "list").stdout)
 
 
-per_runtime(globals(), Record, Brief, Spawn, Watch, Relay, Answers, Close, Lock, Merge, FourSteps, FirstRun)
+per_runtime(globals(), Upgraded, Record, Brief, Spawn, Watch, Relay, Answers, Close, Lock, Merge, FourSteps, FirstRun)
 
 if __name__ == "__main__":
     unittest.main()

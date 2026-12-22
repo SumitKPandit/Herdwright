@@ -262,8 +262,7 @@ def record_block(conn, s, block, again=()):
 
 def keep_notes(conn, s, block):
     """Log a DONE's Follow-ups and Learnings as events, once each: kept for `ready` (T375) and wrap-up (T448). Also
-    called for a screen block already recorded from the status file, whose `done:` line holds neither. A teammate's
-    Learnings are also added to her memory (hwteam.remember), the first time only."""
+    called for a screen block already recorded from the status file, whose `done:` line holds neither."""
     if block["kind"] != "DONE":
         return
     for kind, field in (("follow-ups", "Follow-ups"), ("learnings", "Learnings")):
@@ -273,8 +272,6 @@ def keep_notes(conn, s, block):
         if conn.execute("SELECT 1 FROM events WHERE task_id=? AND kind=? AND text=?", (s["task_id"], kind, f"S{s['id']}: {said}")).fetchone():
             continue
         log_event(conn, s["task_id"], kind, f"S{s['id']}: {said}")
-        if kind == "learnings" and s["teammate"]:  # her memory grows from her own reports, once: a fold may have taken the line since (T483, T506)
-            hwteam.remember(PROFILE_DIR, s["teammate"], s["task_id"], s["id"], said, now()[:10])
 
 
 def done_pr_url(fields):
@@ -503,8 +500,8 @@ def deliver_answers(conn, s, seq, alerts):
     seen = alerts.setdefault(s["id"], {})
     if seen.get("answers_failed") == seq or token_cap_hold(conn, s["task_id"]):
         return None
-    if s["status"] == "waiting_user" and (not slot_free(conn) or teammate_on_other_step(conn, s)):
-        return None  # held until a slot frees (T456: a waiting session holds none) and until her teammate has no other step open
+    if s["status"] == "waiting_user" and not slot_free(conn):
+        return None  # held until a slot frees (T456: a waiting session holds none)
     taken = hwlib.take_answers(conn, s["id"], now())
     if not taken:
         return None
