@@ -155,7 +155,7 @@ def cmd_watch(args):
                     if alerts.get(key, {}).get("pane", s["pane_id"]) != s["pane_id"]:  # restarted
                         if "waiting" in alerts[key]:  # on a run of the dead process, which the resumed screen still shows
                             alerts[key]["dead_wait"] = alerts[key]["block"]
-                        # only what was the dead process's: what was read of the status file and seen of its blocks stays
+                        # only what was the dead process's: what was seen of its blocks stays
                         for dead in ("state", "waiting", "nudges", "answers_failed", "auto_last", "gone_looks", "gone_told"):
                             alerts[key].pop(dead, None)
                     alerts.setdefault(key, {})["pane"] = s["pane_id"]

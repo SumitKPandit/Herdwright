@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import _load
 from _e2e import HOME, LoopCase, World, ask, store
 from test_e2e_loop import BRANCH, FINISH, PLANNED, WAIT, done
 from test_hw import load_hw, throwaway_checkout
@@ -195,7 +196,7 @@ class RestartTests(LoopCase):
         self.assertTrue(Path(s["worktree"]).is_dir())
 
     def test_an_old_done_is_not_reported_again_after_a_restart(self):
-        """The restart drops what belongs to the dead process only: the status file is not read again."""
+        """The restart drops what belongs to the dead process only: a report is acted on once."""
         s = self.w.started(BRANCH, turns=[done("Added the greeting", qa="ran it"), [WAIT]])
         self.w.watch_once()
         self.w.ack_all()
@@ -220,11 +221,9 @@ class RestartTests(LoopCase):
         self.assertEqual(len(self.w.agent(s["agent"])["prompts"]), 0)  # nothing sent to the restarted process
 
     def test_a_question_cut_off_before_its_turn_was_judged_is_asked_once(self):
-        """The status file's words and the screen block's differ: the pairing of the two outlives the restart."""
+        """The report's words and the screen block's differ: the pairing of the two outlives the restart."""
         s = self.w.started(BRANCH, turns=[[WAIT]])
-        status = self.w.profile / ".cache" / "status" / f"{s['session']}.log"
-        status.parent.mkdir(parents=True, exist_ok=True)
-        status.write_text("needs-decision: Which colour, in short?\n")
+        _load.report(self.w.profile, "needs-decision", "Which colour, in short?", sid=int(str(s["session"]).lstrip("S")))
         self.w.watch_once()  # read while it works
         self.w.restart()
         self.w.script(default={"start": {"screen": ["HW:QUESTION", "1. Should the greeting be red or blue?"]}})
