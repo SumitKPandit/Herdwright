@@ -301,7 +301,8 @@ def clean_unmerged(conn, home, tid):
     head = hwlib.git(home, "rev-parse", "--verify", "--quiet", f"refs/heads/{s['branch']}")
     if not head.ok or hwlib.git(home, "merge-base", "--is-ancestor", head.stdout.strip(), "HEAD").ok:
         return None
-    if hwgates.merge_problems(conn, hwlib.core_tree(home, head.stdout.strip()), suite=True):
+    sha = head.stdout.strip()
+    if hwgates.merge_problems(conn, hwlib.core_tree(home, sha), suite=True, at=(home, sha)):
         return None
     return s["branch"], into
 

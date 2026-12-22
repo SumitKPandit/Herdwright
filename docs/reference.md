@@ -87,8 +87,9 @@ assistant, not a team server: one profile, one coordinator.
   has run: a written plan is not one), and a session finishes only with its own plan ticked.
   <!-- test: test_hw_assign.py::SpawnTests.test_review_and_qa_wait_for_a_complete_build_plan; test_hw_assign.py::FourStepTests.test_review_and_qa_wait_for_a_build_on_a_normal_task; test_hw_assign.py::FourStepTests.test_review_and_qa_of_a_small_task_wait_for_its_build; test_hw_finish.py::FinishTests.test_a_build_with_an_unticked_plan_step_is_refused_until_it_is_ticked -->
 - **A merge waits for a clean review and a clean QA** by sessions that did not write the code, in `bin/hw merge` and in
-  the git hooks; your override is possible and is logged.
-  <!-- test: test_e2e_loop.py::Merge.test_a_merge_waits_for_a_clean_review_and_qa; test_hooks.py::ReferenceTransaction.test_unreviewed_work_is_not_merged; test_hooks.py::ReferenceTransaction.test_work_that_changed_after_its_verdicts_is_not_merged; test_hooks.py::ReferenceTransaction.test_the_users_override_is_logged -->
+  the git hooks; your override is possible and is logged. Verdicts are about the code, not the commit: a later commit
+  of only plan files or `profile/` keeps them.
+  <!-- test: test_e2e_loop.py::Merge.test_a_merge_waits_for_a_clean_review_and_qa; test_hooks.py::ReferenceTransaction.test_unreviewed_work_is_not_merged; test_hooks.py::ReferenceTransaction.test_work_that_changed_after_its_verdicts_is_not_merged; test_hooks.py::ReferenceTransaction.test_the_users_override_is_logged; test_hw_gates.py::MergeGateTests.test_a_commit_of_only_plan_files_keeps_review_and_qa; test_hw_gates.py::MergeGateTests.test_other_files_in_a_change_folder_are_code; test_hw_gates.py::CoreTreeTests.test_plan_files_are_left_out_in_any_repository; test_hw_finish.py::FinishTests.test_a_plan_file_commit_does_not_refuse_a_verdict -->
 - **Standing go-aheads**, each on until you switch it off with `bin/hw configure`: once review and QA of a task in
   Herdwright's own checkout are clean, the watcher merges its branch through `bin/hw merge` (`--auto-merge`) and
   carries its core commits to your local `main` with `bin/hw-core-sync --apply`, never pushing (`--core-sync-after-merge`);
@@ -929,6 +930,29 @@ slot file does not hold it, and a lone run does not wait. The slot is `herdwrigh
 `HW_TEST_RUN_SLOT` names another file.
 <!-- test: test_run_parallel.py::QueueTests.test_a_second_run_waits_for_the_first_then_runs; test_run_parallel.py::QueueTests.test_a_run_whose_holder_was_killed_does_not_block_the_next; test_run_parallel.py::QueueTests.test_a_left_over_slot_file_does_not_make_a_run_wait; test_run_parallel.py::QueueTests.test_a_lone_run_does_not_wait -->
 
+A pass counts once. In a Herdwright checkout's `tests/`, a run of a clean checkout in which every class passed is
+recorded in the profile (`.cache/suite-passed/`), with the session that ran it. While that record stands, another run
+of the same code runs nothing and names the run it relies on; `--rerun` runs anyway, and a failed run drops the record.
+A second run of code that is being run waits for it.
+<!-- test: test_run_parallel.py::SuiteRecordTests.test_a_second_run_on_the_same_commit_runs_nothing_and_names_the_run_it_relies_on; test_run_parallel.py::SuiteRecordTests.test_rerun_runs_anyway_and_a_failed_rerun_drops_the_record; test_run_parallel.py::SuiteRecordTests.test_a_second_run_of_the_same_code_waits_and_reuses_it; test_run_parallel.py::SuiteRecordTests.test_a_change_to_code_or_to_a_test_runs_again -->
+
+The same code leaves out `profile/` and the plan files (`.md` and `.png` under `ai-workspace/changes/`). The one check
+of the suite that reads those, a scan for secrets, is made on the lines added since the run, at a reuse and at a merge.
+<!-- test: test_run_parallel.py::SuiteRecordTests.test_a_commit_of_only_plan_files_or_the_profile_reuses_the_pass; test_run_parallel.py::SuiteRecordTests.test_a_reuse_refuses_a_secret_added_to_a_plan_file; test_hw_gates.py::MergeGateTests.test_a_secret_added_to_a_plan_file_is_refused -->
+
+Nothing is recorded, and the run says why, when the checkout has uncommitted or untracked files, the code changed while
+the tests ran, an installed app package differs from the lockfile, or there is no profile folder. A killed run records
+nothing.
+<!-- test: test_run_parallel.py::SuiteRecordTests.test_uncommitted_and_untracked_changes_run_and_record_nothing; test_run_parallel.py::SuiteRecordTests.test_code_that_changes_during_the_run_records_nothing; test_run_parallel.py::SuiteRecordTests.test_installed_packages_that_differ_from_the_lockfile_record_nothing; test_run_parallel.py::SuiteRecordTests.test_without_a_profile_folder_nothing_is_recorded; test_run_parallel.py::SuiteRecordTests.test_a_killed_run_records_nothing; test_run_parallel.py::SuiteRecordTests.test_a_failed_run_records_nothing -->
+
+A run does not reuse a pass made with other versions of Python, the system, git, Node, herdr, bash, zsh or OpenCode,
+with another OpenCode test model, or with `claude` there then and not now. Claude Code's own version does not count:
+the tests run the one the app's lockfile pins. A merge or PR gate compares the code only and names any other tool.
+<!-- test: test_run_parallel.py::SuiteRecordTests.test_another_tool_version_runs_again_and_names_the_tool; test_run_parallel.py::SuiteRecordTests.test_a_claude_update_reuses_the_pass; test_hw_gates.py::MergeGateTests.test_a_record_made_with_other_tools_is_accepted_and_the_gate_names_them -->
+
+The record is a file: whoever can write to the profile can write or change one by hand, and the gates trust it.
+<!-- note: a stated limit; no guard closes it -->
+
 The desktop app's own tests (`app/test/`, Node's test runner) and its type check run in the suite too, through
 `tests/test_app.py`. They need Node and the app's packages, installed once with `npm --prefix app ci`. The app's
 coordinator is also run on the real runtimes in a scratch folder: on Claude Code when `claude` is logged in, on OpenCode
@@ -955,12 +979,12 @@ when `SMOKE_OPENCODE_MODEL` names a model; each is skipped, with its reason, oth
   <!-- test: test_hw_gates.py::CoreSyncCheckTests.test_check_lists_unsynced_core_commits_and_exits_1; test_hw_gates.py::MergeHookTests.test_merging_main_into_the_profile_branch_is_not_gated; test_hw_gates.py::CoreSyncMergeResolutionTests.test_apply_takes_the_resolution_of_a_merge_commit_for_a_conflicting_pick; test_hw_gates.py::CoreSyncMergeResolutionTests.test_apply_refuses_when_main_would_differ_outside_what_merge_commits_changed; test_hw_gates.py::CoreSyncLeftOutTests.test_a_mixed_commit_is_picked_without_its_change_folder; test_hooks.py::ReferenceTransaction.test_a_branch_that_does_not_move_is_not_gated -->
 - A PR that improves Herdwright is opened with `bin/hw-pr create --head <ref> --base <ref> -- <gh pr create arguments>`,
   which runs GitHub's own PR creation (`gh`) only when the full suite passed on the head's code (`bin/hw gate suite <checkout>` runs it in a
-  clean checkout and records that, once per code) and every task named in the commits `<base>..<head>` has a clean review
+  clean checkout, or relies on the pass on record) and every task named in the commits `<base>..<head>` has a clean review
   and QA by non-authors (a commit that names no task is not a problem), and the checkout is on that head with no `--head`/`--base` argument naming another branch and no `--repo`/`-R` argument (the CLI opens
   the PR from the checked-out branch); otherwise it opens nothing and lists every problem. A merge into the checkout needs the same suite
   record. The coordinator may not create a PR with `gh` directly in the checkout (also with `-R`/`--repo` anywhere in the command), and a build session's PR creation there waits for
   the suite record too; `HW_GATE_OVERRIDE` is the user's, logged, and `hw-pr` ignores it.
-  <!-- test: test_hw_pr.py::CreateTests.test_a_clean_gate_opens_the_pr_once_with_the_given_arguments; test_hw_pr.py::CreateTests.test_a_gate_that_is_not_clean_opens_nothing_and_prints_every_problem; test_hw_pr.py::CreateTests.test_a_workers_override_variable_does_not_open_it; test_hw_pr.py::CreateTests.test_a_checkout_on_other_code_than_the_head_opens_nothing; test_hw_pr.py::CreateTests.test_a_head_argument_naming_another_branch_opens_nothing; test_hw_pr.py::CreateTests.test_a_base_argument_naming_another_branch_opens_nothing; test_hw_pr.py::CreateTests.test_a_repository_argument_opens_nothing; test_hw_gates.py::SuiteStampTests.test_a_passing_run_records_a_stamp_for_the_core_tree_of_the_head; test_hw_gates.py::SuiteStampTests.test_a_dirty_tree_is_refused_without_running_the_suite; test_hw_gates.py::PullRequestGateTests.test_every_problem_is_listed_at_once; test_hw_gates.py::PullRequestGateTests.test_a_commit_naming_no_task_is_not_a_problem; test_hw_gates.py::PullRequestGateTests.test_a_task_without_qa_is_still_refused_beside_commits_naming_no_task; test_hw_gates.py::HwCheckoutMergeTests.test_a_merge_without_the_suite_stamp_is_refused_and_told_what_to_run; test_hw_gates.py::MergeHookEndToEndTests.test_a_merge_with_clean_verdicts_waits_for_the_suite_stamp; test_hw_pretool.py::PretoolTests.test_the_coordinator_may_not_open_a_pr_in_the_herdwright_checkout; test_hw_deny.py::DecideTests.test_a_pr_in_a_herdwright_checkout_asks_the_gate_for_the_suite -->
+  <!-- test: test_hw_pr.py::CreateTests.test_a_clean_gate_opens_the_pr_once_with_the_given_arguments; test_hw_pr.py::CreateTests.test_a_gate_that_is_not_clean_opens_nothing_and_prints_every_problem; test_hw_pr.py::CreateTests.test_a_workers_override_variable_does_not_open_it; test_hw_pr.py::CreateTests.test_a_checkout_on_other_code_than_the_head_opens_nothing; test_hw_pr.py::CreateTests.test_a_head_argument_naming_another_branch_opens_nothing; test_hw_pr.py::CreateTests.test_a_base_argument_naming_another_branch_opens_nothing; test_hw_pr.py::CreateTests.test_a_repository_argument_opens_nothing; test_hw_gates.py::SuiteStampTests.test_a_passing_run_records_a_stamp_for_the_core_tree_of_the_head; test_hw_gates.py::SuiteStampTests.test_a_dirty_tree_is_refused_without_running_the_suite; test_hw_gates.py::PullRequestGateTests.test_every_problem_is_listed_at_once; test_hw_gates.py::PullRequestGateTests.test_a_commit_naming_no_task_is_not_a_problem; test_hw_gates.py::PullRequestGateTests.test_a_task_without_qa_is_still_refused_beside_commits_naming_no_task; test_hw_gates.py::HwCheckoutMergeTests.test_a_merge_without_the_suite_stamp_is_refused_and_told_what_to_run; test_hw_gates.py::MergeHookEndToEndTests.test_a_merge_with_clean_verdicts_waits_for_the_suite_stamp; test_hw_pretool.py::PretoolTests.test_the_coordinator_may_not_open_a_pr_in_the_herdwright_checkout; test_hw_deny.py::DecideTests.test_a_pr_in_a_herdwright_checkout_asks_the_gate_for_the_suite; test_hw_gates.py::SuiteStampTests.test_gate_suite_on_recorded_code_runs_nothing_and_names_the_run; test_hw_gates.py::SuiteStampTests.test_gate_suite_records_for_a_checkout_whose_runner_records_nothing; test_hw_gates.py::SuiteStampTests.test_gate_suite_takes_no_other_command; test_hw_gates.py::HwCheckoutMergeTests.test_a_merge_says_which_suite_run_it_relied_on -->
 
 ## Public remotes
 

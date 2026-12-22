@@ -1,11 +1,16 @@
 """Run every test class in this folder, each in its own process, several at a time, slowest first.
 
-Usage: cd tests && python3 -B run_parallel.py [--jobs N]
+Usage: cd tests && python3 -B run_parallel.py [--jobs N] [--rerun]
 
 Each class runs as `python3 -B -m unittest -v <module.Class>` (a module that does not import runs as `<module>`, so
 its import error is shown). The run fails when it finds no class, or any class fails or ends without a unittest
 summary; each failing class's output is printed in full. Each class's seconds are kept in .timings.json (not
 committed) to order the next run: classes with no record first, then the slowest.
+
+In a Herdwright checkout's tests/, a pass counts once per state of the code (`hwlib.core_tree`: plan files and the
+profile do not count). A run of a clean checkout in which every class passed is recorded in the profile's cache; while
+that record stands, another run of the same code with the same tools (`hwgates.suite_tools`) runs nothing and names the
+run it relies on. `--rerun` runs anyway. A second run of code that is being run waits for it.
 
 One run at a time on the machine: a run holds an flock on a slot file (the temp folder's herdwright-test-run.slot,
 or $HW_TEST_RUN_SLOT) and a second run waits for it, saying which run it waits for. The kernel frees the lock when
@@ -25,6 +30,11 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+
+# this file's own library, not the tested checkout's: `bin/hw gate suite` runs this runner in another checkout's tests/
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin" / "lib"))
+import hwgates  # noqa: E402
+import hwlib  # noqa: E402
 
 DEFAULT_JOBS = 5  # one run at a time holds the machine (T395 slot): 5 stayed green three times, 6 timed out load-sensitive tests (T449 plan, Q1380)
 TIMINGS = Path(".timings.json")
@@ -77,31 +87,122 @@ def read_timings():
 
 
 @contextlib.contextmanager
-def hold_the_test_slot():
-    """Wait until no other run holds the slot, then hold it until the run ends."""
+def hold(path, what):
+    """Wait until no other run holds the file `path`, then hold it until the block ends."""
     # shortcut: flock gives no first-come order among 3+ waiters; add a ticket file if that ever matters
-    path = Path(os.environ.get("HW_TEST_RUN_SLOT") or Path(tempfile.gettempdir()) / "herdwright-test-run.slot")
-    with open(path, "a+") as slot:
+    with open(path, "a+") as held:
         try:
-            fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            slot.seek(0)
-            print(f"waiting for the test run in {slot.read().strip() or 'another folder'}", flush=True)
-            fcntl.flock(slot, fcntl.LOCK_EX)
-        slot.truncate(0)
-        slot.write(f"{Path.cwd()} (pid {os.getpid()}, started {time.strftime('%H:%M:%S')})\n")
-        slot.flush()
+            held.seek(0)
+            print(f"waiting for {what} in {held.read().strip() or 'another folder'}", flush=True)
+            fcntl.flock(held, fcntl.LOCK_EX)
+        held.truncate(0)
+        held.write(f"{Path.cwd()} (pid {os.getpid()}, started {time.strftime('%H:%M:%S')})\n")
+        held.flush()
         yield
+
+
+def hold_the_test_slot():
+    return hold(Path(os.environ.get("HW_TEST_RUN_SLOT") or Path(tempfile.gettempdir()) / "herdwright-test-run.slot"), "the test run")
+
+
+def herdwright_checkout():
+    """The Herdwright checkout whose tests/ this run is in, else None: only its passes are recorded."""
+    folder = Path.cwd()
+    return folder.parent if folder.name == "tests" and (folder.parent / "profile.template").is_dir() else None
+
+
+def stale_packages(root):
+    """The app's installed packages at a version its lockfile does not name: a pass with those says nothing about the
+    commit."""
+    installed, locked = (
+        (hwlib.read_json(root / "app" / name, {}) or {}).get("packages", {}) for name in ("node_modules/.package-lock.json", "package-lock.json")
+    )
+    return sorted(name.removeprefix("node_modules/") for name, found in installed.items() if found.get("version") != locked.get(name, {}).get("version"))
+
+
+def reused(root, tree, head, tools):
+    """The exit code when the pass on record for `tree` stands in for this run, or None when the tests must run."""
+    record = hwgates.suite_record(tree)
+    if record is None:
+        return None
+    if changed := hwgates.tool_changes(record["tools"], tools):
+        print(f"the pass on record was made with other tools ({changed}): running again", flush=True)
+        return None
+    if not hwlib.git(root, "cat-file", "-e", f"{record['head']}^{{commit}}").ok:
+        return None  # what was added since that run cannot be scanned here
+    if problem := hwgates.plan_file_problem(root, record["head"], head):
+        print(f"FAILED: {problem}")
+        return 1
+    print(f"{hwgates.relied_on(record)}; nothing was run (--rerun runs it again)")
+    return 0
+
+
+def not_about_the_commit(root, tree):
+    """Why a run of the checkout `root`, whose code is `tree`, would say nothing about its commit or cannot be recorded,
+    else None."""
+    if tree is None:
+        return "not a git checkout"
+    if not hwlib.PROFILE_DIR.is_dir():
+        return f"there is no profile folder ({hwlib.PROFILE_DIR})"
+    if hwlib.changes(root, [hwlib.PROFILE_ENTRY]):
+        return "the checkout has uncommitted changes"
+    return None
+
+
+def not_recorded(root, tree):
+    """Why the pass just made of the code `tree` is not to be recorded, else None."""
+    if hwlib.core_tree(root) != tree or not_about_the_commit(root, tree):
+        return "the code changed during the run"
+    if stale := stale_packages(root):
+        return f"installed packages differ from app/package-lock.json ({', '.join(stale)}): run `npm --prefix app ci`"
+    return None
+
+
+def run_and_record(root, jobs, tree, session, tools):
+    """Run the tests of the checkout `root`; record a pass, or drop the record on a failure, when the run is about its
+    commit. Returns the exit code."""
+    head = hwlib.git(root, "rev-parse", "HEAD").stdout.strip()
+    reason = not_about_the_commit(root, tree)
+    with hold_the_test_slot():
+        code, tests, classes = run_all(jobs)
+    if code:
+        if not reason:
+            hwgates.suite_stamp(tree).unlink(missing_ok=True)
+        return code
+    if reason := reason or not_recorded(root, tree):
+        print(f"not recorded: {reason}")
+        return code
+    hwgates.record_suite(tree, head, Path.cwd(), tests, classes, session=session, tools=tools)
+    print(f"recorded: the full suite passed on {tree[:10]}")
+    return code
+
+
+def run_recorded(root, jobs, rerun):
+    """The exit code for a Herdwright checkout: of the pass on record for its code, else of a run that records one."""
+    # before discovery: a test module's import of _load drops HW_SESSION from this process
+    session, tools = os.environ.get("HW_SESSION"), hwgates.suite_tools()
+    tree = hwlib.core_tree(root)
+    if rerun or not_about_the_commit(root, tree):
+        return run_and_record(root, jobs, tree, session, tools)
+    hwgates.suite_stamp(tree).parent.mkdir(parents=True, exist_ok=True)
+    with hold(hwgates.suite_stamp(tree).with_suffix(".lock"), "the run of this code"):
+        code = reused(root, tree, hwlib.git(root, "rev-parse", "HEAD").stdout.strip(), tools)
+        return run_and_record(root, jobs, tree, session, tools) if code is None else code
 
 
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--jobs", type=int, default=DEFAULT_JOBS, help=f"classes run at once (default {DEFAULT_JOBS})")
-    jobs = parser.parse_args(argv).jobs
-    if jobs < 1:
+    parser.add_argument("--rerun", action="store_true", help="run even when a pass of this code is on record")
+    args = parser.parse_args(argv)
+    if args.jobs < 1:
         parser.error("--jobs must be at least 1")
+    if root := herdwright_checkout():
+        return run_recorded(root, args.jobs, args.rerun)
     with hold_the_test_slot():
-        return run_all(jobs)
+        return run_all(args.jobs)[0]
 
 
 def run_all(jobs):
@@ -109,7 +210,7 @@ def run_all(jobs):
     units = slowest_first(runnable_units(Path.cwd()), read_timings())
     if not units:
         print(f"FAILED: no test classes found in {Path.cwd()} (run it from tests/)")
-        return 1
+        return 1, 0, 0
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         for result in pool.map(run_unit, units):
@@ -123,9 +224,10 @@ def run_all(jobs):
             + ("" if r["tests"] else " (no unittest summary: it crashed or did not import)")
             + f"\n{'=' * 70}\n{r['output']}"
         )
-    print(f"\nran {sum(r['tests'] for r in results)} tests in {len(results)} classes, {jobs} at a time, in {round(time.monotonic() - started)} s")
+    tests = sum(r["tests"] for r in results)
+    print(f"\nran {tests} tests in {len(results)} classes, {jobs} at a time, in {round(time.monotonic() - started)} s")
     print("FAILED: " + ", ".join(r["unit"] for r in failed) if failed else "OK")
-    return 1 if failed else 0
+    return 1 if failed else 0, tests, len(results)
 
 
 if __name__ == "__main__":

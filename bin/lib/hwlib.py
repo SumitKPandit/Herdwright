@@ -260,19 +260,62 @@ PROFILE_ENTRY = "profile"  # the top-level directory holding a profile inside a 
 CORE_MARKER = "profile.template"  # present in a Herdwright checkout only
 
 
+CHANGE_FOLDERS = "ai-workspace/changes"  # a change's plan and reports (the lifecycle skills' folder)
+PLAN_FILE_KINDS = (".md", ".png")  # what such a folder holds that nothing runs; any other file there is code
+
+
+def own_store(worktree, tmp):
+    """(environment, the checkout's index file): git run with it reads the checkout's objects but writes its index and
+    new objects under `tmp`, so the checkout's stay as they are. None when the worktree is not a git checkout."""
+    index, objects = (git(worktree, "rev-parse", "--path-format=absolute", "--git-path", name) for name in ("index", "objects"))
+    if not (index.ok and objects.ok):
+        return None
+    env = os.environ | {
+        "GIT_INDEX_FILE": str(Path(tmp) / "index"),
+        "GIT_OBJECT_DIRECTORY": str(Path(tmp) / "objects"),
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects.stdout.strip(),
+    }
+    Path(env["GIT_OBJECT_DIRECTORY"]).mkdir()
+    return env, Path(index.stdout.strip())
+
+
+def tree_without(worktree, rev, paths, tmp):
+    """(tree id, environment that reads it) of `rev` with the files `paths` taken out, built in a store of its own under
+    `tmp` when there is anything to take out. (None, None) when git cannot."""
+    if not paths:
+        found = git(worktree, "rev-parse", f"{rev}^{{tree}}")
+        return (found.stdout.strip(), None) if found.ok else (None, None)
+    store = own_store(worktree, tmp)
+    if store is None:
+        return None, None
+    env = store[0]
+    for args in (["read-tree", rev], ["update-index", "--force-remove", "--", *paths], ["write-tree"]):
+        done = run_bounded(["git", "-C", str(worktree), *args], env=env)
+        if not done.ok:
+            return None, None
+    return done.stdout.strip(), env
+
+
 def core_tree(worktree, rev="HEAD"):
-    """A hash of what `rev` holds apart from the profile: a verdict is about this, not about the commit, so a commit
-    that touches only `profile/` keeps it and any other change replaces it. In a Herdwright checkout (it has
-    profile.template/) the tree's `profile` entry is left out; in any other repo the hash is its tree id.
-    None when the worktree is not a git checkout."""
-    listing = git(worktree, "ls-tree", rev)
+    """A hash of what `rev` holds apart from the profile and the plan files: a verdict and a suite run are about this, not
+    about the commit, so a commit that touches only those keeps them and any other change replaces them. Plan files are
+    the PLAN_FILE_KINDS under CHANGE_FOLDERS, left out in any repository; `profile/` is left out in a Herdwright checkout
+    (it has profile.template/). The hash of a repository with neither is its tree id. None when the worktree is not a git
+    checkout."""
+    found = git(worktree, "ls-tree", "-r", "-z", "--name-only", rev, "--", CHANGE_FOLDERS)
+    if not found.ok:
+        return None
+    plan_files = [path for path in found.stdout.split("\0") if path.endswith(PLAN_FILE_KINDS)]
+    with tempfile.TemporaryDirectory() as tmp:
+        tree, env = tree_without(worktree, rev, plan_files, tmp)
+        if tree is None:
+            return None
+        listing = run_bounded(["git", "-C", str(worktree), "ls-tree", tree], env=env)
     if not listing.ok:
         return None
     lines = listing.stdout.splitlines()
-    names = {ln.split("\t", 1)[1] for ln in lines if "\t" in ln}
-    if CORE_MARKER not in names:
-        tree = git(worktree, "rev-parse", f"{rev}^{{tree}}")
-        return tree.stdout.strip() if tree.ok else None
+    if CORE_MARKER not in {ln.split("\t", 1)[1] for ln in lines if "\t" in ln}:
+        return tree
     kept = [ln for ln in lines if ln.split("\t", 1)[-1] != PROFILE_ENTRY]
     return hashlib.sha256("\n".join(kept).encode()).hexdigest()
 
@@ -344,18 +387,15 @@ def worktree_state(worktree, scratch=(), without=()):
     into an object store of its own, so the checkout's index and objects stay as they are. None when the worktree is
     not a git checkout."""
     head = core_tree(worktree)
-    index, objects = (git(worktree, "rev-parse", "--path-format=absolute", "--git-path", name) for name in ("index", "objects"))
-    if head is None or not (index.ok and objects.ok):
+    if head is None:
         return None
     with tempfile.TemporaryDirectory() as tmp:
-        env = os.environ | {
-            "GIT_INDEX_FILE": str(Path(tmp) / "index"),
-            "GIT_OBJECT_DIRECTORY": str(Path(tmp) / "objects"),
-            "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects.stdout.strip(),
-        }
-        Path(env["GIT_OBJECT_DIRECTORY"]).mkdir()
-        if Path(index.stdout.strip()).is_file():
-            shutil.copy2(index.stdout.strip(), env["GIT_INDEX_FILE"])
+        store = own_store(worktree, tmp)
+        if store is None:
+            return None
+        env, index = store
+        if index.is_file():
+            shutil.copy2(index, env["GIT_INDEX_FILE"])
         added = run_bounded(
             [
                 "git",

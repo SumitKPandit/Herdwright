@@ -1,4 +1,4 @@
-"""The suite stamp a Herdwright merge or core PR needs (`hwgates.suite_stamp`), written without running the suite."""
+"""The suite record a Herdwright merge or core PR needs (`hwgates.record_suite`), written without running the suite."""
 
 from unittest.mock import patch
 
@@ -7,10 +7,9 @@ import hwgates
 import hwlib
 
 
-def stamp_suite(tree, profile=None):
-    """Record that the full suite passed on `tree`, in `profile` (default: the profile hwlib has now). Returns the stamp."""
+def stamp_suite(tree, head, profile=None, session="S1"):
+    """Record that the full suite passed on the code `tree`, run on the commit `head`, in `profile` (default: the profile
+    hwlib has now). Returns the record's file."""
     with patch.object(hwlib, "PROFILE_DIR", profile or hwlib.PROFILE_DIR):
-        stamp = hwgates.suite_stamp(tree)
-    stamp.parent.mkdir(parents=True, exist_ok=True)
-    stamp.write_text("{}\n")
-    return stamp
+        hwgates.record_suite(tree, head, folder="a test", tests=1, classes=1, session=session)
+        return hwgates.suite_stamp(tree)

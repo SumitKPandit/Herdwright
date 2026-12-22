@@ -471,8 +471,7 @@ def cmd_relay_post(args):
     send_prompt(conn, s, text, redirect, f"relay-post: {args[3][:120]}")
 
 
-GATE_USAGE = "gate check <sha|branch> [repo-dir] [--suite | --pr --base <ref>] | gate suite [repo-dir] [--command <command>]"
-SUITE_COMMAND = "cd tests && python3 -B run_parallel.py"  # the full suite, run in the checkout it is asked about
+GATE_USAGE = "gate check <sha|branch> [repo-dir] [--suite | --pr --base <ref>] | gate suite [repo-dir]"
 
 
 def option_value(args, flag):
@@ -491,10 +490,10 @@ def cmd_gate(args):
     missing and exit 1. --suite also needs a passing full-suite run on record for that code (a merge into Herdwright's
     checkout does). --pr --base <ref>: a core PR from this commit against <ref> instead: the suite on this code, and
     every task named in the commits <ref>..<sha> reviewed and qa'd. Read-only: usable by git hooks.
-    gate suite [repo-dir] [--command <command>] — run the full suite (default: `cd tests && python3 -B run_parallel.py`)
-    in the clean checkout repo-dir (default .), and on a pass record it for the code at its head: the stamp a merge or
-    a core PR needs. A checkout with uncommitted changes is refused without running anything. --command is for tests:
-    any command that exits 0 records a stamp (the stamp's JSON names the command that ran)."""
+    gate suite [repo-dir] — in the clean Herdwright checkout repo-dir (default .), run its tests/ with this checkout's
+    runner (tests/run_parallel.py), which runs nothing when a pass of this code is on record and records a new pass
+    otherwise: the pass a merge or a core PR needs. A checkout with uncommitted changes is refused without running
+    anything; exit 1 when no pass is on record afterwards."""
     if args[:1] == ["suite"]:
         return gate_suite(args[1:])
     base, args = option_value(args, "--base")
@@ -508,9 +507,11 @@ def cmd_gate(args):
     tree = hwlib.core_tree(repo_dir, sha)
     if pr:
         listed = run(["git", "-C", repo_dir, "log", "--no-merges", "--format=%H%x09%s", f"{base}..{sha}"]).stdout.splitlines()
-        problems = hwgates.pr_problems(conn, tree, [tuple(line.split("\t", 1)) for line in listed])
+        problems = hwgates.pr_problems(conn, tree, [tuple(line.split("\t", 1)) for line in listed], (repo_dir, sha))
     else:
-        problems = hwgates.merge_problems(conn, tree, suite=suite)
+        problems = hwgates.merge_problems(conn, tree, suite=suite, at=(repo_dir, sha))
+    if (suite or pr) and not problems:
+        print(f"merge gate: {hwgates.relied_on(hwgates.suite_record(tree))}")
     for p in problems:
         print(f"merge gate: {p}", file=sys.stderr)
     if problems and (override := os.environ.get("HW_GATE_OVERRIDE", "").strip()):
@@ -522,7 +523,8 @@ def cmd_gate(args):
 
 
 def gate_suite(args):
-    command, args = option_value(args, "--command")
+    if len(args) > 1 or args and args[0].startswith("-"):
+        die(f"usage: hw {GATE_USAGE}")
     repo_dir = args[0] if args else "."
     tree = hwlib.core_tree(repo_dir)
     if tree is None:
@@ -533,18 +535,15 @@ def gate_suite(args):
             f"{repo_dir} has uncommitted changes, so a passing run would say nothing about the commit; commit or discard "
             f"them first (nothing was run):\n{changes}"
         )
-    done = subprocess.run(command or SUITE_COMMAND, shell=True, cwd=repo_dir)
+    tests = Path(repo_dir) / "tests"
+    if not tests.is_dir():
+        die(f"{repo_dir} has no tests/ folder")
+    env = os.environ | {"HW_PROFILE_DIR": str(hwlib.PROFILE_DIR)}  # where the runner records: this profile, from a clone too
+    done = subprocess.run([sys.executable, "-B", str(HW_HOME / "tests" / "run_parallel.py")], cwd=tests, env=env)
     if done.returncode:
-        die(f"the suite failed (exit {done.returncode}) in {repo_dir}: no stamp recorded")
-    stamp = hwgates.suite_stamp(tree)
-    stamp.parent.mkdir(parents=True, exist_ok=True)
-    stamp.write_text(
-        json.dumps(
-            {"tree": tree, "head": run(["git", "-C", repo_dir, "rev-parse", "HEAD"]).stdout.strip(), "command": command or SUITE_COMMAND, "at": now()}, indent=2
-        )
-        + "\n"
-    )
-    print(f"the suite passed on {tree[:10]}: recorded in {stamp}")
+        die(f"the suite failed (exit {done.returncode}) in {repo_dir}: no pass recorded")
+    if problem := hwgates.suite_problem(tree, repo_dir):
+        die(f"the runner above left no pass on record (it says why above): {problem}")
 
 
 def cmd_merge(args):
@@ -559,9 +558,12 @@ def cmd_merge(args):
     conn = db()
     require_lock()
     sha = run(["git", "-C", repo_dir, "rev-parse", "--verify", args[0] + "^{commit}"]).stdout.strip()
-    problems = hwgates.merge_problems(conn, hwlib.core_tree(repo_dir, sha), suite=hwlib.is_herdwright_checkout(repo_dir))
+    tree, suite = hwlib.core_tree(repo_dir, sha), hwlib.is_herdwright_checkout(repo_dir)
+    problems = hwgates.merge_problems(conn, tree, suite=suite, at=(repo_dir, sha))
     if problems and not override:
         die("refused: " + "; ".join(problems) + '. Get the review and qa done, or pass --override "<reason>" (the user\'s call)')
+    # read before the merge: a failed run elsewhere drops the record
+    relied = f"; {hwgates.relied_on(hwgates.suite_record(tree))}" if suite and not problems else ""
     trial = run(["git", "-C", repo_dir, "merge-tree", "--write-tree", "--name-only", "HEAD", sha], check=False)  # writes objects only, never the checkout
     if trial.returncode != 0:
         files = [l for l in trial.stdout.splitlines()[1:] if l.strip() and ("\t" not in l) and not l.startswith(("Auto-merging", "CONFLICT"))]
@@ -578,12 +580,14 @@ def cmd_merge(args):
         del os.environ["HW_MERGE_GATE_DONE"]
     print((r.stdout + r.stderr).strip())
     if r.returncode == 0:
+        if relied:
+            print(relied.removeprefix("; "))
         row = conn.execute("SELECT task_id FROM sessions WHERE branch=? ORDER BY id DESC", (args[0],)).fetchone()
         log_event(
             conn,
             row["task_id"] if row else None,
             "merge",
-            f"{args[0]} {sha[:10]} into {into}" + (f"; gate overridden: {override}" if problems else "; gate passed"),
+            f"{args[0]} {sha[:10]} into {into}" + (f"; gate overridden: {override}" if problems else "; gate passed") + relied,
         )
         if row:
             hwchat.announce(conn, row["task_id"], "merged", branch=args[0], into=into)

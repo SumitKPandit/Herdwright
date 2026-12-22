@@ -43,6 +43,19 @@ class HwlibTests(unittest.TestCase):
             Path(wt, "new.txt").write_text("changed\n")
             self.assertNotEqual(hwlib.worktree_state(wt), state)  # it still sees what is not committed
 
+    def test_worktree_state_sees_a_committed_plan_file(self):
+        with tempfile.TemporaryDirectory() as wt:
+            commit = ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "c"]
+            for args in (["init", "-q"], commit):
+                subprocess.run(["git", "-C", wt, *args], check=True, capture_output=True)
+            state = hwlib.worktree_state(wt)
+            plan = Path(wt, "ai-workspace", "changes", "t1", "plan.md")
+            plan.parent.mkdir(parents=True)
+            plan.write_text("plan\n")
+            for args in (["add", "."], commit):
+                subprocess.run(["git", "-C", wt, *args], check=True, capture_output=True)
+            self.assertNotEqual(hwlib.worktree_state(wt), state)
+
     def test_a_rename_git_records_in_the_worktree_only_is_one_uncommitted_entry(self):
         """git lists a rename as two paths; one it sees in the worktree only (the new name added with `add -N`) has
         its R in the second status column."""

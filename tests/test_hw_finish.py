@@ -851,6 +851,21 @@ class FinishTests(AssignDb):
         self.assertEqual(self.conn.execute("SELECT text FROM events WHERE kind='findings'").fetchone()[0], f"S1 review blockers: {placed}")
         self.assertIn("verdict blockers, findings", out)
 
+    def test_a_plan_file_commit_does_not_refuse_a_verdict(self):
+        self.seed("review")
+        wt = self.checkout(1)
+        started = hwlib.core_tree(wt)
+        self.conn.execute("UPDATE sessions SET core_start=? WHERE id=1", (started,))
+        self.conn.commit()
+        plan = Path(wt) / "ai-workspace" / "changes" / "t20" / "plan.md"
+        plan.parent.mkdir(parents=True)
+        plan.write_text("- [x] 1. done\n")
+        self.git(wt, "add", ".")
+        self.git(wt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "tick")
+        code, out, err = self.finish("--verdict", "clean")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.conn.execute("SELECT verdict_tree FROM sessions WHERE id=1").fetchone()[0], started)
+
     def test_a_draft_already_in_place_is_left_alone(self):
         self.seed("review")
         self.checkout(1)

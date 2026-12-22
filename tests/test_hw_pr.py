@@ -276,6 +276,7 @@ class CreateTests(unittest.TestCase):
         self.git("checkout", "-q", "-b", "topic")
         self.commit("b.txt", "T7 | Add a thing")
         self.tree = _load.hwlib.core_tree(self.repo, "topic")
+        self.head = _load.hwlib.git(self.repo, "rev-parse", "topic").stdout.strip()
         self.env = {
             **{k: v for k, v in os.environ.items() if not k.startswith("HW_")},
             "HW_PROFILE_DIR": str(self.profile),
@@ -333,7 +334,7 @@ class CreateTests(unittest.TestCase):
 
     def test_a_clean_gate_opens_the_pr_once_with_the_given_arguments(self):
         self.reviewed(7, "review", "qa")
-        stamp_suite(self.tree, self.profile)
+        stamp_suite(self.tree, self.head, self.profile)
         r = self.create()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.opened(), [["pr", "create", "--draft", "--title", "T7 | Add a thing"]])
@@ -355,35 +356,35 @@ class CreateTests(unittest.TestCase):
 
     def test_a_checkout_on_other_code_than_the_head_opens_nothing(self):
         self.reviewed(7, "review", "qa")
-        stamp_suite(self.tree, self.profile)
+        stamp_suite(self.tree, self.head, self.profile)
         self.git("checkout", "-q", "-b", "evil", "main")
         self.commit("c.txt", "T9 | Unreviewed")
         self.assert_refused(self.create(), "checked-out code is not topic")
 
     def test_a_head_argument_naming_another_branch_opens_nothing(self):
         self.reviewed(7, "review", "qa")
-        stamp_suite(self.tree, self.profile)
+        stamp_suite(self.tree, self.head, self.profile)
         for arguments in (("--head", "evil"), ("--head=evil",), ("-H", "evil"), ("-Hevil",), ("--head", "someone:evil")):
             with self.subTest(arguments):
                 self.assert_refused(self.create("--draft", *arguments), "evil is not the branch topic")
 
     def test_a_base_argument_naming_another_branch_opens_nothing(self):
         self.reviewed(7, "review", "qa")
-        stamp_suite(self.tree, self.profile)
+        stamp_suite(self.tree, self.head, self.profile)
         for arguments in (("--base", "elsewhere"), ("--base=elsewhere",), ("-B", "elsewhere"), ("-Belsewhere",)):
             with self.subTest(arguments):
                 self.assert_refused(self.create("--draft", *arguments), "--base elsewhere is not the branch main")
 
     def test_a_repository_argument_opens_nothing(self):
         self.reviewed(7, "review", "qa")
-        stamp_suite(self.tree, self.profile)
+        stamp_suite(self.tree, self.head, self.profile)
         for arguments in (("-R", "other/repo"), ("--repo", "other/repo"), ("--repo=other/repo",)):
             with self.subTest(arguments):
                 self.assert_refused(self.create("--draft", *arguments), "other/repo")
 
     def test_head_and_base_arguments_naming_the_vetted_branches_open_the_pr(self):
         self.reviewed(7, "review", "qa")
-        stamp_suite(self.tree, self.profile)
+        stamp_suite(self.tree, self.head, self.profile)
         r = self.create("--head", "someone:topic", "--base", "main", "--title", "T7 | Add a thing")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(len(self.opened()), 1)

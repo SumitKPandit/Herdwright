@@ -4,10 +4,14 @@ Each returns the reason it refuses, or None / an empty list when the action is a
 every gate is unit-tested for both outcomes.
 """
 
+import json
 import os
+import platform
 import re
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -62,26 +66,120 @@ def independent(row):
     return row["hat"] in GATE_HATS and not (row["core_start"] and row["verdict_tree"] != row["core_start"])
 
 
+# the tools the suite really runs: the runner reuses no pass made with other versions of them
+SUITE_TOOLS = ("git", "node", "herdr", "bash", "zsh", "opencode")
+RECORD_KEYS = ("tree", "head", "session", "at", "folder", "tests", "classes", "tools")
+
+
 def suite_stamp(tree):
     """Where it is recorded that the full suite passed on the code `tree` (a core_tree hash), in the profile's cache."""
     return hwlib.PROFILE_DIR / ".cache" / "suite-passed" / tree
 
 
-def suite_problem(tree):
-    """Why the code `tree` has no passing full-suite run on record, or None."""
-    if suite_stamp(tree).is_file():
-        return None
-    return (
-        f"the full suite has not passed on this code ({tree[:10]}): run `bin/hw gate suite` in a clean checkout of it "
-        f"(a qa session runs it in its scratch clone), then ask again"
-    )
+def suite_tools():
+    """What a suite run here would use besides the code: Python, the system, each of SUITE_TOOLS on PATH ("absent" when
+    it is not there), whether `claude` is there, and the model the real-runtime tests are given. Not claude's version:
+    the tests ask the installed one only for its login (test_app), and drive the one the lockfile pins."""
+    tools = {"python": platform.python_version(), "platform": platform.platform()}
+    for name in SUITE_TOOLS:
+        r = hwlib.run_bounded([name, "--version"])
+        tools[name] = r.stdout.strip().split("\n")[0] if r.ok and r.stdout.strip() else "absent"
+    tools["claude"] = "present" if shutil.which("claude") else "absent"
+    tools["SMOKE_OPENCODE_MODEL"] = os.environ.get("SMOKE_OPENCODE_MODEL", "")
+    return tools
 
 
-def merge_problems(conn, tree, suite=False):
+def tool_changes(recorded, tools):
+    """The differences between the tools of a recorded run and `tools`, in words; empty when they are the same."""
+    return ", ".join(f"{k}: {recorded.get(k)} then, {tools.get(k)} now" for k in sorted({*recorded, *tools}) if recorded.get(k) != tools.get(k))
+
+
+def suite_record(tree):
+    """The recorded run on the code `tree`, or None when there is no whole one (missing, half-written, not a record)."""
+    record = hwlib.read_json(suite_stamp(tree))
+    whole = isinstance(record, dict) and all(k in record for k in RECORD_KEYS) and isinstance(record["tools"], dict)
+    return record if whole and record["tree"] == tree else None
+
+
+def record_suite(tree, head, folder, tests, classes, session=None, tools=None):
+    """Record that every test class passed on the code `tree`, run on the commit `head` in `folder`. Only the runner
+    (tests/run_parallel.py) calls this. Written whole or not at all."""
+    stamp = suite_stamp(tree)
+    stamp.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "tree": tree,
+        "head": head,
+        "session": session or "no session",
+        "at": time.strftime("%Y-%m-%d %H:%M"),
+        "folder": str(folder),
+        "tests": tests,
+        "classes": classes,
+        "tools": tools or suite_tools(),
+    }
+    partial = stamp.with_suffix(f".{os.getpid()}.part")
+    partial.write_text(json.dumps(record, indent=2) + "\n")
+    os.replace(partial, stamp)
+
+
+def relied_on(record):
+    """The line that says which run a reuse, a gate or a merge relied on, and, where the tools here are not the ones it
+    ran with, which differ: a gate and a merge compare the code only."""
+    line = f"relied on the full-suite run of {record['session']} at {record['at']} on {record['head'][:10]} ({record['tests']} tests)"
+    changed = tool_changes(record["tools"], suite_tools())
+    return f"{line}, made with other tools ({changed})" if changed else line
+
+
+def added_lines(diff):
+    """(path, line number, text) of each line a `git diff -U0` adds."""
+    path, number = None, 0
+    for line in diff.split("\n"):
+        if line.startswith("diff --git "):
+            path = None
+        elif path is None and line.startswith("+++ "):
+            path = line[4:].rstrip("\t").removeprefix("b/")
+        elif line.startswith("@@"):
+            number = int(re.search(r"\+(\d+)", line)[1])
+        elif path and line.startswith("+"):
+            yield path, number, line[1:]
+            number += 1
+
+
+def plan_file_problem(repo, head, sha):
+    """Why the plan files that `sha` of `repo` adds to since the run on `head` may not go by unrun, else None. One check
+    of the suite reads them, the secret scan of this repository's own change (test_hw_worker_skills), so it is made here
+    on the added lines: `<path>:<line>`, never the value."""
+    options = ["--no-ext-diff", "--no-textconv", "--no-renames", "-U0"]
+    diff = hwlib.git(repo, "-c", "core.quotePath=false", "diff", *options, head, sha, "--", hwlib.CHANGE_FOLDERS)
+    if not diff.ok:
+        return (
+            f"the pass on record ran on {head[:10]}, which cannot be compared here, so the plan files added since are not "
+            f"scanned: run `bin/hw gate suite` there"
+        )
+    for path, number, text in added_lines(diff.stdout):
+        if kind := hwlib.find_secret(text):
+            return f"a plan file added after the suite passed holds what looks like a {kind} at {path}:{number}: remove it"
+    return None
+
+
+def suite_problem(tree, repo, sha="HEAD"):
+    """Why `sha` of `repo`, whose code is `tree`, has no passing full-suite run it may rely on, or None. The code only is
+    compared: a session with other tools on its PATH would otherwise run the suite again on the same code. `relied_on`
+    names a difference, and the runner does not reuse a pass across one."""
+    record = suite_record(tree)
+    if record is None:
+        return (
+            f"the full suite has not passed on this code ({tree[:10]}): run `bin/hw gate suite` in a clean checkout of it "
+            f"(a qa session runs it in its scratch clone), then ask again"
+        )
+    return plan_file_problem(repo, record["head"], sha)
+
+
+def merge_problems(conn, tree, suite=False, at=None):
     """Why the code `tree` (a core_tree hash of a branch head) may not be merged into a working branch; empty when it may. It
     needs a clean review and a clean qa verdict recorded for exactly this tree (the latest verdict of each hat), each
-    independent evidence (see `independent`). A commit that changes only the profile has the same tree. `suite`: it also
-    needs a passing full-suite run on record (`suite_problem`); a merge into Herdwright's checkout does, a push does not."""
+    independent evidence (see `independent`). A commit that changes only the profile or plan files has the same tree.
+    `suite`: it also needs a passing full-suite run on record for the commit `at`, a (repo, sha) pair (`suite_problem`); a
+    merge into Herdwright's checkout does, a push does not."""
     problems = []
     for hat in GATE_HATS:
         rows = conn.execute("SELECT * FROM sessions WHERE hat=? AND verdict_tree=? ORDER BY id DESC", (hat, tree)).fetchall()
@@ -91,7 +189,7 @@ def merge_problems(conn, tree, suite=False):
         last = rows[0]  # the latest verdict of the hat decides: a later blockers verdict (re-run, second reviewer) counts
         if not (last["verdict"] == "clean" and independent(last)):
             problems.append(f"{hat} of {tree[:10]} is not clean by a non-author (S{last['id']}, verdict {last['verdict'] or 'none'})")
-    if suite and (problem := suite_problem(tree)):
+    if suite and (problem := suite_problem(tree, *at)):
         problems.append(problem)
     return problems
 
@@ -115,10 +213,11 @@ def carried_problems(conn, commits):
     return problems
 
 
-def pr_problems(conn, tree, commits):
-    """Why a core PR whose head holds the code `tree` and carries `commits` may not be opened; empty when it may: the full
-    suite passed on this code (`suite_problem`) and every carried task is reviewed and qa'd (`carried_problems`)."""
-    return [p for p in [suite_problem(tree)] if p] + carried_problems(conn, commits)
+def pr_problems(conn, tree, commits, at):
+    """Why a core PR whose head, the commit `at` (a (repo, sha) pair), holds the code `tree` and carries `commits` may not
+    be opened; empty when it may: the full suite passed on this code (`suite_problem`) and every carried task is reviewed
+    and qa'd (`carried_problems`)."""
+    return [p for p in [suite_problem(tree, *at)] if p] + carried_problems(conn, commits)
 
 
 def _gate_check(sha, worktree, flags):

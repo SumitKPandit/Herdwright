@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -240,6 +241,270 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertNotIn(WAITING, out)
         self.assertEqual(self.total(out), 5)
+
+
+HOME = RUNNER.parents[1]
+RELIED = "relied on the full-suite run of "
+NOT_RECORDED = "not recorded"
+
+
+class SuiteRecordTests(unittest.TestCase):
+    """In a Herdwright checkout's `tests/`, one passed run per state of the code: a later run relies on its record."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.profile = self.root / "profile"
+        self.profile.mkdir()
+        self.runs, self.flags = self.root / "runs", self.root / "flags"
+        self.flags.mkdir()
+        self.repo = self.checkout("core")
+
+    def checkout(self, name):
+        """A throwaway Herdwright checkout with one test, which counts its runs outside the repository and obeys the flag
+        files: `hold` (wait until it goes), `fail`, `touch` (change a tracked file while it runs)."""
+        repo = self.root / name
+        repo.mkdir()
+        for folder in ("profile.template", "bin/lib"):
+            shutil.copytree(HOME / folder, repo / folder, ignore=shutil.ignore_patterns("__pycache__"))
+        (repo / "tests").mkdir()
+        shutil.copy(RUNNER, repo / "tests" / "run_parallel.py")
+        self.write(".gitignore", "__pycache__/\ntests/.timings.json\napp/node_modules/\n", repo)
+        self.write("code.txt", f"{name}\n", repo)
+        self.write(
+            "tests/test_count.py",
+            textwrap.dedent(
+                f"""
+                import time, unittest
+                from pathlib import Path
+                FLAGS = Path({str(self.flags)!r})
+                class Counts(unittest.TestCase):
+                    def test_counts(self):
+                        with open({str(self.runs)!r}, "a") as runs:
+                            runs.write("{name}\\n")
+                        if (FLAGS / "touch").exists():
+                            (Path(__file__).parent.parent / "code.txt").write_text("changed while running\\n")
+                        deadline = time.monotonic() + 60
+                        while (FLAGS / "hold").exists() and "{name}" == "core" and time.monotonic() < deadline:
+                            time.sleep(0.05)
+                        self.assertFalse((FLAGS / "fail").exists(), "flagged to fail")
+                """
+            ),
+            repo,
+        )
+        self.git("init", "-q", "-b", "main", repo=repo)
+        self.git("config", "user.email", "t@t", repo=repo)
+        self.git("config", "user.name", "t", repo=repo)
+        self.commit("init", repo)
+        return repo
+
+    def git(self, *args, repo=None):
+        return subprocess.run(["git", "-C", str(repo or self.repo), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+    def write(self, name, text, repo=None):
+        path = (repo or self.repo) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def commit(self, message="change", repo=None):
+        self.git("add", ".", repo=repo)
+        self.git("commit", "-qm", message, repo=repo)
+
+    def env(self, **env):
+        outside = {k: v for k, v in os.environ.items() if not k.startswith("HW_")}  # a worker session's HW_SESSION
+        return {**outside, "HW_PROFILE_DIR": str(self.profile), "HW_TEST_RUN_SLOT": str(self.root / "slot"), **env}
+
+    def run_suite(self, *args, repo=None, **env):
+        r = subprocess.run(
+            [sys.executable, "-B", "run_parallel.py", *args],
+            cwd=(repo or self.repo) / "tests",
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=self.env(**env),
+        )
+        return r.returncode, r.stdout + r.stderr
+
+    def start_suite(self, **env):
+        p = subprocess.Popen(
+            [sys.executable, "-B", "run_parallel.py"],
+            cwd=self.repo / "tests",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+            env=self.env(**env),
+        )
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(lambda: p.poll() is None and os.killpg(p.pid, signal.SIGKILL))
+        return p
+
+    def count(self):
+        return len(self.runs.read_text().splitlines()) if self.runs.exists() else 0
+
+    def wait_for_runs(self, n, process):
+        deadline = time.monotonic() + 60
+        while self.count() < n:
+            self.assertLess(time.monotonic(), deadline, "the run never started its test")
+            self.assertIsNone(process.poll(), "the run ended before its test started")
+            time.sleep(0.05)
+
+    def records(self):
+        folder = self.profile / ".cache" / "suite-passed"
+        return {p.name: p.read_text() for p in folder.iterdir() if not p.suffix} if folder.is_dir() else {}
+
+    def passes(self, *args, runs, **env):
+        """Run the suite, expect exit 0 and `runs` test runs in total so far; returns the output."""
+        code, out = self.run_suite(*args, **env)
+        self.assertEqual((code, self.count()), (0, runs), out)
+        return out
+
+    def test_a_second_run_on_the_same_commit_runs_nothing_and_names_the_run_it_relies_on(self):
+        self.passes(runs=1, HW_SESSION="S41")
+        out = self.passes(runs=1)
+        self.assertIn(f"{RELIED}S41 at ", out)
+        self.assertIn(self.git("rev-parse", "HEAD")[:10], out)
+        self.assertNotIn("ran 1 tests", out)
+
+    def test_a_commit_of_only_plan_files_or_the_profile_reuses_the_pass(self):
+        self.passes(runs=1)
+        self.write("ai-workspace/changes/t1/plan.md", "- [x] 1. done\n")
+        self.write("profile/notes.md", "mine\n")
+        self.commit()
+        self.assertIn(f"{RELIED}no session at ", self.passes(runs=1))
+
+    def test_a_reuse_refuses_a_secret_added_to_a_plan_file(self):
+        self.passes(runs=1)
+        value = "hunter2" * 2
+        self.write("ai-workspace/changes/t1/plan.md", "pass" + f"word = {value}\n")
+        self.commit()
+        code, out = self.run_suite()
+        self.assertEqual((code, self.count()), (1, 1), out)
+        self.assertIn("ai-workspace/changes/t1/plan.md:1", out)
+        self.assertNotIn(value, out)
+
+    def test_a_second_run_of_the_same_code_waits_and_reuses_it(self):
+        (self.flags / "hold").write_text("")
+        first = self.start_suite()
+        self.wait_for_runs(1, first)
+        second = self.start_suite(HW_TEST_RUN_SLOT=str(self.root / "slot2"))
+        line = second.stdout.readline()
+        self.assertIn("waiting for the run of this code", line)
+        other = self.checkout("other")  # other code does not wait
+        code, out = self.run_suite(repo=other, HW_TEST_RUN_SLOT=str(self.root / "slot3"))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("waiting", out)
+        (self.flags / "hold").unlink()
+        out = line + second.communicate(timeout=60)[0]
+        self.assertEqual((first.wait(timeout=60), second.returncode), (0, 0), out)
+        self.assertIn(RELIED, out)
+        self.assertEqual(self.runs.read_text().split(), ["core", "other"])
+
+    def test_a_change_to_code_or_to_a_test_runs_again(self):
+        self.passes(runs=1)
+        for name, runs in (("code.txt", 2), ("tests/test_count.py", 3)):
+            with open(self.repo / name, "a") as changed:
+                changed.write("# changed\n")
+            self.commit()
+            self.passes(runs=runs)
+            self.assertIn(RELIED, self.passes(runs=runs))
+
+    def test_uncommitted_and_untracked_changes_run_and_record_nothing(self):
+        self.passes(runs=1, HW_SESSION="S1")
+        recorded = self.records()
+        self.write("code.txt", "not committed\n")
+        self.assertIn(NOT_RECORDED, self.passes(runs=2, HW_SESSION="S2"))
+        self.git("checkout", "-q", "code.txt")
+        self.write("new.txt", "untracked\n")
+        self.assertIn(NOT_RECORDED, self.passes(runs=3, HW_SESSION="S2"))
+        self.assertEqual(self.records(), recorded)
+
+    def test_code_that_changes_during_the_run_records_nothing(self):
+        (self.flags / "touch").write_text("")
+        self.assertIn(NOT_RECORDED, self.passes(runs=1))
+        self.assertEqual(self.records(), {})
+        (self.flags / "touch").unlink()
+        self.git("checkout", "-q", "code.txt")
+        self.passes(runs=2)
+        self.assertEqual(len(self.records()), 1)
+
+    def test_a_failed_run_records_nothing(self):
+        (self.flags / "fail").write_text("")
+        for runs in (1, 2):
+            code, out = self.run_suite()
+            self.assertEqual((code, self.count()), (1, runs), out)
+        self.assertEqual(self.records(), {})
+        (self.flags / "fail").unlink()
+        self.passes(runs=3)
+        self.assertEqual(len(self.records()), 1)
+
+    def test_a_killed_run_records_nothing(self):
+        (self.flags / "hold").write_text("")
+        first = self.start_suite()
+        self.wait_for_runs(1, first)
+        os.killpg(first.pid, signal.SIGKILL)
+        first.wait(timeout=30)
+        self.assertEqual(self.records(), {})
+        (self.flags / "hold").unlink()
+        self.passes(runs=2)
+        self.assertIn(RELIED, self.passes(runs=2))
+
+    def test_another_tool_version_runs_again_and_names_the_tool(self):
+        self.passes(runs=1)
+        fake = self.root / "fakebin" / "node"
+        fake.parent.mkdir()
+        fake.write_text("#!/bin/sh\necho v0.0.0\n")
+        fake.chmod(0o755)
+        out = self.passes(runs=2, PATH=f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+        self.assertIn("node", out)
+        self.assertIn("v0.0.0", out)
+
+    def test_a_record_of_a_commit_this_checkout_lacks_is_not_reused(self):
+        """What was added to the plan files since that run cannot be scanned."""
+        self.passes(runs=1)
+        record = next(p for p in (self.profile / ".cache" / "suite-passed").iterdir() if not p.suffix)
+        record.write_text(json.dumps({**json.loads(record.read_text()), "head": "0" * 40}))
+        self.passes(runs=2)
+
+    def test_a_claude_update_reuses_the_pass(self):
+        """The tests drive the Claude Code the lockfile pins, not the installed one."""
+        fake = self.root / "fakebin" / "claude"
+        fake.parent.mkdir()
+        path = f"{fake.parent}{os.pathsep}{os.environ['PATH']}"
+        for version, runs in (("1.0.0", 1), ("2.0.0", 1)):
+            fake.write_text(f"#!/bin/sh\necho {version}\n")
+            fake.chmod(0o755)
+            self.passes(runs=runs, PATH=path)
+
+    def test_rerun_runs_anyway_and_a_failed_rerun_drops_the_record(self):
+        self.passes(runs=1)
+        self.passes("--rerun", runs=2)
+        (self.flags / "fail").write_text("")
+        code, out = self.run_suite("--rerun")
+        self.assertEqual((code, self.count()), (1, 3), out)
+        self.assertEqual(self.records(), {})
+
+    def test_without_a_profile_folder_nothing_is_recorded(self):
+        self.profile.rmdir()
+        self.assertIn(NOT_RECORDED, self.passes(runs=1))
+        self.assertFalse(self.profile.exists())
+        self.profile.mkdir()
+        self.passes(runs=2)
+        self.assertEqual(len(self.records()), 1)
+
+    def test_installed_packages_that_differ_from_the_lockfile_record_nothing(self):
+        lock = lambda version: json.dumps({"packages": {"node_modules/left-pad": {"version": version}}})
+        self.write("app/package-lock.json", lock("1.0.0"))
+        self.commit()
+        self.write("app/node_modules/.package-lock.json", lock("0.9.0"))
+        out = self.passes(runs=1)
+        self.assertIn(NOT_RECORDED, out)
+        self.assertIn("left-pad", out)
+        self.assertEqual(self.records(), {})
+        self.write("app/node_modules/.package-lock.json", lock("1.0.0"))
+        self.passes(runs=2)
+        self.assertEqual(len(self.records()), 1)
 
 
 if __name__ == "__main__":

@@ -214,7 +214,7 @@ class ReferenceTransaction(HookCase):
                 )
         conn.close()
         if suite:
-            stamp_suite(tree, self.repo / "profile")
+            stamp_suite(tree, self.work, self.repo / "profile")
 
     def assert_refused(self, r):
         self.assertNotEqual(r.returncode, 0)

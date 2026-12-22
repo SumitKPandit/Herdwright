@@ -71,10 +71,26 @@ class GateCase(AssignCase):
         return cur.lastrowid
 
     def problems(self, tree=None, **kw):
+        if kw.get("suite"):
+            kw.setdefault("at", (self.worktree, "HEAD"))
         return hwgates.merge_problems(self.conn, tree or self.tree, **kw)
 
     def stamp_suite(self, tree=None):
-        return stamp_suite(tree or self.tree)
+        return stamp_suite(tree or self.tree, self.sha)
+
+    def commit_file(self, name, text):
+        """Commit `text` as `name` on the worktree's branch; returns the head's code hash."""
+        path = self.worktree / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        hwlib.git(self.worktree, "add", ".")
+        hwlib.git(self.worktree, "commit", "-qm", f"change {name}")
+        return hwlib.core_tree(self.worktree)
+
+    def reviewed(self):
+        self.row("build")
+        self.row("review", "clean", self.tree)
+        self.row("qa", "clean", self.tree)
 
     def hw_gate(self, *args, **env):
         """`bin/hw gate <args>` as a program on this world's profile."""
@@ -153,6 +169,59 @@ class MergeGateTests(GateCase):
     def test_the_suite_is_asked_besides_review_and_qa_not_instead(self):
         self.stamp_suite()
         self.assertEqual(len(self.problems(suite=True)), 2)  # no review, no qa
+
+    def test_a_commit_of_only_plan_files_keeps_review_and_qa(self):
+        self.reviewed()
+        tree = self.commit_file("ai-workspace/changes/t1/plan.md", "- [x] 1. done\n")
+        self.assertEqual(self.problems(tree), [])
+
+    def test_other_files_in_a_change_folder_are_code(self):
+        self.reviewed()
+        self.stamp_suite()
+        tree = self.commit_file("ai-workspace/changes/t1/plan.md", "- [x] 1. done\n")
+        self.assertEqual(self.problems(tree, suite=True), [])
+        for name in ("ai-workspace/changes/t1/fix.py", "ai-workspace/changes/t1/package.json", "ai-workspace/context/map.md"):
+            hwlib.git(self.worktree, "reset", "-q", "--hard", self.sha)
+            self.assertEqual(len(self.problems(self.commit_file(name, "x\n"), suite=True)), 3, name)
+
+    def test_a_secret_added_to_a_plan_file_is_refused(self):
+        self.reviewed()
+        self.stamp_suite()
+        value = "hunter2" * 2
+        tree = self.commit_file("ai-workspace/changes/t1/plan.md", "pass" + f"word = {value}\n")
+        problems = self.problems(tree, suite=True)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("ai-workspace/changes/t1/plan.md:1", problems[0])
+        self.assertNotIn(value, problems[0])
+
+    def test_a_record_made_with_other_tools_is_accepted_and_the_gate_names_them(self):
+        """The gate compares the code only: another PATH or a tool's update must not ask for a second run of it."""
+        self.reviewed()
+        stamp = self.stamp_suite()
+        record = json.loads(stamp.read_text())
+        now, record["tools"]["node"] = record["tools"]["node"], "v0.0.0"
+        stamp.write_text(json.dumps(record))
+        self.assertEqual(self.problems(suite=True), [])
+        with self.assertRaises(SystemExit) as e:
+            self.z.cmd_gate(["check", self.branch, str(self.repo), "--suite"])
+        self.assertEqual(e.exception.code, 0, self.output.getvalue())
+        self.assertIn(f"made with other tools (node: v0.0.0 then, {now} now)", self.output.getvalue())
+
+    def test_a_record_of_a_commit_this_checkout_lacks_is_refused_and_told_what_to_run(self):
+        self.reviewed()
+        stamp_suite(self.tree, "0" * 40)
+        problems = self.problems(suite=True)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("run `bin/hw gate suite` there", problems[0])
+
+    def test_a_record_without_its_run_is_refused(self):
+        self.reviewed()
+        stamp = self.stamp_suite()
+        for text in ("", "{", "{}", '{"tree": "x", "head": "y", "command": "true"}'):
+            stamp.write_text(text)
+            problems = self.problems(suite=True)
+            self.assertEqual(len(problems), 1, text)
+            self.assertIn("the full suite has not passed on this code", problems[0])
 
     def test_gate_check_command_exit_codes(self):
         self.row("build")
@@ -293,6 +362,23 @@ class CoreTreeTests(unittest.TestCase):
             hwlib.core_tree(other), subprocess.run(["git", "-C", str(other), "rev-parse", "HEAD^{tree}"], capture_output=True, text=True).stdout.strip()
         )
 
+    def test_plan_files_are_left_out_in_any_repository(self):
+        self.git("rm", "-qr", "profile.template")
+        self.git("commit", "-qm", "not a Herdwright checkout")
+        before = self.tree()
+        self.assertEqual(before, self.git("rev-parse", "HEAD^{tree}"))  # no change folders: the tree id, as ever
+        for name, text in (
+            ("ai-workspace/changes/t1/plan.md", "plan\n"),
+            ("ai-workspace/changes/t1/plan.md", "ticked\n"),
+            ("ai-workspace/changes/t1/shots/a.png", "png\n"),
+        ):
+            self.write(name, text)
+            self.commit("plan file")
+            self.assertEqual(self.tree(), before, name)
+        self.write("ai-workspace/changes/t1/run.sh", "true\n")
+        self.commit("a script")
+        self.assertNotEqual(self.tree(), before)
+
     def test_outside_git_there_is_none(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertIsNone(hwlib.core_tree(tmp))
@@ -317,6 +403,7 @@ class HwCheckoutMergeTests(GateCase):
         self.write("bin/new.py", "feature\n")
         self.commit("feature")
         self.tree = hwlib.core_tree(self.repo)
+        self.sha = self.git("rev-parse", "HEAD")
         self.row("build")
         self.row("review", "clean", self.tree)
         self.row("qa", "clean", self.tree)
@@ -355,6 +442,12 @@ class HwCheckoutMergeTests(GateCase):
         self.assertEqual(self.problems(hwlib.core_tree(self.repo, self.branch)), [])
         self.assertEqual(self.merge(), 0, self.output.getvalue())
         self.assertTrue((self.repo / "profile" / "briefs" / "T1-findings.md").exists())
+
+    def test_a_merge_says_which_suite_run_it_relied_on(self):
+        stamp_suite(self.tree, self.sha, session="S7")
+        self.assertEqual(self.merge(), 0, self.output.getvalue())
+        self.assertIn("relied on the full-suite run of S7", self.output.getvalue())
+        self.assertIn("relied on the full-suite run of S7", self.conn.execute("SELECT text FROM events WHERE kind='merge'").fetchone()[0])
 
     def test_a_merge_without_the_suite_stamp_is_refused_and_told_what_to_run(self):
         self.stamp.unlink()
@@ -456,41 +549,97 @@ class PushGateTests(GateCase):
 
 
 class SuiteStampTests(GateCase):
-    """`bin/hw gate suite [dir] --command <cmd>`: the stamp that says the full suite passed on this code."""
+    """`bin/hw gate suite [dir]`: this checkout's runner runs the tests of `dir` and records that they passed."""
+
+    def setUp(self):
+        super().setUp()
+        self.runs = self.root / "runs"
+        (self.worktree / ".gitignore").write_text("__pycache__/\ntests/.timings.json\n")
+        (self.worktree / "profile.template").mkdir()
+        (self.worktree / "profile.template" / "profile.md").write_text("template\n")
+        (self.worktree / "tests").mkdir()
+        (self.worktree / "tests" / "run_parallel.py").write_text("")  # a runner that records nothing and exits 0
+        self.small_test()
+
+    def small_test(self, body="pass"):
+        """Commit the fixture's one test: it notes in `runs` the folder it ran in, then does `body`."""
+        self.tree = self.commit_file(
+            "tests/test_small.py",
+            "import os, unittest\n"
+            "class Small(unittest.TestCase):\n"
+            "    def test_it(self):\n"
+            f"        open({str(self.runs)!r}, 'a').write(os.getcwd() + '\\n')\n"
+            f"        {body}\n",
+        )
+        self.sha = hwlib.git(self.worktree, "rev-parse", "HEAD").stdout.strip()
+
+    def suite(self, folder=None, *args, **env):
+        env = {"HW_TEST_RUN_SLOT": str(self.root / "slot"), **env}
+        return self.hw_gate("suite", str(folder or self.worktree), *args, **env)
+
+    def ran(self):
+        return self.runs.read_text().splitlines() if self.runs.exists() else []
+
+    def problem(self):
+        return hwgates.suite_problem(self.tree, self.worktree, "HEAD")
 
     def test_a_passing_run_records_a_stamp_for_the_core_tree_of_the_head(self):
-        r = self.hw_gate("suite", str(self.worktree), "--command", "true")
-        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        r = self.suite()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(hwgates.suite_stamp(self.tree).is_file())
-        self.assertIsNone(hwgates.suite_problem(self.tree))
+        self.assertIsNone(self.problem())
 
     def test_a_failing_run_records_nothing_and_exits_1(self):
-        r = self.hw_gate("suite", str(self.worktree), "--command", "false")
+        self.small_test("self.fail('no')")
+        r = self.suite()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertFalse(hwgates.suite_stamp(self.tree).exists())
 
     def test_a_dirty_tree_is_refused_without_running_the_suite(self):
         (self.worktree / "x.txt").write_text("changed after the commit\n")
-        ran = self.root / "ran"
-        r = self.hw_gate("suite", str(self.worktree), "--command", f"touch {ran}")
+        r = self.suite()
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("uncommitted changes", r.stderr)
-        self.assertFalse(ran.exists())
+        self.assertEqual(self.ran(), [])
         self.assertFalse(hwgates.suite_stamp(self.tree).exists())
 
+    def test_an_uncommitted_profile_file_does_not_stop_the_run(self):
+        (self.worktree / "profile").mkdir()
+        (self.worktree / "profile" / "notes.md").write_text("mine\n")
+        r = self.suite()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_the_command_runs_in_the_checkout_it_names(self):
-        ran = self.root / "ran-in"
-        self.hw_gate("suite", str(self.worktree), "--command", f"pwd > {ran}")
-        self.assertEqual(Path(ran.read_text().strip()).resolve(), self.worktree.resolve())
+        self.suite()
+        self.assertEqual([Path(line).resolve() for line in self.ran()], [(self.worktree / "tests").resolve()])
 
     def test_a_clone_of_the_branch_gives_the_stamp_the_worktree_needs(self):
         """A QA session runs the suite in its scratch clone; the merge gate reads the worktree's head."""
         clone = self.root / "clone"
         subprocess.run(["git", "clone", "-q", "--branch", self.branch, str(self.worktree), str(clone)], check=True, capture_output=True)
-        r = self.hw_gate("suite", str(clone), "--command", "true")
-        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.suite(clone)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(hwlib.core_tree(clone), self.tree)
-        self.assertIsNone(hwgates.suite_problem(self.tree))
+        self.assertIsNone(self.problem())
+
+    def test_gate_suite_on_recorded_code_runs_nothing_and_names_the_run(self):
+        self.suite(HW_SESSION="S41")
+        r = self.suite()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.ran()), 1)
+        self.assertIn("relied on the full-suite run of S41", r.stdout)
+
+    def test_gate_suite_records_for_a_checkout_whose_runner_records_nothing(self):
+        r = self.suite()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.ran()), 1)
+        self.assertIsNone(self.problem())
+
+    def test_gate_suite_takes_no_other_command(self):
+        r = self.suite(None, "--command", "true")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("usage", r.stderr)
+        self.assertFalse(hwgates.suite_stamp(self.tree).exists())
 
     def test_the_qa_hat_tells_its_session_to_run_it(self):
         self.assertIn("bin/hw gate suite", (HOME / "templates" / "hats" / "qa" / "hat.md").read_text())
@@ -503,6 +652,9 @@ class PullRequestGateTests(GateCase):
     def commits(self, *subjects):
         return [(f"{n:040x}", subject) for n, subject in enumerate(subjects, 1)]
 
+    def pr_problems(self, *subjects):
+        return hwgates.pr_problems(self.conn, self.tree, self.commits(*subjects), (self.worktree, "HEAD"))
+
     def clean_task(self, task):
         self.row("build", task=task)
         self.row("review", "clean", "t", task=task)
@@ -510,7 +662,7 @@ class PullRequestGateTests(GateCase):
 
     def test_a_head_with_no_suite_stamp_is_refused_and_told_what_to_run(self):
         self.clean_task(7)
-        problems = hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a"))
+        problems = self.pr_problems("T7 | a")
         self.assertEqual(len(problems), 1)
         self.assertIn("the full suite has not passed on this code", problems[0])
         self.assertIn("bin/hw gate suite", problems[0])
@@ -518,53 +670,53 @@ class PullRequestGateTests(GateCase):
     def test_a_stamp_for_older_code_is_refused(self):
         self.clean_task(7)
         self.stamp_suite("0" * 40)
-        self.assertEqual(len(hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a"))), 1)
+        self.assertEqual(len(self.pr_problems("T7 | a")), 1)
 
     def test_a_stamped_head_whose_tasks_are_clean_passes(self):
         self.clean_task(7)
         self.clean_task(9)
         self.stamp_suite()
-        self.assertEqual(hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a", "T7 | more", "T9 | b")), [])
+        self.assertEqual(self.pr_problems("T7 | a", "T7 | more", "T9 | b"), [])
 
     def test_a_commit_of_a_task_without_clean_review_and_qa_is_refused_by_name(self):
         self.stamp_suite()
         self.clean_task(7)
         self.row("build", task=8)
         self.row("review", "clean", "t", task=8)  # no qa
-        problems = hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a", "T8 | b"))
+        problems = self.pr_problems("T7 | a", "T8 | b")
         self.assertEqual(len(problems), 1)
         self.assertIn("T8", problems[0])
         self.assertIn("no qa verdict", problems[0])
-        self.assertEqual(hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a")), [])
+        self.assertEqual(self.pr_problems("T7 | a"), [])
 
     def test_a_later_blockers_verdict_or_an_authors_own_verdict_does_not_pass(self):
         self.stamp_suite()
         self.clean_task(8)
         self.row("review", "blockers", "t", task=8)
-        problems = hwgates.pr_problems(self.conn, self.tree, self.commits("T8 | b"))
+        problems = self.pr_problems("T8 | b")
         self.assertEqual(len(problems), 1)
         self.assertIn("review of T8 is not clean", problems[0])
         self.row("review", "clean", "t", task=8)  # a later clean round clears it
-        self.assertEqual(hwgates.pr_problems(self.conn, self.tree, self.commits("T8 | b")), [])
+        self.assertEqual(self.pr_problems("T8 | b"), [])
         self.row("review", "clean", "t", core_start="u", task=8)  # a review that changed the code is its author
-        self.assertIn("review of T8 is not clean", hwgates.pr_problems(self.conn, self.tree, self.commits("T8 | b"))[0])
+        self.assertIn("review of T8 is not clean", self.pr_problems("T8 | b")[0])
 
     def test_a_commit_naming_no_task_is_not_a_problem(self):
         self.stamp_suite()
         self.clean_task(7)
-        self.assertEqual(hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a", "Fix a typo", "no-ticket | b")), [])
+        self.assertEqual(self.pr_problems("T7 | a", "Fix a typo", "no-ticket | b"), [])
 
     def test_a_task_without_qa_is_still_refused_beside_commits_naming_no_task(self):
         self.stamp_suite()
         self.clean_task(7)
         self.row("build", task=8)
         self.row("review", "clean", "t", task=8)  # no qa
-        problems = hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a", "Fix a typo", "T8 | b"))
+        problems = self.pr_problems("T7 | a", "Fix a typo", "T8 | b")
         self.assertEqual(len(problems), 1)
         self.assertIn("T8: no qa verdict", problems[0])
 
     def test_every_problem_is_listed_at_once(self):
-        problems = hwgates.pr_problems(self.conn, self.tree, self.commits("T7 | a", "Fix a typo"))
+        problems = self.pr_problems("T7 | a", "Fix a typo")
         self.assertEqual(len(problems), 3)  # the suite, T7's review and its qa; the typo's commit is none
 
     def test_the_users_override_passes_and_is_logged_and_a_workers_does_not(self):

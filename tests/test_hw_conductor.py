@@ -668,10 +668,13 @@ class AutomaticMergeTests(ConductorCase):
         path = self.profile / "config" / "settings.json"
         path.write_text(json.dumps(json.loads(path.read_text()) | values if path.exists() else values))
 
+    def head(self):
+        return hwlib.git(self.worktree, "rev-parse", "HEAD").stdout.strip()
+
     def verdict(self, hat, verdict="clean", base="main", suite=True):
         tree = hwlib.core_tree(self.worktree)
         if suite:
-            stamp_suite(tree)  # a merge into Herdwright's checkout needs the suite stamp too
+            stamp_suite(tree, self.head())  # a merge into Herdwright's checkout needs the suite stamp too
         cur = self.conn.execute(
             "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,hat,verdict,verdict_tree,core_start,created_at,updated_at) "
             "VALUES (20,'api',?,?,?,?,'finished',?,?,?,?,'x','x')",
@@ -702,7 +705,7 @@ class AutomaticMergeTests(ConductorCase):
         cli = self.cli()
         self.assertEqual(self.tick(cli), [])  # the board already shows the clean, unmerged state
         self.assertEqual((self.merges(cli), self.sync.calls), ([], []))
-        stamp_suite(hwlib.core_tree(self.worktree))  # qa ran `bin/hw gate suite` on it, then finished
+        stamp_suite(hwlib.core_tree(self.worktree), self.head())  # qa ran `bin/hw gate suite` on it, then finished
         self.verdict("qa")
         cli = self.cli()
         self.assertEqual(self.tick(cli), [])

@@ -42,4 +42,4 @@ Anything a script or hook can enforce is code, not a line here.
   `gh pr view --json reviews`. No raw REST calls. Relay the user's OK to post with
   `bin/hw relay-post` (their words verbatim plus the exact action).
 - **Review and QA of gated work go to their own sessions** (`spawn … hat=review|qa`); a session that changed the code gives no
-  verdict. Verdicts are about the code outside `profile/`, so a later profile-only commit keeps them. Never turn the gate off to publish.
+  verdict. Verdicts are about the code outside `profile/` and the plan files under `ai-workspace/changes/`, so a later commit of only those keeps them. Never turn the gate off to publish.

@@ -420,16 +420,24 @@ Checked by: `tests/test_hw_assign.py: FourStepTests`
 Rule: a core PR is opened only when the full suite passed on the head's code and every task in its commits has a clean
 review and QA by non-authors; a merge into a Herdwright checkout needs the suite record too, a push never does. A PR from
 `main` has a tree no verdict names (core reaches it by cherry-picks), so the check is the commits' tasks (`T<n> | `), not the tree; a commit that names no task is ignored (T490).
-Lives in: `bin/lib/hwgates.py: suite_stamp, suite_problem, merge_problems(suite=), carried_problems, pr_problems, gate_reason(pr=),
-pr_gate_reason` — the rules; `bin/lib/hw/sessions.py: cmd_gate, gate_suite, cmd_merge` — `gate check --suite|--pr --base`, `gate
-suite` (runs the suite in a clean checkout, writes `<profile>/.cache/suite-passed/<core tree>`), `merge`; `hooks/reference-transaction`
-and `bin/lib/hwconductor.py: clean_unmerged` — merges ask for it; `bin/hw-pr: cmd_create` — opens the PR; `bin/lib/hwdeny.py` —
+Rule (T527): a pass counts once per code. "The code" (`bin/lib/hwlib.py: core_tree`, for verdicts too) leaves out
+`profile/` in a Herdwright checkout and, anywhere, `PLAN_FILE_KINDS` under `CHANGE_FOLDERS`. The gate and the merge
+compare the code only; the runner alone refuses to reuse a pass made with other tools (`hwgates.SUITE_TOOLS`).
+A test that reads the content of a change folder must have its check made by `hwgates.plan_file_problem`, which scans
+the lines added there since the run (today: the secret scan of `test_hw_worker_skills.py: OwnDiffTests`).
+Lives in: `tests/run_parallel.py: run_recorded, reused, run_and_record` — the only writer of a record (per-code lock, `--rerun`);
+`bin/lib/hwgates.py: suite_tools, suite_record, record_suite, plan_file_problem, suite_problem, relied_on,
+merge_problems(suite=, at=), carried_problems, pr_problems, gate_reason(pr=), pr_gate_reason` — the rules;
+`bin/lib/hw/sessions.py: cmd_gate, gate_suite, cmd_merge` — `gate check --suite|--pr --base`, `gate suite` (runs this
+checkout's runner in the target's `tests/`), `merge`; `hooks/reference-transaction` and
+`bin/lib/hwconductor.py: clean_unmerged` — merges ask for it; `bin/hw-pr: cmd_create` — opens the PR; `bin/lib/hwdeny.py` —
 a build's `gh pr create` passes `pr=True`; `bin/hw-pretool: commands_problem` — the coordinator's refusal;
 `templates/hats/qa/hat.md` — QA runs `gate suite` in its scratch clone (`bin/lib/hwlib.py: is_herdwright_checkout`).
-Find all: `grep -rn "suite_stamp\|suite_problem\|pr_problems\|--suite" bin hooks templates`
-Checked by: `tests/test_hw_gates.py: SuiteStampTests, PullRequestGateTests, MergeGateTests, HwCheckoutMergeTests, MergeHookTests,
-MergeHookEndToEndTests`, `tests/test_hw_pr.py: CreateTests`, `tests/test_hw_deny.py`, `tests/test_hw_pretool.py`,
-`tests/test_hooks.py: ReferenceTransaction`, `tests/test_hw_conductor.py: AutomaticMergeTests` (their stamp: `tests/_stamp.py`)
+Find all: `grep -rn "suite_record\|suite_problem\|pr_problems\|--suite\|core_tree" bin hooks templates tests/run_parallel.py`
+Checked by: `tests/test_run_parallel.py: SuiteRecordTests`, `tests/test_hw_gates.py: SuiteStampTests, PullRequestGateTests,
+MergeGateTests, HwCheckoutMergeTests, CoreTreeTests, MergeHookTests, MergeHookEndToEndTests`,
+`tests/test_hw_pr.py: CreateTests`, `tests/test_hw_deny.py`, `tests/test_hw_pretool.py`,
+`tests/test_hooks.py: ReferenceTransaction`, `tests/test_hw_conductor.py: AutomaticMergeTests` (their record: `tests/_stamp.py`)
 
 ## Saved profiles of older releases (T478)
 Rule: every change opens a profile and database made by an older release without losing or breaking anything.
