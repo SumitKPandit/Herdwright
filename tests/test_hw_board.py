@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-import _load  # noqa: F401  (drops a worker session's HW_* variables; puts bin/lib on sys.path)
+import _load  # (drops a worker session's HW_* variables; puts bin/lib on sys.path)
 
 import hwlib
 from test_hw_tokens import ONE, ONE_FIGURE, assistant
@@ -54,6 +54,7 @@ class BoardCase(unittest.TestCase):
         self.output = io.StringIO()
         self.enterContext(contextlib.redirect_stdout(self.output))
         self.enterContext(contextlib.redirect_stderr(self.output))
+        _load.keep_warnings_out(self)
         self.conn = self.z.db()
         self.addCleanup(self.conn.close)
 
