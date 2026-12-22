@@ -57,7 +57,7 @@ SCREEN = {
     "footer": ["  ┃", "  ┃", "  ┃", "  ┃  Build auto · Fake Model Fake Provider · low", "  ╹" + "▀" * 40, "  /…/work  shift+tab agents  ctrl+p commands"],
 }
 ONE_SHELL_CALL = re.compile(r"Call the shell tool exactly once with exactly this command: (.+)")
-PLUGIN_PROGRAM = re.compile(r"spawnSync\((\"(?:[^\"\\]|\\.)*\")")
+PLUGIN_PROGRAM = re.compile(r"spawnSync\((\"(?:[^\"\\]|\\.)*\"), \[\]")  # a guard's: it gets the call on stdin, no arguments
 PLUGIN_ENV = re.compile(r"^const ENV = (\{.*\});$", re.M)
 
 
