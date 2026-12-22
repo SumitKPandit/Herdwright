@@ -6,6 +6,7 @@ means stays with the caller. `run` is unbounded, as bin/hw ran herdr before; rea
 hang on go through hwlib.run_bounded with the limit they had.
 """
 
+import json
 import subprocess
 
 import hwlib

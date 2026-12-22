@@ -28,11 +28,6 @@ import time
 import unittest
 import uuid
 from pathlib import Path
-from unittest.mock import patch
-
-import _load  # noqa: F401  (puts bin/lib on sys.path, drops a worker's HW_* variables)
-
-import hwrunner
 
 HOME = Path(__file__).resolve().parents[1]
 HEADING = "Watcher events for Herdwright"
@@ -64,9 +59,16 @@ class WatcherSmoke(unittest.TestCase):
         transcripts = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
         self.transcripts = transcripts / re.sub(r"[^A-Za-z0-9]", "-", str(self.project))
         self.addCleanup(shutil.rmtree, self.transcripts, True)
+        with (self.root / "herdr.log").open("w") as log:  # herdr's server of this session, in a process group of its own
+            server = subprocess.Popen(
+                [*self.herdr_cmd, "server"], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=clean_env()
+            )
+        self.addCleanup(server.wait, 30)  # runs after stop_everything, which stops the session
         self.addCleanup(self.stop_everything)
-        with patch.dict(os.environ, clean_env(), clear=True):
-            hwrunner.start_server(self.root / "herdr.log", herdr=self.herdr_cmd)
+        deadline = time.monotonic() + 30
+        while self.herdr("workspace", "list").returncode:
+            self.assertLess(time.monotonic(), deadline, f"herdr's server did not answer: {(self.root / 'herdr.log').read_text()}")
+            time.sleep(0.2)
 
     def hooks(self):
         """The project's settings: this checkout's hooks, without the manual and start files (tokens, and not under test)."""
