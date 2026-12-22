@@ -463,8 +463,9 @@ def cmd_spawn(args):
     runtime = kv.get("runtime") or install_runtime()
     if runtime not in RUNTIMES:
         die(f"runtime={runtime} is not supported: {' or '.join(RUNTIMES)}")
-    if runtime == "opencode" and "effort" in kv:
-        die("runtime=opencode takes no effort=: set \"variant\" in the profile's config/opencode.json")
+    adapter = hwagents.AGENTS[runtime]
+    if adapter.NO_EFFORT and "effort" in kv:
+        die(adapter.NO_EFFORT)
     try:
         hat_kind = emp.load_manifest(hat)["kind"]  # an unknown hat is refused before it names a lock file
     except emp.HatError as e:
@@ -487,20 +488,16 @@ def cmd_spawn(args):
     except (hwgates.Refused, emp.HatError) as e:
         die(f"refused: {e}")
     kind = kv.get("kind") or t["worktype"]
-    if hat_kind in (runtime_config("claude").get("effort_by_kind") or {}) and "kind" not in kv:
+    if hat_kind in (runtime_config(hwagents.DEFAULT.KEY).get("effort_by_kind") or {}) and "kind" not in kv:
         kind = hat_kind  # the hat's own kind, when claude.json has an effort for it
     queue_args = [str(tid), *(f"{k}={brief if k == 'brief' else v}" for k, v in kv.items())]
     require_capacity(conn, tid, runtime, hat, queue_args)
-    if runtime == "claude":
-        model, effort = pick_model(kind, hat)
-    else:  # claude.json names Claude models and efforts: an OpenCode worker's model and variant are in opencode.json
-        opencode = step_choice("opencode", hat)
-        model, effort = opencode.get("model"), opencode.get("variant")  # `effort` carries the variant
+    model, effort = pick_model(kind, hat, runtime)  # `effort` carries a variant where the runtime has one
     config_name = MODEL_CONFIG[runtime][0].name
     model_why = (
         config_name + (f", step {hat}" if step_own_choice(runtime, hat) else "")
         if model or effort
-        else f"nothing set in {config_name}: Claude Code's own default"
+        else f"nothing set in {config_name}: {adapter.TITLE}'s own default"
     )
     if "model" in kv:
         model, model_why = kv["model"], "given to spawn"
@@ -509,8 +506,8 @@ def cmd_spawn(args):
     for key, value in (("model", model), ("effort", effort)):  # an OpenCode variant is the model's own word
         if value is not None and (problem := model_problem(runtime, key, value)):
             die(problem)
-    if runtime == "opencode" and not model:
-        die(NO_OPENCODE_MODEL)
+    if adapter.NO_MODEL and not model:
+        die(adapter.NO_MODEL)
 
     sid = reserve_session_number(conn)  # the session's env names it; taken only by a spawn that goes ahead
     plan = session_plan_path(hat, tid, sid, kv["repo"], brief, place)

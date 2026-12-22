@@ -95,7 +95,7 @@ def cmd_paths(args):
                 "status": str(STATUS_PATH),
                 "projects": str(PROJECTS_PATH),
                 "briefs": str(PROFILE_DIR / "briefs"),
-                "claude": str(CLAUDE_CONFIG_PATH),
+                hwagents.DEFAULT.KEY: str(MODEL_CONFIG[hwagents.DEFAULT.KEY][0]),
             },
             indent=2,
         )

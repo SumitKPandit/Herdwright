@@ -32,18 +32,16 @@ def install_runtime():
     configured = hwlib.settings().get("runtime")
     if configured and configured not in RUNTIMES:
         die(f"\"runtime\": \"{configured}\" in {PROFILE_DIR / 'config' / 'settings.json'} is not one of {', '.join(RUNTIMES)}")
-    return configured or ("opencode" if shutil.which("opencode") and not shutil.which("claude") else "claude")
+    if configured:
+        return configured
+    return next((runtime for runtime in RUNTIMES if shutil.which(runtime)), hwagents.DEFAULT.KEY)
 
 
 def model_problem(runtime, key, value):
     """Why `value` cannot be a runtime's model, effort or variant, or None."""
     if not isinstance(value, str) or not value or re.search(r"\s", value):
         return f"the {key} is a word, not {value!r}"
-    if runtime == "claude" and key == "effort" and value not in EFFORTS:
-        return f"'{value}' is not an effort of Claude Code: {', '.join(EFFORTS)}"
-    if runtime == "opencode" and key == "model" and not OPENCODE_MODEL.fullmatch(value):
-        return f"an OpenCode model is written provider/model, not '{value}'"
-    return None
+    return hwagents.AGENTS[runtime].model_problem(key, value)
 
 
 def model_choice(runtime):
@@ -73,18 +71,11 @@ def step_choice(runtime, step):
     return model_choice(runtime) | step_own_choice(runtime, step)
 
 
-def pick_model(kind, step=None):
-    """(model, effort) for a new Claude Code session, None for what is not set. What the user set for its step wins.
-    Else claude.json's model, and its effort for this kind of work (effort_by_kind), never above claude.json's
-    effort, which is the ceiling when it is set."""
-    cfg = runtime_config("claude")
-    chosen = model_choice("claude")
-    own = step_own_choice("claude", step) if step else {}
-    cap = chosen.get("effort")
-    effort = (cfg.get("effort_by_kind") or {}).get(kind or "") or cap
-    if effort in EFFORTS and cap and EFFORTS.index(effort) > EFFORTS.index(cap):
-        effort = cap
-    return own.get("model") or chosen.get("model"), own.get("effort") or effort
+def pick_model(kind, step=None, runtime=None):
+    """(model, effort or variant) for a new session, None for what is not set (the runtime's adapter says how)."""
+    runtime = runtime or hwagents.DEFAULT.KEY
+    own = step_own_choice(runtime, step) if step else {}
+    return hwagents.AGENTS[runtime].pick_model(runtime_config(runtime), model_choice(runtime), own, kind)
 
 
 def running_count(conn, runtime):

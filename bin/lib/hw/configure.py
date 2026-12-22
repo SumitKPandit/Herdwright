@@ -24,7 +24,7 @@ def configure_report(runtime):
     path, keys = MODEL_CONFIG[runtime]
     chosen, cap = model_choice(runtime), runtime_config(runtime).get("max_running")
     lines = [f"runtime       {runtime} ({RUNTIME_NAMES[runtime]})"]
-    lines += [f"{key:<13} {chosen.get(key) or MODEL_UNSET[runtime][key]}" for key in keys]
+    lines += [f"{key:<13} {chosen.get(key) or hwagents.AGENTS[runtime].UNSET[key]}" for key in keys]
     lines += [f"step {step:<8} {choice}" for step, choice in step_choices(runtime)]
     lines.append(
         "max sessions  "
@@ -43,13 +43,14 @@ def go_aheads_line():
 
 def store_step(runtime, step, values):
     """Set or clear (None) a step's own model, effort or variant; a step with nothing left is dropped. The coordinator's
-    choice on Claude Code also goes where its `claude` reads it."""
+    choice also goes where an agent the user starts reads it."""
     steps = dict(runtime_config(runtime).get("steps") or {})
     own = {key: value for key, value in ((steps.get(step) or {}) | values).items() if value is not None}
     steps = {name: choice for name, choice in (steps | {step: own}).items() if choice}
     store_config(MODEL_CONFIG[runtime][0], {"steps": steps or None})
-    if runtime == "claude" and step == COORDINATOR:
-        store_config(COORDINATOR_CLAUDE_SETTINGS, {CLAUDE_SETTING[key]: value for key, value in values.items()})
+    adapter = hwagents.AGENTS[runtime]
+    if step == COORDINATOR and adapter.COORDINATOR_SETTINGS:
+        store_config(adapter.COORDINATOR_SETTINGS, adapter.coordinator_settings(values))
 
 
 def cmd_configure(args):
@@ -70,6 +71,7 @@ def cmd_configure(args):
     approval is on; --core-sync-after-merge off stops it carrying the merged core commits to the local main.
     --clear <key> (model, effort, variant, max-sessions) removes a choice. Prints what now holds."""
     runtime = install_runtime()
+    adapter = hwagents.AGENTS[runtime]
     path, keys = MODEL_CONFIG[runtime]
     values, step, approval, go_aheads = {}, None, None, {}
     while args:
@@ -120,11 +122,8 @@ def cmd_configure(args):
         die(f"--{next(o for o, (k, _) in GO_AHEADS.items() if k in go_aheads)} holds for every task: it is not a step's (leave --step out)")
     if step and not values:
         die(f"--step {step} needs what to set or clear for it: --{', --'.join(keys)} or --clear <key>")
-    if runtime == "claude" and step == COORDINATOR and values.get("effort") == SESSION_ONLY_EFFORT:
-        die(
-            f"Claude Code keeps the effort '{SESSION_ONLY_EFFORT}' for one session only, never as a setting: "
-            f"start the coordinator with `claude --effort {SESSION_ONLY_EFFORT}`, or set a lower one here"
-        )
+    if step == COORDINATOR and (problem := adapter.coordinator_problem(values)):
+        die(problem)
     if values or approval or go_aheads:
         require_profile()
     if go_aheads:
@@ -132,16 +131,16 @@ def cmd_configure(args):
     if approval:
         store_config(PROFILE_DIR / "config" / "settings.json", {"plan_approval": PLAN_APPROVAL[approval]})
     if step:
-        if runtime == "opencode" and "model" not in values and "variant" in values and not step_choice(runtime, step).get("model"):
-            die(NO_OPENCODE_MODEL)
+        if adapter.NO_MODEL and "model" not in values and not step_choice(runtime, step).get("model"):
+            die(adapter.NO_MODEL)
         store_step(runtime, step, values)
     elif values:
         if "max-sessions" in values:
             values["max_running"] = values.pop("max-sessions")
-        if runtime == "opencode" and "model" in values and values["model"] is None:
-            die("OpenCode needs a model: set another one with --model <provider/model> instead of clearing it")
-        if runtime == "opencode" and values.keys() & {"model", "variant"} and not (runtime_config(runtime) | values).get("model"):
-            die(NO_OPENCODE_MODEL)
+        if adapter.NO_MODEL and "model" in values and values["model"] is None:
+            die(f"{adapter.TITLE} needs a model: set another one with --model <provider/model> instead of clearing it")
+        if adapter.NO_MODEL and values.keys() & set(keys) and not (runtime_config(runtime) | values).get("model"):
+            die(adapter.NO_MODEL)
         store_config(path, values)
     print("\n".join(configure_report(runtime) + ([COORDINATOR_NOTE] if step == COORDINATOR else [])))
 
@@ -258,7 +257,7 @@ def cmd_start(args, from_hook=False):
     chosen, cap = model_choice(runtime), runtime_config(runtime).get("max_running")
     out.append(
         "workers: "
-        + (", ".join(f"{key} {value}" for key, value in chosen.items()) or NOTHING_SET[runtime])
+        + (", ".join(f"{key} {value}" for key, value in chosen.items()) or hwagents.AGENTS[runtime].NOTHING_SET)
         + (f" · at most {cap} sessions open" if cap is not None else " · no session limit")
         + " (change: bin/hw configure)"
     )

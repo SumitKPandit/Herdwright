@@ -10,8 +10,6 @@ PROJECTS_PATH = PROFILE_DIR / "config" / "projects.json"
 CORE_WORKER_RULES = HW_HOME / "templates" / "worker-rules.md"
 PROFILE_RULES = PROFILE_DIR / "rules.md"
 LOCK_PATH = PROFILE_DIR / ".cache" / "hw.lock"
-CLAUDE_CONFIG_PATH = PROFILE_DIR / "config" / "claude.json"
-OPENCODE_CONFIG_PATH = PROFILE_DIR / "config" / "opencode.json"
 # the three files the watcher kept before the database did: imported once (import_watcher_files)
 WAKE_QUEUE_PATH = PROFILE_DIR / ".cache" / "wake-queue.json"
 WATCH_STATE_PATH = PROFILE_DIR / ".cache" / "watch-state.json"
@@ -23,88 +21,22 @@ AWAKE_PROBLEM_PATH = PROFILE_DIR / ".cache" / "awake-problem"  # why the keeper 
 CLOSED_WORK_STAMP_PATH = PROFILE_DIR / ".cache" / "closed-work-check.stamp"  # the day the closed-work check last started
 ARM_STAMP_PATH = PROFILE_DIR / ".cache" / "hook-arm.stamp"  # touched by the Stop hook's arm step on every firing
 
-RUNTIMES = ("claude", "opencode")  # an install runs on one of them, Herdwright and its workers alike: install_runtime()
-RUNTIME_NAMES = {"claude": "Claude Code", "opencode": "OpenCode"}
-# Claude Code workers: the model, effort ceiling and capacity live in <profile>/config/claude.json.
-EFFORTS = hwlib.EFFORTS
-# What the user may choose per runtime: the profile's file and its two keys. Herdwright ships no value for either
-# and never fills one in: a key that is not set is not passed (model_choice()). Claude Code then runs the user's own
-# default; OpenCode's server would pick a model of its own, so there a model must be chosen once (choose_opencode_model()).
-# The user changes them by telling the assistant, who stores them with `bin/hw configure`.
-MODEL_CONFIG = {"claude": (CLAUDE_CONFIG_PATH, ("model", "effort")), "opencode": (OPENCODE_CONFIG_PATH, ("model", "variant"))}
-# The four steps of a task, each a hat, and the coordinator: the user may set a model and an effort or variant for
-# each (`configure --step`), kept under "steps" in the runtime's config file. What a step lacks falls back to what is
-# set for every session.
+RUNTIMES = tuple(hwagents.AGENTS)  # an install runs on one of them, Herdwright and its workers alike: install_runtime()
+RUNTIME_NAMES = {key: adapter.TITLE for key, adapter in hwagents.AGENTS.items()}
+# What the user may choose per runtime: the profile's file (with its capacity) and its two keys. Herdwright ships no
+# value for either and never fills one in: a key that is not set is not passed (model_choice()). Claude Code then runs
+# the user's own default; OpenCode's server would pick a model of its own, so there a model must be chosen once
+# (choose_coordinator_model()). The user changes them by telling the assistant, who stores them with `bin/hw configure`.
+MODEL_CONFIG = {key: (PROFILE_DIR / "config" / f"{key}.json", adapter.CHOICES) for key, adapter in hwagents.AGENTS.items()}
 STEPS = ("plan", "build", "qa", "review", "analyst", "coordinator")
 COORDINATOR = STEPS[-1]
-# Claude Code's coordinator is the `claude` the user starts in Herdwright's home: its own choice reaches it through
-# the project's local settings, which Claude Code reads at start. `max` is an effort of one session there, never a setting.
-COORDINATOR_CLAUDE_SETTINGS = HW_HOME / ".claude" / "settings.local.json"
-CLAUDE_SETTING = {"model": "model", "effort": "effortLevel"}
-SESSION_ONLY_EFFORT = "max"
-OPENCODE_MODEL = re.compile(r"[^/\s]+/\S+")  # provider/model
 PROFILE_TEMPLATE = HW_HOME / "profile.template"
-# Claude Code started with no model runs the user's own default. OpenCode does not: see choose_opencode_model().
-# What applies to a choice the user has not made, per runtime: `configure` shows it per key, `start` in one line.
-MODEL_UNSET = {
-    "claude": {"model": "not set: Claude Code's own default applies", "effort": "not set: Claude Code's own default applies"},
-    "opencode": {"model": "NOT SET: `bin/hw coordinator` asks for it, or --model <provider/model>", "variant": "not set: the model's default variant applies"},
-}
-NOTHING_SET = {
-    "claude": "model and effort are Claude Code's own defaults",
-    "opencode": "model NOT SET: `bin/hw coordinator` asks for it, or `bin/hw configure --model <provider/model>`",
-}
-NO_OPENCODE_MODEL = (
-    "no model is set for OpenCode (config/opencode.json), and a session created without one runs whatever "
-    "OpenCode's server picks, not the user's choice. Ask the user which model to use, then "
-    "`bin/hw configure --model <provider/model>` (`bin/hw coordinator` asks for it when none is set)."
-)
-# Dialogs Claude Code can show before its first prompt, in the order it shows them.
-# Claude Code documents no flag or setting that answers either one in advance (code.claude.com/docs/en/memory and
-# /cli-reference, read 2026-11-11; dialogs observed on v2.1.322), so spawn answers them with key presses.
-# - Folder trust: Herdwright created the worktree from a configured repo, so it accepts ("No, exit" is preselected).
-# - External imports: a CLAUDE.md, here or in a parent folder, imports a file from outside the worktree. Herdwright declines
-#   ("No, disable external imports" is preselected): the worktree's own instructions and their imports still load, only
-#   files outside it are refused, so a folder the user never delegated cannot instruct the worker.
-StartDialog = namedtuple("StartDialog", "name text keys note")  # text: what the screen shows; keys: the answer
-START_DIALOGS = [
-    StartDialog("folder trust", "Yes, I trust this folder", ["down", "enter"], "accepted"),
-    StartDialog(
-        "external CLAUDE.md imports", "No, disable external imports", ["enter"], "declined: instructions imported from outside the worktree are not loaded"
-    ),
-    # the one folder a worker is started with besides its worktree (claude_launch: --add-dir): a profile outside
-    # Herdwright's home ($HW_PROFILE_DIR) is not covered by the trust of that home
-    StartDialog("profile folder", "Yes, add it", ["down", "enter"], "accepted: the worker reads its brief and rules there"),
-    # asked by `--resume` of a large or old session, when a restarted worker is started again; the second option
-    StartDialog("resume question", "Resume full session as-is", ["down", "enter"], "the whole conversation is kept"),
-    # folder trust as Claude Code words it for a repository new to it
-    StartDialog("folder trust", "Yes, I trust this repository", ["down", "enter"], "accepted"),
-]
 # `claude --resume` of a conversation it cannot find looks ready for a moment, then exits (seen: about 1 s after herdr's idle)
 RESTART_SETTLE_SECONDS = 10
-INPUT_BOX_FOOTER = "shift+tab to cycle"  # under Claude Code's input box, which is not drawn while a dialog is up
-# e.g. "You've hit your session limit · resets 3pm", "Usage limit reached · continuing automatically at …"
-LIMIT_PATTERNS = [r"hit your \w+ limit", r"usage limit reached", r"limit reached\b.*\breset"]
-# OpenCode V2 workers (`spawn runtime=opencode`), observed on v2.2.7. Each worker has its own server (`opencode serve`),
-# because only a server started with the worker's OPENCODE_CONFIG_DIR loads its deny plugin and rules, and a `--standalone`
-# TUI opens no port spawn could reach. The server is a background job of the worker's pane: OpenCode runs the worker's
-# shell commands in the server, and a hat session is known by the pane that hosts its processes (hwemployee.process_pane).
-# The TUI takes no model flag, so spawn creates the session through the server's API with the model and variant from
-# <profile>/config/opencode.json and attaches the TUI to it. The TUI showed no dialog at start.
-OPENCODE_START_TIMEOUT_MS = 180000
-OPENCODE_SERVER_SECONDS = 60  # for the server to answer after `opencode serve`
-OPENCODE_CANARY_SECONDS = 180  # for the one model turn that makes the canary call
 # The coordinator on OpenCode (`bin/hw coordinator`): its own server too, so the canary runs in the very server and
 # session Herdwright then works in, and the watcher has an address to wake it at. The session's shell commands carry
 # COORDINATOR_ENV, the path of the record `start` checks before it lets the session act as Herdwright.
 COORDINATOR_ENV = "HW_COORDINATOR"
-# The repository section of the worker rules names Claude Code's files; this says what OpenCode reads instead.
-OPENCODE_RULES_NOTE = """## You run on OpenCode
-
-Where these rules name `CLAUDE.md`, `.claude/rules` or Claude Code settings: OpenCode reads the repository's `AGENTS.md`
-files and its skills (`.opencode/skills`, `.claude/skills`) instead, and does not read `CLAUDE.md`.
-"""
-
 TASK_STATES = ["intake", "active", "waiting_user", "in_review", "pr_open", "parked", "done", "cancelled"]
 SESSION_STATES = ["running", "waiting_user", "finished", "failed", "closed"]  # failed: never briefed (start checks)
 OPEN_TASK_STATES = ["intake", "active", "waiting_user", "in_review", "pr_open", "parked"]
@@ -145,7 +77,6 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS reserved_session_numbers (id INTEGER PRIMARY KEY);  -- reserve_session_number
 CREATE TABLE IF NOT EXISTS questions (
   id INTEGER PRIMARY KEY,
   task_id INTEGER REFERENCES tasks(id),
@@ -255,7 +186,7 @@ def cmd_first_run(args):
         hwlib.git(HW_HOME, "add", "--", str(PROFILE_DIR))
         r = hwlib.git(HW_HOME, "commit", "-q", "-m", f"Start the profile of {name}")
         kept = "committed there and not pushed" if r.returncode == 0 else f"NOT COMMITTED ({r.stderr.strip()}): commit it by hand"
-    nxt = "tell the user to quit and run `bin/hw coordinator` again" if install_runtime() == "opencode" else "run `bin/hw start`"
+    nxt = "tell the user to quit and run `bin/hw coordinator` again" if served_adapter() else "run `bin/hw start`"
     print(f"profile made at {PROFILE_DIR} on branch {branch}, {kept}.\nNext: {nxt}, then ask the user for a first task.")
 
 
@@ -270,13 +201,6 @@ OLD_VARIABLES = "ZED_"
 
 
 OLD_PROFILE_VARIABLE = OLD_VARIABLES + "PROFILE_DIR"
-
-
-def non_interactive():
-    """Whether Claude Code runs this session with nobody attending (`claude -p`, the SDK): it names its entry point
-    `sdk-…` then and `cli` in a terminal (seen on 2.1.328; not in its documentation, so without the variable a
-    session counts as attended, as it did before)."""
-    return os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk")
 
 
 def old_variables_note():
@@ -415,44 +339,31 @@ def db(factory=sqlite3.Connection):
     if not (ignore := DB_PATH.parent / ".gitignore").exists():  # git keeps none of what a program writes here (T536)
         ignore.write_text("*\n")
     hwlib.refuse_missing_database(DB_PATH)
-    with open(DB_PATH.with_name("setup.lock"), "a") as setup:
-        fcntl.flock(setup, fcntl.LOCK_EX)  # one process at a time creates and migrates: a column is looked for, then added
-        conn = sqlite3.connect(DB_PATH, timeout=DB_WAIT_SECONDS, factory=factory)
-        conn.row_factory = sqlite3.Row
-        conn.executescript(SCHEMA)
-        task_cols = [r["name"] for r in conn.execute("PRAGMA table_info(tasks)")]
-        if "jira" in task_cols and "ticket" not in task_cols:  # the ticket id was once stored under one tracker's name
-            conn.execute("ALTER TABLE tasks RENAME COLUMN jira TO ticket")
-        cols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)")]
-        # migrate DBs created before these columns existed
-        for col, decl in [
-            ("external", "INTEGER NOT NULL DEFAULT 0"),
-            ("model", "TEXT"),
-            ("effort", "TEXT"),
-            ("brief", "TEXT"),
-            ("pr_state", "TEXT"),
-            ("scratch", "TEXT"),
-            ("pr_seen", "TEXT"),
-            ("summary", "TEXT"),
-        ]:
-            if col not in cols:
-                conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {decl}")
-        hwlib.ensure_session_schema(conn)
-        conn.commit()  # what a migration wrote: the caller starts with no write open
+    conn = sqlite3.connect(DB_PATH, timeout=DB_WAIT_SECONDS, factory=factory)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA)
+    task_cols = [r["name"] for r in conn.execute("PRAGMA table_info(tasks)")]
+    if "jira" in task_cols and "ticket" not in task_cols:  # the ticket id was once stored under one tracker's name
+        conn.execute("ALTER TABLE tasks RENAME COLUMN jira TO ticket")
+    cols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)")]
+    # migrate DBs created before these columns existed
+    for col, decl in [
+        ("external", "INTEGER NOT NULL DEFAULT 0"),
+        ("model", "TEXT"),
+        ("effort", "TEXT"),
+        ("brief", "TEXT"),
+        ("pr_state", "TEXT"),
+        ("scratch", "TEXT"),
+        ("pr_seen", "TEXT"),
+        ("summary", "TEXT"),
+    ]:
+        if col not in cols:
+            conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {decl}")
+    hwlib.ensure_session_schema(conn)
+    conn.commit()  # what a migration wrote: the caller starts with no write open
     import_watcher_files(conn)
     import_record_files(conn)  # after: it needs how far the old watcher had read
     return conn
-
-
-def reserve_session_number(conn):
-    """The next session number, taken for good: one write reads it and records it, so two spawns at once get two. A spawn
-    writes its session's row only once the agent is up, and one that fails leaves its number unused."""
-    sid = conn.execute(
-        "INSERT INTO reserved_session_numbers(id) SELECT MAX(COALESCE((SELECT MAX(id) FROM sessions), 0), "
-        "COALESCE((SELECT MAX(id) FROM reserved_session_numbers), 0)) + 1"
-    ).lastrowid
-    conn.commit()
-    return sid
 
 
 def import_once(conn, paths, insert):

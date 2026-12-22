@@ -36,8 +36,9 @@ def me():
     """Identity of the Claude Code (or OpenCode) session running this command (falls back to the parent shell). Inside herdr
     the pane's session wins over the env var (see pane_session)."""
     pane = os.environ.get("HERDR_PANE_ID")
-    session = pane_session(pane) or os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("OPENCODE_SESSION_ID")
-    pid = os.environ.get("CLAUDE_PID", "") or os.environ.get("OPENCODE_PID", "")
+    agents = hwagents.AGENTS.values()
+    session = pane_session(pane) or next((v for a in agents if (v := os.environ.get(a.SESSION_ENV))), None)
+    pid = next((v for a in agents if (v := os.environ.get(a.PID_ENV))), "")
     return {"pane": pane, "agent_session": session, "pid": int(pid) if pid.isdigit() else os.getppid()}
 
 

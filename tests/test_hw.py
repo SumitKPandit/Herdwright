@@ -79,8 +79,9 @@ class HwTests(unittest.TestCase):
         _load.keep_warnings_out(self)
 
     def config(self, data):
-        self.z.CLAUDE_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        self.z.CLAUDE_CONFIG_PATH.write_text(json.dumps(data))
+        path = self.z.MODEL_CONFIG["claude"][0]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data))
 
     def test_a_patch_on_the_loaded_hw_reaches_every_command_group(self):
         """bin/hw's parts share its one namespace, so a test patch by name reaches commands defined in any part."""

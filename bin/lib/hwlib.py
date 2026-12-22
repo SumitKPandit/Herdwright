@@ -86,7 +86,6 @@ def settings():
     return read_json(PROFILE_DIR / "config" / "settings.json", {}) or {}
 
 
-EFFORTS = ["low", "medium", "high", "xhigh", "max"]  # the efforts of Claude Code
 DEFAULT_ASSISTANT_NAME = "Herdwright"
 
 

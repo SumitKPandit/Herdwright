@@ -200,7 +200,7 @@ def coordinator_kit():
     opencode = step_choice("opencode", COORDINATOR)
     model, variant = opencode.get("model"), opencode.get("variant")
     if not model:
-        die(NO_OPENCODE_MODEL)
+        die(hwopencode.NO_MODEL)
     # the root model keeps no variant: the agent's model carries it
     chosen = {"model": model} | ({"agents": {"build": {"model": f"{model}#{variant}"}}} if variant else {})
     (config_dir / "opencode.json").write_text(
@@ -405,7 +405,7 @@ def opencode_last_model():
         variant = (data.get("variant") or {}).get(model)
     except (OSError, ValueError, LookupError, TypeError):
         return None, None
-    return (model, variant if isinstance(variant, str) else None) if OPENCODE_MODEL.fullmatch(model) else (None, None)
+    return (model, variant if isinstance(variant, str) else None) if not hwopencode.model_problem("model", model) else (None, None)
 
 
 def choose_opencode_model():
@@ -427,7 +427,7 @@ def choose_opencode_model():
         )
     if not model:
         die(
-            f"no model is set for OpenCode in {OPENCODE_CONFIG_PATH}, and OpenCode's server has no default that is yours. "
+            f"no model is set for OpenCode in {MODEL_CONFIG[hwopencode.KEY][0]}, and OpenCode's server has no default that is yours. "
             "Run `bin/hw coordinator` in a terminal and answer its question, or `bin/hw configure --model <provider/model>`."
         )
     if problem := model_problem("opencode", "model", model):
@@ -436,9 +436,9 @@ def choose_opencode_model():
     variant = (
         ask_user("Which variant of it (the model's own name for how hard it thinks; nothing: its default)?" + (f" [{offered}]" if offered else "")) or offered
     )
-    store_config(OPENCODE_CONFIG_PATH, {"model": model} | ({"variant": variant} if variant else {}))
+    store_config(MODEL_CONFIG[hwopencode.KEY][0], {"model": model} | ({"variant": variant} if variant else {}))
     print(
-        f"stored: model {model}, variant {variant or 'the model default'} in {OPENCODE_CONFIG_PATH}. To change it later, tell Herdwright which model you want."
+        f"stored: model {model}, variant {variant or 'the model default'} in {MODEL_CONFIG[hwopencode.KEY][0]}. To change it later, tell Herdwright which model you want."
     )
 
 

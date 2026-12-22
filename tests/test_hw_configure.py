@@ -8,6 +8,7 @@ from unittest.mock import patch
 from _e2e import MODELS, LoopCase, per_runtime
 from test_hw_assign import HOME, AssignCase, FakeOpenCodeServer
 
+import hwclaude
 import hwlib
 
 TEMPLATE = HOME / "profile.template" / "config"
@@ -67,7 +68,7 @@ class ConfigureCase(AssignCase):
     def claude_settings(self):
         """Herdwright's own `.claude/settings.local.json`, in a throwaway place: what a coordinator's `claude` reads at its start."""
         path = self.root / "home" / ".claude" / "settings.local.json"
-        patcher = patch.object(self.z, "COORDINATOR_CLAUDE_SETTINGS", path)
+        patcher = patch.object(hwclaude, "COORDINATOR_SETTINGS", path)
         patcher.start()
         self.addCleanup(patcher.stop)
         return path
