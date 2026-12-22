@@ -203,10 +203,11 @@ call out of the process (the write lock is held only to write). Events are store
 (`deliver`), so a kill in between shows one again and loses none. A quiet look writes nothing (`scan_at` stays in the
 watcher's memory); a closed or failed session's memory is deleted, retired events after `KEPT_EVENT_DAYS`. The three
 JSON files of an older profile are imported once, at the first `db()` that finds one (`import_watcher_files`,
-`import_once`). Each session's look has its own `try`: a failure is told once
+`import_once`), after a watcher and a waiting turn-end hook of the old code are ended (`stop_old_watcher`,
+`stop_old_waiter`: they would go on reading those files). Each session's look has its own `try`: a failure is told once
 (`look_error` in its alerts) when the same error comes on two looks in a row; the other sessions are still reported.
 The PR read runs `gh` with a time limit (`PR_READ_SECONDS`); a timeout reads as "could not be read".
-Lives in: `bin/lib/hw/watch.py: Look, deliver, cmd_watch`; `bin/lib/hw/reports.py: queue_write, queue_due, queue_shown,
+Lives in: `bin/lib/hw/watch.py: Look, deliver, cmd_watch`; `bin/lib/hw/reports.py: queue_write, queue_due, queue_delivered, queue_lost,
 store_events`; `bin/lib/hw/store.py: import_once, import_watcher_files`; `bin/lib/hwconductor.py: tick`; `pr_snapshot`.
 Checked by: `tests/test_hw.py: WatcherStateTests, HwTests.test_one_failing_session_does_not_hide_the_others,
 test_pr_snapshot_gives_up_on_a_hanging_gh`
@@ -353,8 +354,8 @@ Checked by: `tests/test_hw_coordinator.py: RelayTests`
 
 ## The long-lived watcher, waking and acks (T477, T548)
 Rule: one watcher per profile runs outside the coordinator's session, under its keeper (`watch --keep`); `start`, every
-`bin/hw hook` mode and `hw-pretool` start whichever is missing. On Claude Code it queues an event as `pending`: the
-turn-end hook (`hook arm`, holding `waiter.lock`) delivers it, else the watcher types it into the pane, only into an
+`bin/hw hook` mode and `hw-pretool` start whichever is missing. On Claude Code it only stores events: the
+turn-end hook (`hook arm`, holding `waiter.lock`) delivers what is due (`queue_due`: never shown, or due again), else the watcher types it into the pane, only into an
 empty input box, and types a delivered one once more (`queue_lost`) when no turn has ended since. The keeper, its
 watcher and what they run never write the lock (`NO_HEAL`), and `hw-pretool` starts no keeper on OpenCode (its
 environment has no session id). A turn's end retires the events that turn had in front of it; the coordinator never
@@ -366,8 +367,8 @@ same pane a new session id. `herdr agent prompt` submits whatever is already typ
 accepts an `idle` one with a menu open; `herdr notification show` answers `shown: false` with no client attached.
 Lives in: `bin/lib/hwlib.py: ensure_keeper, flock_held, input_box_is_empty`; `bin/lib/hw/doctor.py: ensure_watcher,
 keep_watcher, arm_watcher`; `bin/lib/hw/watch.py: cmd_watch, hold_wanted, deliver_to_pane, standing_check,
-wait_for_events, login_check, cmd_hook`; `bin/lib/hw/reports.py: queue_add, queue_delivered, queue_lost,
-queue_end_turn, due_by_turn`; `bin/lib/hw/lock.py: heal_lock`; `bin/hw-pretool: main, watcher_problem`;
+wait_for_events, login_check, cmd_hook`; `bin/lib/hw/reports.py: store_events, queue_due, queue_delivered, queue_lost,
+queue_end_turn`; `bin/lib/hw/lock.py: heal_lock`; `bin/hw-pretool: main, watcher_problem`;
 `bin/lib/hw/configure.py: cmd_start, cmd_help`;
 `bin/lib/hwrunner.py: notify`; `manual.md` "Watch"; `.claude/skills/check-workers/SKILL.md` step 3;
 `docs/reference.md` "On Claude Code".

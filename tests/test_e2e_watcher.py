@@ -225,11 +225,8 @@ class ClaudeWatcher(LoopCase):
         self.assertIn("Q1: Red or blue?", self.wait_typed()[0])
 
     def test_an_idle_herdwright_is_left_alone(self):
-        queue = self.w.profile / ".cache" / "wake-queue.json"
-        queue.parent.mkdir(parents=True, exist_ok=True)
-        event = {"id": 1, "ts": "2026-12-22 13:00", "text": "old news", "shown": 1, "acked": False, "pending": True}
-        queue.write_text(json.dumps({"next": 2, "turn": 0, "running": False, "events": [event]}))
         self.w.start()
+        self.w.sql("INSERT INTO wake_events(ts, text) VALUES ('2026-12-22 13:00', 'old news')")
         time.sleep(3)  # well past the pane's idle wait
         self.assertEqual((self.typed(), self.w.herdr_calls("notification")), ([], []))
 

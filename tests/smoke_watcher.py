@@ -14,6 +14,7 @@ watcher and keeper come back; after `/compact` there is one watcher and its wake
 typed into the pane, and is held while the input box holds text; after `/exit` and a new session there is one watcher.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -120,6 +121,16 @@ class WatcherSmoke(unittest.TestCase):
         except (OSError, ValueError):
             return {}
 
+    def wakes(self):
+        """The wake queue's events."""
+        try:
+            with contextlib.closing(sqlite3.connect(self.profile / "db" / "hw.db")) as conn:
+                conn.row_factory = sqlite3.Row
+                events = [dict(r) for r in conn.execute("SELECT * FROM wake_events ORDER BY id")]
+        except sqlite3.Error:
+            return []
+        return [e | {"wake": json.loads(e["wake"]) if e["wake"] else None} for e in events]
+
     def log(self):
         path = self.profile / ".cache" / "watch.log"
         return path.read_text()[-2000:] if path.exists() else "(no watch.log)"
@@ -208,13 +219,13 @@ class WatcherSmoke(unittest.TestCase):
     def event(self, agent):
         """Give the watcher something to report, and return its queued event."""
         self.track(agent)
-        return self.wait(f"the event about {agent}", lambda: next((e for e in self.read("wake-queue.json").get("events", []) if agent in e["text"]), None), 120)
+        return self.wait(f"the event about {agent}", lambda: next((e for e in self.wakes() if agent in e["text"]), None), 120)
 
     def delivered(self, event, timeout=90):
         """Wait for the receipt of `event`; returns it."""
         return self.wait(
             f"E{event['id']} to be delivered",
-            lambda: next((e.get("wake") for e in self.read("wake-queue.json")["events"] if e["id"] == event["id"]), None),
+            lambda: next((e.get("wake") for e in self.wakes() if e["id"] == event["id"]), None),
             timeout,
         )
 
@@ -271,7 +282,7 @@ class WatcherSmoke(unittest.TestCase):
         self.wait("the text in the input box", lambda: "unsent words" in self.screen(), timeout=15)
         event = self.event("gone-2")
         time.sleep(50)  # past the 30 s the pane has to be idle, and several looks
-        now = next(e for e in self.read("wake-queue.json")["events"] if e["id"] == event["id"])
+        now = next(e for e in self.wakes() if e["id"] == event["id"])
         self.assertNotIn("wake", now, f"delivered over unsent text: {now}")
         self.assertIn("unsent words", self.screen())
         self.assertNotIn("unsent words", self.transcript(session))

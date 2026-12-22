@@ -56,6 +56,11 @@ class StandingTests(AssignCase):
         if waiting:
             self.alerts.setdefault(sid, {})["waiting"] = waiting
 
+    def queued(self, text):
+        """An event the watcher has stored and nobody has been shown."""
+        self.z.store_events(self.conn, [text])
+        self.conn.commit()
+
     def at(self, seconds):
         return self.z.standing_check(self.conn, self.live, self.alerts, 1_000_000 + seconds)
 
@@ -140,7 +145,7 @@ class StandingTests(AssignCase):
         expired = "  ⎿  Login reached its time limit · Please run /login"
         self.assertEqual(asked(lambda: self.z.login_check(expired, sessions[0], sessions, self.alerts), False, True, True), [1, 1, 0])
         live = {PANE: {"agent_status": "blocked"}}
-        self.z.queue_add(["S1 asks"], pending=True)
+        self.queued("S1 asks")
         self.z.deliver_to_pane(PANE, live, True, self.alerts, 1_000_000)
         self.assertEqual(asked(lambda: self.z.deliver_to_pane(PANE, live, True, self.alerts, 1_000_900), False, True, True), [1, 1, 0])
 
@@ -199,7 +204,7 @@ class StandingTests(AssignCase):
             patch.object(self.z.hwrunner, "read_screen", side_effect=lambda *a, **k: subprocess.CompletedProcess([], 0, shown[0], "")),
             patch.object(self.z.hwrunner, "prompt", side_effect=prompt),
         ):
-            self.z.queue_add(["S1 asks"], pending=True)
+            self.queued("S1 asks")
             for t in (0, 40, 600, 939):
                 look(t)
             self.assertEqual(self.told, [])
@@ -210,7 +215,7 @@ class StandingTests(AssignCase):
             look(9001)
             self.assertEqual(len(typed), 1)
             shown[0] = screen("❯\xa0again")
-            self.z.queue_add(["S1 asks more"], pending=True)
+            self.queued("S1 asks more")
             for t in (9002, 9032, 9931):
                 look(t)
             self.assertEqual(len(self.told), 1)
@@ -229,8 +234,8 @@ class StandingTests(AssignCase):
             return subprocess.CompletedProcess([], 0, "", "")
 
         def wake(text):
-            self.z.queue_add([text], pending=True)
-            self.z.queue_delivered(self.z.queue_undelivered(), "hook")
+            self.queued(text)
+            self.z.queue_delivered(self.z.queue_due(), "hook")
             return time.time()
 
         with (
@@ -244,7 +249,7 @@ class StandingTests(AssignCase):
             look(310, 350, 700, 2000)
             self.assertEqual(len(typed), 1)
             woken = wake("S2 asks")
-            self.z.queue_end_turn()  # a turn ended since, so nothing died with this one
+            self.z.queue_end_turn(ack=True)  # a turn ended since, so nothing died with this one
             look(310, 350, 2000)
             self.assertEqual(len(typed), 1)
 

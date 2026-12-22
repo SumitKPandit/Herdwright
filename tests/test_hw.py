@@ -9,6 +9,7 @@ import shlex
 from datetime import datetime, timedelta
 from pathlib import Path
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -3869,6 +3870,30 @@ class WatcherStateTests(unittest.TestCase):
         watcher.stdout.readline()
         self.assertEqual([e["text"] for e in self.z.queue_pending()], ["its last words"])
         self.assertEqual(watcher.wait(30), 0)
+
+    def test_a_waiting_turn_end_hook_of_the_old_code_is_ended(self):
+        """It reads and rewrites the old queue file and holds the lock that keeps the new one, and the typed wake, out."""
+        self.old_profile()
+        lock = self.root / ".cache" / "waiter.lock"
+        holds = "import fcntl, sys, time; f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX); print('ready', flush=True); time.sleep(60)"
+
+        def waiter(*command):
+            p = subprocess.Popen([sys.executable, "-c", holds, str(lock), *command], stdout=subprocess.PIPE, text=True)
+            self.addCleanup(p.wait)
+            self.addCleanup(p.stdout.close)
+            self.addCleanup(p.kill)
+            p.stdout.readline()
+            return p
+
+        other = waiter("something", "else")  # only a turn-end hook is ended, whoever else has the file open
+        self.z.queue_pending()
+        self.assertIsNone(other.poll())
+        other.kill()
+        other.wait()
+        self.old_files()
+        old = waiter("hook", "arm")
+        self.z.queue_pending()
+        self.assertEqual(old.wait(30), -signal.SIGTERM)
 
     def test_a_watcher_whose_pid_is_unknown_is_never_signalled(self):
         cache = self.root / ".cache"

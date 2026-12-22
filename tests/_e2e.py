@@ -364,17 +364,18 @@ class World:
 
     def watch_state_changes(self, count, running=None, timeout=HANG_SECONDS):
         """Wait until the watcher has finished `count` more looks at the sessions. The harness counts each look as it
-        begins (fakes/run_hw.py; a quiet look writes nothing to see), so one has finished once the next has begun.
+        ends (fakes/run_hw.py; a quiet look writes nothing to see); one more is waited for, as the look under way may
+        have started before this call.
         The limit is for the time without a look, not for all of them: looks that keep coming are not a hang."""
         looks = self.herdr / "looks"
-        begun = lambda: looks.stat().st_size if looks.exists() else 0  # noqa: E731
-        first = last = begun()
+        looked = lambda: looks.stat().st_size if looks.exists() else 0  # noqa: E731
+        first = last = looked()
         deadline = time.time() + timeout
         while last < first + count + 1 and (running is None or running.poll() is None):
             self.case.assertLess(time.time(), deadline, "the watcher did not look in time")
             time.sleep(0.02)
-            if begun() != last:
-                last, deadline = begun(), time.time() + timeout
+            if looked() != last:
+                last, deadline = looked(), time.time() + timeout
 
     def watch_ticks(self, ticks=3, coordinator=None):
         """Let a watcher look at every session `ticks` times, then stop it. Returns what it printed."""

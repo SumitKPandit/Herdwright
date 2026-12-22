@@ -859,7 +859,8 @@ migrated or refused, never silently used. `profile/employees/` and the `employee
   records the answer: send that task's workers on with `bin/hw prompt`.
   <!-- test: test_e2e_upgrade.py::UpgradedProfile.test_the_cap_field_and_flag_are_refused; test_e2e_upgrade.py::UpgradedProfile.test_a_task_with_a_stored_cap_starts_a_worker; test_e2e_upgrade.py::UpgradedProfile.test_a_stored_cap_raises_no_question_and_no_stop_prompt; test_e2e_upgrade.py::UpgradedProfile.test_an_answer_reaches_a_worker_of_a_task_with_a_stored_cap; test_e2e_upgrade.py::UpgradedProfile.test_a_profile_that_holds_the_cap_setting_starts_and_keeps_it; test_e2e_upgrade.py::UpgradedProfile.test_an_open_cap_question_is_recorded_and_prompts_nobody -->
 - **Your tasks leave git (December 2026).** The watcher's queue and memory moved into `db/hw.db`: the first command
-  imports the old files, stops a watcher of the old code and keeps the files as `*.imported`. git no longer picks up
+  imports the old files, stops a watcher and a waiting turn-end hook of the old code (found with `lsof`) and keeps the
+  files as `*.imported`. git no longer picks up
   `db/`, and seven daily copies are kept. A new profile needs nothing. A profile that already tracks the database keeps
   committing it until it is untracked; for that, paste this to your coordinator:
   "Untrack the profile database. In the Herdwright folder run these one at a time and stop at anything unexpected:
@@ -871,7 +872,7 @@ migrated or refused, never silently used. `profile/employees/` and the `employee
   live database, and another checkout of the profile loses its database when it pulls the removal. To restore the newest
   daily copy, list them with `ls profile/.cache/db-backups`, then `cp profile/.cache/db-backups/hw-<date>.db profile/db/hw.db`
   with the latest date.
-  <!-- test: test_hw.py::WatcherStateTests.test_an_old_profiles_files_are_imported_once; test_hw.py::WatcherStateTests.test_the_old_watcher_is_stopped_before_its_files_are_read; test_hw.py::WatcherStateTests.test_git_does_not_pick_the_database_up_again; test_hw.py::WatcherStateTests.test_the_database_survives_git_once_it_is_untracked; test_hw_coordinator.py::StartTests.test_only_the_newest_copies_are_kept -->
+  <!-- test: test_hw.py::WatcherStateTests.test_an_old_profiles_files_are_imported_once; test_hw.py::WatcherStateTests.test_the_old_watcher_is_stopped_before_its_files_are_read; test_hw.py::WatcherStateTests.test_a_waiting_turn_end_hook_of_the_old_code_is_ended; test_hw.py::WatcherStateTests.test_git_does_not_pick_the_database_up_again; test_hw.py::WatcherStateTests.test_the_database_survives_git_once_it_is_untracked; test_hw_coordinator.py::StartTests.test_only_the_newest_copies_are_kept -->
 - **Connector tools denied by name.** A profile from before the rename has no `worker.deny_tools` in
   `config/settings.json` (the old code kept that list in code), so its workers are denied only the
   built-in tools Herdwright turns off and may call a connector's write tools. `bin/hw start` warns when the setting is missing or empty; copy the

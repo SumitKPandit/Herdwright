@@ -110,15 +110,15 @@ def capped(lines, limit=BRIEF_LINES):
 
 
 def render_brief(conn, live=None):
-    """Only what needs the user or Herdwright, in a bounded digest: open questions, sessions that need a look,
-    PRs waiting on review, tasks not started; and, when there are any, plans awaiting the user's approval and spawns
-    waiting for a slot. After a compaction it is the coordinator's record of every open thread the DB holds (T448)."""
+    """Only what needs the user or Herdwright, in a bounded digest: what waits on the user (needs_input; every question,
+    then the rest), sessions that
+    need a look, PRs waiting on review, tasks not started; and, when there are any, spawns waiting for a slot. After a
+    compaction it is the coordinator's record of every open thread the DB holds (T448)."""
     live = live if live is not None else live_agents()
-    out = []
-    qs = [
-        f"  Q{q['id']} T{q['task_id']} ({q['asked_at']}): {question_line(q)}" for q in conn.execute("SELECT * FROM questions WHERE status='open' ORDER BY id")
-    ]
-    out += ["Waiting on the user:", *(capped(qs) or ["  nothing"])]
+    items = needs_input(conn)
+    asks = [f"  {line}" for line in needs_lines([i for i in items if i["kind"] == "question"])]
+    rest = [f"  {line}" for line in needs_lines([i for i in items if i["kind"] != "question"])]
+    out = ["Waiting on the user:", *(asks + capped(rest) or ["  nothing"])]  # a question is never cut
     sess = []
     for s in conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user') ORDER BY id"):
         a = live.get(s["pane_id"])
@@ -133,13 +133,6 @@ def render_brief(conn, live=None):
         for t in conn.execute("SELECT * FROM tasks WHERE status IN ('pr_open','intake','parked') ORDER BY id")
     ]
     out += ["PR open / not started / parked:", *(capped(other) or ["  none"])]
-    plans = [
-        f"  T{t['id']} {t['title']}"
-        for t in conn.execute("SELECT * FROM tasks WHERE status NOT IN ('done','cancelled') ORDER BY id")
-        if plan_awaits_approval(conn, t["id"])
-    ]
-    if plans:
-        out += ["Plans awaiting the user's approval:", *capped(plans)]
     slots = [f"  T{tid} {hat}" for tid, hat, _ in hwconductor.waiting_for_slot(conn)]
     if slots:
         out += ["Waiting for a slot:", *capped(slots)]
