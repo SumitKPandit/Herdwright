@@ -6,6 +6,7 @@ yet (a prompt left unsent in the input box, an agent CLI that quits)."""
 import ast
 import base64
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 from _e2e import FAKES, HOME, LoopCase, World, clean_env, free_port
 
@@ -334,6 +336,14 @@ class Waits(FakeCase):
         self.addCleanup(looking.join)
         self.addCleanup(over.set)
         self.w.watch_state_changes(10, timeout=1.5)  # 3 s for all ten, never 1.5 s without one
+
+    def test_a_process_listing_that_fails_is_not_read_as_nothing_left(self):
+        ps = self.w.root / "failing" / "ps"
+        ps.parent.mkdir()
+        ps.write_text("#!/bin/sh\nexit 1\n")
+        ps.chmod(0o755)
+        with patch.dict(os.environ, {"PATH": str(ps.parent)}), self.assertRaises(subprocess.CalledProcessError):
+            self.w.processes()
 
     def test_the_end_of_a_test_leaves_no_process_of_its_world_running(self):
         """A detached process (the watcher's daily closed-work check, a keeper still starting) wrote the fake herdr's

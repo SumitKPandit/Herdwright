@@ -424,7 +424,7 @@ class World:
     def processes(self, program=""):
         """The processes still running that this world started (they carry its folder in their environment) and whose
         command line holds `program`, as `pid command`: none may be left when the test ends."""
-        ps = subprocess.run(["ps", "-E", "-ww", "-axo", "pid,stat,command"], capture_output=True, text=True).stdout
+        ps = subprocess.run(["ps", "-E", "-ww", "-axo", "pid,stat,command"], capture_output=True, text=True, check=True).stdout
         return [line[:200] for line in ps.splitlines() if program in line and f"FAKE_HERDR_DIR={self.herdr} " in f"{line} " and " Z" not in line[:12]]
 
     @staticmethod

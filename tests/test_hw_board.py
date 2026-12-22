@@ -833,6 +833,13 @@ class BoardStartTests(BoardCase):
             with patch.object(Path, "read_bytes", lambda path: read(path) + (b"#" if path.name == name else b"")):
                 self.assertNotEqual(self.z.board_code(), before, name)
 
+    def test_the_fingerprint_covers_the_parts_when_bin_hw_is_reached_through_a_symlink(self):
+        link = self.root / "hw"
+        link.symlink_to(self.z.__file__)
+        before = self.z.board_code()
+        with patch.object(self.z, "__file__", str(link)):
+            self.assertEqual(self.z.board_code(), before)
+
     def test_serve_board_waits_briefly_for_the_lock(self):
         """Review S1423: a `board_alive` poll holding the lock for a moment must not stop the new server."""
 
