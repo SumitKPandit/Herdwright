@@ -1,6 +1,13 @@
 """T534: the real `claude` and `opencode serve` compact a worker in place with the kit spawn writes for it, against a
 fake model server on localhost, in scratch homes: no account, no tokens. The fake says how large each call's context
-was; the agents decide the rest. Each is skipped where its CLI is not installed."""
+was; the agents decide the rest.
+
+Off unless switched on by hand, so neither the suite nor CI runs it. Run it after `claude` or `opencode` is updated,
+from tests/, one class to a process:
+
+    HERDWRIGHT_REAL_AGENTS=1 python3 -B -m unittest test_compaction_real.RealClaudeCode
+    HERDWRIGHT_REAL_AGENTS=1 python3 -B -m unittest test_compaction_real.RealOpenCode
+"""
 
 import json
 import os
@@ -26,6 +33,10 @@ CANARY = "with exactly this command: "  # spawn's start check of an OpenCode wor
 DROPPED = ("HW_", "HERDR_", "CLAUDE", "ANTHROPIC_", "OPENCODE", "OPENAI_", "GITHUB_", "XDG_")  # nothing of this session's
 
 
+def switched_on(cli):
+    return os.environ.get("HERDWRIGHT_REAL_AGENTS") == "1" and shutil.which(cli)
+
+
 def sse(events):
     return "".join((f"event: {e['type']}\n" if "type" in e else "") + f"data: {json.dumps(e)}\n\n" for e in events)
 
@@ -49,12 +60,8 @@ class FakeModel:
                 self.end_headers()
                 self.wfile.write(body.encode())
 
-            do_GET = do_HEAD = send
-
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))) or b"{}")
-                if "count_tokens" in self.path:
-                    return self.send('{"input_tokens": 1000}')
                 if "/chat/completions" in self.path:
                     return model.openai(self, body)
                 return model.anthropic(self, body) if "/v1/messages" in self.path else self.send()
@@ -87,8 +94,6 @@ class FakeModel:
         block = {"type": "tool_use", "id": f"toolu_{len(self.requests):024d}", "name": "Bash", "input": call} if call else {"type": "text", "text": text}
         message = {"id": f"msg_{len(self.requests)}", "type": "message", "role": "assistant", "model": body.get("model"), "usage": usage}
         stop = "tool_use" if call else "end_turn"
-        if not body.get("stream"):
-            return handler.send(json.dumps(message | {"content": [block], "stop_reason": stop}))
         delta = {"type": "input_json_delta", "partial_json": json.dumps(call)} if call else {"type": "text_delta", "text": text}
         events = [
             {"type": "message_start", "message": message | {"content": []}},
@@ -164,7 +169,7 @@ class WorkerCase(ProfileCase):
         self.assertIn("BGDONE", results.split(f"cat {self.done}", 1)[1])
 
 
-@unittest.skipUnless(shutil.which("claude"), "`claude` is not installed")
+@unittest.skipUnless(switched_on("claude"), "switched on by hand (see above), with `claude` installed")
 class RealClaudeCode(WorkerCase):
     def run_claude(self, big):
         model = FakeModel(self, self.steps(big, "run_in_background"))
@@ -191,7 +196,7 @@ class RealClaudeCode(WorkerCase):
         self.assertNotIn("summary", [kind for kind, _ in model.requests])
 
 
-@unittest.skipUnless(shutil.which("opencode"), "`opencode` is not installed")
+@unittest.skipUnless(switched_on("opencode"), "switched on by hand (see above), with `opencode` installed")
 class RealOpenCode(WorkerCase):
     def run_opencode(self, refuse_summary=False):
         """spawn's own start of the worker (server, session, canary, buffer), the pane stood in by a process here, then

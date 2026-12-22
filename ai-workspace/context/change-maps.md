@@ -43,7 +43,7 @@ limits, less the size. The watcher says once when a context is still 25,000 past
 Lives in: `bin/lib/hwcompact.py`; `bin/lib/hw/spawn.py: hat_kit, start_opencode`; `bin/lib/hw/tasks.py: tokens_wanted,
 compaction_check`; `bin/lib/hw/watch.py: health_events`
 Checked by: `tests/test_hw_compaction.py`, `tests/test_compaction_real.py` (the installed `claude` and `opencode`
-against a fake model server: run it after either is updated)
+against a fake model server, off unless `HERDWRIGHT_REAL_AGENTS=1`: run it after either is updated)
 
 ## The coordinator's always-loaded context
 Rule: the coordinator, and no worker, gets `manual.md`, `profile.md`, `lessons.md` and `memory/index.md` at every session start; together

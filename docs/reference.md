@@ -413,12 +413,13 @@ runtimes' transcripts, which reads a transcript again only when it changed. No f
   in `config/settings.json`: 67000 at least, `"off"` for none of Herdwright's (the agent's own default applies). Claude
   Code compacts below the size on a model whose window is smaller (at 167,000 on a 200,000 window), and OpenCode keeps
   its own default on a model that takes no more than the size.
-  <!-- test: test_compaction_real.py::RealClaudeCode.test_a_worker_past_the_size_is_compacted_in_its_turn_and_goes_on; test_compaction_real.py::RealClaudeCode.test_below_the_size_nothing_is_compacted; test_compaction_real.py::RealOpenCode.test_a_worker_past_the_size_is_compacted_in_its_turn_and_goes_on; test_hw_compaction.py::KitTests.test_a_claude_worker_of_every_hat_starts_with_the_window_and_the_reread_hook; test_hw_compaction.py::OpenCodeKitTests.test_the_buffer_is_the_models_window_less_the_size; test_hw_compaction.py::OpenCodeKitTests.test_a_small_or_unknown_model_keeps_opencodes_default; test_hw_compaction.py::LevelTests.test_the_size_is_the_default_the_profiles_number_the_floor_or_off -->
-  <!-- note: that a Claude Code model with a 200,000 window compacts at 167,000 is Claude Code's behaviour, not tested -->
+  <!-- test: test_hw_compaction.py::KitTests.test_a_claude_worker_of_every_hat_starts_with_the_window_and_the_reread_hook; test_hw_compaction.py::OpenCodeKitTests.test_the_buffer_is_the_models_window_less_the_size; test_hw_compaction.py::OpenCodeKitTests.test_a_small_or_unknown_model_keeps_opencodes_default; test_hw_compaction.py::LevelTests.test_the_size_is_the_default_the_profiles_number_the_floor_or_off -->
+  <!-- note: what the installed agents do at the size is checked by tests/test_compaction_real.py, switched on by hand; a
+       Claude Code model with a 200,000 window compacting at 167,000 is Claude Code's behaviour, not tested -->
 - **A compaction that does not work is told once.** A worker whose context is still 25,000 tokens or more past the size
   wakes the coordinator with one line; an OpenCode compaction that fails ends the worker's turn and is written to its
   status file as `blocked:`, which the coordinator reads.
-  <!-- test: test_hw_compaction.py::WatcherTests.test_a_session_still_past_the_size_is_reported_once; test_hw_compaction.py::WatcherTests.test_under_the_size_off_or_external_nothing_is_said; test_hw_compaction.py::WatcherTests.test_the_figures_are_refreshed_while_any_session_runs_and_the_size_is_on; test_compaction_real.py::RealOpenCode.test_a_failed_compaction_is_written_to_the_status_file_once; test_hw_history.py::ContextTests.test_context_is_the_last_call_of_the_own_transcript; test_hw_history.py::ContextTests.test_opencode_context_is_its_last_assistant_row -->
+  <!-- test: test_hw_compaction.py::WatcherTests.test_a_session_still_past_the_size_is_reported_once; test_hw_compaction.py::WatcherTests.test_under_the_size_off_or_external_nothing_is_said; test_hw_compaction.py::WatcherTests.test_the_figures_are_refreshed_while_any_session_runs_and_the_size_is_on; test_hw_history.py::ContextTests.test_context_is_the_last_call_of_the_own_transcript; test_hw_history.py::ContextTests.test_opencode_context_is_its_last_assistant_row -->
 
 ## What the guards are, and what they are not
 
