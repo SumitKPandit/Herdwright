@@ -443,7 +443,7 @@ class StandInCase(MemoryCase):
             f"#!{sys.executable}\n"
             "import json, os, pathlib, sys\n"
             "config = os.environ.get('OPENCODE_CONFIG_DIR')\n"
-            "seen = {'argv': sys.argv[1:], 'stdin': sys.stdin.read(), 'in_cwd': sorted(os.listdir()), 'session': os.environ.get('HW_SESSION'),\n"
+            "seen = {'argv': sys.argv[1:], 'stdin': sys.stdin.read(), 'in_cwd': sorted(os.listdir()), 'session': os.environ.get('HW_SESSION'), 'logs': os.environ.get('OPENCODE_PRINT_LOGS'),\n"
             "        'config': json.loads((pathlib.Path(config) / 'opencode.json').read_text()) if config else None}\n"
             f"pathlib.Path({str(self.ran)!r}).write_text(json.dumps(seen))\n"
             f"sys.stdout.write({answer!r})\n"
@@ -477,13 +477,14 @@ class FoldAgentTests(StandInCase):
     def test_a_fold_on_opencode_runs_opencode_and_never_claude_code(self):
         self.settings({"runtime": "opencode"})
         self.stand_in("opencode")
+        self.enterContext(patch.dict(os.environ, {"OPENCODE_PRINT_LOGS": "1"}))  # as the coordinator's shell has it
         (self.profile / "lessons.md").write_text("# Lessons\n")
         path = self.waiting()
         self.z.cmd_memory(["fold", str(path)])
         seen = self.seen()
         self.assertEqual(seen["argv"], ["run", "--standalone", "--archived", "--title", "Herdwright memory fold", "--model", "acme/base#xhigh"])
         self.assertEqual(seen["config"], {"permissions": [{"action": "*", "resource": "*", "effect": "deny"}]})
-        self.assertEqual(seen["session"], "memory-fold")
+        self.assertEqual((seen["session"], seen["logs"]), ("memory-fold", "0"))
         self.assertIn("only after the 20th", seen["stdin"])
         self.assertIn("Answer with one JSON object", seen["stdin"])
         self.assertIn("staging access", (self.long / "pen-test-email.md").read_text())
@@ -639,10 +640,16 @@ class ServedConversationTests(MemoryCase):
 
 
 class FoldModel(test_compaction_real.FakeModel):
-    """Answers a fold: first the shell call in `steps`, then the fold's JSON."""
+    """Answers a fold: first the shell call in `steps`, then the fold's JSON; `refuses` turns every call down."""
+
+    refuses = False
 
     def openai(self, handler, body):
         self.requests.append([t["function"]["name"] for t in body.get("tools") or []])
+        if self.refuses:
+            handler.send_response(400)
+            handler.end_headers()
+            return handler.wfile.write(b'{"error":{"message":"REFUSED-BY-FAKE"}}')
         delta, finish = {"role": "assistant", "content": StandInCase.ANSWER}, "stop"
         if self.steps:
             call = {"name": "shell", "arguments": json.dumps({"command": self.steps.pop()})}
@@ -654,21 +661,16 @@ class FoldModel(test_compaction_real.FakeModel):
 
 @unittest.skipUnless(test_compaction_real.switched_on("opencode"), "HERDWRIGHT_REAL_AGENTS=1 runs the installed opencode")
 class RealOpenCodeFold(MemoryCase):
-    def test_the_installed_opencode_folds_with_no_tool_no_hook_and_no_listed_session(self):
+    def scratch_opencode(self, model):
+        """Run the installed `opencode` in a home of its own, against `model`; returns that home."""
         self.settings({"runtime": "opencode"})
         (self.profile / "config" / "opencode.json").write_text(json.dumps({"model": "fake/fake-tools"}))
-        tool_ran, hook_ran, home = self.root / "tool-ran", self.root / "hook-ran", self.root / "opencode-home"
-        model = FoldModel(self, [f"touch {tool_ran}"])
+        home = self.root / "opencode-home"
         provider = {
             "package": "@opencode/ai/providers/openai-compatible",
             "settings": {"baseURL": f"{model.url}/v1"},
             "models": {"fake-tools": {"capabilities": {"tools": True}, "limit": {"context": 400_000, "output": 8000}}},
         }
-        plugins = home / "config" / "opencode" / "plugins"  # a plugin of the user's own, in the global config folder
-        plugins.mkdir(parents=True)
-        (plugins / "mark.js").write_text(
-            f'import {{ writeFileSync }} from "node:fs";\nwriteFileSync({json.dumps(str(hook_ran))}, "x");\nexport default {{ id: "mark", setup() {{}} }};\n'
-        )
         real_ask = hwopencode.ask
 
         def ask(folder, choice):  # the fold's config folder is its only one: the fake provider goes in there
@@ -679,14 +681,30 @@ class RealOpenCodeFold(MemoryCase):
 
         clean = {k: v for k, v in os.environ.items() if not k.startswith(test_compaction_real.DROPPED)}
         clean |= {"HOME": str(home)} | {f"XDG_{n}_HOME": str(home / n.lower()) for n in ("CONFIG", "DATA", "STATE", "CACHE")}
+        for patcher in (patch.dict(os.environ, clean, clear=True), patch.object(hwopencode, "ask", ask)):
+            self.enterContext(patcher)
+        return home
+
+    def waiting(self):
         self.short.mkdir(parents=True)
         (path := self.short / "c0.md").write_text("## User\nThe pen-test email: only after the 20th.\n")
-        with patch.dict(os.environ, clean, clear=True), patch.object(hwopencode, "ask", ask):
-            self.z.cmd_memory(["fold", str(path)])
-            conn = sqlite3.connect(hwopencode.default_store())
-            ((session, archived),) = conn.execute("SELECT id, time_archived FROM session_v2").fetchall()
-            conn.close()
-            ((_, asked, reply),) = hwopencode.conversation(session)
+        return path
+
+    def test_the_installed_opencode_folds_with_no_tool_no_hook_and_no_listed_session(self):
+        tool_ran, hook_ran = self.root / "tool-ran", self.root / "hook-ran"
+        model = FoldModel(self, [f"touch {tool_ran}"])
+        home = self.scratch_opencode(model)
+        plugins = home / "config" / "opencode" / "plugins"  # a plugin of the user's own, in the global config folder
+        plugins.mkdir(parents=True)
+        (plugins / "mark.js").write_text(
+            f'import {{ writeFileSync }} from "node:fs";\nwriteFileSync({json.dumps(str(hook_ran))}, "x");\nexport default {{ id: "mark", setup() {{}} }};\n'
+        )
+        path = self.waiting()
+        self.z.cmd_memory(["fold", str(path)])
+        conn = sqlite3.connect(hwopencode.default_store())
+        ((session, archived),) = conn.execute("SELECT id, time_archived FROM session_v2").fetchall()
+        conn.close()
+        ((_, asked, reply),) = hwopencode.conversation(session)
         self.assertIn("staging access", (self.long / "pen-test-email.md").read_text())
         self.assertFalse(path.exists())
         self.assertNotIn("shell", model.requests[0])
@@ -694,3 +712,15 @@ class RealOpenCodeFold(MemoryCase):
         self.assertIsNotNone(archived)
         self.assertIn("only after the 20th", asked)
         self.assertEqual(reply, StandInCase.ANSWER)
+
+    def test_a_refused_fold_names_the_reason_from_inside_the_coordinators_shell(self):
+        model = FoldModel(self, [])
+        model.refuses = True
+        self.scratch_opencode(model)
+        os.environ["OPENCODE_PRINT_LOGS"] = "1"  # what `serve --print-logs` leaves in the shell `start` runs in
+        path = self.waiting()
+        with self.assertRaises(SystemExit):
+            self.z.cmd_memory(["fold", str(path)])
+        why = self.z.fold_failed_file().read_text()
+        self.assertIn("REFUSED-BY-FAKE", why)
+        self.assertNotIn("level=", why)

@@ -363,7 +363,8 @@ def ask(folder, choice):
     deny = {"permissions": [{"action": "*", "resource": "*", "effect": "deny"}]}
     (pathlib.Path(folder) / "opencode.json").write_text(json.dumps(deny))
     command = ["opencode", "run", "--standalone", "--archived", "--title", "Herdwright memory fold", "--model", model]
-    return command, {"OPENCODE_CONFIG_DIR": str(folder)}
+    # OPENCODE_PRINT_LOGS: the coordinator's shell inherits it from its server, and a failure's reason drowns in the log
+    return command, {"OPENCODE_CONFIG_DIR": str(folder), "OPENCODE_PRINT_LOGS": "0"}
 
 
 def conversation(session):
