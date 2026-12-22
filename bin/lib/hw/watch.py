@@ -119,6 +119,7 @@ def cmd_watch(args):
             conn.read_memory()  # what the last look stored; a session's entry goes once it is closed or failed
             alerts, events = conn.memory, conn.found
             for s in conn.execute("SELECT * FROM sessions WHERE status IN ('closed','failed')").fetchall():
+                alerts.pop(f"prompted:{s['id']}", None)
                 seen = alerts.pop(s["id"], None) or {}
                 if seen.get("gone_looks", 0) >= GONE_LOOKS and not seen.get("gone_told"):  # a watcher killed as it closed it
                     events.append(gone_line(s, seen["gone_looks"]))

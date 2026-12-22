@@ -432,6 +432,31 @@ class Watch(LoopCase):
         for option in ("--pr", "--qa", "--follow-ups", "--learnings"):
             self.assertIn(option, nudge)
 
+    def silent_turn_is_nudged(self, *first_turn, watched=True):
+        """A worker whose first turn does `first_turn`, prompted before the watcher saw that turn end, says nothing in
+        its second: that turn is nudged. With `watched`, the report was read while the first turn still ran."""
+        acts = [*first_turn, *([{"pause": True}] if watched else [])]
+        s = self.w.started(BRANCH, turns=[acts, []])
+        self.w.age_sessions()
+        if watched:
+            self.w.watch_ticks(2)
+            self.w.advance(s["agent"])
+        self.w.hw("prompt", "S1", "One more thing.")
+        self.w.watch_ticks(2)
+        self.w.age_lapses()
+        self.w.watch_ticks(2)
+        self.assertEqual(self.w.events("auto"), ["S1 idle with no report; sent the standard nudge"])
+
+    def test_a_worker_sent_back_after_its_done_is_nudged_when_it_then_says_nothing(self):
+        done = ["done", "Shipped", "--pr", "none", "--qa", "ran it", "--follow-ups", "none", "--learnings", "none"]
+        self.silent_turn_is_nudged({"report": done})
+
+    def test_a_wait_read_before_the_next_prompt_does_not_cover_the_next_turn(self):
+        self.silent_turn_is_nudged({"report": ["waiting", "the full suite"]})
+
+    def test_a_wait_read_after_the_next_prompt_does_not_cover_the_next_turn(self):
+        self.silent_turn_is_nudged({"report": ["waiting", "the full suite"]}, watched=False)
+
     def new_idle_worker(self):
         """A worker under three minutes old that is idle with nothing to report, as one that has not started on its
         brief yet is; a watcher was already running when it started, and has seen it idle."""

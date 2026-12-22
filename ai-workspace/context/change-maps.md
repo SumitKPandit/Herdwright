@@ -228,7 +228,8 @@ done (`record_block`; a DONE's Follow-ups and Learnings are rows saved after it,
 logs them as `follow-ups` and `learnings` events `S<sid>: <text>` ("none", "None.", "-", "N/A" are not kept) and the
 Summary goes to `sessions.summary`, T375) and keeps a wait as `seen["waiting"]`. An idle or done turn with no report in
 it is a lapse: `lapse_tick` nudges once with the whole command of each kind (`lapse_nudge`), then wakes the coordinator.
-A report read after its turn was settled counts for no turn. Every agent's state is taken once at the top of a look
+A report read after its turn was settled counts for no turn, and neither does one made before Herdwright's last prompt
+(`start_turn`, run by `send_prompt`: a turn can end and the next start between two looks). Every agent's state is taken once at the top of a look
 (`live_agents`): before judging an idle/done turn the look takes the state again, and if `state_change_seq` moved, it
 leaves the change to the next look (T364). The screen is still read for a usage limit, a login and a permission prompt.
 `cmd_spawn` commits the session row as `running` before it hands over the brief, so a look can see a worker idle before
@@ -236,7 +237,7 @@ its first prompt; that raises nothing (`is_young`).
 Lives in: `bin/lib/hw/watch.py: cmd_watch` — the look; `bin/lib/hw/reports.py: status_events, report_blocks,
 record_block` — the reports; `settle_turn, lapse_tick, lapse_nudge, is_young` — the turn's end;
 `bin/lib/hwemployee.py: report` (`hw-employee report`) — saves one, for the caller's own session only;
-`cmd_spawn` — the row, then the brief.
+`cmd_spawn` — the row, then the brief; `reports.py: start_turn` — what a prompt ends.
 Find all: `grep -n "def cmd_watch\|def settle_turn\|def status_events\|def lapse_tick\|INSERT INTO sessions" bin/hw bin/lib/hw/*.py`
 Checked by: `tests/test_hw.py: HwTests.test_watch_reports_fast_turns_once_and_records_first_idle,
 test_a_first_turn_ending_mid_look_is_told_from_its_report, test_a_later_turn_ending_mid_look_is_told_from_its_report,
@@ -247,7 +248,7 @@ test_a_turn_after_a_wait_with_no_report_is_a_lapse`, `tests/test_e2e_wake.py`,
 
 ## The watcher survives a fault
 Rule (T536): the wake queue (`wake_events`) and what the watcher remembers (`watch_memory`: by session id, `conductor`,
-`keep_awake`, `watching`, `turns`) are tables in `db/hw.db`. A look's connection is its save point (`Look`): one commit
+`prompted:<session id>`, `keep_awake`, `watching`, `turns`) are tables in `db/hw.db`. A look's connection is its save point (`Look`): one commit
 writes the records, the events found so far and the changed memory rows, so a mark saying something was told is never
 stored without what tells it. Append an event's line before the commit that stores its mark, and commit before every
 call out of the process (the write lock is held only to write). Events are stored as not shown, delivered, then marked

@@ -243,6 +243,7 @@ def send_prompt(conn, s, text, redirect, what, check_open_questions=False):
                 f"prompt to S{s['id']} refused: it has open question(s) {ids}; record the user's answer(s) with "
                 f"`bin/hw relay {relay_example}` first (a prompt does not record an answer)"
             )
+    start_turn(conn, s["id"])
     ok, err = prompt_worker(s["agent"], text)
     if not ok:
         die(f"prompt to S{s['id']} failed: {err.strip()}")

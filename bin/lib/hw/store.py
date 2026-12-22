@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS wake_events (  -- the watcher's wake queue (bin/lib/h
   wake TEXT  -- JSON: the receipt of the prompt that woke an OpenCode coordinator with it
 );
 CREATE TABLE IF NOT EXISTS watch_memory (  -- what the watcher remembers between looks, and the turn count (`turns`)
-  key TEXT PRIMARY KEY,  -- a session id, `conductor`, `keep_awake`, `watching` or `turns`
+  key TEXT PRIMARY KEY,  -- a session id, `prompted:<session id>`, `conductor`, `keep_awake`, `watching` or `turns`
   value TEXT NOT NULL  -- JSON
 );
 CREATE TABLE IF NOT EXISTS notified (item TEXT PRIMARY KEY);  -- what waits on the user that they were told of (notify_new)

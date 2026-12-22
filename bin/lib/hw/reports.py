@@ -51,7 +51,7 @@ def status_events(conn, s, alerts, events, turn_open=True):
     """Act on what a worker has reported since the last look and add the events to `events`. The unread reports are
     saved whole (every record and event, and that they are read): a failure rolls all of it back, so the next look
     reads them again. A turn with a report is no lapse (settle_turn); one read after the watcher settled its turn
-    (not `turn_open`) does not count for the next."""
+    (not `turn_open`), or made before Herdwright's last prompt (start_turn), does not count for the next."""
     try:
         reports = conn.execute("SELECT * FROM reports WHERE session_id=? AND read_at IS NULL ORDER BY id", (s["id"],)).fetchall()
         for block in report_blocks(reports):
@@ -59,7 +59,7 @@ def status_events(conn, s, alerts, events, turn_open=True):
             seen["nudges"] = 0
             seen.pop("lapse", None)
             if turn_open:
-                seen["reported"] = True
+                seen["reported"] = reports[-1]["id"]
             if block["kind"] == "WAITING":  # nothing to tell: held until the stall limit (health_events)
                 seen["waiting"] = " ".join(block["text"].split())
                 log_event(conn, s["task_id"], "waiting", f"S{s['id']} waiting: {seen['waiting']}")
@@ -73,6 +73,13 @@ def status_events(conn, s, alerts, events, turn_open=True):
     except Exception:
         conn.rollback()
         raise
+
+
+def start_turn(conn, sid):
+    """Herdwright is about to prompt session `sid`: what it has reported so far does not count for the turn that
+    starts, seen ending or not (settle_turn). A memory key of its own, which the watcher's look never writes over."""
+    conn.execute("INSERT OR REPLACE INTO watch_memory SELECT ?, COALESCE(MAX(id), 0) FROM reports WHERE session_id=?", (f"prompted:{sid}", sid))
+    conn.commit()
 
 
 def same_words(text):
@@ -223,7 +230,7 @@ def settle_turn(s, screen, alerts, line, seq):
     a turn with no report is a protocol lapse, nudged by `lapse_tick` after a grace period (so a just-spawned worker
     that is idle only until it reads its brief raises nothing). A wait it reported ends with a turn that has none."""
     seen = alerts.setdefault(s["id"], {})
-    reported = seen.pop("reported", False)
+    reported = seen.pop("reported", 0) > alerts.get(f"prompted:{s['id']}", 0)
     if not reported:
         seen.pop("waiting", None)
     hit = limit_line(screen)
