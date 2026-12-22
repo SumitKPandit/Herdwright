@@ -9,6 +9,7 @@ like; what the agent then does is agent.py, shared by every runtime.
 
 The server (HTTP basic auth, user `opencode`, password $OPENCODE_PASSWORD), under /api:
   GET  /info                               {"version"}
+  GET  /model                              the models it knows: none, so a worker keeps the default compaction size
   POST /session                            create a session; echoes the model it was asked for
   POST /session/<id>/prompt                admit a prompt: {"id": "msg_..", "sessionID"}. With a TUI on the session it is
                                            the agent's next prompt (agent.py). Without one, a prompt that asks for one shell
@@ -125,6 +126,8 @@ class Api(BaseHTTPRequestHandler):
         path, _, query = self.path.removeprefix("/api").partition("?")
         if (method, path) == ("GET", "/info"):
             return self.answer(200, {"version": VERSION})
+        if (method, path) == ("GET", "/model"):
+            return self.answer(200, [])
         if (method, path) == ("POST", "/session"):
             session = f"ses_{uuid.uuid4().hex[:12]}"
             with store.locked() as state:
