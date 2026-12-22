@@ -3480,6 +3480,14 @@ class OldRecordFilesTests(unittest.TestCase):
         self.assertEqual((list(spend), passes, accepted), ([1], [], {}))  # the finding reports again
         self.assertEqual(len(self.z.queue_pending()), 1)
 
+    def test_a_file_that_cannot_be_opened_is_said_and_stops_nothing(self):
+        self.before_the_upgrade()
+        (self.root / ".cache" / "crew-accepted.json").mkdir(parents=True)
+        self.write("db/spend.jsonl", self.spend_line(1, 100, 1))
+        (note,) = [e["text"] for e in self.z.queue_pending()]
+        self.assertIn("crew-accepted.json", note)
+        self.assertEqual(list(self.carried_over()[0]), [1])
+
     def test_only_the_unread_lines_of_sessions_not_closed_become_reports(self):
         conn = self.before_the_upgrade()
         for sid, status in ((2, "closed"), (3, "running"), (4, "finished")):

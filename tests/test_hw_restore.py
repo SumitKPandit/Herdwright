@@ -254,7 +254,8 @@ class RestartTests(LoopCase):
         self.assertEqual(self.w.events("waiting"), [])
 
     def test_the_wake_line_is_saved_with_the_restart(self):
-        """One commit saves both: a watcher killed after any commit leaves no restart that nobody is told of."""
+        """One commit saves both: a watcher killed after any commit leaves no restart that nobody is told of.
+        restart_with_kit is faked, so start_again's own commit of the new terminal_id, just before, is not seen here."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         (Path(tmp.name) / "profile.md").write_text("# test\n")

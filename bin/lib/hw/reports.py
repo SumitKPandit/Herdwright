@@ -161,7 +161,7 @@ def record_block(conn, s, block, again=()):
         out.append(f"Plan written: check it against the brief before the build (`bin/hw plan check T{tid}`)")
     elif s["hat"] == hwlib.ANALYST_HAT:
         out.append(f"Report: {emp.session_report(s)} — an analyst needs no review, QA or merge: read the report, then `bin/hw close S{sid}`")
-    for k in ("Follow-ups", "Learnings"):
+    for k in NOTE_FIELDS.values():
         if f.get(k) and f[k].strip().lower() not in ("none", "-"):
             out.append(f"{k}: {f[k]}")
     if not problem and closes_on_done(conn, tid) and conn.execute("UPDATE tasks SET status='done' WHERE id=? AND status!='cancelled'", (tid,)).rowcount:

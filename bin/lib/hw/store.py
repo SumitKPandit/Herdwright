@@ -504,13 +504,23 @@ def import_record_files(conn):
 
 def insert_record_files(conn, ledger, passes, accepted, logs):
     cut = []  # what could not be read: said once, and the rest is imported
-    for line in ledger.read_text(errors="replace").splitlines() if ledger.exists() else []:
+
+    def read(path):
+        try:
+            return path.read_bytes()
+        except FileNotFoundError:
+            return b""
+        except OSError:  # a directory in its place, or one that may not be opened
+            cut.append(path.name)
+            return b""
+
+    for line in read(ledger).decode(errors="replace").splitlines():
         try:
             save_spend(conn, json.loads(line))
         except (ValueError, KeyError, TypeError, AttributeError):
             cut.append(ledger.name)
     for path in passes:
-        record = path.read_text(errors="replace")
+        record = read(path).decode(errors="replace")
         try:
             json.loads(record)
         except ValueError:
@@ -518,14 +528,14 @@ def insert_record_files(conn, ledger, passes, accepted, logs):
         else:
             conn.execute("INSERT OR IGNORE INTO suite_passes(tree, record) VALUES (?,?)", (path.name, record))
     try:
-        for record in json.loads(accepted.read_text()) if accepted.exists() else []:
+        for record in json.loads(read(accepted) or b"[]"):
             conn.execute("UPDATE sessions SET leftover_accepted=? WHERE id=? AND leftover_accepted IS NULL", (json.dumps(record), record["session"]))
     except (ValueError, KeyError, TypeError):
         cut.append(accepted.name)
     for path in logs:
         named = re.fullmatch(r"S(\d+)", path.stem)
         if named and conn.execute("SELECT 1 FROM sessions WHERE id=? AND status!='closed'", (int(named[1]),)).fetchone():
-            insert_unread_reports(conn, int(named[1]), path.read_bytes())
+            insert_unread_reports(conn, int(named[1]), read(path))
     if cut:
         said = f"OLD RECORDS CUT: {', '.join(dict.fromkeys(cut))} could not be read whole; each file is kept as <name>.imported"
         conn.execute("INSERT INTO wake_events(ts, text) VALUES (?,?)", (now(), said))
