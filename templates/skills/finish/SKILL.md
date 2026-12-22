@@ -11,4 +11,4 @@ about, and refuses what is missing:
   `--draft <your findings file>`: whoever fixes starts from it
 - a review or qa that changed the code is its author: no verdict, ask Herdwright for a fresh session
 
-What you learned about the repo goes in the `Learnings:` line of your `HW:DONE` block; Herdwright files it.
+What you learned about the repo goes in `--learnings` of your `HW:DONE` report; Herdwright files it.

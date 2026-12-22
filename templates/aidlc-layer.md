@@ -5,7 +5,7 @@ This repository is AI-DLC: your hat follows the lifecycle skills your first prom
 skill and this section differ, this section wins. Never edit the skills, and read or write nothing for them outside
 the repository.
 
-- **Questions.** Every question a skill would ask the user goes to Herdwright as an `HW:QUESTION` block, reported with
+- **Questions.** Every question a skill would ask the user goes to Herdwright as an `HW:QUESTION`, reported with
   `hw-employee report needs-decision` (its options in the option form, "Report status"), never the dialog or an
   ask-the-user tool; then end your turn.
 - **One plan.** The plan is the change folder's `plan.md` your first prompt names; there is no second plan. A plan

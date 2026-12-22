@@ -892,12 +892,13 @@ migrated or refused, never silently used. `profile/employees/` and the `employee
   on a task and a `token_caps` setting are ignored and left where they are. Answering a cap question still open only
   records the answer: send that task's workers on with `bin/hw prompt`.
   <!-- test: test_e2e_upgrade.py::UpgradedProfile.test_the_cap_field_and_flag_are_refused; test_e2e_upgrade.py::UpgradedProfile.test_a_task_with_a_stored_cap_starts_a_worker; test_e2e_upgrade.py::UpgradedProfile.test_a_stored_cap_raises_no_question_and_no_stop_prompt; test_e2e_upgrade.py::UpgradedProfile.test_an_answer_reaches_a_worker_of_a_task_with_a_stored_cap; test_e2e_upgrade.py::UpgradedProfile.test_a_profile_that_holds_the_cap_setting_starts_and_keeps_it; test_e2e_upgrade.py::UpgradedProfile.test_an_open_cap_question_is_recorded_and_prompts_nobody -->
-- **Records move into the database (December 2026).** A worker reports done, blocked or needs-decision with
-  `hw-employee report`, and those reports, what each closed session cost, the full-suite passes and the accepted
+- **Records move into the database (December 2026).** A worker says everything with `hw-employee report`
+  (done with its follow-ups and learnings, blocked, needs-decision, waiting), and those reports, what each closed session cost, the full-suite passes and the accepted
   `hw-crew` findings are in `db/hw.db`. The first `bin/hw` command imports the old files once and keeps them as
-  `*.imported`; a session closed twice is counted once. A worker started before the upgrade is heard through its `HW:`
-  block. Restart the coordinator after upgrading.
-  <!-- test: test_hw.py::OldRecordFilesTests.test_old_record_files_are_imported_and_renamed; test_hw.py::OldRecordFilesTests.test_only_the_unread_lines_of_sessions_not_closed_become_reports; test_hw.py::OldRecordFilesTests.test_a_file_that_cannot_be_read_is_kept_said_once_and_stops_nothing; test_e2e_wake.py::BeforeTheUpgrade.test_a_line_written_just_before_the_upgrade_is_acted_on_once -->
+  `*.imported`; a session closed twice is counted once. Nothing a worker prints is read: one
+  started before this is nudged once with the commands, and its `report done` without follow-ups and learnings is
+  refused naming them. Upgrade when no worker is about to finish, and restart the coordinator after it.
+  <!-- test: test_hw.py::OldRecordFilesTests.test_old_record_files_are_imported_and_renamed; test_hw.py::OldRecordFilesTests.test_only_the_unread_lines_of_sessions_not_closed_become_reports; test_hw.py::OldRecordFilesTests.test_a_file_that_cannot_be_read_is_kept_said_once_and_stops_nothing; test_e2e_wake.py::BeforeTheUpgrade.test_a_line_written_just_before_the_upgrade_is_acted_on_once; test_e2e_wake.py::BeforeTheUpgrade.test_an_old_worker_is_told_the_command_once; test_e2e_loop.py::Watch.test_a_printed_block_is_not_a_report_and_the_worker_is_nudged; test_e2e_loop.py::Reports.test_each_kind_of_report_is_acted_on_once -->
 - **Your tasks leave git (December 2026).** The watcher's queue and memory moved into `db/hw.db`: the first command
   imports the old files, stops a watcher and a waiting turn-end hook of the old code (found with `lsof`) and keeps the
   files as `*.imported`. git no longer picks up

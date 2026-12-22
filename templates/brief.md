@@ -42,4 +42,4 @@
 ## Definition of done
 - <FILL: acceptance criteria>
 - QA done, self-review done, and <FILL: how the work is delivered, in the words of the user's rules (rules.md, Pull requests), e.g. "committed, pushed and a draft PR raised against {{BASE}}" or "committed on the branch; no push, no PR">.
-- Finish with an HW:DONE block.
+- Finish with HW:DONE.

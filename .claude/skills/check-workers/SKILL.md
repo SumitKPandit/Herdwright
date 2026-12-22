@@ -5,9 +5,9 @@ description: Inspect worker sessions after a watcher event or when the user asks
 
 # Check workers
 
-The watcher already does the routine work in code: it reads each worker's reports and `HW:` block,
+The watcher already does the routine work in code: it reads each worker's reports,
 records questions (`q add`), PR URLs, session/task status and the done-log itself, answers
-allow-listed permission prompts, nudges a worker that went idle without a block (waking me only on a
+allow-listed permission prompts, nudges a worker that went idle without a report (waking me only on a
 repeat), and flags a usage limit and wakes me once. Each event it prints is
 `[E<id>] S<s> T<t> <agent> …` followed by the extracted text (question ids, PR, QA). So:
 
@@ -35,8 +35,8 @@ repeat), and flags a usage limit and wakes me once. Each event it prints is
    - `STALL` / `USAGE without plan progress` / `still blocked` → `bin/hw-crew state <S>` (branch, dirty and
      unpushed counts, diffstat, PR, plan progress) and `bin/hw-plan progress T<id>` (exit 1 = a step ran past
      twice its estimate); use `bin/hw-crew peek <S>` only if those facts are not enough, then redirect the worker.
-     A worker's `HW:WAITING` (on its own background run, or on you) is logged once and wakes no one, however
-     long it waits: no nudge, lapse or STALL follows it.
+     A worker's `HW:WAITING` (on its own background run, or on you) is logged once and wakes no one, with no
+     nudge or lapse; only a wait past the stall limit raises a `STALL`.
    - a worker's first event, or a plan you haven't checked → `bin/hw-plan lint T<id>`; send a plan with
      problems back before it goes further.
    - `Plan written` (a plan session's `HW:DONE`) → `bin/hw plan check T<id>`, read its rows against the brief's

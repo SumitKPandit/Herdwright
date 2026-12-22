@@ -210,7 +210,7 @@ Skeleton from {design_name}. Herdwright: `bin/hw task add`, then `bin/hw brief` 
 ## Definition of done
 - {unit['done_when']}
 - QA done, self-review done, committed and PR raised per the user's rules.
-- Finish with an HW:DONE block.
+- Finish with HW:DONE.
 """
 
 

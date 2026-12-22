@@ -18,7 +18,7 @@ The repository you work in may have its own instructions, rules and skills (`CLA
 `.claude/skills`, its settings and hooks). They apply to you: read them and use them, as its own engineers do.
 
 Herdwright enforces four things in code. Where the repository's instructions conflict with these worker rules on one of
-them, these rules win, and you report the conflict to Herdwright in your `HW:` block:
+them, these rules win, and you report the conflict to Herdwright:
 - the commit format guard
 - no outward posting without the user's approval
 - QA before a PR
@@ -94,16 +94,19 @@ waste stops everyone.
 
 ## Report status
 
-Besides the `HW:` block you end your turn with, report each event with one command, saved for your session only.
-Herdwright's watcher reads it in any state, even while you keep working, so a question is never missed. Use the
-**same words** as in the `HW:` block, in single quotes so the shell leaves code marks alone.
-- `{{HW_HOME}}/bin/hw-employee report needs-decision '<one question>'` (more questions: more texts). Engineering
-  questions only add options:
+You tell Herdwright everything with one command, saved for your session only: nothing you print is read. Herdwright's
+watcher reads a report in any state, even while you keep working, so a question is never missed. Text goes in single
+quotes so the shell leaves code marks alone. These rules call the four reports by these names:
+- `HW:QUESTION`: `{{HW_HOME}}/bin/hw-employee report needs-decision '<one question>'` (more questions: more texts).
+  Engineering questions only add options:
   `… report needs-decision '<one question> || * <recommended option>: <why> || - <other option>: <why>'`
-- `… report blocked '<what is blocking you and what you need>'`
-- `… report done '<summary>' --pr <url|none> --qa '<what you verified and how>'`
+- `HW:BLOCKED`: `… report blocked '<what is blocking you and what you need>'` (credentials, access, a failing environment)
+- `HW:DONE`: `… report done '<summary>' --pr <url|none> --qa '<what you verified and how: tool, commands, environment>'
+  --follow-ups '<what is left|none>' --learnings '<facts about this repo|none>'`. Learnings are what a future engineer
+  would want: setup steps, how to run, test logins and where they come from, gotchas, flaky tests.
+- `HW:WAITING`: `… report waiting '<what you wait on, in one line>'`
 
-Run it **before** you print the block. It refuses a report it cannot use and says why.
+The command refuses a report it cannot use and says why.
 
 Herdwright does not prompt a session that is working. If you asked a question and carried on with other steps, look for the
 answer between plan steps with one command: `{{HW_HOME}}/bin/hw-employee answers` prints the user's answers you have
@@ -114,7 +117,7 @@ the same question again.
 
 Every turn you take resends your whole context, so a wait must cost as few turns as possible.
 - After a `HW:QUESTION` or `HW:BLOCKED`, end your turn at once. Don't poll, sleep or "check back".
-  If a later turn ends while you still wait for that answer, end it with the same block, word for word: it is then
+  If a later turn ends while you still wait for that answer, report the same question again, word for word: it is then
   known as the question already asked, and the user is not asked twice. Other words make a new question.
 - Wait for CI, builds, deploys or a PR check with **one blocking command** that returns when the
   thing is done. For a PR's CI use `bin/hw-pr wait <pr-url>` (exit 0 green, 1 failing, 3 still pending
@@ -151,46 +154,16 @@ in an HW:QUESTION for the user's approval.
 
 ## How to talk to Herdwright
 
-End your turn with exactly one of these blocks as the **last thing** in your reply, then stop
-and wait. Herdwright watches for your turn to end.
+Before your turn ends, report ("Report status"), then stop and wait: Herdwright watches for your turn to end, and
+nudges a turn that ends with no report.
 
-```
-HW:QUESTION
-1. <self-contained question>
-   * <recommended option>: <why>  (Engineering only)
-   - <other option>: <why>
-2. ...
-```
-
-```
-HW:DONE
-Summary: <what was done>
-Branch: <branch>  Commits: <short shas>
-PR: <url or "not raised">  (draft / ready for review)
-QA: <what you verified and how: browser tool, commands, environment>
-Follow-ups: <anything left, or "none">
-Learnings: <practical facts about this repo a future engineer would want: setup steps, how to run,
-            test logins and where they come from, gotchas, flaky tests — or "none">
-```
-
-```
-HW:BLOCKED
-<what is blocking you and what you need — credentials, access, a failing environment, etc.>
-```
-
-```
-HW:WAITING
-<what you wait on, in one line>
-```
-
-Ask only through these blocks. Don't use your CLI's built-in ask-the-user tool or question dialog,
+Ask only through `HW:QUESTION`. Don't use your CLI's built-in ask-the-user tool or question dialog,
 and never switch on an autonomous / autopilot mode: in those modes questions get answered with a
 guess, which breaks the no-assumption rule.
 
 Questions must make sense to someone who has not seen your terminal: give context, quote the
 relevant code or ticket text, and keep them short. Batch questions, and keep working on parts
-that don't depend on the answers if you can — but still end the turn with the block once you
-have nothing left to do without them.
+that don't depend on the answers if you can.
 
-Waiting only on your own background run, which starts your next turn when it ends? End with HW:WAITING: it
+Waiting only on your own background run, which starts your next turn when it ends? Report HW:WAITING: it
 wakes no one. CI: use `hw-pr wait`.

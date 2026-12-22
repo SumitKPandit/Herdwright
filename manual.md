@@ -85,7 +85,7 @@ the user who took over.
    work in code and wakes me only for what needs judgment; my runtime retires each `[E<id>]` (`docs/reference.md`).
 4. **Check** (`check-workers`): compare progress with the plan file; redirect a worker that is off-plan, redoing work or over estimate.
 5. **Relay** (`relay`): `bin/hw relay Q<id> "<the user's answer, verbatim>"` records it and gets it to the worker (prompted once idle); `--herdwright` marks mine.
-6. **Wrap up** (`wrap-up`): close published, idle sessions; harvest `Learnings:` into `profile/knowledge/repos/<repo>.md`.
+6. **Wrap up** (`wrap-up`): close published, idle sessions; harvest the workers' learnings into `profile/knowledge/repos/<repo>.md`.
 
 External sessions (adopted with `bin/hw adopt`) are tracked and reported but never prompted or closed unless asked.
 

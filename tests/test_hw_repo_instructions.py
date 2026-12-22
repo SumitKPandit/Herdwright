@@ -231,7 +231,7 @@ class ToolInsideItselfTests(AssignCase):
     def test_a_worker_that_waits_on_its_own_run_ends_with_hw_waiting_not_a_question(self):
         """Waiting workers ended their turns with an HW:QUESTION that asked nothing and woke the coordinator."""
         rules = " ".join((HOME / "templates" / "worker-rules.md").read_text().split())
-        self.assertIn("HW:WAITING <what you wait on, in one line>", rules)
+        self.assertIn("`HW:WAITING`: `… report waiting '<what you wait on, in one line>'`", rules)
         self.assertNotIn("end your turn with HW:QUESTION saying what you're waiting for", rules)
 
     def test_one_manual_serves_both_runtimes(self):
@@ -278,10 +278,10 @@ class ToolInsideItselfTests(AssignCase):
         self.assertIn("the build follows it from its first unticked step and never redoes a ticked one", rules)
 
     def test_a_worker_that_still_waits_is_told_to_end_its_turn_with_the_same_question_word_for_word(self):
-        """A turn must end with a block, so a worker still waiting asked again in new words."""
+        """A turn must end with a report, so a worker still waiting asked again in new words."""
         rules = " ".join((HOME / "templates" / "worker-rules.md").read_text().split())
         self.assertIn(
-            "If a later turn ends while you still wait for that answer, end it with the same block, word for word: "
+            "If a later turn ends while you still wait for that answer, report the same question again, word for word: "
             "it is then known as the question already asked, and the user is not asked twice. Other words make "
             "a new question.",
             rules,
