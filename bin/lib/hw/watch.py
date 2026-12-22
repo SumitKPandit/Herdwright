@@ -82,9 +82,9 @@ def cmd_watch(args):
     db().close()
     require_lock()
     holder = hwlib.lock_holder(PROFILE_DIR) if kept else None
-    claude = daemon and install_runtime() == "claude"
-    record, pane = (None if claude else coordinator_record(), me()["pane"]) if daemon else (None, None)
-    if daemon and not (claude or record):
+    hooked = daemon and not served_adapter()  # woken by its turn-end hook, not through a server
+    record, pane = (None if hooked else coordinator_record(), me()["pane"]) if daemon else (None, None)
+    if daemon and not (hooked or record):
         die("`watch --daemon` wakes an OpenCode coordinator through its server: it runs in a session opened by `bin/hw coordinator`")
     if not claim_watcher():
         print(f"WATCH_ALREADY_RUNNING pid {watcher_alive()}: one watcher is enough; it will wake Herdwright.", flush=True)
@@ -244,7 +244,7 @@ def cmd_watch(args):
                 active = tracked or bool(conn.execute("SELECT 1 FROM tasks WHERE status='active'").fetchone())
             alerts["watching"] = True
             conn.commit()
-            if claude:
+            if hooked:
                 deliver_to_pane(pane, live, active, alerts)
             conn.commit()
             notify_new(conn)

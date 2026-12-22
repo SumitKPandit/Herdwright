@@ -535,7 +535,6 @@ _watcher_lock = None  # held open for the life of this watcher; the kernel drops
 
 MAX_SHOWS = 3  # an un-acked wake is shown again until it has been shown this many times
 REPRESENT_SECONDS = 300  # OpenCode, a wake typed into the pane (no message id to follow): shown again this long after it was last shown
-REPLY_WINDOW = 50  # the coordinator's latest messages read to find the turn's end that follows a wake (newest first)
 KEPT_EVENT_DAYS = 7  # how long a retired event is kept
 
 
@@ -663,20 +662,7 @@ def due_by_reply(record):
     pane has no message to follow and is due REPRESENT_SECONDS after it was shown. The server is asked only while an
     admitted wake is waiting; when it does not answer, nothing is due by it this time."""
     waiting = {e["wake"]["message"] for e in queue_pending() if (e.get("wake") or {}).get("via") == "api"}
-    turn_ended = set()
-    if waiting:
-        path = f"/session/{record['session']}/message"
-        try:
-            messages = hwopencode._api(record["server"], "GET", f"{path}?limit={REPLY_WINDOW}")
-            if len(messages) == REPLY_WINDOW and waiting - {m["id"] for m in messages}:
-                messages = hwopencode._api(record["server"], "GET", path)  # a wake older than the window: read them all
-        except Exception:  # the watcher must outlive its server's hiccups
-            messages = []
-        ended = False
-        for m in messages:  # newest first
-            ended = ended or m.get("type") == "idle"
-            if ended and m["id"] in waiting:
-                turn_ended.add(m["id"])
+    turn_ended = hwagents.of_session(record["session"]).turns_ended(record, waiting) if waiting else set()
 
     def due(q, e):
         wake = e.get("wake") or {}
@@ -751,15 +737,15 @@ WAKE_HEADING = "Watcher events for Herdwright. Handle each one, then retire it w
 
 
 def wake_coordinator(record, pane, lines):
-    """Start a turn of the coordinator's OpenCode session (`record`: what `bin/hw coordinator` wrote) with `lines`,
+    """Start a turn of the coordinator's served session (`record`: what `bin/hw coordinator` wrote) with `lines`,
     from outside it: its server admits the prompt to the session's inbox and returns the message's id, which is the
     receipt. When the call fails the text is typed into the coordinator's herdr `pane` instead (`herdr agent prompt`),
     which proves less: only that it was submitted. Returns the receipt: {"via": "api", "message": <id>} | {"via": "herdr",
     "api_error"} | {"via": None, "error"}, each with "at"."""
     text = "\n".join([WAKE_HEADING, *lines])
     try:
-        admitted = hwopencode._api(record["server"], "POST", f"/session/{record['session']}/prompt", {"text": text})
-        return {"via": "api", "message": admitted["id"], "at": now()}
+        admitted = hwagents.of_session(record["session"]).prompt_coordinator(record["server"], record["session"], text)
+        return {"via": "api", "message": admitted, "at": now()}
     except Exception as e:  # also a server that dies mid-answer (http.client): the watcher must outlive it
         error = f"{type(e).__name__}: {e}"
     typed = hwrunner.prompt(pane, text) if pane else None

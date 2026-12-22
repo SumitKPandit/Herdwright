@@ -178,7 +178,7 @@ class ModelQuestionTests(CoordinatorCase):
     def test_enter_accepts_the_model_and_variant_the_tui_last_used_and_they_are_stored(self):
         self.last_used(json.dumps({"recent": [{"providerID": "acme", "modelID": "last/used"}], "variant": {"acme/last/used": "xhigh"}}))
         with self.answers("", "") as ask:
-            self.z.choose_opencode_model()
+            self.z.choose_coordinator_model()
         self.assertEqual(
             [c.args[0] for c in ask.call_args_list],
             [
@@ -189,18 +189,18 @@ class ModelQuestionTests(CoordinatorCase):
         self.assertEqual(json.loads(self.config.read_text()), {"model": "acme/last/used", "variant": "xhigh"})
         self.assertIn(f"stored: model acme/last/used, variant xhigh in {self.config}", self.output.getvalue())
         with self.answers() as ask:  # asked once
-            self.z.choose_opencode_model()
+            self.z.choose_coordinator_model()
         ask.assert_not_called()
 
     def test_a_typed_model_wins_and_its_variant_is_not_guessed_from_another_model(self):
         self.last_used(json.dumps({"recent": [{"providerID": "acme", "modelID": "last"}], "variant": {"acme/last": "xhigh"}}))
         with self.answers("other/m-2", "") as ask:
-            self.z.choose_opencode_model()
+            self.z.choose_coordinator_model()
         self.assertTrue(ask.call_args_list[1].args[0].endswith("nothing: its default)?"))
         self.assertEqual(json.loads(self.config.read_text()), {"model": "other/m-2"})
         self.config.unlink()
         with self.answers("other/m-2", "low"):
-            self.z.choose_opencode_model()
+            self.z.choose_coordinator_model()
         self.assertEqual(json.loads(self.config.read_text()), {"model": "other/m-2", "variant": "low"})
 
     def test_without_an_answer_or_a_terminal_nothing_is_guessed_and_the_coordinator_does_not_open(self):
@@ -215,12 +215,12 @@ class ModelQuestionTests(CoordinatorCase):
             self.last_used(state)
             with self.answers(""):  # Enter with nothing to accept
                 self.dies(
-                    self.z.choose_opencode_model,
+                    self.z.choose_coordinator_model,
                     "a model is needed: OpenCode's server has no default that is yours. "
                     "`opencode models` lists them; run `bin/hw coordinator` again and type one (provider/model).",
                 )
         with self.answers("nemotron"):
-            self.dies(self.z.choose_opencode_model, "an OpenCode model is written provider/model, not 'nemotron'")
+            self.dies(self.z.choose_coordinator_model, "an OpenCode model is written provider/model, not 'nemotron'")
         self.assertFalse(self.config.exists())
         self.assertEqual((self.processes, self.tui), ([], []))
 
@@ -1053,7 +1053,7 @@ class WakeTests(CoordinatorCase):
         with running:  # the turn that took the wake in has not ended: only the typed wake's timer has run out
             (again,) = self.z.deliver(self.z.due_by_reply(self.RECORD))
         self.assertRegex(again, r"^\[E2\] \(again, un-acked since .*\) S2 is gone$")
-        self.assertEqual(calls, [f"/session/{self.RECORD['session']}/message?limit={self.z.REPLY_WINDOW}"])
+        self.assertEqual(calls, [f"/session/{self.RECORD['session']}/message?limit={hwopencode._REPLY_WINDOW}"])
         ended, _ = self.session_messages(("msg_11", "idle"), ("msg_10", "assistant"), ("msg_9", "user"), ("msg_8", "idle"))
         with ended:
             (again,) = self.z.deliver(self.z.due_by_reply(self.RECORD))
@@ -1076,7 +1076,7 @@ class WakeTests(CoordinatorCase):
     def test_a_wake_older_than_the_window_is_found_in_the_whole_list(self):
         shown = self.z.queue_add(["S1 asks"])
         self.z.queue_receipt(shown, {"via": "api", "message": "msg_old"})
-        newer = [(f"msg_{i}", "assistant") for i in range(self.z.REPLY_WINDOW)]
+        newer = [(f"msg_{i}", "assistant") for i in range(hwopencode._REPLY_WINDOW)]
         ended, calls = self.session_messages(*newer[:1], ("msg_idle", "idle"), *newer[1:], ("msg_old", "user"))
         with ended:
             self.assertEqual(len(self.z.deliver(self.z.due_by_reply(self.RECORD))), 1)

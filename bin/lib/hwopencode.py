@@ -10,6 +10,7 @@ import secrets
 import shlex
 import socket
 import sqlite3
+import subprocess
 import time
 import urllib.request
 
@@ -424,3 +425,175 @@ class Reader:
                 counts["calls"][item["name"]] += 1
                 state = item.get("state")
                 hwtranscript.count_command(counts, state.get("input") if isinstance(state, dict) else None)
+
+
+# ---------------------------------------------------------------- the coordinator: a session on a server of its own
+
+unattended = None  # no run of it goes without somebody attending
+_REPLY_WINDOW = 50  # the coordinator's latest messages read to find the turn's end that follows a wake (newest first)
+
+
+def _last_model():
+    """(model, variant) the user last ran in OpenCode's own TUI, from its state file, or (None, None). Only ever
+    offered as an answer: OpenCode documents no such file, and its server does not use it."""
+    state = pathlib.Path(os.environ.get("XDG_STATE_HOME") or pathlib.Path.home() / ".local" / "state") / "opencode" / "model.json"
+    try:
+        data = json.loads(state.read_text())
+        last = data["recent"][0]
+        model = f"{last['providerID']}/{last['modelID']}"
+        variant = (data.get("variant") or {}).get(model)
+    except (OSError, ValueError, LookupError, TypeError):
+        return None, None
+    return (model, variant if isinstance(variant, str) else None) if not model_problem("model", model) else (None, None)
+
+
+def choose_model(path, *, ask, problem, store, die):
+    """On OpenCode a model must be chosen once: a session created through a server with no model runs whatever the
+    server picks, which is not the model the user's TUI shows (observed on v2.2.7). So `coordinator`, which the user
+    runs in a terminal, asks when none is stored, offers the TUI's last model and variant as the answer Enter accepts,
+    and stores the answer. After that it is changed like everything else: `bin/hw configure`."""
+    last_model, last_variant = _last_model()
+    answer = ask(
+        "Which model should Herdwright and its workers run on (provider/model, as `opencode models` lists them)?" + (f" [{last_model}]" if last_model else "")
+    )
+    model = answer or (last_model if answer is not None else None)
+    if not model and answer == "":
+        die(
+            "a model is needed: OpenCode's server has no default that is yours. `opencode models` lists them; "
+            "run `bin/hw coordinator` again and type one (provider/model)."
+        )
+    if not model:
+        die(
+            f"no model is set for OpenCode in {path}, and OpenCode's server has no default that is yours. "
+            "Run `bin/hw coordinator` in a terminal and answer its question, or `bin/hw configure --model <provider/model>`."
+        )
+    if wrong := problem(KEY, "model", model):
+        die(wrong)
+    offered = last_variant if model == last_model else None
+    variant = ask("Which variant of it (the model's own name for how hard it thinks; nothing: its default)?" + (f" [{offered}]" if offered else "")) or offered
+    store(path, {"model": model} | ({"variant": variant} if variant else {}))
+    print(f"stored: model {model}, variant {variant or 'the model default'} in {path}. To change it later, tell Herdwright which model you want.")
+
+
+def _permissions(hw_home, allowed):
+    """OpenCode permission rules that let the coordinator's routine commands run without a prompt: the Bash entries of
+    the allow list Claude Code uses (.claude/settings.json), so both runtimes share one list, plus the canary, which
+    must reach the guard instead of waiting for an answer nobody can give. Everything else keeps OpenCode's default."""
+    commands = [m.group(1) for a in allowed if (m := re.fullmatch(r"Bash\((.+):\*\)", a))]
+    commands += [str(hw_home / c) for c in commands if c.startswith("bin/")] + [hwdeny.PRETOOL_CANARY]
+    return [{"action": "shell", "resource": f"{c} *", "effect": "allow"} for c in commands]
+
+
+def _coordinator_plugin(directory, hw_home, env):
+    """The coordinator's OpenCode config directory gets a V2 plugin that runs bin/hw-pretool before every tool call,
+    with the call's session id, and throws its reason when the call is denied. hw-pretool acts only on the session
+    holding the profile lock (and on its canary), so the plugin is inert anywhere else. `env` (HW_PROFILE_DIR) is
+    written into the plugin. A hw-pretool that cannot run denies: `bin/hw coordinator` proved it ran once (the
+    canary), so a later failure is a broken install, not a call to wave through."""
+    plugin = pathlib.Path(directory) / "plugins" / "hw-pretool" / "index.js"
+    plugin.parent.mkdir(parents=True, exist_ok=True)
+    plugin.write_text(f"""import {{ Plugin }} from "@opencode/plugin";
+import {{ spawnSync }} from "node:child_process";
+
+const ENV = {json.dumps(dict(env))};
+
+export default Plugin.define({{
+  id: "hw.pretool",
+  async setup(ctx) {{
+    await ctx.tool.hook("execute.before", (event) => {{
+      const res = spawnSync({json.dumps(str(pathlib.Path(hw_home) / "bin" / "hw-pretool"))}, [], {{
+        input: JSON.stringify({{ tool_name: event.tool, tool_input: event.input, cwd: ctx.location.directory, session_id: event.sessionID }}),
+        encoding: "utf-8",
+        env: {{ ...process.env, ...ENV }},
+      }});
+      if (res.status !== 0) throw new Error((res.stderr || "hw-pretool could not run").trim());
+      const decision = res.stdout.trim() ? JSON.parse(res.stdout).hookSpecificOutput : null;
+      if (decision && decision.permissionDecision === "deny") throw new Error(decision.permissionDecisionReason);
+    }});
+  }},
+}});
+""")
+    return pathlib.Path(directory)
+
+
+def coordinator_kit(home, choice, *, hw_home, profile, allowed, instructions):
+    """What the coordinator's session starts with: a config directory of its own (OPENCODE_CONFIG_DIR) under `home`
+    holding the chosen model and variant, the permission rules, the manual and the files every Herdwright session reads
+    (`instructions`, loaded next to this repo's AGENTS.md) and the guard plugin; and a private server."""
+    config_dir = _coordinator_plugin(home / "coordinator-opencode", hw_home, {"HW_PROFILE_DIR": str(profile)})
+    model, variant = choice["model"], choice.get("variant")
+    # the root model keeps no variant: the agent's model carries it
+    chosen = {"model": model} | ({"agents": {"build": {"model": f"{model}#{variant}"}}} if variant else {})
+    (config_dir / "opencode.json").write_text(
+        json.dumps(
+            {
+                "$schema": "https://opencode.ai/config.json",
+                **chosen,
+                "permissions": _permissions(hw_home, allowed),
+                "instructions": [str(p) for p in instructions],
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    return {"config_dir": config_dir, "model": model, "variant": variant, "server": _private_server(config_dir / "server.log")}
+
+
+def open_coordinator(kit, cwd, env):
+    """Start the coordinator's server and session and prove its guard: the server with the kit's config directory and
+    `env`, a session in `cwd` (Herdwright's home) with the configured model and variant, then the canary, which
+    bin/hw-pretool must deny. Returns (the server process, the session id or None, "" or why this session must not act as
+    Herdwright)."""
+    server = kit["server"]
+    env = os.environ | {"OPENCODE_CONFIG_DIR": str(kit["config_dir"]), "OPENCODE_PASSWORD": server["password"]} | env
+    with open(server["log"], "w") as log:  # the log names a plugin that failed to load
+        process = subprocess.Popen(
+            ["opencode", "serve", "--print-logs", "--log-level", "warn", "--hostname", "127.0.0.1", "--port", server["url"].rsplit(":", 1)[1]],
+            env=env,
+            cwd=cwd,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+    session = None
+    try:
+        session, problem = _session(server, cwd, "hw", kit["model"], kit["variant"])
+        problem = problem or _canary(server, session, hwdeny.PRETOOL_CANARY, "coordinator guard (bin/hw-pretool)")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        log = "" if kit["temporary"] else f"; its log: {server['log']}"  # a temporary kit's log goes with it
+        if isinstance(e, socket.timeout):
+            problem = f"the guard check timed out: its OpenCode server at {server['url']} did not answer in time{log}. Run `bin/hw coordinator` again."
+        else:
+            problem = f"its OpenCode server at {server['url']} failed ({type(e).__name__}: {e}){log}"
+    except BaseException:  # a closed terminal or Ctrl-C during the canary turn must not leave the server behind
+        process.terminate()
+        raise
+    return process, session, problem
+
+
+def attach_coordinator(kit, session, cwd):
+    """The coordinator's TUI on its session, until the user closes it; its exit code."""
+    tui = os.environ | {"OPENCODE_CONFIG_DIR": str(kit["config_dir"]), "OPENCODE_PASSWORD": kit["server"]["password"]}
+    return subprocess.call(["opencode", "--server", kit["server"]["url"], "--session", session], env=tui, cwd=cwd)
+
+
+def prompt_coordinator(server, session, text):
+    """`text` into the session's inbox, from outside it: the id of the message its server admitted."""
+    return _api(server, "POST", f"/session/{session}/prompt", {"text": text})["id"]
+
+
+def turns_ended(record, waiting):
+    """The messages of `waiting` that a turn of the recorded session has ended after (an `idle` message follows them);
+    none when its server does not answer."""
+    path = f"/session/{record['session']}/message"
+    try:
+        messages = _api(record["server"], "GET", f"{path}?limit={_REPLY_WINDOW}")
+        if len(messages) == _REPLY_WINDOW and waiting - {m["id"] for m in messages}:
+            messages = _api(record["server"], "GET", path)  # a wake older than the window: read them all
+    except Exception:  # the watcher must outlive its server's hiccups
+        messages = []
+    ended, turn_ended = False, set()
+    for m in messages:  # newest first
+        ended = ended or m.get("type") == "idle"
+        if ended and m["id"] in waiting:
+            turn_ended.add(m["id"])
+    return turn_ended

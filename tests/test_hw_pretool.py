@@ -12,8 +12,8 @@ from pathlib import Path
 
 import _load
 
-import hwdeny
 import hwlib
+import hwopencode
 import hwshell
 from grammar_cases import ATTACHED_VALUES, PROJECT_WRITES, REFUSED, form_lines, refused_lines
 from probe_git_reads import PROGRAM, probe_repo, repo_state, run_git
@@ -1444,7 +1444,7 @@ class CoordinatorPluginTests(unittest.TestCase):
         (self.root / "cfg" / "package.json").write_text('{"type": "module"}')
 
     def before(self, tool, tool_input, session="ses_coord", hook=_load.HOME):
-        plugin = hwdeny.coordinator_plugin(self.root / "cfg", hook, {"HW_PROFILE_DIR": str(self.profile)})
+        plugin = hwopencode._coordinator_plugin(self.root / "cfg", hook, {"HW_PROFILE_DIR": str(self.profile)})
         plugin = plugin / "plugins" / "hw-pretool" / "index.js"
         script = (
             f'import plugin from {json.dumps(plugin.as_uri())};\n'

@@ -45,7 +45,7 @@ loader = importlib.machinery.SourceFileLoader("hw", str(HW))
 hw = importlib.util.module_from_spec(importlib.util.spec_from_loader("hw", loader))
 loader.exec_module(hw)
 hw.PANE_SHELL_SECONDS = 2  # still above the 1 s a test's two busy answers take
-hw.hwopencode._SHELL_SECONDS = 0
+hw.hwagents.AGENTS["opencode"]._SHELL_SECONDS = 0
 hw.RESTART_SETTLE_SECONDS = 0  # the fake agent that quits after its start is gone when its pane is first asked for
 hw.WATCH_SECONDS = float(os.environ.get("FAKE_WATCH_SECONDS", 0.1))  # a test that needs the user's 3 s says so
 hw.ARM_MIN_SECONDS = 0  # the turn-end hook need not outwait a Stop phase here

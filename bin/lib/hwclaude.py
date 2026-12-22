@@ -64,6 +64,17 @@ def coordinator_settings(values):
     return {_COORDINATOR_KEYS[key]: value for key, value in values.items()}
 
 
+def unattended():
+    """Whether Claude Code runs this session with nobody attending (`claude -p`, the SDK): it names its entry point
+    `sdk-…` then and `cli` in a terminal (seen on 2.1.328; not in its documentation, so without the variable a
+    session counts as attended, as it did before)."""
+    return os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk")
+
+
+# Its coordinator is woken by its own hooks: it has no server to open, prompt or read
+choose_model = coordinator_kit = open_coordinator = attach_coordinator = prompt_coordinator = turns_ended = None
+
+
 # ---------------------------------------------------------------- a worker: a CLI herdr types into its pane
 
 # The built-in tools no worker starts with (T446): every call re-reads their schemas. The question dialog,

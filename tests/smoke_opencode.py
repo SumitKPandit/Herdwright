@@ -532,7 +532,7 @@ class OpenCodeCoordinatorSmoke(unittest.TestCase):
             plugin.write_text('export const HwPretool = async () => ({ "tool.execute.before": async () => { throw new Error("denied"); } });\n')
             return Path(directory)
 
-        with patch.object(self.z.hwdeny, "coordinator_plugin", side_effect=v1_plugin):
+        with patch.object(hwopencode, "_coordinator_plugin", side_effect=v1_plugin):
             kit, session, problem = self.open()
         print("\ncoordinator guard not live (V1 plugin on OpenCode V2):")
         self.say("open_coordinator said", problem)

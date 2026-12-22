@@ -37,6 +37,13 @@ def install_runtime():
     return next((runtime for runtime in RUNTIMES if shutil.which(runtime)), hwagents.DEFAULT.KEY)
 
 
+def served_adapter():
+    """The install's adapter when its coordinator is a session on a server of its own, which `bin/hw coordinator` opens;
+    None when it is the CLI the user starts, woken by its own hooks."""
+    adapter = hwagents.AGENTS[install_runtime()]
+    return adapter if adapter.coordinator_kit else None
+
+
 def model_problem(runtime, key, value):
     """Why `value` cannot be a runtime's model, effort or variant, or None."""
     if not isinstance(value, str) or not value or re.search(r"\s", value):

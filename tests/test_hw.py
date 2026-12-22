@@ -22,6 +22,7 @@ import warnings
 from unittest.mock import patch
 
 import _load  # (drops a worker session's HW_* variables: `start` refuses a worker)
+import hwclaude
 
 
 HOME = Path(__file__).resolve().parents[1]
@@ -1436,7 +1437,7 @@ class HwTests(unittest.TestCase):
             self.z.start_closed_work_check()
             self.assertEqual(started.call_count, 2)
         self.session()
-        with patch.object(self.z, "start_closed_work_check") as asked, patch.object(self.z, "non_interactive", return_value=False):
+        with patch.object(self.z, "start_closed_work_check") as asked, patch.object(hwclaude, "unattended", return_value=False):
             self.start_digest({})
             self.assertEqual(asked.call_count, 1)  # by start, for the lock holder
             with (
@@ -1453,7 +1454,7 @@ class HwTests(unittest.TestCase):
         self.session()
         with (
             patch.object(self.z, "start_closed_work_check") as asked,
-            patch.object(self.z, "non_interactive", return_value=False),
+            patch.object(hwclaude, "unattended", return_value=False),
             patch.object(self.z, "cmd_lock"),
             patch.object(self.z, "holds_lock", return_value=False),
             patch.object(self.z, "live_agents", return_value={}),
@@ -3170,7 +3171,7 @@ class HwTests(unittest.TestCase):
         guard.flush()
         with (
             patch.object(self.z, "LOCK_GUARD_WAIT", 0.2),
-            patch.object(self.z, "non_interactive", return_value=False),
+            patch.object(hwclaude, "unattended", return_value=False),
             patch.object(self.z, "live_agents", return_value={}),
             patch.object(self.z, "watcher_alive", return_value=None),
             patch.object(self.z, "script_findings", return_value=[]),

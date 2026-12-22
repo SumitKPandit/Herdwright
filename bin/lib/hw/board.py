@@ -165,16 +165,6 @@ def cmd_board(args):
     serve_board()
 
 
-def coordinator_permissions():
-    """OpenCode permission rules that let the coordinator's routine commands run without a prompt: the Bash entries of
-    the allow list Claude Code uses (.claude/settings.json), so both runtimes share one list, plus the canary, which
-    must reach the guard instead of waiting for an answer nobody can give. Everything else keeps OpenCode's default."""
-    allowed = read_json(HW_HOME / ".claude" / "settings.json", {}).get("permissions", {}).get("allow", [])
-    commands = [m.group(1) for a in allowed if (m := re.fullmatch(r"Bash\((.+):\*\)", a))]
-    commands += [str(HW_HOME / c) for c in commands if c.startswith("bin/")] + [hwdeny.PRETOOL_CANARY]
-    return [{"action": "shell", "resource": f"{c} *", "effect": "allow"} for c in commands]
-
-
 def coordinator_record_path():
     return PROFILE_DIR / ".cache" / "coordinator.json"
 
@@ -189,78 +179,34 @@ def server_alive(record):
 
 
 def coordinator_kit():
-    """What the coordinator's OpenCode session starts with: a config directory of its own (OPENCODE_CONFIG_DIR) holding
-    the model and variant from the profile's config/opencode.json, the permission rules, the manual and the files every
-    Herdwright session reads (loaded as instructions, next to this repo's AGENTS.md) and the guard plugin; a private
-    server; and the path of the record `start` checks. Under the profile's .cache, or in a temporary folder while there is no profile yet
-    (onboarding copies the template to `profile/`, which must not exist before)."""
+    """What the coordinator's session starts with (its adapter's `coordinator_kit`), under the profile's .cache, or in a
+    temporary folder while there is no profile yet (onboarding copies the template to `profile/`, which must not exist
+    before), and the path of the record `start` checks."""
+    adapter = served_adapter()
     has_profile = (PROFILE_DIR / "profile.md").exists()
     home = coordinator_record_path().parent if has_profile else Path(tempfile.mkdtemp(prefix="hw-coordinator-"))
-    config_dir = hwdeny.coordinator_plugin(home / "coordinator-opencode", HW_HOME, {"HW_PROFILE_DIR": str(PROFILE_DIR)})
-    opencode = step_choice("opencode", COORDINATOR)
-    model, variant = opencode.get("model"), opencode.get("variant")
-    if not model:
-        die(hwopencode.NO_MODEL)
-    # the root model keeps no variant: the agent's model carries it
-    chosen = {"model": model} | ({"agents": {"build": {"model": f"{model}#{variant}"}}} if variant else {})
-    (config_dir / "opencode.json").write_text(
-        json.dumps(
-            {
-                "$schema": "https://opencode.ai/config.json",
-                **chosen,
-                "permissions": coordinator_permissions(),
-                "instructions": [str(p) for p in [manual_file()] + start_reading()],
-            },
-            indent=2,
-        )
-        + "\n"
-    )
-    return {
-        "config_dir": config_dir,
-        "record": home / "coordinator.json",
-        "model": model,
-        "variant": variant,
-        "server": hwopencode._private_server(config_dir / "server.log"),
-        "temporary": None if has_profile else home,
-    }
+    choice = step_choice(adapter.KEY, COORDINATOR)
+    if not choice.get("model"):
+        die(adapter.NO_MODEL)
+    allowed = read_json(HW_HOME / ".claude" / "settings.json", {}).get("permissions", {}).get("allow", [])  # one list for every agent
+    instructions = [manual_file()] + start_reading()
+    kit = adapter.coordinator_kit(home, choice, hw_home=HW_HOME, profile=PROFILE_DIR, allowed=allowed, instructions=instructions)
+    return kit | {"record": home / "coordinator.json", "temporary": None if has_profile else home}
 
 
 def open_coordinator(kit):
-    """Start the coordinator's server and session and prove its guard: the server with the kit's config directory, a
-    session in Herdwright's home with the configured model and variant, then the canary, which bin/hw-pretool must deny.
-    Returns (the server process, the session id or None, "" or why this session must not act as Herdwright). The record is
+    """The coordinator's server and session with its guard proven (its adapter's `open_coordinator`). The record is
     written only for a session whose guard is proven."""
-    server = kit["server"]
-    env = os.environ | {"OPENCODE_CONFIG_DIR": str(kit["config_dir"]), "OPENCODE_PASSWORD": server["password"], COORDINATOR_ENV: str(kit["record"])}
-    with open(server["log"], "w") as log:  # the log names a plugin that failed to load
-        process = subprocess.Popen(
-            ["opencode", "serve", "--print-logs", "--log-level", "warn", "--hostname", "127.0.0.1", "--port", server["url"].rsplit(":", 1)[1]],
-            env=env,
-            cwd=HW_HOME,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-        )
-    session = None
-    try:
-        session, problem = hwopencode._session(server, HW_HOME, "hw", kit["model"], kit["variant"])
-        problem = problem or hwopencode._canary(server, session, hwdeny.PRETOOL_CANARY, "coordinator guard (bin/hw-pretool)")
-    except (OSError, ValueError, KeyError, TypeError) as e:
-        log = "" if kit["temporary"] else f"; its log: {server['log']}"  # a temporary kit's log goes with it
-        if isinstance(e, socket.timeout):
-            problem = f"the guard check timed out: its OpenCode server at {server['url']} did not answer in time{log}. Run `bin/hw coordinator` again."
-        else:
-            problem = f"its OpenCode server at {server['url']} failed ({type(e).__name__}: {e}){log}"
-    except BaseException:  # a closed terminal or Ctrl-C during the canary turn must not leave the server behind
-        process.terminate()
-        raise
+    adapter = served_adapter()
+    process, session, problem = adapter.open_coordinator(kit, HW_HOME, {COORDINATOR_ENV: str(kit["record"])})
     if not problem:
         kit["record"].touch(mode=0o600)  # it holds the server's password: the watcher wakes the coordinator through it
         kit["record"].write_text(
             json.dumps(
                 {
-                    "runtime": "opencode",
+                    "runtime": adapter.KEY,
                     "session": session,
-                    "server": {key: server[key] for key in ("url", "password")},
+                    "server": {key: kit["server"][key] for key in ("url", "password")},
                     "server_pid": process.pid,
                     "model": kit["model"],
                     "variant": kit["variant"],
@@ -275,11 +221,11 @@ def open_coordinator(kit):
 
 
 def coordinator_record():
-    """What `coordinator` recorded for the OpenCode session running this command: None unless that session's guard was
+    """What `coordinator` recorded for the session running this command: None unless that session's guard was
     proven and its server is still up."""
     path = os.environ.get(COORDINATOR_ENV)
     record = read_json(Path(path), None) if path else None
-    if not record or record.get("guard") != "live" or record.get("session") != os.environ.get("OPENCODE_SESSION_ID"):
+    if not record or record.get("guard") != "live" or record.get("session") != os.environ.get(hwagents.of_session(record.get("session")).SESSION_ENV):
         return None
     return record if server_alive(record) else None
 
@@ -298,7 +244,7 @@ def cmd_open(args):
     runtime = install_runtime()
     if not (program := shutil.which(runtime)):
         die(f"`{runtime}` is not installed or not on PATH: run bin/hw-setup")
-    command = [program, GREETING] if runtime == "claude" else [str(HW_HOME / "bin" / "hw"), "coordinator", "--greet"]
+    command = [str(HW_HOME / "bin" / "hw"), "coordinator", "--greet"] if served_adapter() else [program, GREETING]
     inside = os.environ.get("HERDR_PANE_ID")
     if not inside:
         log = PROFILE_DIR / ".cache" / "herdr-server.log"
@@ -330,16 +276,17 @@ def cmd_coordinator(args):
         die("usage: hw coordinator")
     if os.environ.get("HW_SESSION"):
         die(f"this is worker session {os.environ['HW_SESSION']}, not Herdwright: `coordinator` is for the user's own terminal.")
-    if install_runtime() != "opencode":
+    if not (adapter := served_adapter()):
+        mine, other = hwagents.AGENTS[install_runtime()], next(a for a in hwagents.AGENTS.values() if a.coordinator_kit)
         die(
-            f"this install runs on Claude Code: start `claude` in {HW_HOME}. (To run on OpenCode instead, set "
-            f"\"runtime\": \"opencode\" in {PROFILE_DIR / 'config' / 'settings.json'}.)"
+            f"this install runs on {mine.TITLE}: start `{mine.KEY}` in {HW_HOME}. (To run on {other.TITLE} instead, set "
+            f"\"runtime\": \"{other.KEY}\" in {PROFILE_DIR / 'config' / 'settings.json'}.)"
         )
-    if not shutil.which("opencode"):
-        die("`opencode` is not installed or not on PATH")
+    if not shutil.which(adapter.KEY):
+        die(f"`{adapter.KEY}` is not installed or not on PATH")
     if note := old_profile_variable_note():
         die(note)
-    choose_opencode_model()  # before anything is renamed or started
+    choose_coordinator_model()  # before anything is renamed or started
     if holder := old_coordinator():
         die(old_coordinator_note(holder))
     for note in migrate_old_names():  # before the config folder is written: a stale plugin there would refuse every call
@@ -359,9 +306,8 @@ def cmd_coordinator(args):
         if problem:
             die(f"the coordinator was not opened: {problem}")
         if args:
-            hwopencode._api(kit["server"], "POST", f"/session/{session}/prompt", {"text": GREETING})
-        tui = os.environ | {"OPENCODE_CONFIG_DIR": str(kit["config_dir"]), "OPENCODE_PASSWORD": kit["server"]["password"]}
-        code = subprocess.call(["opencode", "--server", kit["server"]["url"], "--session", session], env=tui, cwd=HW_HOME)
+            adapter.prompt_coordinator(kit["server"], session, GREETING)
+        code = adapter.attach_coordinator(kit, session, HW_HOME)
     finally:
         process.terminate()
         try:
@@ -394,52 +340,11 @@ def store_config(path, values):
     path.write_text(json.dumps({key: value for key, value in merged.items() if value is not None}, indent=2) + "\n")
 
 
-def opencode_last_model():
-    """(model, variant) the user last ran in OpenCode's own TUI, from its state file, or (None, None). Only ever
-    offered as an answer: OpenCode documents no such file, and its server does not use it."""
-    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "opencode" / "model.json"
-    try:
-        data = json.loads(state.read_text())
-        last = data["recent"][0]
-        model = f"{last['providerID']}/{last['modelID']}"
-        variant = (data.get("variant") or {}).get(model)
-    except (OSError, ValueError, LookupError, TypeError):
-        return None, None
-    return (model, variant if isinstance(variant, str) else None) if not hwopencode.model_problem("model", model) else (None, None)
-
-
-def choose_opencode_model():
-    """On OpenCode a model must be chosen once: a session created through a server with no model runs whatever the
-    server picks, which is not the model the user's TUI shows (observed on v2.2.7). So `coordinator`, which the user
-    runs in a terminal, asks when none is stored, offers the TUI's last model and variant as the answer Enter accepts,
-    and stores the answer. After that it is changed like everything else: `bin/hw configure`."""
-    if model_choice("opencode").get("model"):
-        return
-    last_model, last_variant = opencode_last_model()
-    answer = ask_user(
-        "Which model should Herdwright and its workers run on (provider/model, as `opencode models` lists them)?" + (f" [{last_model}]" if last_model else "")
-    )
-    model = answer or (last_model if answer is not None else None)
-    if not model and answer == "":
-        die(
-            "a model is needed: OpenCode's server has no default that is yours. `opencode models` lists them; "
-            "run `bin/hw coordinator` again and type one (provider/model)."
-        )
-    if not model:
-        die(
-            f"no model is set for OpenCode in {MODEL_CONFIG[hwopencode.KEY][0]}, and OpenCode's server has no default that is yours. "
-            "Run `bin/hw coordinator` in a terminal and answer its question, or `bin/hw configure --model <provider/model>`."
-        )
-    if problem := model_problem("opencode", "model", model):
-        die(problem)
-    offered = last_variant if model == last_model else None
-    variant = (
-        ask_user("Which variant of it (the model's own name for how hard it thinks; nothing: its default)?" + (f" [{offered}]" if offered else "")) or offered
-    )
-    store_config(MODEL_CONFIG[hwopencode.KEY][0], {"model": model} | ({"variant": variant} if variant else {}))
-    print(
-        f"stored: model {model}, variant {variant or 'the model default'} in {MODEL_CONFIG[hwopencode.KEY][0]}. To change it later, tell Herdwright which model you want."
-    )
+def choose_coordinator_model():
+    """Ask for the model once, on an install that has none stored (the adapter's `choose_model` says why and stores it)."""
+    adapter = served_adapter()
+    if not model_choice(adapter.KEY).get("model"):
+        adapter.choose_model(MODEL_CONFIG[adapter.KEY][0], ask=ask_user, problem=model_problem, store=store_config, die=die)
 
 
 def cmd_runtime(args):

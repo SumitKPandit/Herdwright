@@ -16,22 +16,8 @@ AGENT_WORDS = {word for a in hwagents.AGENTS.values() for word in (a.KEY, a.TITL
 EXCEPTIONS = {
     ("lib/hw/watch.py", "session_start_hook"): "Claude Code's own SessionStart hook (.claude/settings.json)",
     ("lib/hw/memory.py", "remember_reply"): "Claude Code's own Stop hook, which names its transcript",
+    ("hw", ""): "imports the adapter whose hooks the watch and memory parts serve",
     ("lib/hwgates.py", "suite_tools"): "about the test suite: which of its real-program tests can run on this computer",
-}
-# what the later steps of T530 move; a step removes its own, and this goes with the last one
-STILL_TO_MOVE = {
-    ("hw", ""),
-    ("lib/hw/board.py", "choose_opencode_model"),
-    ("lib/hw/board.py", "cmd_coordinator"),
-    ("lib/hw/board.py", "cmd_open"),
-    ("lib/hw/board.py", "coordinator_kit"),
-    ("lib/hw/board.py", "open_coordinator"),
-    ("lib/hw/board.py", "opencode_last_model"),
-    ("lib/hw/configure.py", "cmd_start"),
-    ("lib/hw/reports.py", "due_by_reply"),
-    ("lib/hw/reports.py", "wake_coordinator"),
-    ("lib/hw/store.py", "cmd_first_run"),
-    ("lib/hw/watch.py", "cmd_watch"),
 }
 
 
@@ -71,7 +57,7 @@ class NoAgentNamedOutsideTests(unittest.TestCase):
         found = {}
         for filename, source in python_files():
             found |= named_agents(source, filename)
-        allowed = set(EXCEPTIONS) | STILL_TO_MOVE
+        allowed = set(EXCEPTIONS)
         self.assertEqual({place: named for place, named in found.items() if place not in allowed}, {}, "move it into the agent's adapter")
         self.assertEqual(sorted(allowed - set(found)), [], "no longer names an agent: take it off the list")
 

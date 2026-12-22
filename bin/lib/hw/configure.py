@@ -164,22 +164,23 @@ def cmd_start(args, from_hook=False):
     """start [--take-over] — session start in one command: claim the Herdwright lock, then print one bounded
     digest (lock, watcher, what needs the user, running sessions). Read it once and trust it. On Claude Code the
     SessionStart hook runs it (`from_hook`: the start-of-session files the hook prints itself are not named to be
-    read). A run nobody attends (non_interactive) takes no lock: it would hold it for nobody."""
+    read). A run nobody attends (`unattended`) takes no lock: it would hold it for nobody."""
     if os.environ.get("HW_SESSION"):  # set by spawn for every worker (hat_kit)
         die(
             f"this is worker session {os.environ['HW_SESSION']}, not Herdwright: `start` is for the coordinator only. "
             "Follow your worker rules and brief; the coordinator manual (manual.md) does not apply to you."
         )
     runtime = install_runtime()
-    record = coordinator_record() if runtime == "opencode" else None
-    if runtime == "opencode" and not record:
+    adapter = served_adapter()
+    record = coordinator_record() if adapter else None
+    if adapter and not record:
         die(
-            "this OpenCode session was not opened by `bin/hw coordinator`, so its guard (bin/hw-pretool) is not proven "
+            f"this {adapter.TITLE} session was not opened by `bin/hw coordinator`, so its guard (bin/hw-pretool) is not proven "
             "live and Herdwright does not act from it. Tell the user to quit and run `bin/hw coordinator`."
         )
     if record and me()["agent_session"] != record["session"]:  # the guard knows the lock holder by this id
         die(
-            f"this session is {record['session']} to OpenCode but {me()['agent_session']} to herdr: the guard would not "
+            f"this session is {record['session']} to {adapter.TITLE} but {me()['agent_session']} to herdr: the guard would not "
             "recognise the lock holder, so Herdwright does not act from it."
         )
     if not (PROFILE_DIR / "profile.md").exists():
@@ -189,11 +190,12 @@ def cmd_start(args, from_hook=False):
         print(old_coordinator_note(holder))
         return
     notes = migrate_old_names()
+    unattended = any(a.unattended() for a in hwagents.AGENTS.values() if a.unattended)
     own_profile = (HW_HOME / "profile").resolve()
     external_profile = bool(os.environ.get("HW_PROFILE_DIR")) and PROFILE_DIR != own_profile
     if hwlib.git(HW_HOME, "branch", "--show-current").stdout.strip() == "main" and not external_profile:
         notes.append("ON `main`: it holds core only. Herdwright runs on the profile's branch; switch before any commit.")
-    if non_interactive():
+    if unattended:
         notes.append("NON-INTERACTIVE RUN (`claude -p`): it takes no lock. Read-only: no watcher, no prompting workers, no commits.")
     else:
         try:
@@ -212,7 +214,7 @@ def cmd_start(args, from_hook=False):
             if e.code not in (1, 2):
                 raise
     conn = db()
-    if not non_interactive() and holds_lock():
+    if not unattended and holds_lock():
         notes += keep_daily_copy()
         if restored := restore_sessions(conn)[0]:
             notes.append(
@@ -293,7 +295,7 @@ def cmd_start(args, from_hook=False):
         out += script_findings("git guard (hw-guard)", "hw-guard", "audit")
     pending = [f"  [E{e['id']}] {e['ts']} {e['text'].splitlines()[0][:160]}" for e in queue_pending()]
     if pending:
-        retire = "handle them; the Stop hook retires each once a turn that read it ends" if runtime == "claude" else "handle, then `bin/hw ack E<id>…`"
+        retire = "handle, then `bin/hw ack E<id>…`" if adapter else "handle them; the Stop hook retires each once a turn that read it ends"
         out += [f"Un-acked wake events ({retire}):", *capped(pending)]
     conn.close()
     print("\n".join(out))

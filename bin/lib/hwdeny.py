@@ -3,7 +3,6 @@ bin/hw-deny only feeds it a tool call. It runs as a PreToolUse command hook in a
 (`claude --settings`) or from an OpenCode V2 plugin (each agent's adapter writes its own); git itself is guarded by bin/hw-guard, which spawn installs in the worktree.
 """
 
-import json
 import os
 import re
 import subprocess
@@ -456,35 +455,3 @@ def hook_command(hw_home):
 
 def stop_command(hw_home):
     return f"{Path(hw_home) / 'bin' / 'hw-employee'} stop-guard"
-
-
-def coordinator_plugin(directory, hw_home, env):
-    """The coordinator's OpenCode config directory gets a V2 plugin that runs bin/hw-pretool before every tool call,
-    with the call's session id, and throws its reason when the call is denied. hw-pretool acts only on the session
-    holding the profile lock (and on its canary), so the plugin is inert anywhere else. `env` (HW_PROFILE_DIR) is
-    written into the plugin. A hw-pretool that cannot run denies: `bin/hw coordinator` proved it ran once (the
-    canary), so a later failure is a broken install, not a call to wave through."""
-    plugin = Path(directory) / "plugins" / "hw-pretool" / "index.js"
-    plugin.parent.mkdir(parents=True, exist_ok=True)
-    plugin.write_text(f"""import {{ Plugin }} from "@opencode/plugin";
-import {{ spawnSync }} from "node:child_process";
-
-const ENV = {json.dumps(dict(env))};
-
-export default Plugin.define({{
-  id: "hw.pretool",
-  async setup(ctx) {{
-    await ctx.tool.hook("execute.before", (event) => {{
-      const res = spawnSync({json.dumps(str(Path(hw_home) / "bin" / "hw-pretool"))}, [], {{
-        input: JSON.stringify({{ tool_name: event.tool, tool_input: event.input, cwd: ctx.location.directory, session_id: event.sessionID }}),
-        encoding: "utf-8",
-        env: {{ ...process.env, ...ENV }},
-      }});
-      if (res.status !== 0) throw new Error((res.stderr || "hw-pretool could not run").trim());
-      const decision = res.stdout.trim() ? JSON.parse(res.stdout).hookSpecificOutput : null;
-      if (decision && decision.permissionDecision === "deny") throw new Error(decision.permissionDecisionReason);
-    }});
-  }},
-}});
-""")
-    return Path(directory)

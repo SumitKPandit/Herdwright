@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """hw-pretool — pre-tool check that keeps the Herdwright coordinator from doing the work itself. It runs as a Claude Code
-PreToolUse hook and, under OpenCode, from the coordinator's plugin (hwdeny.coordinator_plugin), which sends the same
+PreToolUse hook and, under OpenCode, from the coordinator's plugin (hwopencode._coordinator_plugin), which sends the same
 payload with OpenCode's own tool names (shell, edit, write, patch, subagent).
 
 Ported from firstmate's fm-subagent-pretool-check / fm-cd-pretool-check / fm-primary-scope-lib. Prime directive 1:
