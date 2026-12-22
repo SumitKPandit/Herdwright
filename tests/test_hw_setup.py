@@ -3,6 +3,7 @@
 The script works on the checkout it lives in, so the throwaway checkout links to this one's bin/: nothing here touches
 this checkout's own git config."""
 
+import atexit
 import json
 import os
 import pty
@@ -20,7 +21,7 @@ REQUIRED = ("herdr", "git", "gh", "python3")
 RUNTIMES = ("claude", "opencode")  # one of them is enough: an install runs on one
 SHELL_TOOLS = ("dirname", "head", "env", "sh", "bash")  # what the script and the install lines run besides the tools it checks
 
-# Fakes of what setup installs with and asks, written into the test's PATH folder: each logs its call to $FAKE_LOG, so a
+# Fakes of what setup installs with and asks, linked into the test's PATH folder: each logs its call to $FAKE_LOG, so a
 # test reads what was run; an installer "installs" a tool by linking its fake from $FAKE_STATE/fakes into $FAKE_TOOLS (on
 # PATH), or $FAKE_ELSEWHERE for a tool named in $FAKE_OFF_PATH; one named in $FAKE_FAIL fails with the output "boom".
 # There is no real curl, brew or xcode-select on that PATH, so no test can install anything real.
@@ -55,6 +56,24 @@ case "$1 $2" in
 esac
 """
 FAKE_OPENCODE = "#!/bin/sh\necho 'opencode v9.9.9 (fake)'\n"
+FAKE_UNAME = '#!/bin/sh\necho "$FAKE_PLATFORM"\n'
+SCRIPTS = {"uname": FAKE_UNAME, "curl": FAKE_CURL, "xcode-select": FAKE_XCODE_SELECT, "gh": FAKE_GH, "brew": FAKE_BREW, "opencode": FAKE_OPENCODE}
+
+_scripts = None
+
+
+def scripts():
+    """One folder of the fake scripts for the whole run: macOS checks a newly written program on its first run (about
+    0.3 s), so no test writes its own."""
+    global _scripts
+    if _scripts is None:
+        _scripts = tempfile.TemporaryDirectory()
+        atexit.register(_scripts.cleanup)
+        for name, text in SCRIPTS.items():
+            path = Path(_scripts.name) / name
+            path.write_text(text)
+            path.chmod(0o755)
+    return Path(_scripts.name)
 
 
 class SetupCase(unittest.TestCase):
@@ -101,15 +120,15 @@ class SetupCase(unittest.TestCase):
         for tool in (*REQUIRED, *SHELL_TOOLS, *runtimes, *(["brew"] if homebrew else [])):
             if tool not in missing:
                 (tools / tool).symlink_to(fakes / tool if (fakes / tool).exists() else shutil.which(tool))
-        for name, text in (("uname", f"#!/bin/sh\necho {platform}\n"), ("curl", FAKE_CURL), ("xcode-select", FAKE_XCODE_SELECT)):
-            (tools / name).write_text(text)
-            (tools / name).chmod(0o755)
+        for name in ("uname", "curl", "xcode-select"):
+            (tools / name).symlink_to(scripts() / name)
         (self.root / "gh-logged-in").unlink(missing_ok=True)
         if logged_in:
             (self.root / "gh-logged-in").touch()
         env = self.env | {
             "PATH": str(tools),
             "FAKE_LOG": str(self.log),
+            "FAKE_PLATFORM": platform,
             "FAKE_STATE": str(self.root),
             "FAKE_TOOLS": str(tools),
             "FAKE_ELSEWHERE": str(elsewhere),
@@ -128,9 +147,8 @@ class SetupCase(unittest.TestCase):
             for tool in ("herdr", "claude"):
                 (fakes / tool).symlink_to(FAKES / "bin" / tool)
             (fakes / "python3").symlink_to(shutil.which("python3"))
-            for tool, text in (("gh", FAKE_GH), ("brew", FAKE_BREW), ("opencode", FAKE_OPENCODE)):
-                (fakes / tool).write_text(text)
-                (fakes / tool).chmod(0o755)
+            for tool in ("gh", "brew", "opencode"):
+                (fakes / tool).symlink_to(scripts() / tool)
         return fakes
 
     @property
