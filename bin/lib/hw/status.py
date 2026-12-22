@@ -412,6 +412,33 @@ NOT_STARTED = ("intake", "parked")
 DONE_CARDS = 10  # the newest done tasks shown; the rest are counted
 
 
+# a token's price against an input token's (T539): the board's weekly figure is weighted by it
+TOKEN_WEIGHTS = {"input": 1, "cache_write": 2, "cache_read": 0.05, "output": 5}
+
+
+def weekly_line(conn):
+    """The board's header line: how many tasks were done this ISO week and last (by the task's last change) and the
+    median of their price-weighted tokens. A task counts only when every session of it has its tokens on record."""
+    spent = {r["session"]: r["tokens"] for r in spend_rows(conn)}
+    done = {}
+    for r in conn.execute("SELECT t.id, t.updated_at, s.id AS session FROM tasks t JOIN sessions s ON s.task_id=t.id WHERE t.status='done'"):
+        done.setdefault((r["id"], r["updated_at"]), []).append(spent.get(r["session"]))
+    weeks = []
+    for name, ago in (("this week", 0), ("last week", 1)):
+        week = (datetime.now() - timedelta(weeks=ago)).isocalendar()[:2]
+        totals = [
+            sum(weight * tokens.get(kind, 0) for tokens in sessions for kind, weight in TOKEN_WEIGHTS.items())
+            for (_, updated), sessions in done.items()
+            if all(sessions) and datetime.fromisoformat(updated).isocalendar()[:2] == week
+        ]
+        if not totals:
+            weeks.append(f"no finished task {name}")
+            continue
+        tasks = f"{len(totals)} task{'' if len(totals) == 1 else 's'}"
+        weeks.append(f"{history.compact(round(statistics.median(totals)))} {name} ({tasks})")
+    return f"Tokens per finished task: {', '.join(weeks)}. Target: 1.1M or less."
+
+
 def board_data(conn):
     """The board as the page draws it: what waits on the user, oldest first, then every task but the cancelled ones in
     its stage column. No hats, sessions, plan steps or events."""
@@ -426,6 +453,7 @@ def board_data(conn):
     columns["Done"] = [board_card(conn, t, [], result_line(conn, t)) for t in done[:DONE_CARDS]]
     return {
         "updated": now(),
+        "weekly": weekly_line(conn),
         "needs_input": items,
         "columns": [
             {

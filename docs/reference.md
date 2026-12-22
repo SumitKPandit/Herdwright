@@ -315,8 +315,13 @@ Your profile needs to know no repository yet. Then:
 
 `bin/hw start` starts the board and prints its link, `board: http://127.0.0.1:8378/`. Open it in a browser: it reads
 the database again every 3 s, so it shows each change without a reload. A second start reuses the board that runs, or replaces it when the code has changed since it started.
-<!-- test: test_hw_board.py::BoardStartTests.test_start_starts_the_board_and_prints_its_link; test_hw_board.py::BoardStartTests.test_a_second_start_reuses_the_running_board; test_hw_board.py::BoardStartTests.test_start_replaces_a_board_that_runs_older_code; test_hw_board.py::BoardServerTests.test_the_board_follows_each_write; test_hw_board.py::BoardPageTests.test_the_page_refreshes_its_data_on_a_timer -->
+<!-- test: test_hw_board.py::BoardStartTests.test_start_starts_the_board_and_prints_its_link; test_hw_board.py::BoardStartTests.test_a_second_start_reuses_the_running_board; test_hw_board.py::BoardStartTests.test_start_replaces_a_board_that_runs_older_code; test_hw_board.py::BoardServerTests.test_the_board_follows_each_write; test_hw_board.py::BoardPageTests.test_the_page_refreshes_its_data_on_a_timer; test_hw_board.py::BoardStartTests.test_a_change_of_the_boards_data_code_changes_its_fingerprint -->
 
+- **Tokens per finished task**, in the top line: this week's and last week's figure, how many tasks each counts, and
+  the target, 1.1M or less. The figure is the median, weighted by price: per task `input + 2×cache write + 0.05×cache
+  read + 5×output`. A week is the ISO week of the task's last change. A task counts only when every one of its sessions
+  has its tokens on record; a week with none says "no finished task".
+  <!-- test: test_hw_board.py::WeeklyFigureTests.test_each_week_shows_the_median_weighted_tokens_of_its_finished_tasks_and_their_count; test_hw_board.py::WeeklyFigureTests.test_a_week_with_no_finished_task_says_so; test_hw_board.py::BoardPageTests.test_the_header_draws_the_weekly_figure -->
 - **Needs input**, pinned across the top: open questions, tasks waiting on you, plans awaiting your approval (when
   plan approval is on) and tasks ready for your review, with the PR's link. `bin/hw status`, `bin/hw start` and
   `bin/hw next` show the same items: there is one list. `start` lists every question first; when the other items

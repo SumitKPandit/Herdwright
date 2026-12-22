@@ -68,7 +68,8 @@ def board_port():
 
 def board_code():
     """A fingerprint of the code a board server runs, so `start` replaces one started before an update."""
-    return hashlib.sha256(Path(__file__).read_bytes() + Path(hwlib.__file__).read_bytes()).hexdigest()
+    parts = sorted((Path(__file__).parent / "lib" / "hw").glob("*.py"))  # `__file__` is bin/hw, which runs them
+    return hashlib.sha256(b"".join(path.read_bytes() for path in (Path(__file__), Path(hwlib.__file__), *parts))).hexdigest()
 
 
 def board_alive():

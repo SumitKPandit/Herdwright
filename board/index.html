@@ -198,6 +198,9 @@
         font-size: var(--text-sm);
         color: var(--color-muted);
       }
+      .bar .weekly {
+        margin-left: 0;
+      }
       button {
         font: inherit;
         font-size: var(--text-sm);
@@ -472,6 +475,7 @@
       <header class="bar">
         <div class="container">
           <h1>Herdwright board</h1>
+          <p class="weekly" id="weekly" title="the median, weighted by price"></p>
           <p id="status" aria-live="polite">Reading the board…</p>
           <button type="button" class="theme" id="theme" aria-pressed="false">Dark mode</button>
         </div>
@@ -636,6 +640,7 @@
         drawNeeds(board.needs_input);
         document.getElementById("columns").replaceChildren(...board.columns.map(drawColumn));
         document.getElementById("status").textContent = "Updated " + board.updated;
+        document.getElementById("weekly").textContent = board.weekly || ""; // a server started before an update sends none
         for (const id of ["needs", "columns"]) document.getElementById(id).setAttribute("aria-busy", "false");
         if (focused) {
           const again = [...document.querySelectorAll("button[data-key]")].find((button) => button.dataset.key === focused);

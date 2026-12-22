@@ -356,6 +356,40 @@ class BoardHidesDetailTests(BoardCase):
             self.assertNotIn(detail, text)
 
 
+class WeeklyFigureTests(BoardCase):
+    """T549: the median price-weighted tokens of the tasks finished this week and last."""
+
+    def finished(self, *sessions, weeks_ago=0, status="done"):
+        """A task with one session per entry of `sessions`: the tokens its spend record holds (None: not counted), or
+        False for a session with no record."""
+        when = f"{datetime.now() - timedelta(weeks=weeks_ago):%Y-%m-%d %H:%M}"
+        t = self.task(status, updated=when)
+        for tokens in sessions:
+            s = self.session(t, status="closed")
+            if tokens is not False:
+                self.z.save_spend(self.conn, {"session": s["id"], "tokens": tokens})
+        self.conn.commit()
+
+    def test_each_week_shows_the_median_weighted_tokens_of_its_finished_tasks_and_their_count(self):
+        self.finished({"input": 1_000_000})  # weighted 1.0M
+        self.finished({"cache_write": 500_000}, {"cache_read": 4_000_000})  # 1.0M + 0.2M
+        self.finished({"output": 1_000_000})  # 5.0M
+        self.finished({"input": 1_500_000}, weeks_ago=1)
+        # none of these counts
+        self.finished({"input": 9_000_000}, weeks_ago=2)
+        self.finished({"input": 9_000_000}, status="active")
+        self.finished({"input": 9_000_000}, None)
+        self.finished({"input": 9_000_000}, False)
+        self.finished()
+        self.assertEqual(self.board()["weekly"], "Tokens per finished task: 1.2M this week (3 tasks), 1.5M last week (1 task). Target: 1.1M or less.")
+
+    def test_a_week_with_no_finished_task_says_so(self):
+        self.assertEqual(
+            self.board()["weekly"],
+            "Tokens per finished task: no finished task this week, no finished task last week. Target: 1.1M or less.",
+        )
+
+
 class BoardServerCase(BoardCase):
     def setUp(self):
         super().setUp()
@@ -431,7 +465,7 @@ class BoardOnlyItsPageTests(BoardServerCase):
             for path in ("/workers.json", "/chat.json", f"/chat/T{t}.json", f"/screen/S{running['id']}", f"/plan/T{t}"):
                 self.assertEqual(self.request(path=path)[0], 404, path)
         board = json.loads(self.request()[1])
-        self.assertEqual(set(board), {"columns", "needs_input", "updated"})
+        self.assertEqual(set(board), {"columns", "needs_input", "updated", "weekly"})
         self.assertEqual(len(board["needs_input"]), 2)
         self.assertEqual([item for item in board["needs_input"] if "options" in item], [])
 
@@ -687,6 +721,12 @@ class BoardPageTests(BoardCase):
         self.assertRegex(page, r"const CARD_LIMIT = \d+;")
         self.assertRegex(page, r"\.card \.title \{[^}]*-webkit-line-clamp: 2")  # titles clamp to two lines
 
+    def test_the_header_draws_the_weekly_figure(self):
+        page = self.page()
+        header = page[page.index('<header class="bar">') : page.index("</header>")]
+        self.assertIn('<p class="weekly" id="weekly" title="the median, weighted by price"></p>', header)
+        self.assertIn('document.getElementById("weekly").textContent = board.weekly || "";', page)  # an older server sends none
+
     def test_on_a_phone_the_needs_strip_shows_whole(self):
         page = self.page()
         opened = re.search(r"@media \(max-width: 60rem\) \{(?=\s*\.pinned)", page).end()  # whatever the indentation
@@ -794,6 +834,12 @@ class BoardStartTests(BoardCase):
         with patch.object(self.z, "board_code", return_value="the code after an update"):
             self.assertIn(f"\nboard: http://127.0.0.1:{port}/\n", self.start())
         self.assertNotIn(self.z.board_alive(), (None, old))
+
+    def test_a_change_of_the_boards_data_code_changes_its_fingerprint(self):
+        before, read = self.z.board_code(), Path.read_bytes
+        for name in ("status.py", "board.py"):
+            with patch.object(Path, "read_bytes", lambda path: read(path) + (b"#" if path.name == name else b"")):
+                self.assertNotEqual(self.z.board_code(), before, name)
 
     def test_serve_board_waits_briefly_for_the_lock(self):
         """Review S1423: a `board_alive` poll holding the lock for a moment must not stop the new server."""
