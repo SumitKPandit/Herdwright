@@ -249,12 +249,20 @@ def _compacting(settings, command):
 # ---------------------------------------------------------------- transcripts: one JSONL file per session
 
 
+def ask(folder, choice):
+    """(command, env) of one answer to the prompt on its input, run in the empty `folder`: no session is kept, on the
+    user's own default model."""
+    return ["claude", "-p", "--output-format", "text"], {}
+
+
+conversation = None  # its hooks keep the coordinator's turns as they happen
+
+
 def default_store():
     return pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude").expanduser() / "projects"
 
 
 STORE_OPTION = "claude_dir"  # hw-history's name and option for where the transcripts are
-ASK = ["claude", "-p", "--output-format", "text"]  # one answer to the prompt on its input, no session kept
 _USAGE = {"input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_input_tokens", "cache_write": "cache_creation_input_tokens"}
 _SHELL_TOOLS = {"Bash", "bash", "shell"}
 _PROJECT_FOLDER_UNSAFE = re.compile(r"[^A-Za-z0-9]")  # Claude Code names a working folder's project folder with each of these as "-"

@@ -304,6 +304,16 @@ class OpenTests(CoordinatorCase):
         )
         self.assertEqual(stat.S_IMODE(self.record.stat().st_mode), 0o600)  # it holds the server's password
 
+    def test_opening_the_coordinator_marks_its_session_to_be_remembered(self):
+        mark = self.profile / ".cache" / "memory" / "ses_test1.served"
+        self.open()
+        self.assertTrue(mark.exists())
+        mark.unlink()
+        (self.profile / "profile.md").unlink()  # before onboarding: nothing is made under profile/
+        kit, *_ = self.open()
+        self.addCleanup(self.z.shutil.rmtree, kit["record"].parent, True)
+        self.assertFalse(mark.exists())
+
     def test_a_session_whose_guard_is_not_proven_is_not_recorded(self):
         for guard, up, model, why in (
             ("dead", True, None, "was not denied (status completed): the coordinator guard (bin/hw-pretool) is not live"),

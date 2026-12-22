@@ -217,6 +217,9 @@ def open_coordinator(kit):
             )
             + "\n"
         )
+        if not kit["temporary"]:  # without a profile nothing is made under profile/
+            (mark := served_mark(session)).parent.mkdir(parents=True, exist_ok=True)
+            mark.touch()
     return process, session, problem
 
 

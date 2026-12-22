@@ -1,15 +1,27 @@
 """T460: the coordinator's short-term memory (this session's conversation, captured by hooks) and long-term memory
-(profile/memory/, folded from the previous session's short-term file at the next start)."""
+(profile/memory/, folded from the previous session's short-term file at the next start).
+
+RealOpenCodeFold runs the installed `opencode` against a fake model on localhost, in a scratch home: off unless switched
+on by hand, from tests/, after `opencode` is updated:
+
+    HERDWRIGHT_REAL_AGENTS=1 python3 -B -m unittest test_memory.RealOpenCodeFold
+"""
 
 import json
 import os
+import sqlite3
+import sys
 import time
+import unittest
+from pathlib import Path
 from unittest.mock import patch
 
+import test_compaction_real
 import test_hw_coordinator
 from test_hw_coordinator import CoordinatorCase
 
-import hwuse  # noqa: E402  (bin/lib is on sys.path once test_hw_coordinator is loaded)
+import hwopencode  # noqa: E402  (bin/lib is on sys.path once test_hw_coordinator is loaded)
+import hwuse  # noqa: E402
 
 
 def transcript(path, *replies):
@@ -23,6 +35,7 @@ def transcript(path, *replies):
 class MemoryCase(CoordinatorCase):
     CLAUDE = {"CLAUDE_CODE_SESSION_ID": "c1"}
     start = test_hw_coordinator.StartTests.start
+    proven = test_hw_coordinator.StartTests.proven
 
     def setUp(self):
         super().setUp()
@@ -260,6 +273,11 @@ class FoldTests(MemoryCase):
         self.assertNotIn("port 4000", kept)
         self.assertNotIn("Never send a pen-test reply", kept)
 
+    def test_a_lesson_added_to_a_file_with_no_final_newline_gets_its_own_line(self):
+        (self.profile / "lessons.md").write_text("# Lessons\n- Old rule.")
+        self.fold(self.previous(), self.ANSWER)
+        self.assertEqual((self.profile / "lessons.md").read_text(), "# Lessons\n- Old rule.\n- Never send a pen-test reply without the user's OK.\n")
+
     def test_a_knowledge_path_given_with_its_folder_is_not_doubled(self):
         """QA, 2026-12-17: the real model answered `knowledge/environments.md` for `environments.md`."""
         self.fold(self.previous(), dict(self.ANSWER, knowledge=[{"file": "knowledge/environments.md", "text": "port 4000"}]))
@@ -407,3 +425,272 @@ class ConsolidationTests(MemoryCase):
         self.assertIn("entry 5 ", text)  # the newest entry is kept whole
         self.assertNotIn("entry 0 ", text)  # the oldest lives on in the summary (and git history)
         self.assertLessEqual(len(text.split()), 60)
+
+
+class StandInCase(MemoryCase):
+    """A fold that runs a real program: a stand-in under the agent's name, on a PATH that holds nothing else, so the
+    other agent cannot be started at all."""
+
+    ANSWER = json.dumps(FoldTests.ANSWER)
+
+    def stand_in(self, name, answer=ANSWER, code=0, stderr=""):
+        """Put `name` alone on the PATH; `self.seen()` is what it was run with."""
+        folder = self.root / f"only-{name}"
+        folder.mkdir(exist_ok=True)
+        self.ran = self.root / "ran.json"
+        program = folder / name
+        program.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, sys\n"
+            "config = os.environ.get('OPENCODE_CONFIG_DIR')\n"
+            "seen = {'argv': sys.argv[1:], 'stdin': sys.stdin.read(), 'in_cwd': sorted(os.listdir()), 'session': os.environ.get('HW_SESSION'),\n"
+            "        'config': json.loads((pathlib.Path(config) / 'opencode.json').read_text()) if config else None}\n"
+            f"pathlib.Path({str(self.ran)!r}).write_text(json.dumps(seen))\n"
+            f"sys.stdout.write({answer!r})\n"
+            f"sys.stderr.write({stderr!r})\n"
+            f"sys.exit({code})\n"
+        )
+        program.chmod(0o755)
+        self.enterContext(patch.dict(os.environ, {"PATH": str(folder)}))
+        os.environ.pop("OPENCODE_CONFIG_DIR", None)  # restored by the patch above
+
+    def seen(self):
+        return json.loads(self.ran.read_text())
+
+    def waiting(self, name="c0"):
+        self.short.mkdir(parents=True, exist_ok=True)
+        path = self.short / f"{name}.md"
+        path.write_text("## User\nThe pen-test email: only after the 20th.\n")
+        return path
+
+
+class FoldAgentTests(StandInCase):
+    def test_on_claude_code_a_fold_runs_claude_print_in_an_empty_folder(self):
+        self.stand_in("claude")
+        self.z.cmd_memory(["fold", str(self.waiting())])
+        seen = self.seen()
+        self.assertEqual(seen["argv"], ["-p", "--output-format", "text"])
+        self.assertEqual((seen["in_cwd"], seen["session"], seen["config"]), ([], "memory-fold", None))
+        self.assertIn("only after the 20th", seen["stdin"])
+        self.assertTrue((self.long / "pen-test-email.md").exists())
+
+    def test_a_fold_on_opencode_runs_opencode_and_never_claude_code(self):
+        self.settings({"runtime": "opencode"})
+        self.stand_in("opencode")
+        (self.profile / "lessons.md").write_text("# Lessons\n")
+        path = self.waiting()
+        self.z.cmd_memory(["fold", str(path)])
+        seen = self.seen()
+        self.assertEqual(seen["argv"], ["run", "--standalone", "--archived", "--title", "Herdwright memory fold", "--model", "acme/base#xhigh"])
+        self.assertEqual(seen["config"], {"permissions": [{"action": "*", "resource": "*", "effect": "deny"}]})
+        self.assertEqual(seen["session"], "memory-fold")
+        self.assertIn("only after the 20th", seen["stdin"])
+        self.assertIn("Answer with one JSON object", seen["stdin"])
+        self.assertIn("staging access", (self.long / "pen-test-email.md").read_text())
+        self.assertIn("pen-test-email", (self.long / "index.md").read_text())
+        self.assertIn("Never send a pen-test reply", (self.profile / "lessons.md").read_text())
+        self.assertIn("port 4000", (self.profile / "knowledge" / "repos" / "shop.md").read_text())
+        self.assertFalse(path.exists())
+
+    def test_the_coordinators_own_model_wins_over_the_general_one(self):
+        self.settings({"runtime": "opencode"})
+        config = {"model": "acme/base", "variant": "xhigh", "steps": {"coordinator": {"model": "acme/coordinator"}}}
+        (self.profile / "config" / "opencode.json").write_text(json.dumps(config))
+        self.stand_in("opencode")
+        self.z.cmd_memory(["fold", str(self.waiting())])
+        self.assertEqual(self.seen()["argv"][-2:], ["--model", "acme/coordinator#xhigh"])
+
+    def test_an_empty_answer_never_replaces_a_topics_entries(self):
+        self.stand_in("claude", answer="\n")
+        self.long.mkdir()
+        path = self.long / "old.md"
+        path.write_text("# Old\n" + "".join(f"\n## 2026-01-0{n}\n{'word ' * 30}\n" for n in range(1, 4)))
+        before = path.read_text()
+        with (
+            patch.object(self.z, "MEMORY_TOPIC_WORDS", 40),
+            patch.object(self.z, "condense_model", side_effect=self.z.ask_model),
+            self.assertRaises(ValueError),
+        ):
+            self.z.consolidate(path)
+        self.assertEqual(path.read_text(), before)
+
+
+class FoldThatCannotRunTests(StandInCase):
+    NOTE = "memory: a conversation could not be folded"
+
+    def test_a_fold_that_cannot_run_is_said_once_at_the_next_start(self):
+        self.settings({"runtime": "opencode"})
+        self.proven()
+        for case, config, agent, reason in (
+            ("not installed", None, None, "No such file or directory: 'opencode'"),
+            ("no model", {}, {}, "no model is set for OpenCode"),
+            ("a failed call", None, {"code": 1, "stderr": "\x1b[91mError: \x1b[0mthe provider said no"}, "exited 1: Error: the provider said no"),
+            ("an empty answer", None, {"answer": ""}, "answered nothing"),
+        ):
+            with self.subTest(case):
+                (self.profile / "config" / "opencode.json").write_text(json.dumps({"model": "acme/base"} if config is None else config))
+                if agent is None:
+                    self.enterContext(patch.dict(os.environ, {"PATH": str(self.root)}))
+                else:
+                    self.stand_in("opencode", **agent)
+                paths = [self.waiting("c0"), self.waiting("c00")]
+                for path in paths:
+                    with self.assertRaises(SystemExit):
+                        self.z.cmd_memory(["fold", str(path)])
+                self.assertEqual([p.exists() for p in paths], [True, True])
+                with patch.object(self.z, "fold_in_background"):
+                    self.start()
+                    said = self.output.getvalue()
+                    self.assertEqual(said.count(self.NOTE), 1, said)
+                    self.assertIn(reason, said)
+                    self.start()
+                    self.assertNotIn(self.NOTE, self.output.getvalue())
+
+    def test_a_stored_model_that_is_refused_keeps_the_file(self):
+        """`start` refuses such a config itself, but may have started the folds by then."""
+        self.settings({"runtime": "opencode"})
+        (self.profile / "config" / "opencode.json").write_text(json.dumps({"model": "no-provider"}))
+        self.stand_in("opencode")
+        path = self.waiting()
+        with self.assertRaises(SystemExit):
+            self.z.cmd_memory(["fold", str(path)])
+        self.assertTrue(path.exists())
+
+
+def opencode_store(data_home, session, messages):
+    """An OpenCode database holding `messages` of one session, each (type, data) as OpenCode v2.2.7 stores it."""
+    (data_home / "opencode").mkdir(parents=True)
+    conn = sqlite3.connect(data_home / "opencode" / "opencode.db")
+    conn.execute("CREATE TABLE session_message (session_id TEXT, type TEXT, seq INTEGER, data TEXT)")
+    conn.executemany("INSERT INTO session_message VALUES (?,?,?,?)", [(session, kind, n, json.dumps(data)) for n, (kind, data) in enumerate(messages)])
+    conn.commit()
+    conn.close()
+
+
+def said(text):
+    return ("user", {"time": {"created": 1797977060869}, "text": text})
+
+
+def replied(*content):
+    return ("assistant", {"content": [{"type": "text", "text": c} if isinstance(c, str) else c for c in content]})
+
+
+class ServedConversationTests(MemoryCase):
+    """OpenCode's coordinator runs no hook that keeps its turns: the next start reads them from its database."""
+
+    def setUp(self):
+        super().setUp()
+        self.settings({"runtime": "opencode"})
+        self.proven()
+        self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "data")}))
+        self.short.mkdir(parents=True)
+        self.mark = self.short / "ses_old.served"
+        self.mark.touch()
+        self.folded = []
+
+    def next_start(self):
+        with patch.object(self.z, "fold_in_background", side_effect=lambda p: self.folded.append((p.name, p.read_text()))):
+            self.start()
+
+    def test_the_next_start_folds_the_earlier_conversation(self):
+        check = "Startup check. Call the shell tool exactly once with exactly this command: hw-pretool-canary 0a1b2c3d\nIt is refused."
+        opencode_store(
+            self.root / "data",
+            "ses_old",
+            [
+                said(check),
+                replied("CHECKED"),
+                ("idle", {"outcome": "succeeded"}),
+                said("Draft a reply to the pen-test email"),
+                replied("Let me look.", {"type": "tool", "name": "read"}),
+                replied("Here is the draft: ..."),
+                replied({"type": "tool", "name": "shell"}),
+                said(self.z.WAKE_HEADING + "\n[E1] S3 finished"),
+                replied("Woken: S3 finished"),
+                said("Thanks"),
+            ],
+        )
+        self.next_start()
+        ((name, text),) = self.folded
+        self.assertEqual(name, "ses_old.md")
+        self.assertRegex(
+            text,
+            r"^## User, 2026-\d\d-\d\d \d\d:\d\d\nDraft a reply to the pen-test email\n\n"
+            r"## Coordinator, 2026-\d\d-\d\d \d\d:\d\d\nHere is the draft: \.\.\.\n\n"
+            r"## User, 2026-\d\d-\d\d \d\d:\d\d\nThanks\n\n$",
+        )
+        self.assertFalse(self.mark.exists())
+
+    def test_a_session_with_nothing_said_leaves_nothing_to_fold(self):
+        opencode_store(self.root / "data", "ses_old", [said(self.z.WAKE_HEADING), replied("ok")])
+        self.next_start()
+        self.assertEqual((self.folded, self.mark.exists()), ([], False))
+
+    def test_this_sessions_own_mark_is_left_alone(self):
+        own = self.short / "ses_test1.served"
+        self.mark.rename(own)
+        self.next_start()
+        self.assertEqual((self.folded, own.exists()), ([], True))
+
+    def test_a_database_that_cannot_be_read_keeps_the_conversation_for_later(self):
+        self.next_start()
+        self.assertTrue(self.mark.exists())
+        self.assertIn("memory: the conversation of ses_old could not be read", self.output.getvalue())
+
+
+class FoldModel(test_compaction_real.FakeModel):
+    """Answers a fold: first the shell call in `steps`, then the fold's JSON."""
+
+    def openai(self, handler, body):
+        self.requests.append([t["function"]["name"] for t in body.get("tools") or []])
+        delta, finish = {"role": "assistant", "content": StandInCase.ANSWER}, "stop"
+        if self.steps:
+            call = {"name": "shell", "arguments": json.dumps({"command": self.steps.pop()})}
+            delta, finish = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": call}]}, "tool_calls"
+        chunk = {"id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "fake-tools"}
+        chunks = [chunk | {"choices": [{"index": 0, "delta": delta}]}, chunk | {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}]
+        handler.send(test_compaction_real.sse(chunks) + "data: [DONE]\n\n", "text/event-stream")
+
+
+@unittest.skipUnless(test_compaction_real.switched_on("opencode"), "HERDWRIGHT_REAL_AGENTS=1 runs the installed opencode")
+class RealOpenCodeFold(MemoryCase):
+    def test_the_installed_opencode_folds_with_no_tool_no_hook_and_no_listed_session(self):
+        self.settings({"runtime": "opencode"})
+        (self.profile / "config" / "opencode.json").write_text(json.dumps({"model": "fake/fake-tools"}))
+        tool_ran, hook_ran, home = self.root / "tool-ran", self.root / "hook-ran", self.root / "opencode-home"
+        model = FoldModel(self, [f"touch {tool_ran}"])
+        provider = {
+            "package": "@opencode/ai/providers/openai-compatible",
+            "settings": {"baseURL": f"{model.url}/v1"},
+            "models": {"fake-tools": {"capabilities": {"tools": True}, "limit": {"context": 400_000, "output": 8000}}},
+        }
+        plugins = home / "config" / "opencode" / "plugins"  # a plugin of the user's own, in the global config folder
+        plugins.mkdir(parents=True)
+        (plugins / "mark.js").write_text(
+            f'import {{ writeFileSync }} from "node:fs";\nwriteFileSync({json.dumps(str(hook_ran))}, "x");\nexport default {{ id: "mark", setup() {{}} }};\n'
+        )
+        real_ask = hwopencode.ask
+
+        def ask(folder, choice):  # the fold's config folder is its only one: the fake provider goes in there
+            command, env = real_ask(folder, choice)
+            config = Path(folder) / "opencode.json"
+            config.write_text(json.dumps(json.loads(config.read_text()) | {"providers": {"fake": provider}}))
+            return command, env
+
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(test_compaction_real.DROPPED)}
+        clean |= {"HOME": str(home)} | {f"XDG_{n}_HOME": str(home / n.lower()) for n in ("CONFIG", "DATA", "STATE", "CACHE")}
+        self.short.mkdir(parents=True)
+        (path := self.short / "c0.md").write_text("## User\nThe pen-test email: only after the 20th.\n")
+        with patch.dict(os.environ, clean, clear=True), patch.object(hwopencode, "ask", ask):
+            self.z.cmd_memory(["fold", str(path)])
+            conn = sqlite3.connect(hwopencode.default_store())
+            ((session, archived),) = conn.execute("SELECT id, time_archived FROM session_v2").fetchall()
+            conn.close()
+            ((_, asked, reply),) = hwopencode.conversation(session)
+        self.assertIn("staging access", (self.long / "pen-test-email.md").read_text())
+        self.assertFalse(path.exists())
+        self.assertNotIn("shell", model.requests[0])
+        self.assertEqual((tool_ran.exists(), hook_ran.exists()), (False, False))
+        self.assertIsNotNone(archived)
+        self.assertIn("only after the 20th", asked)
+        self.assertEqual(reply, StandInCase.ANSWER)

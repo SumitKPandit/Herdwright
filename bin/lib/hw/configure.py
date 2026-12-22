@@ -222,6 +222,13 @@ def cmd_start(args, from_hook=False):
                 + "; ".join(f"S{s['id']} NOT restarted: {problem}" if problem else f"S{s['id']} restarted with its kit" for s, problem in restored)
             )
         start_closed_work_check()
+        if (failed := fold_failed_file()).exists():  # read before this start's folds, which may write it again
+            notes.append(
+                f"memory: a conversation could not be folded into memory, tell the user: {failed.read_text()}. "
+                f"Nothing is lost: it stays in {short_memory_dir()} and every start tries again."
+            )
+            failed.unlink()
+        notes += keep_served_conversations()
         if folds := previous_memories():
             for path in folds:
                 fold_in_background(path)

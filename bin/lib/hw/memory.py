@@ -21,12 +21,16 @@ def short_memory_file():
     return short_memory_dir() / f"{session}.md" if session else None
 
 
+def turn_entry(who, when, text):
+    return f"## {who}, {when}\n{text.strip()}\n\n"
+
+
 def remember(who, text):
     """Append one side of a turn to this session's short-term file."""
     if (path := short_memory_file()) and text.strip():
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a") as f:
-            f.write(f"## {who}, {now()}\n{text.strip()}\n\n")
+            f.write(turn_entry(who, now(), text))
 
 
 def remember_prompt(data):
@@ -43,6 +47,36 @@ def remember_reply(data):
         return
     mark.unlink()
     remember("Coordinator", hwclaude.last_reply(data.get("transcript_path")))
+
+
+def served_mark(session):
+    """A served coordinator session (OpenCode) runs no hook that keeps its turns: `coordinator` leaves this mark, and
+    the next start reads them from the agent's own store."""
+    return short_memory_dir() / f"{session}.served"
+
+
+def keep_served_conversations():
+    """Write the short-term file of each marked earlier session: the user's turns and their replies, no wake turns.
+    Returns a note for each that could not be read; its mark stays for the next start."""
+    own, problems = short_memory_file(), []
+    for mark in sorted(short_memory_dir().glob("*.served")):
+        if own and mark.stem == own.stem:
+            continue
+        try:
+            turns = hwagents.of_session(mark.stem).conversation(mark.stem)
+        except (sqlite3.Error, ValueError, KeyError, TypeError) as e:
+            problems.append(f"memory: the conversation of {mark.stem} could not be read ({e}); tried again at the next start")
+            continue
+        text = ""
+        for created, said, reply in turns:
+            if said.startswith(WAKE_HEADING):
+                continue
+            when = f"{datetime.fromtimestamp(created / 1000):%Y-%m-%d %H:%M}"
+            text += turn_entry("User", when, said) + (turn_entry("Coordinator", when, reply) if reply else "")
+        if text:
+            mark.with_suffix(".md").write_text(text)
+        mark.unlink()
+    return problems
 
 
 def previous_memories():
@@ -92,21 +126,25 @@ def fold_model(conversation):
 
 
 def ask_model(prompt):
-    """`claude -p` on `prompt`, run as a worker (HW_SESSION) in an empty folder so no coordinator start or memory
-    hook runs in it; its answer."""
-    command = hwagents.DEFAULT.ASK
+    """The answer of the install's agent to `prompt`, on the coordinator's choice of model, run as a worker
+    (HW_SESSION) in an empty folder so no coordinator start or memory hook runs in it."""
+    adapter = hwagents.AGENTS[install_runtime()]
     with tempfile.TemporaryDirectory() as folder:
+        command, env = adapter.ask(folder, lambda: step_choice(adapter.KEY, COORDINATOR))
         run = subprocess.run(
             command,
             input=prompt,
             capture_output=True,
             text=True,
             cwd=folder,
-            env=os.environ | {"HW_SESSION": "memory-fold"},
+            env=os.environ | env | {"HW_SESSION": "memory-fold"},
             timeout=600,
         )
+    program = " ".join(command[:2])
     if run.returncode:
-        raise ValueError(f"{' '.join(command[:2])} exited {run.returncode}: {run.stderr.strip()[:300]}")
+        raise ValueError(f"{program} exited {run.returncode}: {hwlib.ANSI.sub('', run.stderr).strip()[:300]}")
+    if not run.stdout.strip():
+        raise ValueError(f"{program} answered nothing")
     return run.stdout
 
 
@@ -278,8 +316,10 @@ def write_lessons(lessons):
             break
         fits.append(line)
     if fits:
-        with (PROFILE_DIR / "lessons.md").open("a") as f:
-            f.write("".join(f"{l}\n" for l in fits))
+        path = PROFILE_DIR / "lessons.md"
+        old = path.read_text() if path.exists() else ""
+        with path.open("a") as f:
+            f.write(("\n" if old and not old.endswith("\n") else "") + "".join(f"{l}\n" for l in fits))
     if rest := queue[len(fits) :]:
         waiting.write_text("".join(f"{l}\n" for l in rest))
     else:
@@ -294,6 +334,11 @@ def write_knowledge(knowledge):
             f.write(f"\n{k['text'].strip()}\n")
 
 
+def fold_failed_file():
+    """Why the last failed fold failed: the next start says it and removes it."""
+    return PROFILE_DIR / ".cache" / "memory-fold-failed"
+
+
 def memory_fold(path):
     """Fold one short-term file into long-term memory, lessons.md and knowledge/; delete it only after every write
     succeeded. It is renamed while it folds, so a second start does not fold it too; a failed fold puts it back."""
@@ -304,9 +349,13 @@ def memory_fold(path):
         write_lessons(lessons)
         written = write_topics(topics, long_memory_dir())
         write_knowledge(knowledge)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError, SystemExit) as e:
         folding.rename(path)
-        die(f"memory fold {path.name}: {e}; the short-term file is kept for the next start")
+        # SystemExit: a refused model config, which die() has already printed
+        why = f"see {PROFILE_DIR / '.cache' / 'memory-fold.log'}" if isinstance(e, SystemExit) else str(e)
+        fold_failed_file().parent.mkdir(parents=True, exist_ok=True)
+        fold_failed_file().write_text(why)
+        die(f"memory fold {path.name}: {why}; the short-term file is kept for the next start")
     use = use_record()  # only after every write succeeded: a failed fold is folded again and must not count twice
     use.count_fold()
     use.mark_used(written)

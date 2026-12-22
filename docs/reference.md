@@ -670,6 +670,13 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
   tool call. The coordinator's own session has the tool-call check only, because its server's shell is your own (`!`
   in the TUI).
   <!-- test: test_hw_deny.py::OpenCodePluginTests.test_a_shell_the_server_starts_for_any_caller_is_checked_and_never_holds_the_password -->
+- What you say to the coordinator is remembered there too. OpenCode has no hook that keeps a turn, so
+  `bin/hw coordinator` marks its session and the next `start` reads your turns and the replies from OpenCode's database,
+  without the startup check and the watcher's wakes, and folds them with `opencode run` on the coordinator's model and
+  variant: every tool denied, the session stored archived. Not kept: a session you open yourself inside the TUI. A
+  compacted session is not pointed back to its conversation. On either agent, a fold that fails loses nothing and is
+  named at the next `start`.
+  <!-- test: test_memory.py::ServedConversationTests.test_the_next_start_folds_the_earlier_conversation; test_memory.py::FoldAgentTests.test_a_fold_on_opencode_runs_opencode_and_never_claude_code; test_memory.py::FoldThatCannotRunTests.test_a_fold_that_cannot_run_is_said_once_at_the_next_start; test_hw_coordinator.py::OpenTests.test_opening_the_coordinator_marks_its_session_to_be_remembered -->
 - OpenCode has no hook that runs when a turn ends, so the watcher itself wakes the coordinator. It is started by
   `start`, and if it died, again by its keeper, or by `start` and by `spawn`. For each event that needs the coordinator it prompts the
   coordinator's session through its server and keeps the id of the admitted message as a receipt; when that call fails

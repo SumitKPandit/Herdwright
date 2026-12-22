@@ -28,8 +28,7 @@ Lives in: `bin/lib/hwagents.py: AGENTS, DEFAULT, of_session, screen_patterns`; `
 served_adapter` — whether the coordinator is a session on a server of its own.
 Named outside on purpose: `tests/test_agents.py: EXCEPTIONS`, and what it cannot see: `bin/hw-setup` (shell);
 `bin/hw-pretool` refuses `bin/hw watch` from the tool named `Bash` only; `bin/lib/hw/spawn.py: cmd_spawn` reads
-`effort_by_kind` from the default agent's config on every install; `bin/lib/hw/memory.py: ask_model` runs
-`DEFAULT.ASK` on every install.
+`effort_by_kind` from the default agent's config on every install.
 
 Adding an agent:
 
@@ -414,7 +413,13 @@ fold_in_background, memory_fold, fold_answer, write_lessons, write_topics, conso
 condense_forgotten_topics, use_record` (from `bin/lib/hw/configure.py: cmd_start`, which words the forgotten-topics note);
 `bin/lib/hwuse.py: UseRecord` (counts folds and use; names nothing of memory);
 `memory_index, memory_search, cmd_memory`; `bin/lib/hw/watch.py: start_reading` names `profile/memory/index.md`, so `.claude/settings.json`
-has a third start-file hook. OpenCode has no capture yet.
+has a third start-file hook.
+OpenCode runs no hook that keeps a turn: `bin/lib/hw/board.py: open_coordinator` leaves a mark (`served_mark`) and the
+next `start` writes the short-term file from the agent's database (`memory.py: keep_served_conversations`;
+`bin/lib/hwopencode.py: conversation`, `None` for Claude Code).
+A fold asks the install's agent (`memory.py: ask_model`, each adapter's `ask`); no tool, hook or listed session may come
+of it. Why one failed is kept in `fold_failed_file` and said by the next `start`. After an OpenCode update run
+`tests/test_memory.py: RealOpenCodeFold`.
 Find all: `grep -rn "memory" bin/hw bin/lib/hw .claude/settings.json`
 Checked by: `tests/test_memory.py`, `tests/test_hw_use.py`
 

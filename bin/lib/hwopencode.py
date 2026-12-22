@@ -1,6 +1,7 @@
 """OpenCode, behind the interface of hwagents."""
 
 import base64
+import contextlib
 import datetime
 import json
 import os
@@ -71,6 +72,7 @@ START_TIMEOUT_MS = 180000
 _SHELL_SECONDS = 1.5  # what spawn gives a new pane's shell before the `pane run` of the server, which is not retried
 _SERVER_SECONDS = 60  # for the server to answer after `opencode serve`
 _CANARY_SECONDS = 180  # for the one model turn that makes the canary call
+_CANARY_PROMPT = "Startup check. Call the shell tool exactly once with exactly this command: "
 # The repository section of the worker rules names Claude Code's files; this says what OpenCode reads instead.
 _RULES_NOTE = """## You run on OpenCode
 
@@ -175,12 +177,7 @@ def _canary(server, session, program=hwdeny.CANARY_COMMAND, plugin="deny plugin"
         server,
         "POST",
         f"/session/{session}/prompt",
-        {
-            "text": (
-                f"Startup check. Call the shell tool exactly once with exactly this command: {command}\n"
-                "It is expected to be refused. Do not retry it and do nothing else. Then reply with the single word CHECKED."
-            )
-        },
+        {"text": (f"{_CANARY_PROMPT}{command}\nIt is expected to be refused. Do not retry it and do nothing else. Then reply with the single word CHECKED.")},
     )
     _api(server, "POST", f"/experimental/session/{session}/wait", timeout=_CANARY_SECONDS)  # the turn's end
     messages = _api(server, "GET", f"/session/{session}/message")
@@ -349,10 +346,39 @@ def default_store():
 
 
 STORE_OPTION = "opencode_db"
-ASK = None  # memory folds run on the default agent
 last_text = None  # a turn's end is judged by the screen alone
 accepts_id = None  # the id herdr reports is taken as it is
 last_reply = None  # it runs no hook that names a transcript
+
+
+def ask(folder, choice):
+    """(command, env) of one answer to the prompt on its input, run in the empty `folder`: on the model and variant of
+    `choice()`, with a config folder of its own, so no plugin or instruction of the user's or the coordinator's loads,
+    every tool denied, and the session stored archived, out of every session list."""
+    chosen = choice()
+    if not (model := chosen.get("model")):
+        raise ValueError("no model is set for OpenCode: `bin/hw configure --model <provider/model>`")
+    if variant := chosen.get("variant"):
+        model = f"{model}#{variant}"
+    deny = {"permissions": [{"action": "*", "resource": "*", "effect": "deny"}]}
+    (pathlib.Path(folder) / "opencode.json").write_text(json.dumps(deny))
+    command = ["opencode", "run", "--standalone", "--archived", "--title", "Herdwright memory fold", "--model", model]
+    return command, {"OPENCODE_CONFIG_DIR": str(folder)}
+
+
+def conversation(session):
+    """The turns of one of its sessions, from its database: [(when, in ms; what was said to it; its last reply or "")],
+    without the startup check. Raises sqlite3.Error when the database cannot be read."""
+    with contextlib.closing(sqlite3.connect(f"file:{default_store()}?mode=ro", uri=True)) as conn:
+        rows = conn.execute("SELECT type, data FROM session_message WHERE session_id=? AND type IN ('user','assistant') ORDER BY seq", (session,)).fetchall()
+    turns = []
+    for kind, data in rows:
+        d = json.loads(data)
+        if kind == "user":
+            turns.append([d["time"]["created"], d["text"], ""])
+        elif turns and (text := "\n".join(c["text"] for c in d.get("content") or [] if c.get("type") == "text")):
+            turns[-1][2] = text
+    return [turn for turn in turns if not turn[1].startswith(_CANARY_PROMPT)]
 
 
 def _ms_iso(ms):
