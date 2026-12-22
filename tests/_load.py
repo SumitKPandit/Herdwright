@@ -18,8 +18,11 @@ sys.path.insert(0, str(HOME / "bin" / "lib"))
 
 import hwawake  # noqa: E402
 import hwlib  # noqa: E402
+import hwrunner  # noqa: E402
 
 hwawake.Awake.keep = lambda self, wanted: None  # a unit test holds nothing (a real hold would outlive it) and says nothing
+hwrunner.real_notify = hwrunner.notify
+hwrunner.notify = lambda title, body: True  # a unit test pops no notification on the developer's screen
 hwlib.ensure_keeper = lambda *a, **k: False  # a unit test starts no watcher (it would outlive it, or end a real one)
 hwlib.USER_SKILLS = HOME / "tests" / "no-user-skills"  # the developer's own installed skills must not make a test repo AI-DLC
 

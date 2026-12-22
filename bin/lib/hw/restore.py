@@ -68,7 +68,7 @@ def start_again(conn, s, workspaces):
     hat = s["hat"] or "build"
     paths = analyst_brief_paths(Path(s["brief"]))[0] if hat == hwlib.ANALYST_HAT else None
     plan = Path(s["plan"]) if s["plan"] else None
-    kit, env = hat_kit(hat, s["id"], s["agent"], Path(s["worktree"]), runtime, s["scratch"], paths, plan)
+    kit, env = hat_kit(hat, s["id"], s["agent"], Path(s["worktree"]), runtime, s["scratch"], paths, plan, Path(s["brief"]), s["repo"])
     workspace, pane_id = create_workspace(get_task(conn, s["task_id"]), s["repo"], s["worktree"], env)
     workspaces.append(workspace)
     # terminal_id NULL, committed before the start: a process killed half way leaves a session that is restarted again
