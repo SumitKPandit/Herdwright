@@ -274,15 +274,17 @@ def closes_on_done(conn, tid):
     return t["worktype"] == "review" or hats == {hwlib.ANALYST_HAT}
 
 
-def is_claude(s):
-    sid = s["claude_session_id"]
-    return bool(sid) and not sid.startswith(history.OPENCODE_PREFIX)
+def turn_transcript(s):
+    """The adapter whose transcript says what a turn of session `s` ended with; None without a session id, or for an
+    agent whose turns are judged by the screen alone."""
+    adapter = hwagents.of_session(s["claude_session_id"])
+    return adapter if s["claude_session_id"] and adapter.last_text else None
 
 
 def turn_text(s):
-    """The text a Claude Code session's last turn ended with, from its transcript (`history.last_text`); None when it
-    is unknown or the session is not a Claude Code one."""
-    return history.last_text(history.default_paths()["claude_dir"], s["claude_session_id"]) if is_claude(s) else None
+    """The text the session's last turn ended with, from its transcript (`last_text`); None when it is unknown."""
+    adapter = turn_transcript(s)
+    return adapter.last_text(adapter.STORE[1](), s["claude_session_id"]) if adapter else None
 
 
 def turn_wait(s, block, said):
@@ -290,13 +292,13 @@ def turn_wait(s, block, said):
     screen can carry rows under the block that are not the turn's output). Otherwise, and when that text holds no
     wait, the screen's last block (`block`) when nothing but chrome follows it. A Claude Code transcript that cannot be
     read is a doubt, and a doubt raises no lapse: the screen's last HW:WAITING is taken as this turn's."""
-    claude = is_claude(s)
+    transcript = turn_transcript(s)
     told = parse_block(said) if said else None
     if told and told["kind"] == "WAITING":
         return told
     if not (block and block["kind"] == "WAITING"):
         return None
-    return block if not block["trailing"] or (claude and said is None) else None
+    return block if not block["trailing"] or (transcript and said is None) else None
 
 
 def settle_turn(conn, s, screen, alerts, line, seq, recent, said):

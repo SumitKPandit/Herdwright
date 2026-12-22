@@ -760,7 +760,7 @@ def session_start_hook(data, which=None, part=None):
         return
     if which is None:
         if data.get("session_id"):  # the hook's own word for the session, where its environment does not carry one
-            os.environ.setdefault("CLAUDE_CODE_SESSION_ID", data["session_id"])
+            os.environ.setdefault(hwclaude.SESSION_ENV, data["session_id"])
         print(
             "Herdwright session start: the SessionStart hook has run `bin/hw start` for this session. What it printed "
             "follows; it is the start the manual describes, so act on it before anything else.",

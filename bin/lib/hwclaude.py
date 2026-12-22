@@ -1,11 +1,18 @@
 """Claude Code, behind the interface of hwagents."""
 
 import collections
+import contextlib
+import datetime
+import glob
 import json
+import os
+import pathlib
+import re
 
 import hwcompact
 import hwdeny
 import hwlib
+import hwtranscript
 
 KEY = "claude"
 TITLE = "Claude Code"
@@ -183,3 +190,357 @@ def _compacting(settings, command):
     if level := hwcompact.size():
         settings |= {"autoCompactWindow": level + _RESERVE, "autoCompactEnabled": True}
     return settings
+
+
+# ---------------------------------------------------------------- transcripts: one JSONL file per session
+
+
+def _store():
+    return pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude").expanduser() / "projects"
+
+
+STORE = ("claude_dir", _store)  # hw-history's name and option for where the transcripts are, and its default
+ASK = ["claude", "-p", "--output-format", "text"]  # one answer to the prompt on its input, no session kept
+_USAGE = {"input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_input_tokens", "cache_write": "cache_creation_input_tokens"}
+_SHELL_TOOLS = {"Bash", "bash", "shell"}
+_PROJECT_FOLDER_UNSAFE = re.compile(r"[^A-Za-z0-9]")  # Claude Code names a working folder's project folder with each of these as "-"
+
+
+def _read_claude_file(path):
+    """Counts from one Claude Code transcript file, read line by line; raises Unreadable."""
+    counts = hwtranscript.empty_counts()
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            known = sum(_count_claude_line(counts, line, f"{path.name}:line-{n}") for n, line in enumerate(fh, 1))
+    except OSError as e:
+        raise hwtranscript.Unreadable(f"cannot read ({e.__class__.__name__})") from None
+    if not known:
+        raise hwtranscript.Unreadable("no record of a known shape")
+    return counts
+
+
+def _count_claude_line(counts, line, line_key):
+    """Add a transcript line to counts (line_key: its file and line, the key of a message without an id);
+    1 when it is a record of a known shape, else 0."""
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return 0  # blank, cut off mid-write, or not JSON
+    if not isinstance(record, dict) or not isinstance(record.get("type"), str):
+        return 0
+    ts = record.get("timestamp")
+    if isinstance(ts, str):
+        counts["start"] = min(counts["start"] or ts, ts)
+        counts["end"] = max(counts["end"] or ts, ts)
+    message = record.get("message")
+    text = None if counts["prompted"] else _prompt_text(record)
+    if text is not None:
+        counts["prompted"], counts["named"] = True, hwtranscript.named_in(text)
+    if record["type"] != "assistant" or not isinstance(message, dict):
+        return 1
+    mid = message.get("id") or line_key
+    usage = message.get("usage")
+    if mid not in counts["messages"] and isinstance(usage, dict):
+        counts["messages"][mid] = {**{k: hwtranscript.number(usage.get(v)) for k, v in _USAGE.items()}, "day": hwtranscript.local_day(ts)}
+        if isinstance(message.get("model"), str) and not message["model"].startswith("<"):
+            counts["models"][message["model"]] += 1
+    for block in message.get("content") or []:
+        if isinstance(block, dict) and block.get("type") == "tool_use" and isinstance(block.get("name"), str):
+            counts["calls"][block["name"]] += 1
+            if block["name"] in _SHELL_TOOLS:
+                hwtranscript.count_command(counts, block.get("input"))
+    return 1
+
+
+def _prompt_text(record):
+    """The text of a user prompt record (a plain string, or its text blocks); None for any other record."""
+    if record.get("type") != "user" or record.get("isSidechain") or record.get("isMeta"):
+        return None
+    content = (record.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return content
+    return " ".join(b["text"] for b in content or [] if isinstance(b, dict) and isinstance(b.get("text"), str))
+
+
+def _names_session(path):
+    """The session number the first prompt of a Claude Code transcript names, or None: another session's prompt, a hand-
+    started session or a file that cannot be read name none."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                text = _prompt_text(record) if isinstance(record, dict) else None
+                if text is not None:
+                    return hwtranscript.named_in(text)
+    except OSError:
+        pass
+    return None
+
+
+def _project_folders(claude_dir, row):
+    """The Claude Code project folders a task DB session row writes to: those of its worktree and its scratch folder."""
+    return [pathlib.Path(claude_dir) / _PROJECT_FOLDER_UNSAFE.sub("-", folder) for folder in (row.get("worktree"), row.get("scratch")) if folder]
+
+
+def accepts_id(claude_dir, row, session_id):
+    """Whether Claude Code session session_id has written a transcript, in the folders the row writes to, that names the row's session."""
+    return any(_names_session(folder / f"{session_id}.jsonl") == row["id"] for folder in _project_folders(claude_dir, row))
+
+
+class Reader(dict):
+    """Session id -> its transcript path, for every project folder under the Claude Code projects folder (a worker in a
+    worktree writes to the folder derived from the worktree); oldest_kept: the local time ("YYYY-MM-DD HH:MM", as the
+    task DB writes it) of the least recent write among them, or None when there is none."""
+
+    def __init__(self, claude_dir, indexed=None):
+        super().__init__()
+        self.claude_dir = pathlib.Path(claude_dir)
+        # path -> the session number its first prompt names: what the index counted from it, and what names_session found since
+        self.named = {pathlib.Path(e["fingerprint"][0][0]): e["named"] for e in (indexed or {}).values() if e.get("fingerprint") and "named" in e}
+        oldest = None
+        try:
+            projects = [p for p in os.scandir(claude_dir) if p.is_dir()]
+        except OSError:
+            projects = []
+        for project in projects:
+            try:
+                for entry in os.scandir(project.path):
+                    if entry.name.endswith(".jsonl"):
+                        self.setdefault(entry.name[: -len(".jsonl")], pathlib.Path(entry.path))
+                        with contextlib.suppress(OSError):
+                            mtime = entry.stat().st_mtime
+                            oldest = min(oldest or mtime, mtime)
+            except OSError:
+                continue
+        self.oldest_kept = datetime.datetime.fromtimestamp(oldest).strftime("%Y-%m-%d %H:%M") if oldest else None
+
+    def named_by(self, row, exclude=None):
+        """The transcript whose first prompt names the task DB session row, in the project folder of its worktree or scratch
+        folder (other than exclude), or None."""
+        if row.get("id") is not None:
+            for folder in _project_folders(self.claude_dir, row):
+                for path in sorted(folder.glob("*.jsonl")):
+                    if path != exclude and self.names(path) == row["id"]:
+                        return path
+        return None
+
+    def transcript_of(self, row):
+        """The transcript to count for the task DB session row: the recorded id's when its first prompt names the session
+        (or when it names none and nothing else does), else the one that does. The recorded id can be a nested Claude Code
+        session's, started by a test in the worker's pane (T502), in any folder."""
+        recorded = self.get(row.get("claude_session_id"))
+        if recorded and self.names(recorded) == row.get("id"):
+            return recorded
+        return self.named_by(row, recorded) or recorded
+
+    def names(self, path):
+        if path not in self.named:
+            self.named[path] = _names_session(path)
+        return self.named[path]
+
+    def missing(self, created):
+        """Why a session created then has no transcript here: the runtime removes old transcripts, so one created
+        before every kept transcript says so; anything else stays plain "missing"."""
+        if self.oldest_kept and created and created < self.oldest_kept:
+            return f"{hwtranscript.MISSING}, older than every kept transcript"
+        return hwtranscript.MISSING
+
+    def session(self, row, cached):
+        """`_count` of the transcript to count for the task DB session row, whose index entry so far is `cached`."""
+        # counted before: no search
+        counted = cached and row.get("id") is not None and cached.get("named") == row["id"] and cached.get("fingerprint")
+        path = pathlib.Path(cached["fingerprint"][0][0]) if counted else self.get(row.get("claude_session_id")) or self.named_by(row)
+        if path is None or not path.exists():  # a counted path may have been removed since
+            raise hwtranscript.Unreadable(self.missing(row.get("created_at")))
+        return self._count(path)
+
+    def own_session(self, row, named, prints):
+        """`_count` of the transcript that does name the row's session, when the one counted (fingerprint `prints`) names
+        another (`named`); None when there is none."""
+        if named != row.get("id") and (own := self.named_by(row, exclude=pathlib.Path(prints[0][0]))):
+            return self._count(own)
+        return None
+
+    def figures(self, row):
+        """The task DB session row's figures for insights (_claude_figures)."""
+        path = self.transcript_of(row)
+        if path is None:
+            raise hwtranscript.Unreadable(self.missing(row.get("created_at")))
+        return _claude_figures(path)
+
+    def close(self):
+        pass
+
+    def _count(self, path):
+        """(fingerprint, reader of (counts, sub-agent count)) of the session whose main transcript is path."""
+        files = _transcript_files(path)
+
+        def read():
+            total = hwtranscript.empty_counts()
+            for n, f in enumerate(files):
+                try:
+                    part = _read_claude_file(f)
+                except hwtranscript.Unreadable:
+                    if n == 0:
+                        raise
+                    continue  # a broken sub-agent transcript does not hide its session
+                _merge(total, part)
+                if n == 0:
+                    total["context"] = hwtranscript.last_context(part)  # the session's own context; a sub-agent's is its own
+                    total["named"] = part["named"]
+            self.named[path] = total["named"]
+            return total, len(files) - 1
+
+        return hwtranscript.fingerprint(files), read
+
+
+def _transcript_files(path):
+    """A Claude Code session's transcripts: its main one (path), then its sub-agents'."""
+    return [path, *sorted((path.parent / path.name[: -len(".jsonl")] / "subagents").glob("*.jsonl"))]
+
+
+def _merge(total, part):
+    for key in ("calls", "commands", "models"):
+        total[key].update(part[key])
+    for mid, usage in part["messages"].items():
+        total["messages"].setdefault(mid, usage)
+    for key, pick in (("start", min), ("end", max)):
+        values = [v for v in (total[key], part[key]) if v]
+        total[key] = pick(values) if values else None
+
+
+def _text_length(content):
+    """Characters of a tool result's text (a string, or a list of blocks)."""
+    if isinstance(content, str):
+        return len(content)
+    return sum(len(b["text"]) for b in content or [] if isinstance(b, dict) and isinstance(b.get("text"), str))
+
+
+def _line_blocks(line):
+    """The content blocks (dicts) of one transcript line's message; none for a line of another shape."""
+    try:
+        message = json.loads(line).get("message")
+    except (ValueError, AttributeError):
+        return []
+    content = message.get("content") if isinstance(message, dict) else None
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def _transcript_blocks(path):
+    """Each content block of one transcript file, in order; raises Unreadable."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            yield from (block for line in fh for block in _line_blocks(line))
+    except OSError as e:
+        raise hwtranscript.Unreadable(f"cannot read ({e.__class__.__name__})") from None
+
+
+_TAIL_BYTES = 256 * 1024  # a turn's last text is near a transcript's end: only the system lines after a turn follow it
+
+
+def last_text(claude_dir, session_id):
+    """The text a Claude Code session's last turn ended with: "" when its last message is not the model's text (a tool
+    call or result, a new prompt), None when that is unknown (no transcript, or it cannot be read)."""
+    found = sorted(pathlib.Path(claude_dir).glob(f"*/{glob.escape(session_id)}.jsonl"))
+    if not found:
+        return None
+    try:
+        with open(found[0], "rb") as fh:
+            start = max(0, fh.seek(0, os.SEEK_END) - _TAIL_BYTES)
+            fh.seek(start)
+            lines = fh.read().decode("utf-8", errors="replace").splitlines()[1 if start else 0 :]  # the first may be cut
+    except OSError:
+        return None
+    text = None
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict) or record.get("type") not in ("user", "assistant") or record.get("isSidechain") or record.get("isMeta"):
+            continue
+        for block in _line_blocks(line) or [{}]:  # a prompt given as a plain string has no blocks
+            if block.get("type") in ("thinking", "redacted_thinking"):
+                continue
+            said = block.get("text") if record["type"] == "assistant" and block.get("type") == "text" else None
+            text = said if isinstance(said, str) else ""
+    return text
+
+
+def _tool_target(block):
+    """(tool name, the command of a shell call or the file of a Read, else None): all of a call the figures need."""
+    name, tool_input = block.get("name"), block.get("input")
+    tool_input = tool_input if isinstance(tool_input, dict) else {}
+    key = "command" if name in _SHELL_TOOLS else "file_path" if name == "Read" else None
+    target = tool_input.get(key) if key else None
+    return name, target if isinstance(target, str) else None
+
+
+def _read_tool_figures(path):
+    """(lengths of shell results, [(read path or None, its result's length)] in call order) of one transcript file.
+    Paths are compared in memory and never kept past the report."""
+    uses, lengths = {}, {}
+    for block in _transcript_blocks(path):
+        if block.get("type") == "tool_use" and isinstance(block.get("id"), str):
+            uses[block["id"]] = _tool_target(block)
+        elif block.get("type") == "tool_result" and isinstance(block.get("tool_use_id"), str):
+            lengths[block["tool_use_id"]] = _text_length(block.get("content"))
+    outputs, reads = [], []
+    for uid, (name, target) in uses.items():
+        length = lengths.get(uid, 0)
+        if name in _SHELL_TOOLS:
+            outputs.append(length)
+            paths = list(hwtranscript.shell_read_paths(target)) if target else []
+            # one result per command: its characters go to the command's last read only
+            reads += [(p, length if n == len(paths) - 1 else 0) for n, p in enumerate(paths)]
+        elif name == "Read":
+            reads.append((target, length))
+    return outputs, reads
+
+
+def _transcript_file_figures(path, own):
+    """(counts, shell results' lengths, reads) of one transcript file, or None when a sub-agent's is unreadable;
+    raises Unreadable for the session's own transcript (own)."""
+    try:
+        return _read_claude_file(path), *_read_tool_figures(path)
+    except hwtranscript.Unreadable:
+        if own:
+            raise
+        return None  # a broken sub-agent transcript does not hide its session
+
+
+def _claude_figures(path):
+    """A Claude Code session's API calls in order (usage once per message id; its first is the session's start), its
+    shell results' lengths, and its reads per transcript file (each file is one context); raises Unreadable."""
+    messages, outputs, reads = {}, [], []
+    for n, f in enumerate(_transcript_files(path)):
+        figures = _transcript_file_figures(f, own=n == 0)
+        if figures is None:
+            continue
+        for mid, u in figures[0]["messages"].items():
+            messages.setdefault(mid, u)
+        outputs += figures[1]
+        reads.append(figures[2])
+    return {"runtime": KEY, "calls": list(messages.values()), "outputs": outputs, "reads": reads}
+
+
+def last_reply(transcript_path):
+    """The text of the last assistant entry of a Claude Code transcript ('' when there is none)."""
+    reply = ""
+    try:
+        with open(transcript_path or "", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if entry.get("type") == "assistant":
+                    content = entry.get("message", {}).get("content") or []
+                    text = "\n".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text")
+                    reply = text or reply
+    except OSError:
+        pass
+    return reply

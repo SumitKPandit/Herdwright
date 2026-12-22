@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hwagents  # noqa: E402
 import hwgates  # noqa: E402
 import hwlib  # noqa: E402
 
@@ -47,7 +48,7 @@ def fresh_session_args(s, hat):
     """`bin/hw spawn` arguments for a fresh `hat` session in closed session `s`'s place: its task, repo, base, branch,
     brief and runtime."""
     rid = s["claude_session_id"] or ""
-    runtime = ["runtime=" + ("opencode" if rid.startswith("ses_") else "claude")] if rid else []  # unknown: the install's
+    runtime = ["runtime=" + hwagents.of_session(rid).KEY] if rid else []  # unknown: the install's
     return [
         str(s["task_id"]),
         f"repo={s['repo']}",

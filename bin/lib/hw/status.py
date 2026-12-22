@@ -28,7 +28,8 @@ def note_session_id(conn, s, a):
     A spawned session with neither a worktree nor a scratch folder has no project folder to look in: it records no id."""
     sid = (a or {}).get("agent_session", {}).get("value")
     if sid and s["claude_session_id"] != sid:
-        if not (s["external"] or sid.startswith(history.OPENCODE_PREFIX)) and not history.transcript_names_session(history_paths()["claude_dir"], dict(s), sid):
+        adapter = hwagents.of_session(sid)
+        if adapter.accepts_id and not s["external"] and not adapter.accepts_id(adapter.STORE[1](), dict(s), sid):
             return s["claude_session_id"]
         conn.execute("UPDATE sessions SET claude_session_id=? WHERE id=?", (sid, s["id"]))
         return sid
@@ -65,7 +66,7 @@ def token_index(refresh=False):
     if not refresh and _token_index is None:
         _token_index = history.load_index(paths["index"])
     if refresh or _token_index is None:
-        _token_index = history.build_index(paths["db"], paths["claude_dir"], paths["opencode_db"], paths["index"])
+        _token_index = history.build_index(paths)
     return _token_index
 
 

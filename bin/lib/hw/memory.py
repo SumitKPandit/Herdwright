@@ -42,26 +42,7 @@ def remember_reply(data):
     if not (path := short_memory_file()) or not (mark := path.with_suffix(".turn")).exists():
         return
     mark.unlink()
-    remember("Coordinator", last_reply(data.get("transcript_path")))
-
-
-def last_reply(transcript_path):
-    """The text of the last assistant entry of a Claude Code transcript ('' when there is none)."""
-    reply = ""
-    try:
-        with open(transcript_path or "", encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if entry.get("type") == "assistant":
-                    content = entry.get("message", {}).get("content") or []
-                    text = "\n".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text")
-                    reply = text or reply
-    except OSError:
-        pass
-    return reply
+    remember("Coordinator", hwclaude.last_reply(data.get("transcript_path")))
 
 
 def previous_memories():
@@ -113,9 +94,10 @@ def fold_model(conversation):
 def ask_model(prompt):
     """`claude -p` on `prompt`, run as a worker (HW_SESSION) in an empty folder so no coordinator start or memory
     hook runs in it; its answer."""
+    command = hwagents.DEFAULT.ASK
     with tempfile.TemporaryDirectory() as folder:
         run = subprocess.run(
-            ["claude", "-p", "--output-format", "text"],
+            command,
             input=prompt,
             capture_output=True,
             text=True,
@@ -124,7 +106,7 @@ def ask_model(prompt):
             timeout=600,
         )
     if run.returncode:
-        raise ValueError(f"claude -p exited {run.returncode}: {run.stderr.strip()[:300]}")
+        raise ValueError(f"{' '.join(command[:2])} exited {run.returncode}: {run.stderr.strip()[:300]}")
     return run.stdout
 
 

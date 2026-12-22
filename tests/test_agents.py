@@ -14,18 +14,13 @@ AGENT_WORDS = {word for a in hwagents.AGENTS.values() for word in (a.KEY, a.TITL
 
 # (file under bin/, function): why it may name an agent or use one adapter
 EXCEPTIONS = {
+    ("lib/hw/watch.py", "session_start_hook"): "Claude Code's own SessionStart hook (.claude/settings.json)",
+    ("lib/hw/memory.py", "remember_reply"): "Claude Code's own Stop hook, which names its transcript",
     ("lib/hwgates.py", "suite_tools"): "about the test suite: which of its real-program tests can run on this computer",
 }
 # what the later steps of T530 move; a step removes its own, and this goes with the last one
 STILL_TO_MOVE = {
     ("hw", ""),
-    ("hw-history", ""),
-    ("hw-history", "OpenCode.session"),
-    ("hw-history", "character_rows"),
-    ("hw-history", "claude_figures"),
-    ("hw-history", "default_paths"),
-    ("hw-history", "index_sessions"),
-    ("hw-history", "session_figures"),
     ("lib/hw/board.py", "choose_opencode_model"),
     ("lib/hw/board.py", "cmd_coordinator"),
     ("lib/hw/board.py", "cmd_open"),
@@ -33,12 +28,10 @@ STILL_TO_MOVE = {
     ("lib/hw/board.py", "open_coordinator"),
     ("lib/hw/board.py", "opencode_last_model"),
     ("lib/hw/configure.py", "cmd_start"),
-    ("lib/hw/memory.py", "ask_model"),
     ("lib/hw/reports.py", "due_by_reply"),
     ("lib/hw/reports.py", "wake_coordinator"),
     ("lib/hw/store.py", "cmd_first_run"),
     ("lib/hw/watch.py", "cmd_watch"),
-    ("lib/hwconductor.py", "fresh_session_args"),
 }
 
 

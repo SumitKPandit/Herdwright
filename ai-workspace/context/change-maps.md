@@ -27,10 +27,10 @@ transcript names the session (an adopted or OpenCode session's id is taken as re
 transcript when it names the session, else the one that does in the project folders of the session's worktree and scratch
 folder (the folder name is the working folder with every non-alphanumeric character as `-`), else the recorded one. An index
 entry keeps `named` (the number its counted transcript's first prompt names); an entry without it is read again.
-Lives in: `bin/hw-history: brief_names_session, names_session, ClaudeFiles.named_by, ClaudeFiles.transcript_of,
-index_sessions, transcript_names_session`; `bin/lib/hw/spawn.py: cmd_spawn` — the brief's first sentence uses
-`brief_names_session`; `bin/lib/hw/status.py: note_session_id`.
-Find all: `grep -rn "claude_session_id\|note_session_id\|brief_names_session\|names_session" bin`
+Lives in: `bin/lib/hwtranscript.py: brief_names_session, named_in`; `bin/lib/hwclaude.py: _names_session, Reader.named_by,
+Reader.transcript_of, accepts_id`; `bin/hw-history: index_sessions`; `bin/lib/hw/spawn.py: cmd_spawn` — the brief's first
+sentence uses `brief_names_session`; `bin/lib/hw/status.py: note_session_id`.
+Find all: `grep -rn "claude_session_id\|note_session_id\|brief_names_session\|names_session\|accepts_id" bin`
 Checked by: `tests/test_hw_history.py: IndexTests`, `tests/test_hw_tokens.py: SessionIdTests`,
 `tests/test_hw_assign.py: SpawnTests.test_the_first_prompt_names_the_session_in_the_words_the_history_reader_matches`
 

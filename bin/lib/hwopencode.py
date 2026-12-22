@@ -1,12 +1,15 @@
 """OpenCode, behind the interface of hwagents."""
 
 import base64
+import datetime
 import json
+import os
 import pathlib
 import re
 import secrets
 import shlex
 import socket
+import sqlite3
 import time
 import urllib.request
 
@@ -14,6 +17,7 @@ import hwcompact
 import hwdeny
 import hwlib
 import hwrunner
+import hwtranscript
 
 KEY = "opencode"
 TITLE = "OpenCode"
@@ -319,3 +323,104 @@ def _compaction_buffer(config_dir, models, model):
     if (level := hwcompact.size()) and window > level:
         config = {"compaction": {"auto": True, "buffer": window - level}}
         (pathlib.Path(config_dir) / "opencode.json").write_text(json.dumps(config, indent=2) + "\n")
+
+
+# ---------------------------------------------------------------- transcripts: one SQLite database for all sessions
+
+
+def _store():
+    data_home = pathlib.Path(os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local" / "share").expanduser()
+    return data_home / "opencode" / "opencode.db"
+
+
+STORE = ("opencode_db", _store)
+ASK = None  # memory folds run on the default agent
+last_text = None  # a turn's end is judged by the screen alone
+accepts_id = None  # the id herdr reports is taken as it is
+last_reply = None  # it runs no hook that names a transcript
+
+
+def _ms_iso(ms):
+    return datetime.datetime.fromtimestamp(ms / 1000, tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Reader:
+    """The sessions of one OpenCode database, opened read-only at its first use."""
+
+    def __init__(self, path, indexed=None):
+        self.path = pathlib.Path(path)
+        self._conn = None
+
+    def conn(self):
+        if self._conn is None:
+            if not self.path.is_file():
+                raise hwtranscript.Unreadable(hwtranscript.MISSING)
+            self._conn = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
+        return self._conn
+
+    def close(self):
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
+
+    def session(self, row, cached):
+        sid = row["claude_session_id"]
+        try:
+            rows, updated = self.conn().execute("SELECT count(*), max(time_updated) FROM session_message WHERE session_id=?", (sid,)).fetchone()
+        except sqlite3.Error:
+            raise hwtranscript.Unreadable("OpenCode database unreadable") from None
+        return [[KEY, rows, updated]], lambda: (self._read(sid), 0)
+
+    def own_session(self, row, named, prints):
+        return None  # its database is asked by id: no other session's can be read in its place
+
+    def figures(self, row):
+        return {"runtime": KEY, "calls": list(self._read(row["claude_session_id"])["messages"].values())}
+
+    def _read(self, sid):
+        counts = hwtranscript.empty_counts()
+        try:
+            rows = self.conn().execute("SELECT type, data, time_created FROM session_message WHERE session_id=? ORDER BY seq", (sid,)).fetchall()
+        except sqlite3.Error:
+            raise hwtranscript.Unreadable("OpenCode database unreadable") from None
+        if not rows:
+            raise hwtranscript.Unreadable(hwtranscript.MISSING)
+        for n, (typ, data, created) in enumerate(rows):
+            try:
+                d = json.loads(data)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(d, dict):
+                continue
+            if isinstance(created, int):
+                counts["start"] = counts["start"] or _ms_iso(created)
+                counts["end"] = _ms_iso(created)
+            if typ == "shell":
+                counts["calls"]["shell"] += 1
+                hwtranscript.count_command(counts, d)
+            elif typ == "skill":
+                counts["calls"]["skill"] += 1
+            elif typ == "assistant":
+                self._assistant(counts, n, d, created)
+        counts["context"] = hwtranscript.last_context(counts)
+        return counts
+
+    @staticmethod
+    def _assistant(counts, n, d, created=None):
+        tokens = d.get("tokens") if isinstance(d.get("tokens"), dict) else {}
+        cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+        counts["messages"][f"row-{n}"] = {
+            "input": hwtranscript.number(tokens.get("input")),
+            "output": hwtranscript.number(tokens.get("output")),
+            "cache_read": hwtranscript.number(cache.get("read")),
+            "cache_write": hwtranscript.number(cache.get("write")),
+            "day": hwtranscript.local_day(_ms_iso(created)) if isinstance(created, int) else None,
+        }
+        model = (d.get("model") or {}).get("id") if isinstance(d.get("model"), dict) else None
+        if isinstance(model, str):
+            counts["models"][model] += 1
+        for item in d.get("content") or []:
+            if isinstance(item, dict) and item.get("type") == "tool" and isinstance(item.get("name"), str):
+                counts["calls"][item["name"]] += 1
+                state = item.get("state")
+                hwtranscript.count_command(counts, state.get("input") if isinstance(state, dict) else None)

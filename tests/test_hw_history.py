@@ -14,6 +14,8 @@ from pathlib import Path
 import _load
 
 history = _load.load("hw-history")
+import hwclaude  # noqa: E402
+import hwtranscript  # noqa: E402
 
 SECRET = "ghp_" + "Z" * 36  # a GitHub-token-shaped string: it must never reach the index or the output
 ASSIGN = "="  # joined at run time, so the repo's credential-assignment check sees no literal `name=value` here
@@ -81,7 +83,10 @@ class Fixture:
         return path
 
     def run_index(self, since=None):
-        return history.build_index(self.db, self.claude, self.opencode, self.index, since=since)
+        return history.build_index(self.paths(), since=since)
+
+    def paths(self):
+        return {"db": self.db, "claude_dir": self.claude, "opencode_db": self.opencode, "index": self.index}
 
     def cli(self, *argv):
         out = io.StringIO()
@@ -189,13 +194,13 @@ class IndexTests(unittest.TestCase):
         standard_claude(self.fx)
         self.fx.run_index()
         reads = []
-        real = history.read_claude_file
+        real = hwclaude._read_claude_file
 
         def counting(path):
             reads.append(Path(path).name)
             return real(path)
 
-        history.read_claude_file = counting
+        hwclaude._read_claude_file = counting
         try:
             again = self.fx.run_index()
             self.assertEqual(reads, [])
@@ -209,7 +214,7 @@ class IndexTests(unittest.TestCase):
             self.assertEqual(changed["sessions"]["S1"]["calls"]["Bash"], 4)
             self.assertEqual(changed["sessions"]["S1"]["end"], "2026-11-01T10:00:00Z")
         finally:
-            history.read_claude_file = real
+            hwclaude._read_claude_file = real
 
     def test_since_filters_sessions(self):
         standard_claude(self.fx)
@@ -375,7 +380,7 @@ class IndexTests(unittest.TestCase):
         self.named("real-1", 1, calls=[("Read", {})])
         self.assertEqual(self.fx.run_index()["sessions"]["S1"]["calls"], {"Read": 1})
         stats = Counter()
-        again = history.build_index(self.fx.db, self.fx.claude, self.fx.opencode, self.fx.index, stats=stats)
+        again = history.build_index(self.fx.paths(), stats=stats)
         self.assertEqual((stats["reused"], stats["read"], again["sessions"]["S1"]["calls"]), (1, 0, {"Read": 1}))
 
     def test_usage_breaks_down_unreadable_and_no_id(self):
@@ -458,7 +463,7 @@ class IndexTests(unittest.TestCase):
                 self.assertNotIn(leaked, text)
 
     def test_command_head(self):
-        h = history.command_head
+        h = hwtranscript.command_head
         self.assertEqual(h("git status --short"), "git status")
         self.assertEqual(h("cd /a/b && cd c; npm run build"), "npm run")
         self.assertEqual(h("FOO=1 BAR=2 /usr/local/bin/pytest -q"), "pytest")
@@ -636,13 +641,13 @@ class LastTextTests(unittest.TestCase):
             {"type": "system", "subtype": "turn_duration"},
             {"type": "last-prompt"},
         )
-        self.assertEqual(history.last_text(self.dir, "abcd-1234"), "HW:WAITING\nthe suite")
+        self.assertEqual(hwclaude.last_text(self.dir, "abcd-1234"), "HW:WAITING\nthe suite")
 
     def test_a_one_line_transcript_and_odd_records_are_read(self):
         self.write(self.said("assistant", {"type": "text", "text": "HW:WAITING\nonly line"}))
-        self.assertEqual(history.last_text(self.dir, "abcd-1234"), "HW:WAITING\nonly line")
+        self.assertEqual(hwclaude.last_text(self.dir, "abcd-1234"), "HW:WAITING\nonly line")
         self.write(self.said("assistant", {"type": "text", "text": "kept"}), [1, 2], self.said("assistant", {"type": "text"}))
-        self.assertEqual(history.last_text(self.dir, "abcd-1234"), "")  # a text block with no text is not a text
+        self.assertEqual(hwclaude.last_text(self.dir, "abcd-1234"), "")  # a text block with no text is not a text
 
     def test_a_turn_that_did_not_end_with_text_gives_empty(self):
         self.write(
@@ -652,12 +657,12 @@ class LastTextTests(unittest.TestCase):
             self.said("user", {"type": "tool_result", "tool_use_id": "t1", "content": "ok"}),
             self.said("assistant", {"type": "text", "text": "sub-agent's"}, isSidechain=True),
         )
-        self.assertEqual(history.last_text(self.dir, "abcd-1234"), "")
+        self.assertEqual(hwclaude.last_text(self.dir, "abcd-1234"), "")
 
     def test_no_or_unreadable_transcript_is_unknown(self):
-        self.assertIsNone(history.last_text(self.dir, "abcd-1234"))
+        self.assertIsNone(hwclaude.last_text(self.dir, "abcd-1234"))
         (self.dir / "-some-project" / "abcd-1234.jsonl").mkdir(parents=True)  # there, and not a readable file
-        self.assertIsNone(history.last_text(self.dir, "abcd-1234"))
+        self.assertIsNone(hwclaude.last_text(self.dir, "abcd-1234"))
 
 
 if __name__ == "__main__":

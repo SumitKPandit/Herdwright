@@ -22,6 +22,7 @@ import _load  # noqa: F401  (puts bin/lib on sys.path)
 import hwlib
 import hwclaude
 import hwopencode
+import hwtranscript
 
 HOME = Path(__file__).resolve().parents[1]
 BRIEF = "# Brief\n\n## Plan\n- one\n\n## Definition of done\n- done\n"
@@ -231,7 +232,7 @@ class SpawnTests(AssignCase):
 
     def test_the_first_prompt_names_the_session_in_the_words_the_history_reader_matches(self):
         sid = self.spawn("build")
-        self.assertIn(_load.load("hw-history").brief_names_session(sid, 20), self.mock_prompt_worker.call_args.args[1])
+        self.assertIn(hwtranscript.brief_names_session(sid, 20), self.mock_prompt_worker.call_args.args[1])
 
     def test_a_claude_worker_is_started_in_auto_permission_mode(self):
         """A Claude worker is started in auto permission mode. Nobody watches a worker's pane to approve its

@@ -57,8 +57,6 @@ Sources
 """
 
 import argparse
-import contextlib
-import glob
 import json
 import os
 import re
@@ -71,390 +69,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import hwagents  # noqa: E402
 import hwlib  # noqa: E402
+from hwtranscript import MISSING, Unreadable  # noqa: E402
 
 INDEX_VERSION = 1
 TOP_COMMANDS = 10
 TOKEN_KEYS = ("input", "output", "cache_read", "cache_write")
-CLAUDE_USAGE = {"input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_input_tokens", "cache_write": "cache_creation_input_tokens"}
-SHELL_TOOLS = {"Bash", "bash", "shell"}
-OPENCODE_PREFIX = "ses_"
 GROUPINGS = ("task", "hat", "model", "day")
-MISSING = "missing"
 COORDINATORS_FILE = "coordinators.json"  # next to the index: written by `bin/hw lock acquire`
 COORDINATOR = "coordinator"
-NAMES_SESSION = re.compile(r"for session S(\d+) / task T\d+")
-PROJECT_FOLDER_UNSAFE = re.compile(r"[^A-Za-z0-9]")  # Claude Code names a working folder's project folder with each of these as "-"
-
-
-class Unreadable(Exception):
-    """A transcript that cannot be indexed; its message is the reason recorded in the index."""
-
-
-# --- command heads: the program and its subcommand, nothing else
-
-SEGMENT_SPLIT = re.compile(r"\s*(?:&&|\|\||;|\n|\|)\s*")
-PLAIN_WORD = re.compile(r"[A-Za-z0-9._/+~-]{1,120}")
-PROGRAM = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,39}")
-SUBCOMMAND = re.compile(r"[a-z][a-z-]{0,19}[0-9]{0,2}")
-ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-# programs whose next word is data (a path, a pattern, a variable, text), never a subcommand: the program alone is kept
-NO_SUBCOMMAND = frozenset(
-    """
-    awk basename cat cd chmod chown cp curl cut diff dirname du echo env exec export file find for grep head if jq less
-    ln ls mkdir mv mysql open printf psql read realpath rm rmdir scp sed sleep sort source ssh stat tail tee test time
-    timeout touch tr true false type uniq unset until wc wget which while xargs""".split()
-)
-
-
-def command_head(command):
-    """`git status`, `npm run`, `pytest` from a shell command; None when its program word is not a plain name."""
-    for segment in SEGMENT_SPLIT.split(command or ""):
-        words = segment.split()
-        while words and ASSIGNMENT.match(words[0]):
-            words.pop(0)
-        if not words or words[0] == "cd":
-            continue
-        first = words[0]
-        if not PLAIN_WORD.fullmatch(first):
-            return None
-        program = first.rstrip("/").rsplit("/", 1)[-1]
-        if not PROGRAM.fullmatch(program) or hwlib.find_secret(program):
-            return None
-        if program in NO_SUBCOMMAND:
-            return program
-        if len(words) > 1 and SUBCOMMAND.fullmatch(words[1]) and not hwlib.find_secret(words[1]):
-            return f"{program} {words[1]}"
-        return program
-    return None
-
-
-# --- Claude Code
-
-
-def empty_counts():
-    return {
-        "calls": Counter(),
-        "commands": Counter(),
-        "messages": {},
-        "models": Counter(),
-        "start": None,
-        "end": None,
-        "context": None,
-        "named": None,
-        "prompted": False,
-    }
-
-
-def last_context(counts):
-    """The context of the last call in counts (input + cache read + cache write), or None without a call."""
-    last = next(reversed(counts["messages"].values()), None)
-    return last and last["input"] + last["cache_read"] + last["cache_write"]
-
-
-def read_claude_file(path):
-    """Counts from one Claude Code transcript file, read line by line; raises Unreadable."""
-    counts = empty_counts()
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            known = sum(count_claude_line(counts, line, f"{path.name}:line-{n}") for n, line in enumerate(fh, 1))
-    except OSError as e:
-        raise Unreadable(f"cannot read ({e.__class__.__name__})") from None
-    if not known:
-        raise Unreadable("no record of a known shape")
-    return counts
-
-
-def count_claude_line(counts, line, line_key):
-    """Add a transcript line to counts (line_key: its file and line, the key of a message without an id);
-    1 when it is a record of a known shape, else 0."""
-    try:
-        record = json.loads(line)
-    except ValueError:
-        return 0  # blank, cut off mid-write, or not JSON
-    if not isinstance(record, dict) or not isinstance(record.get("type"), str):
-        return 0
-    ts = record.get("timestamp")
-    if isinstance(ts, str):
-        counts["start"] = min(counts["start"] or ts, ts)
-        counts["end"] = max(counts["end"] or ts, ts)
-    message = record.get("message")
-    text = None if counts["prompted"] else prompt_text(record)
-    if text is not None:
-        counts["prompted"], counts["named"] = True, named_in(text)
-    if record["type"] != "assistant" or not isinstance(message, dict):
-        return 1
-    mid = message.get("id") or line_key
-    usage = message.get("usage")
-    if mid not in counts["messages"] and isinstance(usage, dict):
-        counts["messages"][mid] = {**{k: number(usage.get(v)) for k, v in CLAUDE_USAGE.items()}, "day": local_day(ts)}
-        if isinstance(message.get("model"), str) and not message["model"].startswith("<"):
-            counts["models"][message["model"]] += 1
-    for block in message.get("content") or []:
-        if isinstance(block, dict) and block.get("type") == "tool_use" and isinstance(block.get("name"), str):
-            counts["calls"][block["name"]] += 1
-            if block["name"] in SHELL_TOOLS:
-                count_command(counts, block.get("input"))
-    return 1
-
-
-def local_day(ts):
-    """The local date (YYYY-MM-DD) of a transcript's ISO timestamp, or None."""
-    try:
-        return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d")  # "Z": Python 3.11
-    except (AttributeError, TypeError, ValueError):
-        return None
-
-
-def number(value):
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
-
-
-def count_command(counts, tool_input):
-    """Count the head of a shell tool's command; anything else in its input is never looked at."""
-    command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    head = command_head(command) if isinstance(command, str) else None
-    if head:
-        counts["commands"][head] += 1
-
-
-def brief_names_session(session_number, task_number):
-    """The words a spawned session's first prompt names it with (bin/lib/hw/spawn.py writes them, names_session reads them)."""
-    return f"for session S{session_number} / task T{task_number}"
-
-
-def prompt_text(record):
-    """The text of a user prompt record (a plain string, or its text blocks); None for any other record."""
-    if record.get("type") != "user" or record.get("isSidechain") or record.get("isMeta"):
-        return None
-    content = (record.get("message") or {}).get("content")
-    if isinstance(content, str):
-        return content
-    return " ".join(b["text"] for b in content or [] if isinstance(b, dict) and isinstance(b.get("text"), str))
-
-
-def named_in(text):
-    """The session number a prompt names in the words of brief_names_session, or None."""
-    found = NAMES_SESSION.search(text)
-    return int(found.group(1)) if found else None
-
-
-def names_session(path):
-    """The session number the first prompt of a Claude Code transcript names, or None: another session's prompt, a hand-
-    started session or a file that cannot be read name none."""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                text = prompt_text(record) if isinstance(record, dict) else None
-                if text is not None:
-                    return named_in(text)
-    except OSError:
-        pass
-    return None
-
-
-def project_folders(claude_dir, row):
-    """The Claude Code project folders a task DB session row writes to: those of its worktree and its scratch folder."""
-    return [Path(claude_dir) / PROJECT_FOLDER_UNSAFE.sub("-", folder) for folder in (row.get("worktree"), row.get("scratch")) if folder]
-
-
-def transcript_names_session(claude_dir, row, session_id):
-    """Whether Claude Code session session_id has written a transcript, in the folders the row writes to, that names the row's session."""
-    return any(names_session(folder / f"{session_id}.jsonl") == row["id"] for folder in project_folders(claude_dir, row))
-
-
-class ClaudeFiles(dict):
-    """Session id -> its transcript path, for every project folder under the Claude Code projects folder (a worker in a
-    worktree writes to the folder derived from the worktree); oldest_kept: the local time ("YYYY-MM-DD HH:MM", as the
-    task DB writes it) of the least recent write among them, or None when there is none."""
-
-    def __init__(self, claude_dir, indexed=None):
-        super().__init__()
-        self.claude_dir = Path(claude_dir)
-        # path -> the session number its first prompt names: what the index counted from it, and what names_session found since
-        self.named = {Path(e["fingerprint"][0][0]): e["named"] for e in (indexed or {}).values() if e.get("fingerprint") and "named" in e}
-        oldest = None
-        try:
-            projects = [p for p in os.scandir(claude_dir) if p.is_dir()]
-        except OSError:
-            projects = []
-        for project in projects:
-            try:
-                for entry in os.scandir(project.path):
-                    if entry.name.endswith(".jsonl"):
-                        self.setdefault(entry.name[: -len(".jsonl")], Path(entry.path))
-                        with contextlib.suppress(OSError):
-                            mtime = entry.stat().st_mtime
-                            oldest = min(oldest or mtime, mtime)
-            except OSError:
-                continue
-        self.oldest_kept = datetime.fromtimestamp(oldest).strftime("%Y-%m-%d %H:%M") if oldest else None
-
-    def named_by(self, row, exclude=None):
-        """The transcript whose first prompt names the task DB session row, in the project folder of its worktree or scratch
-        folder (other than exclude), or None."""
-        if row.get("id") is not None:
-            for folder in project_folders(self.claude_dir, row):
-                for path in sorted(folder.glob("*.jsonl")):
-                    if path != exclude and self.names(path) == row["id"]:
-                        return path
-        return None
-
-    def transcript_of(self, row):
-        """The transcript to count for the task DB session row: the recorded id's when its first prompt names the session
-        (or when it names none and nothing else does), else the one that does. The recorded id can be a nested Claude Code
-        session's, started by a test in the worker's pane (T502), in any folder."""
-        recorded = self.get(row.get("claude_session_id"))
-        if recorded and self.names(recorded) == row.get("id"):
-            return recorded
-        return self.named_by(row, recorded) or recorded
-
-    def names(self, path):
-        if path not in self.named:
-            self.named[path] = names_session(path)
-        return self.named[path]
-
-    def missing(self, created):
-        """Why a session created then has no transcript here: the runtime removes old transcripts, so one created
-        before every kept transcript says so; anything else stays plain "missing"."""
-        if self.oldest_kept and created and created < self.oldest_kept:
-            return f"{MISSING}, older than every kept transcript"
-        return MISSING
-
-
-def fingerprint(paths):
-    out = []
-    for p in paths:
-        try:
-            st = os.stat(p)
-            out.append([str(p), st.st_size, st.st_mtime_ns])
-        except OSError:
-            out.append([str(p), None, None])
-    return out
-
-
-def transcript_files(path):
-    """A Claude Code session's transcripts: its main one (path), then its sub-agents'."""
-    return [path, *sorted((path.parent / path.name[: -len(".jsonl")] / "subagents").glob("*.jsonl"))]
-
-
-def claude_session(path):
-    """(fingerprint, reader) for a Claude Code session whose main transcript is path."""
-    files = transcript_files(path)
-    subagents = files[1:]
-
-    def read():
-        total = empty_counts()
-        for n, f in enumerate(files):
-            try:
-                part = read_claude_file(f)
-            except Unreadable:
-                if n == 0:
-                    raise
-                continue  # a broken sub-agent transcript does not hide its session
-            merge(total, part)
-            if n == 0:
-                total["context"] = last_context(part)  # the session's own context; a sub-agent's is its own
-                total["named"] = part["named"]
-        return total, len(subagents)
-
-    return fingerprint(files), read
-
-
-def merge(total, part):
-    for key in ("calls", "commands", "models"):
-        total[key].update(part[key])
-    for mid, usage in part["messages"].items():
-        total["messages"].setdefault(mid, usage)
-    for key, pick in (("start", min), ("end", max)):
-        values = [v for v in (total[key], part[key]) if v]
-        total[key] = pick(values) if values else None
-
-
-# --- OpenCode
-
-
-def ms_iso(ms):
-    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-class OpenCode:
-    def __init__(self, path):
-        self.path = Path(path)
-        self._conn = None
-
-    def conn(self):
-        if self._conn is None:
-            if not self.path.is_file():
-                raise Unreadable(MISSING)
-            self._conn = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
-        return self._conn
-
-    def close(self):
-        if self._conn is not None:
-            self._conn.close()
-            self._conn = None
-
-    def session(self, sid):
-        try:
-            rows, updated = self.conn().execute("SELECT count(*), max(time_updated) FROM session_message WHERE session_id=?", (sid,)).fetchone()
-        except sqlite3.Error:
-            raise Unreadable("OpenCode database unreadable") from None
-        return [["opencode", rows, updated]], lambda: (self.read(sid), 0)
-
-    def read(self, sid):
-        counts = empty_counts()
-        try:
-            rows = self.conn().execute("SELECT type, data, time_created FROM session_message WHERE session_id=? ORDER BY seq", (sid,)).fetchall()
-        except sqlite3.Error:
-            raise Unreadable("OpenCode database unreadable") from None
-        if not rows:
-            raise Unreadable(MISSING)
-        for n, (typ, data, created) in enumerate(rows):
-            try:
-                d = json.loads(data)
-            except (TypeError, ValueError):
-                continue
-            if not isinstance(d, dict):
-                continue
-            if isinstance(created, int):
-                counts["start"] = counts["start"] or ms_iso(created)
-                counts["end"] = ms_iso(created)
-            if typ == "shell":
-                counts["calls"]["shell"] += 1
-                count_command(counts, d)
-            elif typ == "skill":
-                counts["calls"]["skill"] += 1
-            elif typ == "assistant":
-                self.assistant(counts, n, d, created)
-        counts["context"] = last_context(counts)
-        return counts
-
-    @staticmethod
-    def assistant(counts, n, d, created=None):
-        tokens = d.get("tokens") if isinstance(d.get("tokens"), dict) else {}
-        cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
-        counts["messages"][f"row-{n}"] = {
-            "input": number(tokens.get("input")),
-            "output": number(tokens.get("output")),
-            "cache_read": number(cache.get("read")),
-            "cache_write": number(cache.get("write")),
-            "day": local_day(ms_iso(created)) if isinstance(created, int) else None,
-        }
-        model = (d.get("model") or {}).get("id") if isinstance(d.get("model"), dict) else None
-        if isinstance(model, str):
-            counts["models"][model] += 1
-        for item in d.get("content") or []:
-            if isinstance(item, dict) and item.get("type") == "tool" and isinstance(item.get("name"), str):
-                counts["calls"][item["name"]] += 1
-                state = item.get("state")
-                count_command(counts, state.get("input") if isinstance(state, dict) else None)
-
-
 # --- the index
 
 
@@ -480,17 +104,20 @@ def load_index(index_path):
     return data if isinstance(data, dict) and data.get("version") == INDEX_VERSION else None
 
 
-def build_index(db_path, claude_dir, opencode_db, index_path, since=None, stats=None):
-    """Index the task DB's sessions (created on or after since) and write the index; returns it."""
+def reader(readers, adapter, paths, indexed=None):
+    """The adapter's transcript reader, built into `readers` (KEY -> reader) at its first use."""
+    if adapter.KEY not in readers:
+        readers[adapter.KEY] = adapter.Reader(paths[adapter.STORE[0]], indexed)
+    return readers[adapter.KEY]
+
+
+def build_index(paths, since=None, stats=None):
+    """Index the task DB's sessions (created on or after since) and write the index; returns it. `paths`: default_paths()."""
+    db_path, index_path = paths["db"], paths["index"]
     old = load_index(index_path) or {}
     sessions = dict(old.get("sessions") or {})
     stats = stats if stats is not None else Counter()
-    opencode = OpenCode(opencode_db)
-    try:
-        rows = session_rows(db_path, since)
-        index_sessions(sessions, rows + coordinator_rows(index_path, db_path), claude_dir, opencode, stats)
-    finally:
-        opencode.close()
+    index_sessions(sessions, session_rows(db_path, since) + coordinator_rows(index_path, db_path), paths, stats)
     for s in sessions.values():
         s["model"] = s.get("db_model") or s.get("transcript_model")
     index = {"version": INDEX_VERSION, "indexed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "sessions": sessions}
@@ -514,62 +141,56 @@ def coordinator_rows(index_path, db_path):
     ]
 
 
-def index_sessions(sessions, rows, claude_dir, opencode, stats):
+def index_sessions(sessions, rows, paths, stats):
     """Update sessions (key S<id>, a coordinator's C<n>) in place from the rows; a transcript whose fingerprint is
-    unchanged is not read. A Claude Code session whose transcript does not name it (a nested session's, T502) is looked
-    for its own afterwards, once the names of the transcripts counted are known."""
-    claude = None
-    unnamed = []  # (key, entry, counted transcript, row) of the sessions to look for an own transcript
-    for row in rows:
-        key = row.get("key") or f"S{row['id']}"
-        rid = row.get("claude_session_id")
-        entry = {"task": row.get("task_id"), "hat": row.get("hat"), "created": row.get("created_at"), "db_model": row.get("model")}
-        if not rid:
-            sessions[key] = {**entry, "status": "no-id", "runtime": row.get("runtime") or "(unknown)"}
-            stats["no-id"] += 1
-            continue
-        entry["runtime"] = "opencode" if rid.startswith(OPENCODE_PREFIX) else "claude"
-        cached = sessions.get(key)
-        try:
-            if entry["runtime"] == "opencode":
-                prints, read = opencode.session(rid)
-            else:
-                claude = claude if claude is not None else ClaudeFiles(claude_dir, sessions)
-                counted = cached and row.get("id") is not None and cached.get("named") == row["id"] and cached.get("fingerprint")
-                path = Path(cached["fingerprint"][0][0]) if counted else claude.get(rid) or claude.named_by(row)  # counted before: no search
-                if path is None or not path.exists():  # a counted path may have been removed since
-                    raise Unreadable(claude.missing(row.get("created_at")))
-                prints, read = claude_session(path)
-            if cached and "named" in cached and cached.get("fingerprint") == prints and cached.get("runtime") == entry["runtime"]:
-                cached.pop("transcript", None)  # a transcript once missing that is back, unchanged
-                sessions[key] = {**cached, **entry}
-                stats["reused"] += 1
-                if entry["runtime"] == "claude" and cached["named"] != row.get("id"):
-                    unnamed.append((key, entry, path, row))
+    unchanged is not read. A session whose counted transcript does not name it (a nested Claude Code session's, T502) is
+    looked for its own afterwards, once the names of the transcripts counted are known."""
+    readers = {}
+    unnamed = []  # (key, entry, reader, row, the session the counted transcript names, its fingerprint)
+    try:
+        for row in rows:
+            key = row.get("key") or f"S{row['id']}"
+            rid = row.get("claude_session_id")
+            entry = {"task": row.get("task_id"), "hat": row.get("hat"), "created": row.get("created_at"), "db_model": row.get("model")}
+            if not rid:
+                sessions[key] = {**entry, "status": "no-id", "runtime": row.get("runtime") or "(unknown)"}
+                stats["no-id"] += 1
                 continue
-            counts, subagents = read()
-        except Unreadable as e:
-            if str(e).startswith(MISSING) and cached and cached.get("status") == "ok":
-                sessions[key] = {**cached, **entry, "transcript": "gone"}  # the runtime removed it: keep what was counted
-                stats["gone"] += 1
-                continue
-            sessions[key] = {**entry, "status": "unreadable", "reason": str(e)}
-            stats["unreadable"] += 1
-            continue
-        sessions[key] = {**entry, **summarize(counts), "subagents": subagents, "status": "ok", "fingerprint": prints}
-        stats["read"] += 1
-        if entry["runtime"] == "claude":
-            claude.named[path] = counts["named"]
-            if counts["named"] != row.get("id"):
-                unnamed.append((key, entry, path, row))
-    for key, entry, path, row in unnamed:
-        if own := claude.named_by(row, exclude=path):
-            prints, read = claude_session(own)
+            adapter = hwagents.of_session(rid)
+            entry["runtime"] = adapter.KEY
+            cached = sessions.get(key)
             try:
+                transcripts = reader(readers, adapter, paths, sessions)
+                prints, read = transcripts.session(row, cached)
+                if cached and "named" in cached and cached.get("fingerprint") == prints and cached.get("runtime") == entry["runtime"]:
+                    cached.pop("transcript", None)  # a transcript once missing that is back, unchanged
+                    sessions[key] = {**cached, **entry}
+                    stats["reused"] += 1
+                    unnamed.append((key, entry, transcripts, row, cached["named"], prints))
+                    continue
                 counts, subagents = read()
-            except Unreadable:
-                continue  # it stays counted from the transcript its recorded id names
+            except Unreadable as e:
+                if str(e).startswith(MISSING) and cached and cached.get("status") == "ok":
+                    sessions[key] = {**cached, **entry, "transcript": "gone"}  # the runtime removed it: keep what was counted
+                    stats["gone"] += 1
+                    continue
+                sessions[key] = {**entry, "status": "unreadable", "reason": str(e)}
+                stats["unreadable"] += 1
+                continue
             sessions[key] = {**entry, **summarize(counts), "subagents": subagents, "status": "ok", "fingerprint": prints}
+            stats["read"] += 1
+            unnamed.append((key, entry, transcripts, row, counts["named"], prints))
+        for key, entry, transcripts, row, named, prints in unnamed:
+            if own := transcripts.own_session(row, named, prints):
+                prints, read = own
+                try:
+                    counts, subagents = read()
+                except Unreadable:
+                    continue  # it stays counted from the transcript its recorded id names
+                sessions[key] = {**entry, **summarize(counts), "subagents": subagents, "status": "ok", "fingerprint": prints}
+    finally:
+        for transcripts in readers.values():
+            transcripts.close()
 
 
 def summarize(counts):
@@ -725,7 +346,6 @@ def render_usage(d):
 # --- insights: where one task's tokens went, read from its transcripts on demand (nothing stored)
 
 LONG_OUTPUT_CHARS = 10_000  # a command's result over this many characters is "long output"
-FILE_READERS = frozenset({"cat", "head", "tail", "sed"})  # shell programs whose last plain word is the file they read
 CLOSED_STATUSES = ("done", "cancelled")
 NOT_MEASURED = "tokens of single results (long output, re-reads): not measured"
 OPENCODE_NOT_MEASURED = "not measured for OpenCode"
@@ -737,183 +357,36 @@ FIXES = {
 }
 
 
-def shell_read_paths(command):
-    """The file each shell read (cat, head, tail, sed) in command reads: its path word, or None when that word is not
-    plain (a variable, a quote). A reader with no file (it reads a pipe) is no read, nor is `sed -i` (it writes).
-    shortcut: paths compare as written, so a relative and an absolute path to one file are two files; resolve them
-    against the session's working folder if that undercount matters."""
-    for segment in SEGMENT_SPLIT.split(command):
-        words = segment.split()
-        while words and ASSIGNMENT.match(words[0]):
-            words.pop(0)
-        program = words[0].rsplit("/", 1)[-1] if words else None
-        if program not in FILE_READERS or (program == "sed" and any(w.startswith(("-i", "--in-place")) for w in words)):
-            continue
-        args = read_arguments(program, words[1:])
-        if args and not args[-1].isdigit():  # a bare number is a line count (`head -n 20`): it reads a pipe
-            yield args[-1] if PLAIN_WORD.fullmatch(args[-1]) else None
-
-
-def read_arguments(program, words):
-    """A reader's words without its flags, redirections (`2>&1`, `>out`, and the target after a bare `>`) and sed's
-    script."""
-    args, after_output_redirect = [], False
-    for w in words:
-        if not (after_output_redirect or w.startswith("-") or "<" in w or ">" in w):
-            args.append(w)
-        after_output_redirect = w.endswith(">")
-    return args[1:] if program == "sed" else args
-
-
-def text_length(content):
-    """Characters of a tool result's text (a string, or a list of blocks)."""
-    if isinstance(content, str):
-        return len(content)
-    return sum(len(b["text"]) for b in content or [] if isinstance(b, dict) and isinstance(b.get("text"), str))
-
-
-def line_blocks(line):
-    """The content blocks (dicts) of one transcript line's message; none for a line of another shape."""
-    try:
-        message = json.loads(line).get("message")
-    except (ValueError, AttributeError):
-        return []
-    content = message.get("content") if isinstance(message, dict) else None
-    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
-
-
-def transcript_blocks(path):
-    """Each content block of one transcript file, in order; raises Unreadable."""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            yield from (block for line in fh for block in line_blocks(line))
-    except OSError as e:
-        raise Unreadable(f"cannot read ({e.__class__.__name__})") from None
-
-
-TAIL_BYTES = 256 * 1024  # a turn's last text is near a transcript's end: only the system lines after a turn follow it
-
-
-def last_text(claude_dir, session_id):
-    """The text a Claude Code session's last turn ended with: "" when its last message is not the model's text (a tool
-    call or result, a new prompt), None when that is unknown (no transcript, or it cannot be read)."""
-    found = sorted(Path(claude_dir).glob(f"*/{glob.escape(session_id)}.jsonl"))
-    if not found:
-        return None
-    try:
-        with open(found[0], "rb") as fh:
-            start = max(0, fh.seek(0, os.SEEK_END) - TAIL_BYTES)
-            fh.seek(start)
-            lines = fh.read().decode("utf-8", errors="replace").splitlines()[1 if start else 0 :]  # the first may be cut
-    except OSError:
-        return None
-    text = None
-    for line in lines:
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(record, dict) or record.get("type") not in ("user", "assistant") or record.get("isSidechain") or record.get("isMeta"):
-            continue
-        for block in line_blocks(line) or [{}]:  # a prompt given as a plain string has no blocks
-            if block.get("type") in ("thinking", "redacted_thinking"):
-                continue
-            said = block.get("text") if record["type"] == "assistant" and block.get("type") == "text" else None
-            text = said if isinstance(said, str) else ""
-    return text
-
-
-def tool_target(block):
-    """(tool name, the command of a shell call or the file of a Read, else None): all of a call the figures need."""
-    name, tool_input = block.get("name"), block.get("input")
-    tool_input = tool_input if isinstance(tool_input, dict) else {}
-    key = "command" if name in SHELL_TOOLS else "file_path" if name == "Read" else None
-    target = tool_input.get(key) if key else None
-    return name, target if isinstance(target, str) else None
-
-
-def read_tool_figures(path):
-    """(lengths of shell results, [(read path or None, its result's length)] in call order) of one transcript file.
-    Paths are compared in memory and never kept past the report."""
-    uses, lengths = {}, {}
-    for block in transcript_blocks(path):
-        if block.get("type") == "tool_use" and isinstance(block.get("id"), str):
-            uses[block["id"]] = tool_target(block)
-        elif block.get("type") == "tool_result" and isinstance(block.get("tool_use_id"), str):
-            lengths[block["tool_use_id"]] = text_length(block.get("content"))
-    outputs, reads = [], []
-    for uid, (name, target) in uses.items():
-        length = lengths.get(uid, 0)
-        if name in SHELL_TOOLS:
-            outputs.append(length)
-            paths = list(shell_read_paths(target)) if target else []
-            # one result per command: its characters go to the command's last read only
-            reads += [(p, length if n == len(paths) - 1 else 0) for n, p in enumerate(paths)]
-        elif name == "Read":
-            reads.append((target, length))
-    return outputs, reads
-
-
-def transcript_file_figures(path, own):
-    """(counts, shell results' lengths, reads) of one transcript file, or None when a sub-agent's is unreadable;
-    raises Unreadable for the session's own transcript (own)."""
-    try:
-        return read_claude_file(path), *read_tool_figures(path)
-    except Unreadable:
-        if own:
-            raise
-        return None  # a broken sub-agent transcript does not hide its session
-
-
-def claude_figures(path):
-    """A Claude Code session's API calls in order (usage once per message id; its first is the session's start), its
-    shell results' lengths, and its reads per transcript file (each file is one context); raises Unreadable."""
-    messages, outputs, reads = {}, [], []
-    for n, f in enumerate(transcript_files(path)):
-        figures = transcript_file_figures(f, own=n == 0)
-        if figures is None:
-            continue
-        for mid, u in figures[0]["messages"].items():
-            messages.setdefault(mid, u)
-        outputs += figures[1]
-        reads.append(figures[2])
-    return {"runtime": "claude", "calls": list(messages.values()), "outputs": outputs, "reads": reads}
-
-
-def session_figures(row, claude, opencode):
+def session_figures(row, paths, readers):
     """One task DB session row's figures; raises Unreadable."""
     rid = row.get("claude_session_id")
     if not rid:
         raise Unreadable("no runtime session id")
-    if rid.startswith(OPENCODE_PREFIX):
-        return {"runtime": "opencode", "calls": list(opencode.read(rid)["messages"].values())}
-    path = claude.transcript_of(row)
-    if path is None:
-        raise Unreadable(claude.missing(row.get("created_at")))
-    return claude_figures(path)
+    return reader(readers, hwagents.of_session(rid), paths).figures(row)
 
 
-def count_sessions(rows, claude, opencode):
+def count_sessions(rows, paths, readers):
     """(counted sessions' figures, Counter of the reasons the others were not counted)."""
     counted, not_counted = [], Counter()
     for row in rows:
         try:
-            counted.append({**session_figures(row, claude, opencode), "hat": row.get("hat") or "(none)"})
+            counted.append({**session_figures(row, paths, readers), "hat": row.get("hat") or "(none)"})
         except Unreadable as e:
             not_counted[str(e)] += 1
     return counted, not_counted
 
 
-def task_figures(db_path, claude_dir, opencode_db, task):
+def task_figures(paths, task):
     """(counted sessions' figures, {reason: count} of the sessions not counted); None when the task has no session."""
-    rows = [r for r in session_rows(db_path, None) if r.get("task_id") == task]
+    rows = [r for r in session_rows(paths["db"], None) if r.get("task_id") == task]
     if not rows:
         return None
-    opencode = OpenCode(opencode_db)
+    readers = {}
     try:
-        counted, not_counted = count_sessions(rows, ClaudeFiles(claude_dir), opencode)
+        counted, not_counted = count_sessions(rows, paths, readers)
     finally:
-        opencode.close()
+        for transcripts in readers.values():
+            transcripts.close()
     return counted, by_count(not_counted.elements())
 
 
@@ -964,11 +437,11 @@ def reread_counts(reads):
 
 
 def character_rows(sessions):
-    claude = [s for s in sessions if s["runtime"] == "claude"]
-    long = [n for s in claude for n in s["outputs"] if n > LONG_OUTPUT_CHARS]
-    counts = [reread_counts(reads) for s in claude for reads in s["reads"]]
+    measured = [s for s in sessions if "outputs" in s]  # an agent whose transcript keeps single results
+    long = [n for s in measured for n in s["outputs"] if n > LONG_OUTPUT_CHARS]
+    counts = [reread_counts(reads) for s in measured for reads in s["reads"]]
     files, repeated, characters, unknown = map(sum, zip((0, 0, 0, 0), *counts))
-    note = {"note": OPENCODE_NOT_MEASURED} if len(claude) < len(sessions) else {}
+    note = {"note": OPENCODE_NOT_MEASURED} if len(measured) < len(sessions) else {}
     return [
         {
             "category": "long output",
@@ -1010,17 +483,17 @@ def fix_text(row):
     return f"{figure[row['category']](row)}: {FIXES[row['category']]}"
 
 
-def insights(db_path, claude_dir, opencode_db, task):
+def insights(paths, task):
     """Where a task's tokens went: rows by category, largest first within their unit (tokens, then characters, never
     converted into one another), and a fix for each row with a figure; None when the task has no session."""
-    found = task_figures(db_path, claude_dir, opencode_db, task)
+    found = task_figures(paths, task)
     if found is None:
         return None
     sessions, not_counted = found
     rows = sorted(token_rows(sessions) + character_rows(sessions), key=lambda r: (r["unit"] != "tokens", -r["figure"])) if sessions else []
     return {
         "task": task,
-        "open": task_is_open(db_path, task),
+        "open": task_is_open(paths["db"], task),
         "sessions": {"counted": len(sessions), "not_counted": sum(not_counted.values()), "not_counted_by_reason": not_counted},
         "rows": rows,
         "not_measured": [NOT_MEASURED],
@@ -1080,12 +553,9 @@ def task_arg(value):
 
 
 def default_paths():
-    claude_home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
-    data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share").expanduser()
     return {
         "db": hwlib.DB_PATH,
-        "claude_dir": claude_home / "projects",
-        "opencode_db": data_home / "opencode" / "opencode.db",
+        **{a.STORE[0]: a.STORE[1]() for a in hwagents.AGENTS.values()},
         "index": hwlib.PROFILE_DIR / ".cache" / "history" / "index.json",
     }
 
@@ -1093,8 +563,8 @@ def default_paths():
 def main(argv=None):
     defaults = default_paths()
     ap = argparse.ArgumentParser(prog="hw-history", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ("db", "claude-dir", "opencode-db", "index"):
-        ap.add_argument(f"--{name}", type=Path, default=defaults[name.replace("-", "_")])
+    for name, default in defaults.items():
+        ap.add_argument(f"--{name.replace('_', '-')}", type=Path, default=default)
     sub = ap.add_subparsers(dest="cmd", required=True)
     ix = sub.add_parser("index")
     ix.add_argument("--since", type=date_arg)
@@ -1108,7 +578,7 @@ def main(argv=None):
     ins.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     if a.cmd == "insights":
-        found = insights(a.db, a.claude_dir, a.opencode_db, a.task)
+        found = insights(vars(a), a.task)
         if found is None:
             print(f"hw-history: no session of T{a.task}", file=sys.stderr)
             return 2
@@ -1117,7 +587,7 @@ def main(argv=None):
     if a.cmd == "index":
         began = time.monotonic()
         stats = Counter()
-        index = build_index(a.db, a.claude_dir, a.opencode_db, a.index, since=a.since, stats=stats)
+        index = build_index(vars(a), since=a.since, stats=stats)
         print(
             f"indexed {sum(stats.values())} session(s): {stats['read']} read, {stats['reused']} unchanged, "
             f"{stats['gone']} transcript gone (counts kept), {stats['unreadable']} unreadable, "

@@ -25,5 +25,7 @@ INTERFACE = (
     "CHOICES UNSET NOTHING_SET NO_MODEL NO_EFFORT pick_model model_problem "
     "coordinator_problem COORDINATOR_SETTINGS coordinator_settings "
     # a worker: its kit, then `launch` (a CLI herdr types) or `start` and `deliver` (a server of its own), and its screen
-    "TOOLS_OFF START_TIMEOUT_MS prepare launch start deliver runs_kit DIALOGS LIMITS SCREEN"
+    "TOOLS_OFF START_TIMEOUT_MS prepare launch start deliver runs_kit DIALOGS LIMITS SCREEN "
+    # its transcripts, and one answer from its model without a session
+    "STORE Reader last_text accepts_id last_reply ASK"
 ).split()
