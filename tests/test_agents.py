@@ -66,11 +66,14 @@ class NoAgentNamedOutsideTests(unittest.TestCase):
         self.assertEqual(named_agents(source, "lib/hw/new.py"), {("lib/hw/new.py", "cmd_new"): ["'opencode'"]})
 
 
+def public_names(adapter):
+    return {name for name, value in vars(adapter).items() if not name.startswith("_") and not inspect.ismodule(value)}
+
+
 class InterfaceTests(unittest.TestCase):
-    def test_every_adapter_offers_the_interface_and_nothing_else(self):
+    def test_every_adapter_has_the_same_public_names(self):
         for adapter in hwagents.AGENTS.values():
-            public = {name for name, value in vars(adapter).items() if not name.startswith("_") and not inspect.ismodule(value)}
-            self.assertEqual(public, set(hwagents.INTERFACE), adapter.__name__)
+            self.assertEqual(public_names(adapter), public_names(hwagents.DEFAULT), adapter.__name__)
 
 
 if __name__ == "__main__":

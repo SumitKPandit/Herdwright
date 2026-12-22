@@ -2,7 +2,7 @@
 
 | Term | Meaning | Code names | Where |
 |---|---|---|---|
-| adapter | the one module that holds what is particular to a coding agent (Claude Code, OpenCode) | `AGENTS`, `INTERFACE` | `bin/lib/hwagents.py`, `hwclaude.py`, `hwopencode.py` |
+| adapter | the one module that holds what is particular to a coding agent (Claude Code, OpenCode) | `AGENTS` | `bin/lib/hwagents.py`, `hwclaude.py`, `hwopencode.py` |
 | hat | the role a worker session wears: plan, build, review, qa, analyst | `hat`, `HW_HAT` | `templates/hats/`, `bin/lib/hwemployee.py: hat_names` |
 | brief | what a worker is told about its task, with its Plan section | `brief`, `brief_plan_file` | `templates/brief.md`, `bin/lib/hwlib.py` |
 | runner | what workers run in (today herdr): starts, prompts, reads and closes them; only its module runs it | `hwrunner` | `bin/lib/hwrunner.py` |

@@ -21,9 +21,9 @@ Checked by: `tests/test_hw_plan.py`, `tests/test_hw_aidlc.py: PlanShapeTests`
 
 ## Agent adapters
 Rule: what differs between coding agents is in one adapter module each; the rest of Herdwright asks the adapter and
-names no agent (T530). An adapter defines every name of `hwagents.INTERFACE` and makes no other public, with `None` for
-"not for this agent"; it takes what it needs of `bin/hw` as arguments.
-Lives in: `bin/lib/hwagents.py: AGENTS, DEFAULT, INTERFACE, of_session, screen_patterns`; `bin/lib/hwclaude.py`,
+names no agent (T530). Every adapter has the same public names (the module is the list), with `None` for "not for this
+agent", and takes what it needs of `bin/hw` as arguments.
+Lives in: `bin/lib/hwagents.py: AGENTS, DEFAULT, of_session, screen_patterns`; `bin/lib/hwclaude.py`,
 `bin/lib/hwopencode.py`; `bin/lib/hwtranscript.py` — what both transcript readers count with; `bin/lib/hw/settings.py:
 served_adapter` — whether the coordinator is a session on a server of its own.
 Named outside on purpose: `tests/test_agents.py: EXCEPTIONS`, and what it cannot see: `bin/hw-setup` (shell);
@@ -35,7 +35,7 @@ Adding an agent:
 
 | Write | What |
 |---|---|
-| `bin/lib/hw<name>.py` | the names of `INTERFACE`; its guard hands `bin/hw-deny` and `bin/hw-pretool` Claude Code's hook payload, with tool names `bin/lib/hwdeny.py` knows |
+| `bin/lib/hw<name>.py` | the public names the other adapters have; its guard hands `bin/hw-deny` and `bin/hw-pretool` Claude Code's hook payload, with tool names `bin/lib/hwdeny.py` knows |
 | `bin/lib/hwagents.py` | one entry in `AGENTS` |
 | `profile.template/config/<KEY>.json` | `{}`, or its `max_running` as Claude Code's has |
 | `bin/hw-setup` | its install command, install hint and presence check |
