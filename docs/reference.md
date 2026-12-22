@@ -739,13 +739,14 @@ binary files are not scanned, and a push by URL instead of a remote name scans t
 ## Upgrading
 
 - **Teammates and levels are gone (December 2026).** Every worker is a plain worker, named by its step and task
-  (`build-t12`), and `max sessions` alone limits how many run. `bin/hw team`, `bin/hw chat`, `hw-employee say|chat`,
-  `spawn teammate=`, `configure --level` and `configure --team-mode` are refused. Straight after the upgrade, levels and a
-  teammate's own model and effort are no longer read: each step runs on its own choice (`steps.<step>` in
-  `config/claude.json`, on OpenCode `config/opencode.json`), else on what holds for every session. With nothing set,
-  Claude Code runs its own default and OpenCode starts no worker until you set a model with `bin/hw configure --model`.
-  Your team files, tables and settings stay where they are, unread. To keep what your teammates learned, ask your
-  coordinator once: "In the profile, read `team/*/learnings.md`, `team/*/memory/*.md` and the same files under
+  (`build-t12`), and `max sessions` alone limits how many run; with none set there is no limit
+  (`bin/hw configure --max-sessions <n>`). `bin/hw team`, `bin/hw chat`, `hw-employee say|chat`, `spawn teammate=`,
+  `configure --level` and `configure --team-mode` are refused. Straight after the upgrade, levels and a teammate's own
+  model and effort are no longer read: each step runs on its own choice (`steps.<step>` in `config/claude.json`, on
+  OpenCode `config/opencode.json`), else on what holds for every session. With nothing set, Claude Code runs its own
+  default and OpenCode starts no worker until you set a model with `bin/hw configure --model`. Your team files, tables
+  and settings stay where they are, unread. To keep what your teammates learned, ask your coordinator once: "In the
+  profile, read `team/*/learnings.md`, `team/*/learnings.folding`, `team/*/memory/*.md` and the same files under
   `team/.archive/`. Merge what still holds into `knowledge/repos/<repo>.md`, doubles merged. Change nothing under
   `team/`. Show me the diff before you commit."
   <!-- test: test_terminal_only.py::NoTeamMode.test_a_team_user_learns_what_runs_now_and_how_to_keep_the_notes; test_terminal_only.py::NoTeamMode.test_the_team_and_chat_commands_are_unknown_and_nothing_names_them; test_e2e_loop.py::Upgraded.test_a_team_profile_starts_a_plain_worker_on_the_steps_model; test_hw_old_profiles.py::TeamDataKeptTests.test_every_read_command_runs_and_nothing_of_the_team_changes -->

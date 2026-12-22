@@ -76,6 +76,8 @@ class NoTeamMode(unittest.TestCase):
             "`config/claude.json`",
             "`config/opencode.json`",
             "`team/*/learnings.md`",
+            "`team/*/learnings.folding`",
+            "with none set there is no limit (`bin/hw configure --max-sessions <n>`)",
             "`team/.archive/`",
             "`knowledge/repos/<repo>.md`",
         ):

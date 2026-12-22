@@ -73,14 +73,33 @@ class ConfigureCase(AssignCase):
         return path
 
     def stored_levels_are_not_read(self, refused_value, model):
-        """An install that had levels: `levels` stays in the file, and no report, spawn or check reads it."""
+        """An install that had levels: `levels` stays in the file, and no report, spawn or start reads it."""
         levels = {"mid": refused_value}
         self.config.write_text(json.dumps({"levels": levels}))
         self.assertEqual([line for line in self.configure() if line.startswith("level ")], [])
         self.configure("--model", model)
         sid = self.spawn("build")
         self.assertEqual(self.session(sid)["model"], model)
+        digest = self.start()
+        self.assertIn("watcher: ", digest)  # the digest ran to its end, not a first-run or refusal note
+        self.assertEqual([line for line in digest.splitlines() if line.startswith("level ")], [])
         self.assertEqual(self.stored()["levels"], levels)
+
+    def start(self):
+        """What `bin/hw start` prints, with the lock, herdr and the checkout's checks stubbed."""
+        self.output.seek(0)
+        self.output.truncate(0)
+        with (
+            patch.object(self.z, "holds_lock", return_value=True),
+            patch.object(self.z, "cmd_lock"),
+            patch.object(self.z, "live_agents", return_value={}),
+            patch.object(self.z, "watcher_alive", return_value=None),
+            patch.object(self.z, "script_findings", return_value=[]),
+            patch.object(self.z, "coordinator_record", return_value={"session": "ses_c", "started_at": "now"}),  # read on OpenCode only
+            patch.object(self.z, "me", return_value={"agent_session": "ses_c"}),
+        ):
+            self.z.cmd_start([])
+        return self.output.getvalue()
 
     def launch(self):
         """The arguments the runtime's CLI was started with for the last worker."""
