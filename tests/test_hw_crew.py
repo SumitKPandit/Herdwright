@@ -372,11 +372,14 @@ class CrewTests(unittest.TestCase):
         self.assertIn("closed-with-unlanded-work", rec.stdout)
 
     def test_accept_and_unaccept_by_agent_name(self):
-        prof, env = self.closed_profile()
-        self.assertEqual(self.crew_cli(env, "accept", "t9-x", "local only").returncode, 0)
+        session = {"worktree": self.wt, "branch": "feat/x", "agent": "t9-x", "status": "closed"}
+        prof, env = self.temp_profile([session, session])
+        for ref in ("S1", "S2"):
+            self.assertEqual(self.crew_cli(env, "accept", ref, "local only").returncode, 0)
         self.assertEqual(self.crew_cli(env, "reconcile").returncode, 0)
         un = self.crew_cli(env, "unaccept", "t9-x")
         self.assertEqual(un.returncode, 0, un.stderr)
+        self.assertEqual([line.split()[0] for line in un.stdout.splitlines()], ["S1", "S2"])
         rec = self.crew_cli(env, "reconcile")
         self.assertEqual(rec.returncode, 1)
         self.assertIn("closed-with-unlanded-work", rec.stdout)

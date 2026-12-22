@@ -606,7 +606,7 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
   review, 31,400 qa and 25,300 analyst, each about 25,800 to 28,600 less than before; your figures depend on your
   repository's instructions and your connectors.
   <!-- test: test_hw_assign.py::SpawnTests.test_the_first_prompt_of_a_claude_worker_does_not_name_the_rules_file; test_hw_assign.py::RenderedPolicyTests.test_a_tool_the_rules_forbid_is_not_offered; test_hw_assign.py::RenderedPolicyTests.test_the_five_unused_built_in_tools_are_not_offered; test_hw_assign.py::RenderedPolicyTests.test_the_skill_list_is_off_for_every_hat; test_hw_assign.py::SpawnTests.test_a_worker_is_told_the_repos_own_skills_by_name; test_hw_worker_skills.py::ListedAndShownTests.test_skill_list_and_show_print_each_one; test_hw_worker_rules.py::ReachTests.test_fanning_out_names_sub_agents_only -->
-- **A connector is on only for the hats you name.** `worker.connectors` in your profile's `config/settings.json` maps
+- **A connector is on only for the hats or repositories you name.** `worker.connectors` in your profile's `config/settings.json` maps
   a connector, by the name `/mcp` lists it under, to the hats that keep it: `"claude.ai Figma": ["plan", "build",
   "qa"]` leaves it out of a review's start, and `[]` out of every worker's. A connector you do not name stays on for
   every hat, and without the setting nothing is turned off. To turn one back on for a hat, add the hat to its list.
@@ -621,10 +621,10 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
   `{"hats": [...], "not_in": [...]}`, either key on its own too: `not_in` lists repositories, by their names in
   `config/projects.json`, whose workers start without the connector.
   <!-- test: test_hw_assign.py::RepoScopeTests.test_a_connector_is_off_in_the_repositories_the_profile_names -->
-- **A section of your `rules.md` can be left out.** On the line after its `## ` heading, `<!-- hats: build qa -->`
-  gives it to those hats only; `<!-- not in: api web -->`, on that line or the one after, keeps it from workers on
-  those repositories, on Claude Code and OpenCode alike. Workers never see the comments.
-  <!-- test: test_hw_worker_rules.py::ProfileScopeTests.test_a_scoped_section_reaches_only_its_hats; test_hw_worker_rules.py::ProfileScopeTests.test_the_marker_that_keeps_a_section_out_of_a_repository_never_reaches_a_worker; test_hw_assign.py::RepoScopeTests.test_a_rules_section_stays_out_of_the_repositories_it_names -->
+- **A section of your `rules.md` can be left out.** On the lines after its `## ` heading, `<!-- hats: build qa -->`
+  gives it to those hats only and `<!-- not in: api web -->` keeps it from workers on those repositories, in either
+  order, on Claude Code and OpenCode alike. Names are separated by spaces or commas. Workers never see the comments.
+  <!-- test: test_hw_worker_rules.py::ProfileScopeTests.test_a_scoped_section_reaches_only_its_hats; test_hw_worker_rules.py::ProfileScopeTests.test_the_marker_that_keeps_a_section_out_of_a_repository_never_reaches_a_worker; test_hw_worker_rules.py::ProfileScopeTests.test_the_two_scope_lines_work_in_either_order; test_hw_worker_rules.py::ProfileScopeTests.test_scope_names_may_be_separated_by_commas; test_hw_assign.py::RepoScopeTests.test_a_rules_section_stays_out_of_the_repositories_it_names -->
 - **What the coordinator hands to you to run.** Its guard lets it write in Herdwright's folder, your profile and the
   temp directory only, and run nothing but git reads in your project repositories; changing a project is a worker's
   job. Two things follow that it cannot do and gives you as a command to type yourself (with `!` in its prompt):
@@ -743,7 +743,7 @@ it, and two items that would together drop every copy of a line. The start line 
 <!-- test: test_hw_tidy.py::TidyTests.test_apply_refuses_a_stale_item_and_changes_nothing; test_hw_tidy.py::TidyTests.test_apply_refuses_a_duplicate_with_an_item_that_drops_its_original; test_hw_tidy.py::TidyTests.test_each_item_shows_its_lines_reason_and_words_and_no_file_changes; test_hw_tidy.py::TidyTests.test_a_profile_line_that_repeats_the_manual_is_proposed_and_the_manual_is_never_changed; test_hw_tidy.py::TidyTests.test_a_line_citing_herdwright_code_that_exists_is_proposed_as_enforced; test_hw_tidy.py::TidyTests.test_enforced_lines_are_proposed_only_in_the_always_loaded_files; test_hw_tidy.py::TidyTests.test_an_as_of_fact_older_than_30_days_is_stale; test_hw_tidy.py::TidyTests.test_apply_drops_only_the_named_items; test_hw_tidy.py::TidyTests.test_apply_refuses_when_a_file_changed_since_the_proposal_and_changes_nothing; test_hw_tidy.py::TidyTests.test_the_budget_line_names_tidy_from_90_percent -->
 
 In `config/settings.json`: `runtime` (`claude` or `opencode`), `guard` (protected branches, commit format, public remotes) and
-`worker.deny_tools`, the tool names workers may not call, and `worker.connectors`, the connectors only some hats
+`worker.deny_tools`, the tool names workers may not call, and `worker.connectors`, the connectors only some hats or repositories
 start with ("On Claude Code"). Replace the template's list with your own connectors' write tools.
 <!-- test: test_hw_coordinator.py::RuntimeTests.test_one_key_names_the_runtime_and_another_value_is_refused; test_hw_guard.py::HookTests.test_profile_settings_drive_branches_and_format; test_hw_assign.py::RenderedPolicyTests.test_claude_settings_deny_the_tools_the_profile_names -->
 

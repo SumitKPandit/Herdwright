@@ -305,12 +305,13 @@ def cmd_accept(a):
 
 
 def cmd_unaccept(a):
-    s = next((s for s in load_sessions(a.session) if s.get("leftover_accepted")), None)
-    if not s:
+    accepted = [s for s in load_sessions(a.session) if s.get("leftover_accepted")]
+    if not accepted:
         print(f"hw-crew: no accepted finding for {a.session}", file=sys.stderr)
         return 2
-    set_accepted(s["id"], None)
-    print(f"S{s['id']} T{s['task_id']} {s['agent']}: acceptance removed")
+    for s in accepted:
+        set_accepted(s["id"], None)
+        print(f"S{s['id']} T{s['task_id']} {s['agent']}: acceptance removed")
     return 0
 
 

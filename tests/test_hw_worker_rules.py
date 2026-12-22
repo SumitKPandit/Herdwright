@@ -54,6 +54,7 @@ CORE_RULES = [
     ("Every turn you take resends your whole context", ALL),
     ("asking for independent reads in one turn", ALL),
     ("in the same command as its last check, never later", ALL),
+    ("Never pipe that check: a pipe hides its failure.", ALL),
     ("A review or QA session runs only plain command lines", ALL),
     ("put every clone, download and temporary file there and nowhere else", ALL),
     ("Commit only on your own branch. Never push to, commit to, or rebase base/release/deploy branches", ALL),
@@ -179,6 +180,23 @@ class ProfileScopeTests(KitCase):
         self.assertIn("## Branches\n- story/<ticket>", build)
         self.assertNotIn("story/<ticket>", review)
         self.assertNotIn("<!-- not in:", build + review)
+
+    def test_the_two_scope_lines_work_in_either_order(self):
+        text = "## Branches\n<!-- not in: api -->\n<!-- hats: build -->\n- story/<ticket>\n"
+        self.assertEqual(hwlib.profile_rules_for("review", text, "web"), "")
+        self.assertEqual(hwlib.profile_rules_for("build", text, "api"), "")
+        self.assertEqual(hwlib.profile_rules_for("build", text, "web"), "## Branches\n- story/<ticket>\n")
+
+    def test_scope_names_may_be_separated_by_commas(self):
+        kept_out = "## Deploy\n<!-- not in: api, web -->\n- ship by hand\n"
+        for repo in ("api", "web"):
+            self.assertEqual(hwlib.profile_rules_for("build", kept_out, repo), "", repo)
+        both = "## Branches\n<!-- hats: build, qa -->\n- story/<ticket>\n"
+        for hat in ("build", "qa"):
+            self.assertIn("story/<ticket>", hwlib.profile_rules_for(hat, both), hat)
+
+    def test_the_reference_says_a_connector_takes_hats_or_repositories(self):
+        self.assertIn("**A connector is on only for the hats or repositories you name.**", (HOME / "docs" / "reference.md").read_text())
 
 
 FIRST_RUN_RULES = HOME / "templates" / "first-run-rules.md"

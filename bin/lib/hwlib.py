@@ -632,18 +632,21 @@ STEP_TESTS = re.compile(r"\bTests:\s*\S", re.I)
 STEP_EVIDENCE = re.compile(r"\bEvidence:\s*\S", re.I)
 
 
-RULES_SCOPE_MARKERS = re.compile(r"^(## [^\n]*\n)(?:<!-- hats: ([^>]*?) -->\n)?(?:<!-- not in: ([^>]*?) -->\n)?", re.M)
+RULES_SCOPE_LINE = r"<!-- (hats|not in): ([^>]*?) -->\n"
+RULES_SCOPE_MARKERS = re.compile(rf"^(## [^\n]*\n)((?:{RULES_SCOPE_LINE})*)", re.M)
 
 
 def profile_rules_for(hat, text, repo=None):
     """The profile's rules.md as a session of `hat` on `repo` loads it. A `## ` section may open with
-    `<!-- hats: build qa -->` (only those hats load it, T350), then `<!-- not in: api web -->` (not loaded on those
-    repositories, T539); the marker lines never reach a worker, and an unmarked section is for every session."""
+    `<!-- hats: build qa -->` (only those hats load it, T350) and `<!-- not in: api web -->` (not loaded on those
+    repositories, T539), in either order, names separated by spaces or commas; the marker lines never reach a
+    worker, and an unmarked section is for every session."""
     kept = []
     for section in re.split(r"(?m)^(?=## )", text):
         marked = RULES_SCOPE_MARKERS.match(section)
-        hats, not_in = (marked.group(2), marked.group(3)) if marked else (None, None)
-        if (hats is None or hat in hats.split()) and (not_in is None or repo not in not_in.split()):
+        lines = re.findall(RULES_SCOPE_LINE, marked.group(2)) if marked else []
+        scope = {key: names.replace(",", " ").split() for key, names in lines}
+        if hat in scope.get("hats", [hat]) and repo not in scope.get("not in", []):
             kept.append(section)
     return RULES_SCOPE_MARKERS.sub(r"\1", "".join(kept))
 

@@ -1344,7 +1344,7 @@ class RepoScopeTests(AssignCase):
         )
 
     def test_a_rules_section_stays_out_of_the_repositories_it_names(self):
-        (self.profile / "rules.md").write_text("# Rules\n\n## Deploy\n<!-- not in: api zed -->\n- ship by hand\n")
+        (self.profile / "rules.md").write_text("# Rules\n\n## Deploy\n<!-- hats: build -->\n<!-- not in: api zed -->\n- ship by hand\n")
         self.assertNotIn("ship by hand", self.kit_file("api", "build", "rules.md"))
         self.assertIn("## Deploy\n- ship by hand", self.kit_file("web", "build", "rules.md"))
 

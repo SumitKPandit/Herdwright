@@ -90,7 +90,8 @@ Checked by: `tests/test_hw_coordinator.py: StartTests, KitTests`, `tests/test_hw
 Rule: a worker loads core rules, the profile sections for its hat and its charter before its brief; the rest is in
 skills it reads on demand (T350). A pre-rename profile's old names in `rules.md` (`{{ZED_HOME}}`, `ZED_*`, `ZED:`,
 `zed-*`) render under the current names in the kit; `rules.md` itself is left as written. A profile `## ` section with `<!-- hats: ... -->` on its next line loads only for
-those hats; `<!-- not in: <repo> ... -->`, there or on the line after, keeps it from workers on those repositories. The PR checklist is in build's `raise-pr` skill; the helper scripts are in the shared `helpers` skill
+those hats; `<!-- not in: <repo> ... -->`, there too, keeps it from workers on those repositories (either order, names
+split on spaces or commas). The PR checklist is in build's `raise-pr` skill; the helper scripts are in the shared `helpers` skill
 (review, qa) and in `raise-pr` (build). A charter stays under 150 words (`hwemployee.validate_manifest`).
 Lives in: `bin/lib/hw/tasks.py: worker_rules_text, hat_kit` — the kit; `bin/lib/hwlib.py: profile_rules_for` — the filter;
 `templates/worker-rules.md`, `templates/hats/<hat>/hat.md`, `templates/hats/build/skills/raise-pr/SKILL.md`,

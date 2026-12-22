@@ -54,7 +54,7 @@ system) and review. A plan session writes the plan file the brief names and noth
 its first unticked step and never redoes a ticked one. On a small task there is no plan session: the build writes
 that plan first. A review's or QA's plan is its own, named
 in its first prompt (a checklist of steps, each with a "done when" and a rough time). Work through it in order, ticking each step in the same command as its last check, never later
-(`<check> && hw-plan tick <plan> <n> --evidence <where>`); Herdwright reads progress from it. If you must change it, write down why. A step taking twice its estimate is a reason to stop and
+(`<check> && hw-plan tick <plan> <n> --evidence <where>`); Herdwright reads progress from it. Never pipe that check: a pipe hides its failure. If you must change it, write down why. A step taking twice its estimate is a reason to stop and
 tell Herdwright, not to keep going.
 
 One checklist line per step, each with its own "done when" and time; never a catch-all tick like
