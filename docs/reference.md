@@ -741,13 +741,6 @@ branch does not hold your tasks; the daily copies stay on this computer. `bin/hw
 example a throwaway one for testing.
 <!-- test: test_hw_setup.py::SetupCase.test_a_profile_kept_elsewhere_is_found_through_its_variable -->
 
-`bin/hw tidy` lists, as numbered items, the lines of `profile.md`, `lessons.md`, `knowledge/*.md` and
-`knowledge/repos/*.md` that could go: a line that repeats an earlier one (or the manual), a line of `profile.md` or
-`lessons.md` that cites a Herdwright file or test that may enforce it now, and an "as of" fact more than 30 days old. It changes nothing; `bin/hw tidy apply <n> ...`
-drops only the items named, and refuses if a file changed since. A stale item is for a hand rewrite: `apply` refuses
-it, and two items that would together drop every copy of a line. The start line suggests it from 90% of the budget.
-<!-- test: test_hw_tidy.py::TidyTests.test_apply_refuses_a_stale_item_and_changes_nothing; test_hw_tidy.py::TidyTests.test_apply_refuses_a_duplicate_with_an_item_that_drops_its_original; test_hw_tidy.py::TidyTests.test_each_item_shows_its_lines_reason_and_words_and_no_file_changes; test_hw_tidy.py::TidyTests.test_a_profile_line_that_repeats_the_manual_is_proposed_and_the_manual_is_never_changed; test_hw_tidy.py::TidyTests.test_a_line_citing_herdwright_code_that_exists_is_proposed_as_enforced; test_hw_tidy.py::TidyTests.test_enforced_lines_are_proposed_only_in_the_always_loaded_files; test_hw_tidy.py::TidyTests.test_an_as_of_fact_older_than_30_days_is_stale; test_hw_tidy.py::TidyTests.test_apply_drops_only_the_named_items; test_hw_tidy.py::TidyTests.test_apply_refuses_when_a_file_changed_since_the_proposal_and_changes_nothing; test_hw_tidy.py::TidyTests.test_the_budget_line_names_tidy_from_90_percent -->
-
 In `config/settings.json`: `runtime` (`claude` or `opencode`), `guard` (protected branches, commit format, public remotes) and
 `worker.deny_tools`, the tool names workers may not call, and `worker.connectors`, the connectors only some hats or repositories
 start with ("On Claude Code"). Replace the template's list with your own connectors' write tools.

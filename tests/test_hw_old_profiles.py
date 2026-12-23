@@ -157,7 +157,6 @@ READS = [
     ["runtime"],
     ["lock", "status"],
     ["memory", "search", "digest"],
-    ["tidy"],
     ["ready", "1"],
 ]
 # Commands of `bin/hw` (COMMANDS) that are not in READS, and where they are checked instead or why they are left out.

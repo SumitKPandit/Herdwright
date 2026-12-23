@@ -242,7 +242,7 @@ def cmd_start(args, from_hook=False):
         if (waiting := lessons_waiting_file()).exists():
             notes.append(
                 f"memory: {len(waiting.read_text().splitlines())} lesson(s) wait for room in the context budget in {waiting}; "
-                "`bin/hw tidy` frees room, the next fold adds them"
+                "prune the always-loaded files to make room, the next fold adds them"
             )
     if (own := short_memory_file()) and own.exists():
         notes.append(f"this session's conversation so far (short-term memory): {own}. Read it when your context was compacted.")
@@ -383,11 +383,6 @@ def cmd_help(args):
                                      awake while there is work
   doctor [--quiet]                   check the always-loaded context budget (2500 words; context_budget_words in
                                      config/settings.json); exits 1 when over. The pre-commit hook runs it
-  tidy | tidy apply <n> ...          numbered proposals to drop duplicate lines, always-loaded lines citing a
-                                     Herdwright file or test and stale "as of" facts from profile.md, lessons.md
-                                     and knowledge/; changes nothing. apply: drops only the items named,
-                                     refused if a file changed since the proposal, for a stale item (rewrite
-                                     it by hand) and for two items that drop every copy of a line
   status [--full | --brief]          one line per open task and the open questions' first lines; --full: every
                                      session, plan and event;
                                      --brief: only what needs attention

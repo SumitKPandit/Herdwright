@@ -253,6 +253,12 @@ class BudgetTests(MemoryCase):
         self.assertIn("four five six seven", (self.profile / "lessons.md").read_text())
         self.assertFalse((self.profile / "lessons-waiting.md").exists())
 
+    def test_tidy_is_not_a_command(self):
+        (self.profile / "lessons.md").write_text("word " * 2400)  # near the budget, where the line suggested it
+        self.assertNotIn("tidy", self.z.context_line())
+        run = subprocess.run([sys.executable, self.z.__file__, "tidy"], capture_output=True, text=True, env=os.environ | {"HW_PROFILE_DIR": str(self.profile)})
+        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+
     def test_start_leaves_lessons_and_topics_as_they_are(self):
         self.long.mkdir()
         files = {

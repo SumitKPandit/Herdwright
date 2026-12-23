@@ -670,7 +670,6 @@ def cmd_hook(args):
 
 
 CONTEXT_BUDGET_WORDS = 2500
-TIDY_SUGGEST_SHARE = 0.9  # from this share of the budget the budget line names `bin/hw tidy` (T352)
 
 
 def manual_file():
@@ -783,7 +782,7 @@ def context_line():
         )
     else:
         line = f"context: {total} of {budget} words always loaded ({detail})"
-    return line + ("; `bin/hw tidy` proposes what to prune" if total >= budget * TIDY_SUGGEST_SHARE else "")
+    return line
 
 
 def deny_tools_line():
