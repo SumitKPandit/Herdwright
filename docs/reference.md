@@ -867,8 +867,8 @@ binary files are not scanned, and a push by URL instead of a remote name scans t
   `configure --level` and `configure --team-mode` are refused. Straight after the upgrade, levels and a teammate's own
   model and effort are no longer read: each step runs on its own choice (`steps.<step>` in `config/claude.json`, on
   OpenCode `config/opencode.json`), else on what holds for every session. With nothing set, Claude Code runs its own
-  default and OpenCode starts no worker until you set a model with `bin/hw configure --model`. Your team files, tables
-  and settings stay where they are, unread. To keep what your teammates learned, ask your coordinator once: "In the
+  default and OpenCode starts no worker until you set a model with `bin/hw configure --model`. Your team files and
+  settings stay where they are, unread; team tables are dropped as said below. To keep what your teammates learned, ask your coordinator once: "In the
   profile, read `team/*/learnings.md`, `team/*/learnings.folding`, `team/*/memory/*.md` and the same files under
   `team/.archive/`. Merge what still holds into `knowledge/repos/<repo>.md`, doubles merged. Change nothing under
   `team/`. Show me the diff before you commit."
@@ -881,9 +881,11 @@ binary files are not scanned, and a push by URL instead of a remote name scans t
   <!-- test: test_terminal_only.py::NoDesktopApp.test_an_app_user_learns_what_to_do_instead -->
 
 `git merge main` on your profile branch works with an older profile: columns and arguments of removed features are
-migrated or refused, never silently used. `profile/employees/` and the `employees`, `queue`, `inbox`, `threads`,
-`thread_members`, `messages`, `receipts` and `msg_audit` tables are unused now; delete them when you like.
-<!-- test: test_e2e_upgrade.py::UpgradedProfile.test_the_old_message_tables_are_left_as_they_are; test_hw.py::HwTests.test_schema_migrates_old_sessions; test_hw_assign.py::SpawnTests.test_the_arguments_of_removed_features_are_refused_not_ignored; test_hw_employee.py::DbTests.test_a_database_from_before_hats_lost_their_identities_keeps_working -->
+migrated or refused, never silently used. The first attended `bin/hw start` drops the unused tables `employees`,
+`queue`, `inbox`, `threads`, `thread_members`, `messages`, `receipts`, `msg_audit` and `team_chat_messages` from the task
+database, after copying it to `.cache/db-backups/before-old-tables-<time>.db`, which no daily rotation deletes.
+`profile/employees/` is unused too; delete it when you like.
+<!-- test: test_e2e_upgrade.py::UpgradedProfile.test_the_old_message_tables_are_dropped_after_a_copy; test_hw.py::HwTests.test_schema_migrates_old_sessions; test_hw_assign.py::SpawnTests.test_the_arguments_of_removed_features_are_refused_not_ignored; test_hw_employee.py::DbTests.test_a_database_from_before_hats_lost_their_identities_keeps_working -->
 
 - **Token caps are gone (December 2026).** `token_cap=` on a task and `configure --token-cap` are refused. A cap stored
   on a task and a `token_caps` setting are ignored and left where they are. Answering a cap question still open only

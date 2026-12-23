@@ -5,6 +5,7 @@ DB_PATH = PROFILE_DIR / "db" / "hw.db"
 DB_WAIT_SECONDS = 10  # how long a command waits for another process writing the database
 DB_COPIES_PATH = hwlib.db_copies_path(DB_PATH)  # the daily copies
 DB_COPIES = 7  # how many daily copies are kept (T536)
+OLD_TABLES = ("employees", "inbox", "msg_audit", "team_chat_messages", "threads", "thread_members", "messages", "receipts", "queue")
 PROJECTS_PATH = PROFILE_DIR / "config" / "projects.json"
 CORE_WORKER_RULES = HW_HOME / "templates" / "worker-rules.md"
 PROFILE_RULES = PROFILE_DIR / "rules.md"
@@ -568,7 +569,19 @@ def keep_daily_copy():
     today = DB_COPIES_PATH / f"hw-{datetime.now():%Y-%m-%d}.db"
     if today.exists():
         return []
-    partial = today.with_suffix(".part")  # renamed only once whole, so a cut-off copy never counts as the day's
+    if (check := copy_database(today)) != "ok":
+        return [
+            f"THE TASK DATABASE {DB_PATH} failed its check, so no copy was made today; the latest copy is "
+            f"{hwlib.latest_copy(DB_PATH) or 'none'}. Reason: {check}. Tell the user."
+        ]
+    for old in sorted(DB_COPIES_PATH.glob("hw-*.db"))[:-DB_COPIES]:  # named by date: the oldest first
+        old.unlink()
+    return []
+
+
+def copy_database(target):
+    """Copy the database to `target` once it passes its check: "ok", else why no copy was made."""
+    partial = target.with_suffix(".part")  # renamed only once whole, so a cut-off copy is never taken for one
     try:
         # its own connection: start's may hold an open write, which a copy through it waits on for ever
         # (Connection.backup retries without end); VACUUM INTO gives up after the busy timeout instead
@@ -578,17 +591,24 @@ def keep_daily_copy():
                 DB_COPIES_PATH.mkdir(parents=True, exist_ok=True)
                 partial.unlink(missing_ok=True)
                 source.execute("VACUUM INTO ?", (str(partial),))
+                partial.replace(target)
     except sqlite3.DatabaseError as e:
         check = str(e)
-    if check != "ok":
-        return [
-            f"THE TASK DATABASE {DB_PATH} failed its check, so no copy was made today; the latest copy is "
-            f"{hwlib.latest_copy(DB_PATH) or 'none'}. Reason: {check}. Tell the user."
-        ]
-    partial.replace(today)
-    for old in sorted(DB_COPIES_PATH.glob("hw-*.db"))[:-DB_COPIES]:  # named by date: the oldest first
-        old.unlink()
-    return []
+    return check
+
+
+def drop_old_tables(conn):
+    """Drop the tables of the removed inbox, worker messages and team mode, after a copy that keeps them, under a name
+    the daily rotation never deletes. Returns the start note."""
+    marks = ",".join("?" * len(OLD_TABLES))
+    found = [r["name"] for r in conn.execute(f"SELECT name FROM sqlite_master WHERE type='table' AND name IN ({marks})", OLD_TABLES)]
+    if not found:
+        return []
+    kept = DB_COPIES_PATH / f"before-old-tables-{datetime.now():%Y-%m-%d-%H%M%S}.db"
+    if (check := copy_database(kept)) != "ok":
+        return [f"the unused tables {', '.join(found)} stay in the task database: no copy of it could be made ({check})."]
+    conn.executescript("BEGIN;" + "".join(f"DROP TABLE {name};" for name in found) + "COMMIT;")
+    return [f"removed the unused tables {', '.join(found)} from the task database; the copy that keeps them is {kept}"]
 
 
 def die(msg):

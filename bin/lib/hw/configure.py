@@ -215,7 +215,7 @@ def cmd_start(args, from_hook=False):
                 raise
     conn = db()
     if not unattended and holds_lock():
-        notes += keep_daily_copy()
+        notes += keep_daily_copy() + drop_old_tables(conn)
         if restored := restore_sessions(conn)[0]:
             notes.append(
                 "brought back by a restart: "

@@ -12,7 +12,7 @@ from _e2e import LoopCase, ask, per_runtime
 BRANCH = "task/demo"
 CAP = r"(?i)token[_ -]?cap"  # any way a command names the removed cap
 
-# the tables the old inbox and worker messages lived in, with the columns an older database holds
+# the tables of the old inbox, worker messages and team mode, with columns an older database holds
 OLD_TABLES = {
     "inbox": "id, kind, task_id, question_id, rating, title, jira, repo, text, status, response, created_at, handled_at",
     "threads": "id, kind, subject, task_id, status, max_messages, created_by, created_at, closed_at, resolution",
@@ -20,6 +20,9 @@ OLD_TABLES = {
     "receipts": "message_id, member, delivered_at",
     "messages": "id, thread_id, sender, ts, kind, needs, reply_to, body",
     "msg_audit": "id, ts, who, command, env_session, env_employee, pid, ppid, cwd, pane, suspect",
+    "employees": "id, name",
+    "queue": "id, task_id",
+    "team_chat_messages": "id, speaker, text",
 }
 
 
@@ -85,23 +88,31 @@ class UpgradedProfile(LoopCase):
             self.assertNotRegex(self.w.hw(*command).stdout, "(?i)token caps?", command)
         self.assertIs(json.loads(path.read_text())["token_caps"], False)
 
-    def test_the_old_message_tables_are_left_as_they_are(self):
+    def test_the_old_message_tables_are_dropped_after_a_copy(self):
         tid = self.w.task()
         with self.database() as conn:
             for table, columns in OLD_TABLES.items():
                 conn.execute(f"CREATE TABLE {table} ({columns})")
                 conn.execute(f"INSERT INTO {table} VALUES ({', '.join('?' * len(columns.split(', ')))})", columns.split(", "))
+        copies = self.w.profile / ".cache" / "db-backups"
 
-        def stored():
-            tables = {}
-            for table in OLD_TABLES:
-                tables[table] = ([r["name"] for r in self.w.rows(f"PRAGMA table_info({table})")], self.w.rows(f"SELECT * FROM {table}"))
-            return tables
+        def kept():
+            return sorted(p.name for p in copies.glob("*.db") if not p.name.startswith("hw-"))  # hw-*: the daily rotation
 
-        before = stored()
-        for command in (["start"], ["status", "--full"], ["task", "show", f"T{tid}"], ["q", "list"], ["task", "add", "title=Another"]):
-            self.w.hw(*command)
-        self.assertEqual(stored(), before)
+        def tables(database):
+            with contextlib.closing(sqlite3.connect(database)) as conn:
+                found = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                return {t: conn.execute(f"SELECT * FROM {t}").fetchall() for t in OLD_TABLES if t in found}
+
+        before = tables(self.w.profile / "db" / "hw.db")
+        said = self.w.hw("start").stdout
+        self.assertEqual(tables(self.w.profile / "db" / "hw.db"), {})
+        (copy,) = kept()
+        self.assertEqual(tables(copies / copy), before)
+        self.assertIn(str(copies / copy), said)
+        self.assertIn(f"T{tid}", self.w.hw("status").stdout)
+        self.w.hw("start")  # nothing left to drop: no second copy
+        self.assertEqual(kept(), [copy])
 
 
 per_runtime(globals(), UpgradedProfile)

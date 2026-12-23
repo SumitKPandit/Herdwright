@@ -299,7 +299,8 @@ class NoTeamAddedTests(SavedProfileCase):
 
 
 class TeamDataKeptTests(SavedProfileCase):
-    """T522: a profile that had a team opens, and keeps every file, row and setting the team left."""
+    """T522: a profile that had a team opens, and keeps every file, column and setting the team left; its message table
+    is dropped after a copy that keeps the rows."""
 
     def seed(self):
         team = self.w.profile / "team"
@@ -323,9 +324,11 @@ class TeamDataKeptTests(SavedProfileCase):
 
     def kept(self):
         conn = sqlite3.connect(self.database)
-        rows = [
-            conn.execute(q).fetchall() for q in ("SELECT * FROM team_chat_messages", "SELECT teammate FROM sessions", "SELECT * FROM events WHERE kind='pin'")
-        ]
+        rows = [conn.execute(q).fetchall() for q in ("SELECT teammate FROM sessions", "SELECT * FROM events WHERE kind='pin'")]
+        conn.close()
+        copies = (self.w.profile / ".cache" / "db-backups").glob("before-old-tables-*.db")
+        conn = sqlite3.connect(next(copies, self.database))  # the database until start drops the table, then the copy
+        rows.append(conn.execute("SELECT * FROM team_chat_messages").fetchall())
         conn.close()
         team = {p: p.read_bytes() for p in (self.w.profile / "team").rglob("*") if p.is_file()}
         return rows, team, self.settings(), json.loads((self.w.profile / "config" / "claude.json").read_text())
