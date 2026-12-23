@@ -482,7 +482,10 @@ A guard is a check before each tool call and each plain shell command. It stops 
 role does not allow: a worker what its hat denies, the coordinator a change in a project repository. A command run
 through Claude Code's Monitor tool is checked like one in its shell; a Monitor call that opens a WebSocket runs no
 command, so there is nothing to check. Not checked: Claude Code's PowerShell tool, where it is switched on.
-<!-- test: test_hw_deny.py::HookScriptTests.test_exit_2_with_the_reason_on_stderr_for_a_denied_call; test_hw_pretool.py::PretoolTests.test_only_the_lock_holder_is_constrained; test_hw_deny.py::DecideTests.test_a_monitor_command_is_checked_like_a_shell_command; test_hw_pretool.py::PretoolTests.test_a_monitor_command_is_checked_like_a_shell_command -->
+No session may run GitHub's merge command (gh pr merge), the coordinator included: you merge pull requests. Only that
+command is refused: a merge through `gh api` or a `gh` alias is not caught, nor is a build's inside `bash -c`, `eval` or
+`find -exec`.
+<!-- test: test_hw_deny.py::HookScriptTests.test_exit_2_with_the_reason_on_stderr_for_a_denied_call; test_hw_pretool.py::PretoolTests.test_only_the_lock_holder_is_constrained; test_hw_deny.py::DecideTests.test_a_monitor_command_is_checked_like_a_shell_command; test_hw_pretool.py::PretoolTests.test_a_monitor_command_is_checked_like_a_shell_command; test_hw_deny.py::DecideTests.test_nobody_may_merge_a_pull_request; test_hw_pretool.py::PretoolTests.test_nobody_may_merge_a_pull_request -->
 
 The coordinator's guard, and the guard of a hat that does not edit (review, QA), read a command line by a small grammar
 and refuse everything outside it; they do not try to understand the shell. What they read: plain words; text in single

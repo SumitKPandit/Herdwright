@@ -78,6 +78,50 @@ class DecideTests(unittest.TestCase):
         for command in refused:
             self.assertIsNotNone(self.call("review", "Monitor", command=command), command)
 
+    def test_nobody_may_merge_a_pull_request(self):
+        refused = (
+            "gh pr merge",
+            "gh pr merge 1 --squash --auto",
+            "gh pr merge --disable-auto 1",
+            "gh pr --squash merge 1",
+            "gh -R o/r pr merge 1",
+            "gh pr -R o/r merge 1",
+            "gh pr --repo=o/r merge 1",
+            "gh pr -Ro/r merge 1",
+            "/opt/bin/gh 'pr' \"merge\" 1",
+            "gh pr view 1 && gh pr merge 1",
+            "git log -1; gh pr merge 1",
+            "GH_REPO=o/r gh pr merge 1",
+            "env GH_REPO=o/r gh pr merge 1",
+            "echo 1 | xargs gh pr merge",
+            "timeout 5 gh pr merge 1",
+        )
+        allowed = (
+            "gh pr view 1",
+            "gh pr view merge",
+            "gh pr list --search merge",
+            "gh pr -R=o/r view merge",
+            "gh pr -Ro/r view merge",
+            "gh pr diff 1",
+            "gh pr checks 1",
+            "gh issue list --search 'pr merge'",
+            "grep -rn 'gh pr merge' docs",
+            "echo gh pr merge",
+            "bin/hw merge T1",
+        )
+        for hat in [*self.manifests, "loose"]:
+            for tool in ("Bash", "Monitor", "shell"):
+                for command in refused:
+                    self.assertIn("the user merges pull requests", self.call(hat, tool, command=command) or "", (hat, tool, command))
+                for command in allowed:
+                    self.assertIsNone(self.call(hat, tool, command=command), (hat, tool, command))
+        for command in ("if true; then gh pr merge 1; fi", "(gh pr merge 1)", 'echo "$(gh pr merge 1)"'):
+            self.assertIn("the user merges pull requests", self.bash("build", command) or "", command)
+        for command in ("git merge main", "git commit -m 'gh pr merge is refused'"):
+            self.assertIsNone(self.bash("build", command), command)
+        with mock.patch.object(hwdeny.hwgates, "gate_reason", return_value=None):
+            self.assertIsNone(self.bash("build", "gh pr create --title merge"))
+
     def test_no_hat_may_create_the_guard_switch_by_a_command(self):
         name = ".herdwright-allow-failed-guard"
         for hat in [*self.manifests, "loose"]:

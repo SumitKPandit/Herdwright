@@ -69,6 +69,7 @@ SWITCH_REFUSAL = (
     f"`{SWITCH}` is the user's own way past a guard that fails: no session creates, changes or reads it, and no command "
     f"line names it, by a pattern that matches it either"
 )
+MERGE_REFUSAL = "`gh pr merge` is refused in every session: the user merges pull requests"
 SCRATCH = "its scratch folder (a folder under the temp directory, outside the worktree and the profile)"
 
 
@@ -284,6 +285,25 @@ def switch_problem(cmds):
     return SWITCH_REFUSAL if any(names_switch(w) for words, _ in cmds for w in words) else None
 
 
+def after_subcommand(words, name):
+    """The words after the subcommand `name` when only flags and their values stand before it in `words`, else None.
+    As `gh` reads them, `--flag` and `-f` may take the next word, `--flag=x` and `-fx` do not."""
+    for i, word in enumerate(words):
+        if word == name:
+            return words[i + 1 :]
+        if not word.startswith("-") and not (i and re.fullmatch(r"--[^=]+|-[^-]", words[i - 1])):
+            return None
+    return None
+
+
+def merge_problem(words):
+    """MERGE_REFUSAL when the simple command `words` (its program first) is `gh pr merge`, else None."""
+    if Path(words[0]).name != "gh":
+        return None
+    pr = after_subcommand(words[1:], "pr")
+    return MERGE_REFUSAL if pr and after_subcommand(pr, "merge") is not None else None
+
+
 def identity_tampering(words):
     """A reason when the simple command `words` sets or unsets one of IDENTITY_VARS (inline `VAR=x cmd`, `export`,
     `unset`, `env`, `env -uVAR`, `--unset=VAR`, ...), clears the environment (`env -i`, which would make a hat shell look
@@ -399,6 +419,8 @@ def commands_problem(cmds, manifest, worktree, profile, cwd, read_only):
         standing.after(words, scope, then)
         if not words or Path(words[0]).name in hwshell.CD_COMMANDS:
             continue  # a `cd`, or only an opener (`do`, `then`) before the next `;`
+        if problem := merge_problem(words):
+            return problem
         if prefix := command_denied(words, deny["commands"]):
             return f"`{prefix}` is denied to this hat: anything outward goes to Herdwright as a draft"
         if prefix := command_denied(words, deny.get("gated", [])):

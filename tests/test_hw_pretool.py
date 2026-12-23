@@ -532,6 +532,36 @@ class PretoolTests(unittest.TestCase):
             self.assertIn("bin/hw-pr create", bash(cmd, cwd="/hw-home/docs"), cmd)
         self.assertIsNone(bash("echo gh pr create"))
 
+    def test_nobody_may_merge_a_pull_request(self):
+        for cmd in (
+            "gh pr merge 1",
+            "gh pr merge 1 --squash --auto",
+            "gh pr merge --disable-auto 1",
+            "gh pr --squash merge 1",
+            "gh -R o/r pr merge 1",
+            "gh pr -R o/r merge 1",
+            "gh pr --repo=o/r merge 1",
+            "/opt/bin/gh 'pr' merge 1",
+            "gh pr view 1 && gh pr merge 1",
+            "echo 1 | xargs gh pr merge",
+            "env gh pr merge 1",
+            "find . -name x -exec gh pr merge 1 ';'",
+        ):
+            for tool in ("Bash", "Monitor", "shell"):
+                for cwd in ("/hw-home", "/tmp/scratch/demo-repo"):
+                    self.assertIn("the user merges pull requests", decide(tool, command=cmd, cwd=cwd) or "", (tool, cwd, cmd))
+        for cmd in (
+            "gh pr view merge",
+            "gh pr list --search merge",
+            "gh pr diff 1",
+            "bin/hw merge T1",
+            "git merge main",
+            "git commit -m 'gh pr merge is refused'",
+            "grep -rn 'gh pr merge' docs",
+            "echo gh pr merge",
+        ):
+            self.assertIsNone(bash(cmd), cmd)
+
     def test_the_coordinator_gh_reads_and_other_repos_stay_allowed(self):
         for cmd in ("gh pr view 1", "gh pr checks 1", "gh pr list --state open", "gh api repos/x/y/pulls/1"):
             self.assertIsNone(bash(cmd), cmd)

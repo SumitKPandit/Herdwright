@@ -37,6 +37,7 @@ For the coordinator it denies:
     `curl -o`, a script file, a program git runs from its configuration: a pager, an alias, an editor), also behind
     a wrapper the guard does not list. The guard stops ordinary commands and refuses what it cannot read; it is not
     proof against a session that deliberately works around it.
+  * Bash: `gh pr merge`, as for every hat: the user merges pull requests (hwdeny.merge_problem)
   * an edit-tool call that names no file (it cannot be checked)
   * Agent / Workflow tools (delegate with `bin/hw spawn`; pass --allow-subagents to permit them)
   * Claude Code's Bash and Monitor: `bin/hw watch` (`start` and the hooks have one running), unless the stop-guard just asked (watcher_problem)
@@ -192,6 +193,8 @@ def commands_problem(toks, cwd, roots, protected, top=True):
                 return f"don't `cd` into {there}: it silently changes where later commands run. Use absolute paths or `git -C` for reads, and delegate changes to a worker (bin/hw spawn)."
             continue
         if name == "git" and (problem := git_problem(words, before, here, roots, protected, moved)):
+            return problem
+        if problem := hwdeny.merge_problem(words):
             return problem
         if name == "gh" and opens_pr(words) and (here is None or inside(here, roots[:1], "/") or hwlib.is_herdwright_checkout(here)):
             return (
