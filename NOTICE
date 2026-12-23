@@ -4,5 +4,6 @@ Copyright 2026 Sumit Kumar Pandit
 This product includes software ported from firstmate (https://github.com/kunchenguid/firstmate),
 Copyright (c) 2026 Kun Chen, licensed under the MIT License. See THIRD_PARTY_LICENSES.md.
 
-The board's page and the landing page bundle the Red Hat Display and Red Hat Text fonts, Copyright 2024 The Red Hat Project Authors,
-licensed under the SIL Open Font License, Version 1.1. See THIRD_PARTY_LICENSES.md.
+The board's page bundles the Piazzolla and Hanken Grotesk fonts, Copyright 2018 The Piazzolla Project Authors and
+Copyright 2021 The Hanken Grotesk Project Authors. The landing page bundles the Red Hat Display and Red Hat Text fonts,
+Copyright 2024 The Red Hat Project Authors. All are licensed under the SIL Open Font License, Version 1.1. See THIRD_PARTY_LICENSES.md.

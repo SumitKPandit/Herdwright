@@ -19,14 +19,26 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import unquote
 
 import _load  # (drops a worker session's HW_* variables; puts bin/lib on sys.path)
 
 import hwlib
 from test_hw_tokens import ONE, ONE_FIGURE, assistant
+from test_landing_page import contrast, luminance, variable
 
 HOME = Path(__file__).resolve().parents[1]
 COLUMNS = ["Backlog", "Planning", "Building", "Verifying", "Reviewing", "Done"]
+READABLE, VISIBLE = 4.5, 3  # WCAG 2.2 contrast: text (1.4.3), a graphic or a focus ring (1.4.11)
+BOARD_COLOURS = (  # (what is seen, the ground it sits on, the least contrast)
+    *((text, ground, READABLE) for text in ("--color-ink", "--color-ink-2", "--color-muted") for ground in ("--color-paper", "--color-hover")),
+    *((text, "--color-paper-3", READABLE) for text in ("--color-ink", "--color-ink-2", "--color-focus")),  # the marks and the notice
+    *((text, "--color-accent-soft", READABLE) for text in ("--strip-ink", "--strip-muted", "--color-accent")),  # the Needs input strip
+    ("--strip-ink", "--strip-hover", READABLE),
+    ("--color-live", "--color-paper", VISIBLE),
+    ("--color-live", "--color-hover", VISIBLE),
+    ("--color-focus", "--color-paper", VISIBLE),
+)
 
 
 def free_port():
@@ -434,7 +446,7 @@ class BoardServerTests(BoardServerCase):
         font = next((HOME / "board" / "fonts").glob("*.ttf"))
         status, body = self.request(path=f"/fonts/{font.name}")
         self.assertEqual((status, body), (200, font.read_bytes()))
-        for path in ("/fonts/../hw", "/fonts/none.ttf", "/fonts/OFL-RedHat.txt", "/fonts/"):
+        for path in ("/fonts/../hw", "/fonts/none.ttf", "/fonts/OFL-Piazzolla.txt", "/fonts/OFL-HankenGrotesk.txt", "/fonts/"):
             self.assertEqual(self.request(path=path)[0], 404, path)
 
 
@@ -731,8 +743,8 @@ class BoardPageTests(BoardCase):
 
     def test_the_board_needs_no_node_at_run_time(self):
         page = self.page()
-        self.assertNotRegex(page, r"""(src|href)\s*=\s*["']?(?!#)""", "everything is inline but the bundled fonts")
-        self.assertNotRegex(page, r"@import|https?://")
+        self.assertNotRegex(page, r"""(src|href)\s*=(?!\s*["']?(#|data:image/svg\+xml,))""", "everything is inline but the bundled fonts")
+        self.assertNotRegex(page.replace("xmlns='http://www.w3.org/2000/svg'", ""), r"@import|https?://")  # the tab icon's namespace loads nothing
         self.assertNotRegex(page, r"""url\((?!"/fonts/[A-Za-z0-9-]+\.ttf"\))""", "the only URLs are the board's own fonts")
         for code in (self.z.board_server, self.z.serve_board, self.z.board_line):
             self.assertNotRegex(inspect.getsource(code), r"\b(node|npx|npm)\b")
@@ -744,8 +756,41 @@ class BoardPageTests(BoardCase):
         for font in fonts:
             self.assertTrue((HOME / "board" / "fonts" / font).is_file(), font)
             self.assertIn(f"`board/fonts/{font}`", licences)
+            licence = f"OFL-{font.removesuffix('.ttf')}.txt"
+            self.assertIn(f"`board/fonts/{licence}`", licences)
+            self.assertIn("SIL OPEN FONT LICENSE Version 1.1", (HOME / "board" / "fonts" / licence).read_text())
         self.assertIn("SIL Open Font License, Version 1.1", licences)
-        self.assertIn("SIL OPEN FONT LICENSE Version 1.1", (HOME / "board" / "fonts" / "OFL-RedHat.txt").read_text())
+
+    def test_the_board_is_set_in_piazzolla_and_hanken_grotesk(self):
+        page = self.page()
+        faces = dict(re.findall(r'font-family: "?([\w ]+)"?;\s*src: url\("([^"]+)"\)', page))
+        self.assertEqual(faces, {"Piazzolla": "/fonts/Piazzolla.ttf", "Hanken Grotesk": "/fonts/HankenGrotesk.ttf"})
+        self.assertTrue(variable(page, "--font-display").startswith("Piazzolla,"))
+        self.assertTrue(variable(page, "--font-body").startswith('"Hanken Grotesk",'))
+        self.assertNotIn("Red Hat", page)
+        self.assertEqual(list((HOME / "board" / "fonts").glob("*RedHat*")), [])
+
+    def test_every_board_colour_is_readable_in_both_themes(self):
+        light, _, dark = self.page().partition(':root[data-theme="dark"] {')
+        for theme, css in (("light", light), ("dark", dark)):
+            for seen, ground, least in BOARD_COLOURS:
+                with self.subTest(theme, seen=seen, ground=ground):
+                    self.assertIn(f"{seen}:", css, "the theme has this colour")
+                    self.assertGreaterEqual(contrast(luminance(variable(css, seen)), luminance(variable(css, ground))), least)
+        strip = re.search(r"\.strip \.container \{([^}]*)\}", self.page())[1]
+        for colour, used in {"ink": "strip-ink", "ink-2": "strip-ink", "muted": "strip-muted", "hover": "strip-hover", "focus": "color-accent"}.items():
+            self.assertIn(f"--color-{colour}: var(--{used});", strip, "the dark strip has its own ink and focus ring")
+
+    def test_the_board_shows_the_herdwright_mark_from_inside_the_page(self):
+        page = self.page()
+        shapes = re.search(r"<g .*</g>", (HOME / "docs" / "favicon.svg").read_text())[0]
+        title = re.search(r"<h1>(.*?)</h1>", page, re.S)[1]
+        self.assertRegex(title, r'<svg [^>]*aria-hidden="true"')
+        inline = re.sub(r"\s+(?=/?>)", "", re.sub(r">\s+<", "><", title))  # whatever the formatter did
+        self.assertIn(shapes, inline)
+        icon = re.search(r"""<link\s+rel="icon"\s+href="data:image/svg\+xml,([^"]*)\"""", page)
+        self.assertTrue(icon, "the tab icon is written into the page")
+        self.assertIn(shapes, unquote(icon[1]).replace("'", '"'))
 
 
 class BoardStartTests(BoardCase):

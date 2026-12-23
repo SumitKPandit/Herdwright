@@ -5,6 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Herdwright's live board: what waits on you, and where every task stands." />
     <title>Herdwright board</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctitle%3EHerdwright%3C/title%3E%3Cg fill='%23e0612f'%3E%3Ccircle cx='25.5' cy='16' r='5.25'/%3E%3Ccircle cx='14.5' cy='8' r='4.25'/%3E%3Ccircle cx='14.5' cy='24' r='4.25'/%3E%3Ccircle cx='5' cy='16' r='3.75'/%3E%3C/g%3E%3C/svg%3E"
+    />
     <script>
       "use strict";
       // light or dark: the reader's saved choice, else the system setting (the switch in the top line changes it)
@@ -16,21 +20,20 @@
       }
     </script>
     <style>
-      /* Hallmark · shape: app screen · genre: modern-minimal · theme: Furrow (deal 3/3, seed local-live-work-board-2399·217a7a37·2026-12-12·r0), dark from Blueprint (by request)
- * nav: a quiet top line, the name and the last update · signature: the needs-you strip as one soft card, grouped by what it asks of you, over hairline lanes of tasks · states: loading, empty, error, full · furrow: manila, softened (light); blueprint: cyanotype made dark (dark)
- * axes: light/grotesk-sans/warm · posture: calm · contrast: pass · v2.0.0 */
-      /* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V3 · weakest: V, a work board has no picture; the strip and the lanes' rhythm carry it */
-      /* the user (2026-12-12): design 2 as the base, a dark mode in direction 1's colours, the subtle hairline separation of direction 1 */
+      /* Hallmark · shape: app screen · genre: modern-minimal · theme: the landing page's greens, light and dark, coral accent
+ * nav: a quiet top line, the mark, the name and the last update · signature: the needs-you strip as one dark card, grouped by what it asks of you, over hairline lanes of tasks · states: loading, empty, error, full
+ * axes: light and dark/serif headings, grotesk text/green · posture: calm · contrast: pass, tested · v2.0.0 */
+      /* the user (2026-12-23, T552): the fonts and colours of the landing page, and the same mark */
       @font-face {
-        font-family: "Red Hat Display";
-        src: url("/fonts/RedHatDisplay.ttf") format("truetype");
-        font-weight: 300 900;
+        font-family: Piazzolla;
+        src: url("/fonts/Piazzolla.ttf") format("truetype");
+        font-weight: 100 900;
         font-display: swap;
       }
       @font-face {
-        font-family: "Red Hat Text";
-        src: url("/fonts/RedHatText.ttf") format("truetype");
-        font-weight: 300 700;
+        font-family: "Hanken Grotesk";
+        src: url("/fonts/HankenGrotesk.ttf") format("truetype");
+        font-weight: 100 900;
         font-display: swap;
       }
       :root {
@@ -52,41 +55,47 @@
         --gutter: 32px;
         --gap-columns: 32px;
         --z-sticky-nav: 300;
-        --color-paper: oklch(96.5% 0.012 85);
-        --color-paper-2: oklch(99.5% 0.004 85);
-        --color-paper-3: oklch(93.5% 0.014 85);
-        --color-ink: oklch(32% 0.012 60);
-        --color-ink-2: oklch(40% 0.012 60);
-        --color-muted: oklch(54% 0.014 60);
-        --color-rule: oklch(89% 0.014 85);
-        --color-hover: oklch(94% 0.016 85);
-        --color-accent: oklch(64% 0.17 42);
-        --color-accent-soft: oklch(93% 0.045 55);
-        --color-accent-rule: oklch(88% 0.04 55);
-        --color-focus: oklch(60% 0.17 40);
-        --color-live: oklch(58% 0.13 150);
-        --font-display: "Red Hat Display", "Red Hat Text", ui-sans-serif, sans-serif;
-        --font-body: "Red Hat Text", ui-sans-serif, system-ui, sans-serif;
+        --color-paper: oklch(95.5% 0.028 126);
+        --color-paper-2: oklch(98.5% 0.012 125);
+        --color-paper-3: oklch(89% 0.055 130);
+        --color-ink: oklch(27% 0.055 160);
+        --color-ink-2: oklch(35% 0.052 160);
+        --color-muted: oklch(46% 0.045 158);
+        --color-rule: oklch(86% 0.04 130);
+        --color-hover: oklch(92.5% 0.04 128);
+        --color-accent: oklch(74% 0.16 30);
+        --color-accent-soft: oklch(27% 0.055 160);
+        --color-accent-rule: oklch(42% 0.055 160);
+        --color-focus: oklch(48% 0.17 28);
+        --color-live: oklch(55% 0.14 150);
+        --strip-ink: oklch(95% 0.035 125);
+        --strip-muted: oklch(83% 0.045 130);
+        --strip-hover: oklch(35% 0.055 162);
+        --font-display: Piazzolla, ui-serif, serif;
+        --font-body: "Hanken Grotesk", ui-sans-serif, system-ui, sans-serif;
         --radius-card: 12px;
         --radius-pill: 999px;
         --rule-hair: 1px;
-        --tracking-display: -0.025em;
+        --tracking-display: -0.015em;
       }
       :root[data-theme="dark"] {
         color-scheme: dark;
-        --color-paper: oklch(27% 0.05 256);
-        --color-paper-2: oklch(30% 0.055 256);
-        --color-paper-3: oklch(33% 0.055 255);
-        --color-ink: oklch(92% 0.02 240);
-        --color-ink-2: oklch(86% 0.025 242);
-        --color-muted: oklch(74% 0.035 244);
-        --color-rule: oklch(36% 0.05 253);
-        --color-hover: oklch(30% 0.055 256);
-        --color-accent: oklch(82% 0.07 240);
-        --color-accent-soft: oklch(33% 0.07 254);
-        --color-accent-rule: oklch(40% 0.07 252);
-        --color-focus: oklch(82% 0.07 240);
-        --color-live: oklch(80% 0.12 160);
+        --color-paper: oklch(24% 0.04 165);
+        --color-paper-2: oklch(28% 0.045 165);
+        --color-paper-3: oklch(36% 0.055 165);
+        --color-ink: oklch(94% 0.04 125);
+        --color-ink-2: oklch(88% 0.045 128);
+        --color-muted: oklch(77% 0.045 135);
+        --color-rule: oklch(35% 0.045 165);
+        --color-hover: oklch(28.5% 0.045 165);
+        --color-accent: oklch(76% 0.15 30);
+        --color-accent-soft: oklch(33% 0.055 165);
+        --color-accent-rule: oklch(45% 0.055 163);
+        --color-focus: oklch(84% 0.1 40);
+        --color-live: oklch(80% 0.17 150);
+        --strip-ink: oklch(94% 0.04 125);
+        --strip-muted: oklch(82% 0.045 132);
+        --strip-hover: oklch(40% 0.055 165);
       }
       @media (max-width: 60rem) {
         :root {
@@ -111,6 +120,7 @@
         background: var(--color-paper);
         color: var(--color-ink-2);
         font-family: var(--font-body);
+        font-variation-settings: "opsz" 14.4; /* one cut of Piazzolla at every size: the one the landing page's file holds */
         font-size: var(--text-md);
         line-height: 1.5;
         font-variant-numeric: tabular-nums;
@@ -142,7 +152,7 @@
       h3 {
         margin: 0;
         font-family: var(--font-display);
-        font-weight: 600;
+        font-weight: 800;
         letter-spacing: var(--tracking-display);
         line-height: 1.1;
         color: var(--color-ink);
@@ -189,6 +199,11 @@
         min-height: 60px;
         padding-block: var(--space-md) var(--space-sm);
         flex-wrap: wrap;
+      }
+      .bar h1 svg {
+        width: 1.375em;
+        margin-right: 0.4em;
+        vertical-align: -0.33em;
       }
       .bar h1 {
         font-size: var(--text-lg);
@@ -242,6 +257,13 @@
         padding: var(--space-md) var(--space-lg);
         background: var(--color-accent-soft);
         border-radius: var(--radius-card);
+        --color-ink: var(--strip-ink);
+        --color-ink-2: var(--strip-ink);
+        --color-muted: var(--strip-muted);
+        --color-hover: var(--strip-hover);
+        --color-paper-3: var(--strip-hover);
+        --color-focus: var(--color-accent);
+        color: var(--strip-ink);
         width: calc(100% - 2 * var(--gutter));
         max-width: calc(var(--container) - 2 * var(--gutter));
       }
@@ -257,7 +279,7 @@
         min-height: 1lh;
         font-family: var(--font-display);
         font-size: var(--text-2xl);
-        font-weight: 700;
+        font-weight: 850;
         letter-spacing: var(--tracking-display);
         line-height: 1;
         color: var(--color-accent);
@@ -277,7 +299,8 @@
         border-bottom: var(--rule-hair) solid var(--color-accent-rule);
       }
       .group h3 {
-        font-size: var(--text-sm);
+        font-size: 0.9375rem;
+        letter-spacing: 0;
       }
       .group h3::first-letter {
         text-transform: uppercase;
@@ -474,7 +497,16 @@
     <div class="pinned">
       <header class="bar">
         <div class="container">
-          <h1>Herdwright board</h1>
+          <h1>
+            <svg aria-hidden="true" viewBox="0 0 32 32">
+              <g fill="#e0612f">
+                <circle cx="25.5" cy="16" r="5.25" />
+                <circle cx="14.5" cy="8" r="4.25" />
+                <circle cx="14.5" cy="24" r="4.25" />
+                <circle cx="5" cy="16" r="3.75" />
+              </g></svg
+            >Herdwright board
+          </h1>
           <p class="weekly" id="weekly" title="the median, weighted by price"></p>
           <p id="status" aria-live="polite">Reading the board…</p>
           <button type="button" class="theme" id="theme" aria-pressed="false">Dark mode</button>

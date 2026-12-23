@@ -37,18 +37,23 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Red Hat Display and Red Hat Text
+## Piazzolla and Hanken Grotesk
 
 The board's page (`board/index.html`) uses these fonts, bundled unmodified from
-[google/fonts](https://github.com/google/fonts) (`ofl/redhatdisplay`, `ofl/redhattext`) and served by the board itself.
+[google/fonts](https://github.com/google/fonts) (`ofl/piazzolla`, `ofl/hankengrotesk`) and served by the board itself.
+Copyright 2018 The Piazzolla Project Authors (https://github.com/huertatipografica/piazzolla). Copyright 2021 The Hanken
+Grotesk Project Authors (https://github.com/marcologous/hanken-grotesk). They are published under the SIL Open Font
+License, Version 1.1; its full text is beside each font.
+
+- `board/fonts/Piazzolla.ttf`, licence in `board/fonts/OFL-Piazzolla.txt`
+- `board/fonts/HankenGrotesk.ttf`, licence in `board/fonts/OFL-HankenGrotesk.txt`
+
+## Red Hat Display and Red Hat Text
+
+The landing page (`docs/index.html`) uses these two fonts, converted from the TTF files of
+[google/fonts](https://github.com/google/fonts) (`ofl/redhatdisplay`, `ofl/redhattext`) to WOFF2 with no other change.
 Copyright 2024 The Red Hat Project Authors (https://github.com/RedHatOfficial/RedHatFont). They are published under the
-SIL Open Font License, Version 1.1; its full text is in `board/fonts/OFL-RedHat.txt`.
-
-- `board/fonts/RedHatDisplay.ttf`
-- `board/fonts/RedHatText.ttf`
-
-The landing page (`docs/index.html`) uses the same two fonts, converted from these TTF files to WOFF2 with no other
-change (the licence names no Reserved Font Name); the licence text is in `docs/fonts/OFL-RedHat.txt`.
+SIL Open Font License, Version 1.1; its full text is in `docs/fonts/OFL-RedHat.txt`.
 
 - `docs/fonts/RedHatDisplay.woff2`
 - `docs/fonts/RedHatText.woff2`
