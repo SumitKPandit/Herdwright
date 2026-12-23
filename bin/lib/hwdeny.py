@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hwgates  # noqa: E402
 import hwlib  # noqa: E402
+import hwgitrules  # noqa: E402
 import hwshell  # noqa: E402
 from hwshell import unresolved  # noqa: E402
 
@@ -36,9 +37,9 @@ WRAPPERS = ("builtin", "command", "exec", "nohup", "time", "nice")
 LOOK_THROUGH = set(hwshell.WRAPPERS) | {"find", "script"}  # run the command that follows
 # The two git commands that make a repo for a hat that does not edit, in its scratch folder (`git_problem`):
 # `git clone <from> <to>` and `git init [<folder>]`. No option here takes the next word or names a program
-# (hwshell.ReadForm): `--depth=1`, not `--depth 1`.
+# (hwgitrules.ReadForm): `--depth=1`, not `--depth 1`.
 GIT_MAKES = {
-    "clone": hwshell.ReadForm(
+    "clone": hwgitrules.ReadForm(
         {
             "-q",
             "--quiet",
@@ -59,7 +60,7 @@ GIT_MAKES = {
         {"--depth", "--branch", "--origin"},
         positionals=2,
     ),
-    "init": hwshell.ReadForm({"-q", "--quiet", "--bare"}, {"--initial-branch"}, positionals=1),
+    "init": hwgitrules.ReadForm({"-q", "--quiet", "--bare"}, {"--initial-branch"}, positionals=1),
 }
 SCRATCH = "its scratch folder (a folder under the temp directory, outside the worktree and the profile)"
 
@@ -166,7 +167,7 @@ def scratch_roots():
 
 def git_problem(words, cwd, worktree, profile, moved, made):
     """Reason to deny the `git ...` command `words` to a hat that does not edit, or None. Wherever it runs, git only
-    reads: a known read (hwshell.GIT_READS, the allow list the coordinator's guard uses), each word written out. One
+    reads: a known read (hwgitrules.GIT_READS, the allow list the coordinator's guard uses), each word written out. One
     opening, the hat's scratch folder (`scratch_roots`, outside the worktree, its repo and the checkout that holds the
     profile): `git clone` and `git init` whose target lies there, and any git command in a repo there, when the folder
     after `-C` and every path it names lie there too, it names no program for git to run, and it is no `push` and no
@@ -175,7 +176,7 @@ def git_problem(words, cwd, worktree, profile, moved, made):
     clone` or `git init` earlier on the line (`made`, which this function adds to): which repo a folder the line
     itself makes leads to, `same_repo` cannot ask. Where the guard cannot be sure in which directory the shell
     stands (`cwd` is None: hwshell.Standing) no git command runs."""
-    sub, args, place = hwshell.git_command(words, cwd)
+    sub, args, place = hwgitrules.git_command(words, cwd)
     sub_text = f"`git {sub}`" if sub else "`git`"
     if cwd is None:
         return (
@@ -186,7 +187,7 @@ def git_problem(words, cwd, worktree, profile, moved, made):
         )
     if expanded := next((w for w in words[1:] if unresolved(w)), None):
         return f"{sub_text} cannot be checked: the shell expands `{expanded}`, so the guard cannot tell what git is given. Write it out"
-    read_problem = hwshell.git_read_problem(words)
+    read_problem = hwgitrules.git_read_problem(words)
     if read_problem is None:
         return None
     own = scratch_folder()
@@ -196,7 +197,7 @@ def git_problem(words, cwd, worktree, profile, moved, made):
         f"then `git -C <scratch folder>/<name> ...` with every path inside it"
     )
     names = [a for a in args if not a.startswith("-")]
-    if problem := hwshell.git_global_problem(words)[0]:
+    if problem := hwgitrules.git_global_problem(words)[0]:
         return f"{sub_text} is denied: it is no read ({read_problem}), and {problem}; {only}"
     if sub in GIT_MAKES:
         if problem := GIT_MAKES[sub].problem(args) or (sub == "clone" and len(names) != 2 and "write `git clone <from> <to>`"):
@@ -207,12 +208,12 @@ def git_problem(words, cwd, worktree, profile, moved, made):
             f"{sub_text} is denied: {'it writes' if sub == 'push' else 'with a refspec it can write'} another repo "
             f"than the one it runs in, the one behind the worktree too; {only}"
         )
-    elif problem := hwshell.git_runs_a_program(sub, args):
+    elif problem := hwgitrules.git_runs_a_program(sub, args):
         return f"{sub_text} is denied: {problem}, which the guard does not follow; {only}"
     elif problem := leaves_the_clone(sub, args):
         return f"{sub_text} is denied: {problem}; {only}"
     else:
-        paths = [place, *hwshell.git_named_paths(args)]
+        paths = [place, *hwgitrules.git_named_paths(args)]
     for path in paths:
         if hwshell.walks_through(path, place, moved):
             return (

@@ -14,6 +14,7 @@ import _load
 
 import hwlib
 import hwopencode
+import hwgitrules
 import hwshell
 from grammar_cases import ATTACHED_VALUES, PROJECT_WRITES, REFUSED, form_lines, refused_lines
 from probe_git_reads import PROGRAM, probe_repo, repo_state, run_git
@@ -945,7 +946,7 @@ class PretoolTests(unittest.TestCase):
             for sub in READS:
                 words = shlex.split(sub)
                 with self.subTest(sub):
-                    self.assertTrue(hwshell.git_only_reads(["git", *words]))
+                    self.assertTrue(hwgitrules.git_only_reads(["git", *words]))
                     before = repo_state(repo)
                     run_git(repo, words)
                     self.assertFalse((repo.parent / "ran").exists(), "git ran a program")
@@ -956,7 +957,7 @@ class PretoolTests(unittest.TestCase):
                 words = shlex.split(sub.replace("@OID@", oid))
                 (repo / "a.py").write_text("x = 3\n")  # a change for `stash` to take
                 with self.subTest(sub):
-                    self.assertFalse(hwshell.git_only_reads(["git", *words]))
+                    self.assertFalse(hwgitrules.git_only_reads(["git", *words]))
                     before = repo_state(repo)
                     run_git(repo, words)
                     ran = (repo.parent / "ran").exists()

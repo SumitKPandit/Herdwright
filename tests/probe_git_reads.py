@@ -1,4 +1,4 @@
-"""Manual check of the coordinator guard's git allow list (hwshell.GIT_READS) against real git. Not part of the default
+"""Manual check of the coordinator guard's git allow list (hwgitrules.GIT_READS) against real git. Not part of the default
 test run (its name does not match `test_*.py`): it runs some 25,000 git commands and takes several minutes.
 
     cd tests && python3 probe_git_reads.py [--allowed-only]
@@ -24,7 +24,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin" / "lib"))
-import hwshell  # noqa: E402
+import hwgitrules  # noqa: E402
 
 PROGRAM = "@PROGRAM@"  # in a probe form: the path of a program that records that it ran
 
@@ -94,12 +94,12 @@ def help_options(sub):
 def probe_forms(extra=()):
     """The forms to try (see the module docstring), plus `extra` (shell-quoted strings)."""
     seen = set()
-    for sub, forms in hwshell.GIT_READS.items():
+    for sub, forms in hwgitrules.GIT_READS.items():
         words = [w for w in forms if w]
         options = help_options(sub)
         for form in forms.values():
             options |= form.flags | {f"{v}=x" for v in form.values}
-        names = len(forms) > 1 or any(f.positionals is not hwshell.ANY for f in forms.values())
+        names = len(forms) > 1 or any(f.positionals is not hwgitrules.ANY for f in forms.values())
         tails = ([], ["x"], [PROGRAM], ["HEAD", "x"]) if names else ([], [PROGRAM])  # a pure read creates no name
         for prefix in [[]] + [[w] for w in words]:
             for tail in ([], ["x"], ["x", "y"], ["HEAD"]):
@@ -121,7 +121,7 @@ def probe(chunk):
     with tempfile.TemporaryDirectory() as root:
         repo = probe_repo(tempfile.mkdtemp(dir=root))
         for words in chunk:
-            allowed = hwshell.git_only_reads(["git", *words])
+            allowed = hwgitrules.git_only_reads(["git", *words])
             before = repo_state(repo)
             run_git(repo, list(words))
             changed = (repo.parent / "ran").exists() or repo_state(repo) != before
@@ -134,7 +134,7 @@ def probe(chunk):
 def main():
     forms = probe_forms()
     if "--allowed-only" in sys.argv:
-        forms = [f for f in forms if hwshell.git_only_reads(["git", *f])]
+        forms = [f for f in forms if hwgitrules.git_only_reads(["git", *f])]
     workers = os.cpu_count() or 4
     with concurrent.futures.ThreadPoolExecutor(workers) as pool:
         results = sum(pool.map(probe, [forms[i::workers] for i in range(workers)]), [])

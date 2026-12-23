@@ -8,6 +8,7 @@ from pathlib import Path
 
 import _load  # noqa: F401  (puts bin/lib on sys.path)
 
+import hwgitrules
 import hwshell
 from grammar_cases import READS, REFUSED, refused_lines
 from hwshell import Unparsed, cd_target, command_words, redirect_targets, scoped_commands, simple_command, tokens, write_targets
@@ -501,13 +502,13 @@ class GrammarTests(unittest.TestCase):
                 (f"-qo{root}/a=b", f"{root}/a=b"),  # a `=` in the path hid what stands before it
                 ("-ckey=/abs/p", "/abs/p"),
             ):
-                self.assertIn(path, list(hwshell.git_named_paths([word])), word)
-        self.assertEqual(list(hwshell.git_named_paths(["-q", "-1", "main", "--stat"])), [])
+                self.assertIn(path, list(hwgitrules.git_named_paths([word])), word)
+        self.assertEqual(list(hwgitrules.git_named_paths(["-q", "-1", "main", "--stat"])), [])
 
     def test_a_value_attached_to_a_short_option_names_no_path_from_its_middle(self):
         """Every tail of a short-option word counted, so `-m"fix a/b"` named `/b` and `-bfeat/x` named `/x`,
         paths outside every folder, and a commit message or a branch name with a `/` was refused."""
-        outside = lambda word: [p for p in hwshell.git_named_paths([word]) if p.startswith(("/", "~")) or ".." in p]
+        outside = lambda word: [p for p in hwgitrules.git_named_paths([word]) if p.startswith(("/", "~")) or ".." in p]
         for word in (
             "-mfix a/b",
             "-amfix a/b",
@@ -531,7 +532,7 @@ class GrammarTests(unittest.TestCase):
     def test_a_value_attached_to_a_short_option_names_no_path_nobody_can_write(self):
         """`-bfeature/users` and `-m"docs/var"` were refused, since `/users` and `/var` are there. A tail
         further in is a path only where the user running the line can write: every folder the guards keep is one."""
-        outside = lambda word: [p for p in hwshell.git_named_paths([word]) if p.startswith("/")]
+        outside = lambda word: [p for p in hwgitrules.git_named_paths([word]) if p.startswith("/")]
         with tempfile.TemporaryDirectory() as root:
             kept = Path(root, "kept")
             kept.mkdir()
@@ -567,7 +568,7 @@ class GrammarTests(unittest.TestCase):
             ("clone", ["-utouch", ".", "c"]),
             ("ls-remote", ["--upload-pack=x"]),
         ):
-            self.assertIsNotNone(hwshell.git_runs_a_program(sub, args), (sub, args))
+            self.assertIsNotNone(hwgitrules.git_runs_a_program(sub, args), (sub, args))
         for sub, args in (
             ("log", ["--exclude=x", "--all"]),
             ("fetch", ["--update-head-ok"]),
@@ -577,7 +578,7 @@ class GrammarTests(unittest.TestCase):
             ("rebase", ["-q", "--onto=x/y", "main"]),
             ("status", ["--exec-path-is-no-option"]),
         ):
-            self.assertIsNone(hwshell.git_runs_a_program(sub, args), (sub, args))
+            self.assertIsNone(hwgitrules.git_runs_a_program(sub, args), (sub, args))
 
     def test_the_data_volume_s_second_name_is_the_same_folder(self):
         """macOS shows the data volume a second time under /System/Volumes/Data, which is no link."""

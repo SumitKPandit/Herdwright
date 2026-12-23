@@ -20,7 +20,7 @@ For the coordinator it denies:
   * Bash: a command line that names a variable git or a program would follow where the shell could set it
     (hwshell.GUARDED_VARIABLES, hwshell.guarded_variable): `GIT_DIR=<project>/.git git branch x` writes a project
     repo from Herdwright's own folder.
-  * Bash: outside the allowed roots, any git command that is not a known read (hwshell.GIT_READS, an allow list
+  * Bash: outside the allowed roots, any git command that is not a known read (hwgitrules.GIT_READS, an allow list
     strict by construction). In Herdwright's own repo every git command runs, unless it names a path outside the
     allowed roots, takes a global option that can name a program (`-c`), or holds a word the shell expands other
     than a message (git_problem).
@@ -59,6 +59,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import hwdeny  # noqa: E402
 import hwlib  # noqa: E402
+from hwgitrules import git_command, git_global_problem, git_loose_words, git_named_paths, git_places, git_read_problem, git_runs_a_program  # noqa: E402
 from hwshell import (
     ASSIGNMENT,
     GRAMMAR,
@@ -70,13 +71,6 @@ from hwshell import (
     evaluated_text,
     find_runs,  # noqa: E402
     find_starts,
-    git_command,
-    git_global_problem,
-    git_loose_words,
-    git_named_paths,
-    git_places,
-    git_read_problem,
-    git_runs_a_program,
     guarded_variable,
     inside,
     scoped_commands,
