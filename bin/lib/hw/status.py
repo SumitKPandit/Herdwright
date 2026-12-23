@@ -60,7 +60,7 @@ def history_paths():
 def token_index(refresh=False):
     """hw-history's index of every session's tokens. refresh: bring it up to date first (hw-history reads only the
     transcripts that changed since); `status`, `task show` and the watcher do that once per run or look, everything
-    else (STATUS.md on every DB write) reads it as it is, and builds it only when there is none yet."""
+    else reads it as it is, and builds it only when there is none yet."""
     global _token_index
     paths = history_paths()
     if not refresh and _token_index is None:
@@ -352,10 +352,10 @@ def question_parts(text):
 
 def render_digest(conn):
     """`status`: one line per open task (state, what it waits on, sessions as a count, the last event), what waits on
-    the user and the last few finished tasks. Every detail is in `status --full` and STATUS.md."""
+    the user and the last few finished tasks. Every detail is in `status --full`."""
     items = needs_input(conn)
     queued = waiting_for_a_slot(conn)
-    lines = [f"Herdwright status {now()} (one line per task; every session, plan and event: `status --full` or STATUS.md)"]
+    lines = [f"Herdwright status {now()} (one line per task; every session, plan and event: `status --full`)"]
     lines += ["Waiting on you:", *([f"  {line}" for line in needs_lines(items)] or ["  nothing"])]
     for header, states in TASK_GROUPS:
         rows = conn.execute(f"SELECT * FROM tasks WHERE status IN ({','.join('?' * len(states))}) ORDER BY id", states).fetchall()
@@ -619,9 +619,8 @@ def plan_awaits_approval(conn, tid):
     return hwlib.plan_recorded(conn, tid, plans[0], "plan-check") and not hwlib.plan_recorded(conn, tid, plans[0], "plan-approve")
 
 
-def write_status(conn):
-    if holds_lock():  # read-only sessions never write
-        STATUS_PATH.write_text(render_status(conn))
+def notify_waiting(conn):
+    if holds_lock():  # read-only sessions never notify
         notify_new(conn)
 
 

@@ -93,7 +93,7 @@ class Record(LoopCase):
         self.assertEqual(self.w.events("created"), ["Add a greeting"])
         self.assertIn("Add a greeting", self.w.hw("task", "list").stdout)
         self.assertIn("Add a greeting", self.w.hw("task", "show", f"T{tid}").stdout)
-        self.assertIn("Add a greeting", (self.w.profile / "STATUS.md").read_text())
+        self.assertIn("Add a greeting", self.w.hw("status", "--full").stdout)
 
 
 class Brief(LoopCase):

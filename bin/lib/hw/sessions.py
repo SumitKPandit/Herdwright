@@ -192,7 +192,7 @@ def cmd_plan(args):
         plan_shown(conn, tid, repo)
     else:
         die(PLAN_USAGE)
-    write_status(conn)
+    notify_waiting(conn)
 
 
 def plan_arguments(args):
@@ -355,7 +355,7 @@ def cmd_relay(args):
         if waits_for_slot:
             left.append(f"S{sid}: every slot is taken, so the answers to {ids} are held; the watcher gives them when a slot frees")
         conn.commit()
-        write_status(conn)
+        notify_waiting(conn)
         if gone:
             left.append(replace_gone(conn, s))
     print("\n".join(["recorded " + ", ".join(recorded), *left]))
@@ -559,7 +559,7 @@ def cmd_session(args):
     else:
         die(f"unknown session subcommand {sub}")
     conn.commit()
-    write_status(conn)
+    notify_waiting(conn)
 
 
 def cmd_queue(args):
@@ -724,7 +724,7 @@ def cmd_close(args):
         conn.execute("UPDATE sessions SET status='closed', updated_at=? WHERE id=?", (now(), s["id"]))
         log_event(conn, s["task_id"], "close", f"S{s['id']} external session untracked (left running)")
         conn.commit()
-        write_status(conn)
+        notify_waiting(conn)
         print(f"untracked S{s['id']} (external session left running)")
         return
     if s["hat"] and s["status"] == "finished" and not hwlib.finish_ran(conn, s["id"]) and "force-unfinished" not in args:
@@ -765,7 +765,7 @@ def cmd_close(args):
     log_event(conn, s["task_id"], "close", f"S{s['id']} {s['agent']} closed" + "".join(f"; {r}" for r in report))
     touch_task(conn, s["task_id"])
     conn.commit()
-    write_status(conn)
+    notify_waiting(conn)
     print(f"closed S{s['id']}")
     for r in report:
         print(f"  {r}")
@@ -810,7 +810,7 @@ def cmd_adopt(args):
     conn.execute("UPDATE tasks SET status='active' WHERE id=? AND status='intake'", (tid,))
     touch_task(conn, tid)
     conn.commit()
-    write_status(conn)
+    notify_waiting(conn)
     print(f"S{sid}")
 
 

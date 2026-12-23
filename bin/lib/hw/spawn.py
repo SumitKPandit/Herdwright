@@ -466,7 +466,7 @@ def cmd_spawn(args):
     conn.commit()
     if spawning:
         spawning.close()
-    write_status(conn)
+    notify_waiting(conn)
     if failure:
         die(
             f"S{sid}: {failure}"

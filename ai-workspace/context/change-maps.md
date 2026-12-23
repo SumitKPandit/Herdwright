@@ -353,9 +353,9 @@ the one item never notified. A worker's question (one
 with a session) is left off for `QUESTION_HOLD_MINUTES`, so whatever must not quote it early reads the list, never the
 `questions` table. An open task with no running session says "waiting", with the reason taken from the list or the slot
 queue or a held answer (`waiting_for_a_slot`, read once per render: the queue's query scans the event history, so
-never call it per task; `waiting_note`). `start` caps every kind but questions (`render_brief`). Each item new to the list is notified once (`notify_new`, on every `write_status` and watcher
+never call it per task; `waiting_note`). `start` caps every kind but questions (`render_brief`). Each item new to the list is notified once (`notify_new`, on every `notify_waiting` and watcher
 look): the `notified` table holds it while it stays listed, keyed `Q<n>` or `T<n> <kind>`, and it is committed before
-herdr is called, so one herdr does not show is not retried. A command that changes the list calls `write_status`.
+herdr is called, so one herdr does not show is not retried. A command that changes the list calls `notify_waiting`.
 Lives in: `bin/lib/hw/status.py: needs_input, login_expired_items, notify_new`; `bin/lib/hw/watch.py: login_check`; `bin/lib/hwrunner.py: notify`. The list is read by `render_digest`, `render_status`,
 `board_data`, `bin/lib/hw/doctor.py: render_brief` and `bin/lib/hw/tasks.py: cmd_next`; `plan_awaits_approval`; `waiting_note`;
 `bin/lib/hwlib.py: plan_recorded` — a plan's check or approval since it was written, shared with `build_wait_problem`.

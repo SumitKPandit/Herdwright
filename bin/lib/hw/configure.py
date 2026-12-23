@@ -395,7 +395,7 @@ def cmd_help(args):
                                      refused if a file changed since the proposal, for a stale item (rewrite
                                      it by hand) and for two items that drop every copy of a line
   status [--full | --brief]          one line per open task and the open questions' first lines; --full: every
-                                     session, plan and event (as STATUS.md, which the lock holder regenerates);
+                                     session, plan and event;
                                      --brief: only what needs attention
   repo add <name> path=<git repo> base=<branch>
                                      record a repo a task names (config/projects.json); the first one puts

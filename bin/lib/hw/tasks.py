@@ -119,7 +119,7 @@ def cmd_task(args):
     else:
         die(f"unknown task subcommand {sub}")
     conn.commit()
-    write_status(conn)
+    notify_waiting(conn)
 
 
 READY_EYES = 3  # the two or three lines most worth the user's eyes (T375, P1/P2)
@@ -304,7 +304,7 @@ def cmd_log(args):
     if tid:
         touch_task(conn, tid)
     conn.commit()
-    write_status(conn)
+    notify_waiting(conn)
 
 
 def add_question(conn, tid, sid, text):
@@ -425,7 +425,7 @@ def cmd_q(args):
     else:
         die(f"unknown q subcommand {sub}")
     conn.commit()
-    write_status(conn)
+    notify_waiting(conn)
 
 
 def slugify(s, n=40):

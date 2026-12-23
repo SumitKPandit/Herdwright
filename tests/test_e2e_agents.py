@@ -256,7 +256,6 @@ class Paths(Placeholders, LoopCase):
                 "profile": "{profile}",
                 "profile_exists": True,
                 "db": "{profile}/db/hw.db",
-                "status": "{profile}/STATUS.md",
                 "projects": "{profile}/config/projects.json",
                 "briefs": "{profile}/briefs",
                 "claude": "{profile}/config/claude.json",

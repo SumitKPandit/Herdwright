@@ -631,18 +631,25 @@ class HwTests(unittest.TestCase):
         row = conn.execute("SELECT s.pr_url, t.status FROM sessions s JOIN tasks t ON t.id=s.task_id").fetchone()
         self.assertEqual(tuple(row), ("https://github.com/o/r/pull/10", "active"))
 
-    def test_status_file_is_written_only_by_the_lock_holder(self):
+    def test_only_the_lock_holder_notifies(self):
         conn = self.session()
         self.ask(conn, "Post it?")
         with patch.object(self.z, "holds_lock", return_value=False), patch.object(self.z, "live_agents", return_value={}):
             with patch.object(self.z.hwrunner, "notify") as notify:
-                self.z.cmd_status([])
-                self.z.write_status(conn)
-        self.assertFalse(self.z.STATUS_PATH.exists())
+                self.z.notify_waiting(conn)
         notify.assert_not_called()
+
+    def test_no_command_writes_a_status_file(self):
+        self.session()
         with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "live_agents", return_value={}):
-            self.z.cmd_status([])
-        self.assertIn("### T1 · no-ticket · QA", self.z.STATUS_PATH.read_text())
+            with patch.object(self.z, "require_lock"), patch.object(self.z.hwrunner, "notify") as notify:
+                self.z.cmd_task(["add", "title=Another task"])
+                self.z.cmd_q(["add", "-", "Post it?"])
+                self.z.cmd_status([])
+                self.z.cmd_status(["--full"])
+        self.assertFalse((self.root / "STATUS.md").exists())
+        self.assertIn("Post it?", self.output.getvalue())
+        notify.assert_called_once()
 
     def test_start_digest_shows_only_a_questions_first_line(self):
         conn = self.session()
@@ -1089,7 +1096,7 @@ class HwTests(unittest.TestCase):
         self.assertEqual(len(self.z.spend_rows(conn)), 1)  # external sessions aren't ours to account
 
     def close_again(self, *outputs):
-        """S1 recorded once per output figure (None: unreadable), as a repeat close does; returns STATUS.md's text."""
+        """S1 recorded once per output figure (None: unreadable), as a repeat close does; returns `status --full`'s text."""
         conn = self.session()
         s = conn.execute("SELECT * FROM sessions").fetchone()
         for output in outputs:

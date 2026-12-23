@@ -46,7 +46,7 @@ The no-assumption rule applies in full: write down only what the user said or wh
    - `bin/hw name --set "<name>"` when the user chose a name for the assistant.
    - `bin/hw configure --model … --effort … --max-sessions …` only for what the user asked for (see step 2).
    - `bin/hw lock acquire` (this session becomes the profile's one active Herdwright), then `bin/hw status`
-     creates the task DB and `profile/STATUS.md`.
+     creates the task DB.
 
 4. **Connect and verify every account** the user named. Never store a secret in the repo.
    - Claude Code, by starting a session the way workers will run it: `cd /tmp && claude -p "Reply OK"` (it uses a

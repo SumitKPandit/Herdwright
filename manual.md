@@ -52,8 +52,8 @@ the user who took over.
 
 ## Tools
 
-- `bin/hw help` lists commands. DB `profile/db/hw.db`,
-  `profile/STATUS.md` regenerated on every write; `status` prints one line per task, `--full` the detail.
+- `bin/hw help` lists commands. DB `profile/db/hw.db`;
+  `status` prints one line per task, `--full` the detail.
 - Helpers (each has `--help`): `hw-pr`, `hw-crew`, `hw-plan`, `hw-guard`, `hw-core-sync`, `hw-pretool`,
   `hw-setup`, `hw-history`; for workers `hw-checks`, `hw-review`, `hw-qa`.
   Worker hats (plan, build, review, QA, analyst): `hw-employee` (skills, `finish`), `hw-deny`.

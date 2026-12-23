@@ -5,7 +5,6 @@ DB_PATH = PROFILE_DIR / "db" / "hw.db"
 DB_WAIT_SECONDS = 10  # how long a command waits for another process writing the database
 DB_COPIES_PATH = hwlib.db_copies_path(DB_PATH)  # the daily copies
 DB_COPIES = 7  # how many daily copies are kept (T536)
-STATUS_PATH = PROFILE_DIR / "STATUS.md"
 PROJECTS_PATH = PROFILE_DIR / "config" / "projects.json"
 CORE_WORKER_RULES = HW_HOME / "templates" / "worker-rules.md"
 PROFILE_RULES = PROFILE_DIR / "rules.md"
@@ -40,7 +39,7 @@ COORDINATOR_ENV = "HW_COORDINATOR"
 TASK_STATES = ["intake", "active", "waiting_user", "in_review", "pr_open", "parked", "done", "cancelled"]
 SESSION_STATES = ["running", "waiting_user", "finished", "failed", "closed"]  # failed: never briefed (start checks)
 OPEN_TASK_STATES = ["intake", "active", "waiting_user", "in_review", "pr_open", "parked"]
-# How STATUS.md groups the open tasks; finished ones (done, cancelled) follow separately.
+# How `status` groups the open tasks; finished ones (done, cancelled) follow separately.
 TASK_GROUPS = [("In progress", ["active", "waiting_user", "in_review"]), ("PR open", ["pr_open"]), ("Not started / parked", ["intake", "parked"])]
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (

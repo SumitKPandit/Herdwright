@@ -92,7 +92,6 @@ def cmd_paths(args):
                 "profile": str(PROFILE_DIR),
                 "profile_exists": (PROFILE_DIR / "profile.md").exists(),
                 "db": str(DB_PATH),
-                "status": str(STATUS_PATH),
                 "projects": str(PROJECTS_PATH),
                 "briefs": str(PROFILE_DIR / "briefs"),
                 hwagents.DEFAULT.KEY: str(MODEL_CONFIG[hwagents.DEFAULT.KEY][0]),
@@ -156,18 +155,15 @@ def awaiting_note(plans):
 
 
 def cmd_status(args):
-    """status [--full | --brief]: the digest (render_digest), every detail (--full, as STATUS.md) or only what needs
-    attention (--brief, as `start`). The lock holder rewrites STATUS.md with the detail either way."""
+    """status [--full | --brief]: the digest (render_digest), every detail (--full) or only what needs attention
+    (--brief, as `start`)."""
     conn = db()
     if "--brief" in args:
         print("\n".join(render_brief(conn)))
         return
     full = "--full" in args
     token_index(refresh=True)
-    text = render_status(conn) if full or holds_lock() else None
-    if holds_lock():
-        STATUS_PATH.write_text(text)
-    print(text if full else render_digest(conn))
+    print(render_status(conn) if full else render_digest(conn))
 
 
 def script_findings(label, script, *args, limit=6):

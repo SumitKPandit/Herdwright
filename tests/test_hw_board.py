@@ -554,7 +554,7 @@ class HoldTests(ListsCase):
     def notified(self):
         with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "live_agents", return_value={}):
             with patch.object(self.z.hwrunner, "notify") as notify:
-                self.z.write_status(self.conn)
+                self.z.notify_waiting(self.conn)
         return notify.call_count
 
     def test_a_new_worker_question_notifies_only_after_two_minutes(self):
@@ -650,15 +650,15 @@ class NotifyTests(ListsCase):
         with patch.dict(os.environ, {"PATH": str(self.root / "no-bin")}), patch.object(self.z, "require_lock"):
             with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z.hwrunner, "notify", self.z.hwrunner.real_notify):
                 self.z.cmd_q(["add", "-", "Post it?"])
-        self.assertIn("Post it?", self.z.STATUS_PATH.read_text())
+        self.assertIn("Post it?", self.z.render_status(self.conn, live={}))
 
     def write(self):
-        """A command of the lock holder writes the status: the notifications it sent, as herdr was asked."""
+        """A command of the lock holder changes what waits: the notifications it sent, as herdr was asked."""
         sent = []
         herdr = lambda cmd, **options: sent.append(cmd) or hwlib.Result(0, "", "")  # noqa: E731
         with patch.object(self.z, "holds_lock", return_value=True), patch.object(self.z, "live_agents", return_value={}):
             with patch.object(self.z.hwrunner, "notify", self.z.hwrunner.real_notify), patch.object(hwlib, "run_bounded", herdr):
-                self.z.write_status(self.conn)
+                self.z.notify_waiting(self.conn)
         return sent
 
     def test_each_new_item_notifies_once(self):

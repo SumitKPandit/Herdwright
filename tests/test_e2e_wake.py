@@ -222,11 +222,9 @@ class WhoIsWoken(DaemonCase):
         self.assertIn("Q1: Red or blue?", self.prompted(r"S1 T1 build-t1 · report: HW:QUESTION"))
         self.assertEqual(self.w.rows("SELECT session_id, status FROM questions"), [{"session_id": int(s["session"].lstrip("S")), "status": "open"}])
         self.assertEqual(self.w.session(s["session"])["status"], "waiting_user")
-        waiting = lambda: (self.w.profile / "STATUS.md").read_text().split("## In progress")[0]  # noqa: E731
-        self.w.hw("status")
+        waiting = lambda: self.w.hw("status", "--full").stdout.split("## In progress")[0]  # noqa: E731
         self.assertNotIn("Red or blue?", waiting())  # held two minutes: the coordinator may answer it itself
         self.w.age_questions()
-        self.w.hw("status")
         self.assertIn("Red or blue?", waiting())  # waiting on the user
 
     def test_a_plan_review_qa_or_analyst_done_wakes_as_before(self):

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """hw — Herdwright's task tracker and herdr session driver.
 
-Everything Herdwright knows about ongoing work lives in the user's profile: <profile>/db/hw.db (SQLite),
-and <profile>/STATUS.md is regenerated from it on every write. The profile is `profile/` in Herdwright's
+Everything Herdwright knows about ongoing work lives in the user's profile: <profile>/db/hw.db (SQLite).
+The profile is `profile/` in Herdwright's
 home, or $HW_PROFILE_DIR if set (e.g. a throwaway profile for testing).
 
 Concepts
