@@ -709,6 +709,13 @@ def own_scratch(s):
         return scratch
 
 
+def remove_worktree(repo, wt, force=False, check=True):
+    """`git worktree remove` of a landed worktree, or with `force` of any. git refuses one with untracked or changed
+    files: a landed one holds only cache leftovers and the plan's finish tick (landed_blockers), which go with it."""
+    forced = force or hwlib.cache_leftovers(wt) or hwlib.changes(wt)
+    return run(["git", "-C", str(repo), "worktree", "remove", *(["--force"] if forced else []), str(wt)], check=check)
+
+
 def cmd_close(args):
     """close <S|agent> [keep-worktree] [keep-scratch] [force] [force-unfinished] — stop the worker, close its herdr workspace,
     then remove its scratch folder and its worktree unless they hold unique work (the landed-work test; see
@@ -748,11 +755,7 @@ def cmd_close(args):
         close_workspace(s["workspace_id"])
     report = []
     if remove_wt:
-        repo_path = expand(project(s["repo"])["path"])
-        # git refuses a worktree with untracked or changed files: one that is landed holds only cache leftovers and the
-        # plan's finish tick, which go with it
-        forced = "force" in args or (not blockers and (hwlib.cache_leftovers(wt) or hwlib.changes(wt)))
-        run(["git", "-C", str(repo_path), "worktree", "remove", *(["--force"] if forced else []), str(wt)])
+        remove_worktree(expand(project(s["repo"])["path"]), wt, force="force" in args)
         report.append(f"removed worktree {wt}")
     elif not in_place and wt.exists():
         report.append(f"kept worktree {wt}")
@@ -807,9 +810,7 @@ def remove_landed_worktrees(conn):
     for wt, sessions in landed:
         if any(f"{folder}{os.sep}".startswith(f"{wt.lower()}{os.sep}") for folder in running):
             continue
-        forced = hwlib.cache_leftovers(wt) or hwlib.changes(wt)  # as `close`: only what is no work (landed_blockers)
-        repo = expand(repos[sessions[-1]["repo"]]["path"])
-        if run(["git", "-C", str(repo), "worktree", "remove", *(["--force"] if forced else []), wt], check=False).returncode:
+        if remove_worktree(expand(repos[sessions[-1]["repo"]]["path"]), wt, check=False).returncode:
             continue  # git's own refusal (a locked worktree): it stays
         for tid in sorted({s["task_id"] for s in sessions}):
             log_event(conn, tid, "close", f"removed worktree {sessions[-1]['worktree']}: its work is landed and the task finished; the branch stays")

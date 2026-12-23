@@ -408,7 +408,7 @@ def cmd_help(args):
                                      waits for the user's approval of its plan.
   name [--set <name> | --ask]        what the assistant is called (`assistant_name` in config/settings.json;
                                      "Herdwright" when it is not set); --ask (hw-setup) asks for it in a terminal
-  paths                              (Herdwright home, profile dir, DB/STATUS/config/briefs locations)
+  paths                              (Herdwright home, profile dir, DB/config/briefs locations)
   lock status | lock acquire [--take-over] | lock release
                                      one active Herdwright per profile; without the lock only
                                      status, list, show, paths and lock work
