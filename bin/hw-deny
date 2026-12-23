@@ -4,7 +4,8 @@
 Runs as a Claude Code hook (`--settings`; spawn writes the file). It acts only in a
 session that has HW_HAT in its environment; every other session passes untouched. It reads the hook
 JSON on stdin and, to deny, writes the reason to stderr and exits 2 (Claude Code blocks on that and shows the reason
-to the model). An unknown hat allows the call (no policy); any other internal error denies it (fails closed).
+to the model). An unknown hat allows the call (no policy); any other internal error, a hat file that cannot be read
+among them, denies it (fails closed).
 
 It denies, per the hat: edits matching `deny.edit` (`**` = nothing in the worktree), shell commands starting with a
 `deny.commands` prefix, shell writes (redirects, rm/mv/cp/tee..., sed -i) to a denied path, for a hat that may not edit
@@ -36,13 +37,10 @@ def main(argv=None):
     ap.add_argument("--explain", action="store_true", help="print the decision in words and exit 0")
     a = ap.parse_args(argv)
     hat = os.environ.get("HW_HAT")
-    if not hat:
-        return 0
+    if not hat or hat not in emp.hat_names():
+        return 0  # no hat, or an unknown one: no policy to enforce
     try:
         manifest = emp.load_manifest(hat)
-    except emp.HatError:
-        return 0  # an unknown hat has no policy to enforce
-    try:
         payload = json.load(sys.stdin)
         worktree = os.environ.get("HW_WORKTREE") or payload.get("cwd") or os.getcwd()
         reason = hwdeny.decide(payload, manifest, worktree, hwlib.PROFILE_DIR)

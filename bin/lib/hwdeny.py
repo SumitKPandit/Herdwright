@@ -297,20 +297,18 @@ def shell_problem(cmd, manifest, worktree, profile, cwd):
     """Reason to deny the shell command `cmd` to the hat `manifest` describes, or None. A hat that may not edit is
     held to the grammar the guards read (hwshell.GRAMMAR) and refused the rest. A hat that edits writes shell the
     grammar refuses all day (loops, arrays, here-documents), so its line is read as far as it can be (loose_tokens),
-    and one that cannot be read at all (an unclosed quote) passes."""
+    and only one that cannot be read at all (an unclosed quote) is refused."""
     read_only = "**" in manifest["deny"]["edit"]  # a hat that may not edit at all may not commit either
     try:
         cmds = hwshell.scoped_commands(hwshell.tokens(cmd) if read_only else hwshell.loose_tokens(cmd))
         return commands_problem(cmds, manifest, worktree, profile, cwd, read_only)
     except hwshell.Unparsed as e:
+        if not read_only:
+            return f"this command line cannot be read ({e}), so it is denied: write it plainly, or put it in a script file"
         return (
-            (
-                f"this command line is denied to a hat that does not edit: it cannot be checked. Refused here: {e}. The "
-                f"guard reads only plain command lines: {hwshell.GRAMMAR}. A longer check goes in a script file "
-                f"outside the worktree"
-            )
-            if read_only
-            else None
+            f"this command line is denied to a hat that does not edit: it cannot be checked. Refused here: {e}. The "
+            f"guard reads only plain command lines: {hwshell.GRAMMAR}. A longer check goes in a script file "
+            f"outside the worktree"
         )
 
 
@@ -330,7 +328,8 @@ def commands_problem(cmds, manifest, worktree, profile, cwd, read_only):
 
     def write_problem(targets, cwd):
         for t in targets:
-            if unresolved(t) or (cwd is None and not (Path(os.path.expanduser(t)).is_absolute())):
+            # a target the shell expands can only be a denied path for a hat that denies some
+            if (patterns and unresolved(t)) or (cwd is None and not (Path(os.path.expanduser(t)).is_absolute())):
                 return (
                     f"writing {t} cannot be checked (the shell expands it, or the directory is unknown: a `cd` is "
                     f"followed only as `cd <folder that is there> && ...` at the head of the line): use a literal absolute path"

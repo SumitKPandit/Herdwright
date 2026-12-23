@@ -532,13 +532,12 @@ class DecideTests(unittest.TestCase):
             self.assertIn("denied", self.bash("review", command) or "", command)
 
     def test_a_hat_that_edits_is_not_held_to_the_grammar(self):
-        """It writes such shell all day: its line is read as far as it can be, and one that cannot be read passes."""
+        """It writes such shell all day: its line is read as far as it can be."""
         for command in (
             "echo `date`",
             "a=(1 2); echo ${a[@]}",
             "diff <(ls) <(ls src)",
             "echo $'x'",
-            "echo 'unbalanced",
             "for f in a b; do echo $f; done",
             "cat <<EOF > src/a.py\nx\nEOF",
             "eval ls",
@@ -553,9 +552,19 @@ class DecideTests(unittest.TestCase):
 
     def test_targets_the_shell_would_expand_cannot_be_checked(self):
         for command in ("touch $D/x", "echo hi > `pwd`/x", "touch ~root/x"):
-            self.assertIn("cannot be checked", self.bash("build", command), command)
+            self.assertIn("cannot be checked", self.bash("loose", command), command)
         self.assertIsNone(self.bash("build", "echo $HOME > src/a.txt"))  # only the target matters
         self.assertIsNone(self.bash("build", "touch ~/x"))
+
+    def test_a_hat_that_denies_no_path_may_write_where_the_shell_expands(self):
+        for command in ("touch $OUT/x", "echo hi > `pwd`/x", 'mkdir -p "$S"'):
+            self.assertIsNone(self.bash("build", command), command)
+            self.assertIn("cannot be checked", self.bash("loose", command), command)
+        self.assertIn("cannot be checked", self.bash("build", "cd - && touch x"))  # an unknown directory is still refused
+
+    def test_a_hat_that_edits_is_refused_a_line_that_cannot_be_read(self):
+        for command in ("echo 'unbalanced", 'echo "a', "echo $(ls", "echo ${a"):
+            self.assertIn("cannot be read", self.bash("build", command), command)
 
     def test_a_cd_is_followed_only_as_cd_and_and_at_the_head_of_the_line_into_a_folder_that_is_there(self):
         """A `cd` may fail (a scratch folder not made yet), and the next command then runs in the worktree,
@@ -1172,6 +1181,16 @@ class HookScriptTests(unittest.TestCase):
         self.assertEqual(self.run_hook({"tool_name": "Bash", "tool_input": {"command": "gh pr comment 1"}}, env)[0], 0)
         with patch.dict(os.environ, {"HW_HAT": "review"}), patch.object(sys, "stdin", io.StringIO("{oops")), redirect_stderr(io.StringIO()):
             self.assertEqual(deny.main([]), 2)
+
+    def test_a_hat_file_that_cannot_be_parsed_denies(self):
+        call = {"tool_name": "Bash", "tool_input": {"command": "ls"}}
+        with tempfile.TemporaryDirectory() as hats, patch.object(emp, "HATS", Path(hats)):
+            Path(hats, "build").mkdir()
+            Path(hats, "build", "capabilities.json").write_text("{oops")
+            code, err = self.run_hook(call, {"HW_HAT": "build"})
+            self.assertEqual(code, 2)
+            self.assertIn("could not be checked", err)
+            self.assertEqual(self.run_hook(call, {"HW_HAT": "juggle"})[0], 0)
 
     def test_explain_prints_the_decision(self):
         env = {"HW_HAT": "review", "HW_WORKTREE": "/nonexistent-wt"}
