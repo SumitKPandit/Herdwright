@@ -178,12 +178,14 @@ def script_findings(label, script, *args, limit=6):
 def cmd_closed_work_check(args):
     """closed-work-check — the once-a-day look at the worktrees of closed sessions, which `start` no longer takes
     (T438): unlanded work found there becomes one wake event nobody has seen yet, so the watcher or the next `start`
-    shows it. An accepted finding stays quiet. `start` and the watcher start it (start_closed_work_check)."""
+    shows it. An accepted finding stays quiet. The landed worktrees of finished tasks are removed
+    (remove_landed_worktrees). `start` and the watcher start it (start_closed_work_check)."""
     found = script_findings(
         "closed sessions whose worktree holds unlanded work (all of them: `bin/hw-crew reconcile --only closed`)", "hw-crew", "reconcile", "--only", "closed"
     )
-    if found:
-        with contextlib.closing(db()) as conn, conn:  # not queue_add: that records an event as already shown
+    with contextlib.closing(db()) as conn, conn:  # not queue_add: that records an event as already shown
+        found += remove_landed_worktrees(conn)
+        if found:
             store_events(conn, ["\n".join(found)])
 
 

@@ -107,6 +107,11 @@ assistant, not a team server: one profile, one coordinator.
   work has landed. The plan's last line, which `hw-employee finish` ticks after the build's last commit, is no work: a
   merged worktree whose only uncommitted change is that tick is removed; any other change still keeps it.
   <!-- test: test_e2e_loop.py::Watch.test_a_done_without_qa_is_flagged; test_e2e_loop.py::Close.test_closing_refuses_unlanded_work; test_e2e_loop.py::Close.test_closing_removes_a_landed_worktree; test_hw.py::HwTests.test_close_removes_a_landed_worktree_whose_only_leftover_is_the_finish_tick -->
+- **A finished task leaves no work folder behind**: once a day, a worktree whose tasks are all done or cancelled, whose
+  sessions are all closed, whose work has landed and that no program runs in (`lsof`) is removed; its branch stays and
+  the task's log says so. A session Herdwright did not start keeps its folder. When the running programs cannot be
+  listed, nothing is removed and the coordinator is told why.
+  <!-- test: test_hw.py::HwTests.test_closed_work_check_removes_a_finished_landed_worktree_and_keeps_its_branch; test_hw.py::HwTests.test_closed_work_check_removes_a_worktree_left_with_only_caches_and_the_finish_tick; test_hw.py::HwTests.test_closed_work_check_keeps_unpushed_and_unsaved_worktrees; test_hw.py::HwTests.test_closed_work_check_keeps_a_worktree_a_program_runs_in; test_hw.py::HwTests.test_closed_work_check_keeps_worktrees_of_open_sessions_and_tasks; test_hw.py::HwTests.test_closed_work_check_removes_nothing_when_it_cannot_tell_what_runs -->
 - **The coordinator does not do the work itself**: a guard stops its edits and file-writing shell commands in your
   project repositories, and lets only git commands that read run there (`status`, `log`, `diff`, `show`, the listing
   forms of `branch` or `worktree`, ...): `commit`, `worktree add`, `branch <name>`, `fetch` and every other git command

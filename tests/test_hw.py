@@ -1361,6 +1361,93 @@ class HwTests(unittest.TestCase):
         git("commit", "-q", "--allow-empty", "-m", "more work", cwd=worktree)
         self.assertEqual(len(self.closed_work_check()), 1)
 
+    def finished_folders(self, *names):
+        """A project `r` with one worktree per name, each landed (its branch is pushed) and left by one closed session
+        of a done task of its own. Returns (connection, project folder, {name: worktree})."""
+        repo, origin = self.root / "repo", self.root / "origin.git"
+        repo.mkdir()
+        self.git(repo, "init", "-q", "-b", "main")
+        (repo / "a.txt").write_text("a")
+        self.git(repo, "add", "."), self.git(repo, "commit", "-qm", "init")
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        self.git(repo, "remote", "add", "origin", str(origin)), self.git(repo, "push", "-q", "origin", "main")
+        (self.root / "config").mkdir(exist_ok=True)
+        (self.root / "config" / "projects.json").write_text(json.dumps({"repos": {"r": {"path": str(repo), "dev_base": "main"}}}))
+        conn = self.z.db()
+        self.addCleanup(conn.close)
+        folders = {}
+        for name in names:
+            wt = folders[name] = self.root / "wt" / name
+            self.git(repo, "worktree", "add", "-q", "-b", f"feature/{name}", str(wt))
+            self.git(wt, "commit", "-q", "--allow-empty", "-m", "work"), self.git(wt, "push", "-q", "origin", f"feature/{name}")
+            task = conn.execute("INSERT INTO tasks(title,status,created_at,updated_at) VALUES (?,'done','now','now')", (name,)).lastrowid
+            conn.execute(
+                "INSERT INTO sessions(task_id,repo,base,branch,worktree,agent,status,created_at,updated_at) VALUES (?,'r','main',?,?,?,'closed','x','x')",
+                (task, f"feature/{name}", str(wt), name),
+            )
+        conn.commit()
+        return conn, repo, folders
+
+    def left(self, folders):
+        return sorted(name for name, wt in folders.items() if wt.exists())
+
+    def test_closed_work_check_removes_a_finished_landed_worktree_and_keeps_its_branch(self):
+        conn, repo, folders = self.finished_folders("done")
+        self.closed_work_check()
+        self.assertEqual(self.left(folders), [])
+        self.assertIn("feature/done", self.git(repo, "branch", "--list", "feature/done"))
+        self.assertIn(f"removed worktree {folders['done']}", conn.execute("SELECT group_concat(text) FROM events WHERE task_id=1").fetchone()[0])
+
+    def test_closed_work_check_removes_a_worktree_left_with_only_caches_and_the_finish_tick(self):
+        conn, repo, folders = self.finished_folders("leftovers")
+        wt = folders["leftovers"]
+        plan = wt / "plan.md"
+        plan.write_text("# P\n- [x] 1. Build. Done when: built ~5 min Evidence: x\n- [ ] Run hw-employee finish and report (HW:DONE)\n")
+        self.git(wt, "add", "."), self.git(wt, "commit", "-qm", "build"), self.git(wt, "push", "-q", "origin", "feature/leftovers")
+        self.z.hwlib.tick_step(plan, self.z.hwlib.finish_step(self.z.hwlib.read_steps(plan)))
+        (wt / "__pycache__").mkdir()
+        (wt / "__pycache__" / "a.cpython-314.pyc").write_text("cache")
+        self.closed_work_check()
+        self.assertEqual(self.left(folders), [])
+
+    def test_closed_work_check_keeps_unpushed_and_unsaved_worktrees(self):
+        conn, repo, folders = self.finished_folders("unpushed", "unsaved", "removable")
+        self.git(folders["unpushed"], "commit", "-q", "--allow-empty", "-m", "only here")
+        (folders["unsaved"] / "left.txt").write_text("work")
+        self.closed_work_check()
+        self.assertEqual(self.left(folders), ["unpushed", "unsaved"])
+
+    def test_closed_work_check_keeps_a_worktree_a_program_runs_in(self):
+        running = "running-\u00e9"  # `lsof` prints it escaped under the C locale
+        conn, repo, folders = self.finished_folders(running, "removable")
+        program = subprocess.Popen(["sleep", "60"], cwd=folders[running])
+        self.addCleanup(program.wait)
+        self.addCleanup(program.kill)
+        with patch.dict(os.environ, {"LC_ALL": "C"}):
+            self.closed_work_check()
+        self.assertEqual(self.left(folders), [running])
+
+    def test_closed_work_check_keeps_worktrees_of_open_sessions_and_tasks(self):
+        conn, repo, folders = self.finished_folders("open", "active", "external", "cancelled")
+        conn.execute("UPDATE sessions SET status='running' WHERE agent='open'")
+        conn.execute("UPDATE tasks SET status='active' WHERE title='active'")
+        conn.execute("UPDATE sessions SET external=1 WHERE agent='external'")
+        conn.execute("UPDATE tasks SET status='cancelled' WHERE title='cancelled'")
+        conn.commit()
+        self.closed_work_check()
+        self.assertEqual(self.left(folders), ["active", "external", "open"])
+
+    def test_closed_work_check_removes_nothing_when_it_cannot_tell_what_runs(self):
+        conn, repo, folders = self.finished_folders("done")
+        real = self.z.run
+        for code in (1, 0):  # lsof fails; lsof says nothing
+            with self.subTest(exit=code):
+                answer = subprocess.CompletedProcess([], code, "", "")
+                with patch.object(self.z, "run", side_effect=lambda cmd, **how: answer if cmd[0] == "lsof" else real(cmd, **how)):
+                    events = self.closed_work_check()
+                self.assertEqual(self.left(folders), ["done"])
+                self.assertIn("cannot tell what runs", events[-1]["text"])
+
     def test_closed_work_check_starts_once_a_day(self):
         day = datetime(2026, 12, 16, 9, 0)
         with patch.object(self.z, "datetime") as clock, patch.object(self.z.subprocess, "Popen") as started:

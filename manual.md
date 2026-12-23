@@ -108,6 +108,6 @@ Raise a problem at once with a proposed fix: expired auth (the exact login step)
 - Herdwright runs on the profile branch `profile/<name>`, never `main`, which holds core only. **A commit touches either core or
   `profile/`, never both.** After a core commit run `bin/hw-core-sync`. Commit format and remotes: `profile.md`. A blocked
   push: tell the user, never work around it.
-- Worktrees live under `worktree_root` in `profile/config/projects.json`. `bin/hw close` removes a landed worktree; never delete
+- Worktrees live under `worktree_root` in `profile/config/projects.json`. `bin/hw close` removes a landed worktree, and the daily check the one a finished task left; never delete
   an unlanded worktree without the user's OK, never pass `force` unasked. Never touch herdr panes Herdwright didn't create.
 

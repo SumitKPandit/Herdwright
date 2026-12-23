@@ -49,7 +49,8 @@ repeat), and flags a usage limit and wakes me once. Each event it prints is
    - when the DB and reality may disagree → `bin/hw-crew reconcile` (`bin/hw start` runs it for running, waiting and
      finished sessions only; closed sessions' worktrees are looked at once a day in the background, by
      `bin/hw closed-work-check`, and unlanded work found there arrives as one wake event, shown by the watcher or
-     the next `start`). A
+     the next `start`). The same
+     check removes the landed worktrees of finished tasks. A
      `closed-with-unlanded-work` finding the user has reviewed as deliberate → `bin/hw-crew accept <S> "<reason>"`
      (coordinator action; stays quiet until that worktree's unlanded state changes, then reports again);
      `bin/hw-crew unaccept <S>` reverses it.

@@ -381,7 +381,8 @@ def cmd_help(args):
   ack <E-id>... | ack --all          retire handled watcher events (Claude Code: the Stop hook retires those a turn
                                      read); un-acked ones are shown again (up to 3 times) and always by `start`
   closed-work-check                  the once-a-day look at closed sessions' worktrees (`start` and the watcher start
-                                     it in the background): unlanded work found there becomes one wake event
+                                     it in the background): unlanded work found there becomes one wake event, and the
+                                     landed worktrees of finished tasks are removed (their branches stay)
   watch [interval-seconds] [--once | --daemon | --keep]
                                      run under Monitor, or `watch --once` as a background shell: exits after the first
                                      event(s). --daemon: long-lived, wakes the coordinator for each event. --keep

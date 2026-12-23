@@ -771,6 +771,52 @@ def cmd_close(args):
         print(f"  {r}")
 
 
+def running_folders():
+    """(the working folders of the programs that run, in lower case as the disk may not tell the cases apart, None), or
+    (None, why they cannot be listed)."""
+    try:
+        r = run(["lsof", "-a", "-d", "cwd", "-Fn"], check=False)
+    except OSError as e:
+        return None, str(e)
+    # lsof prints a byte it cannot show as \x.., \t or \\
+    raw = [line[1:].encode("utf-8", "surrogateescape") for line in r.stdout.splitlines() if line.startswith("n")]
+    folders = [name.decode("unicode_escape").encode("latin-1").decode("utf-8", "surrogateescape").lower() for name in raw]
+    return (folders, None) if folders and not r.returncode else (None, f"`lsof` exited {r.returncode} and listed {len(folders)} folders")
+
+
+def remove_landed_worktrees(conn):
+    """Remove each worktree that is done with: every session on it closed and Herdwright's own, their tasks done or
+    cancelled, their work landed (landed_blockers) and no program running in it. The branch stays. Returns the lines to
+    wake Herdwright with: one when what runs cannot be listed, and then nothing is removed."""
+    repos = projects()["repos"] if PROJECTS_PATH.exists() else {}
+    folders = {}
+    for s in conn.execute("SELECT s.*, t.status AS task_status FROM sessions s JOIN tasks t ON t.id = s.task_id ORDER BY s.id").fetchall():
+        folders.setdefault(os.path.realpath(s["worktree"]), []).append(s)
+    landed = [
+        (wt, sessions)
+        for wt, sessions in folders.items()
+        if Path(wt, ".git").is_file()  # a linked worktree: never a project's own checkout or a plain folder
+        and all(s["status"] == "closed" and not s["external"] and s["task_status"] in ("done", "cancelled") for s in sessions)
+        and all(s["repo"] in repos and repos[s["repo"]].get("worktrees") is not False and not landed_blockers(conn, s) for s in sessions)
+    ]
+    if not landed:
+        return []
+    running, why = running_folders()
+    if running is None:
+        return [f"kept {len(landed)} finished, landed worktree(s): cannot tell what runs in them ({why}); tried again tomorrow"]
+    for wt, sessions in landed:
+        if any(f"{folder}{os.sep}".startswith(f"{wt.lower()}{os.sep}") for folder in running):
+            continue
+        forced = hwlib.cache_leftovers(wt) or hwlib.changes(wt)  # as `close`: only what is no work (landed_blockers)
+        repo = expand(repos[sessions[-1]["repo"]]["path"])
+        if run(["git", "-C", str(repo), "worktree", "remove", *(["--force"] if forced else []), wt], check=False).returncode:
+            continue  # git's own refusal (a locked worktree): it stays
+        for tid in sorted({s["task_id"] for s in sessions}):
+            log_event(conn, tid, "close", f"removed worktree {sessions[-1]['worktree']}: its work is landed and the task finished; the branch stays")
+        conn.commit()  # before the next removal, which can take long
+    return []
+
+
 def cmd_adopt(args):
     """adopt <pane-id> <task-id> [repo=] — track an agent session Herdwright didn't start. Never closed by Herdwright."""
     if len(args) < 2:
