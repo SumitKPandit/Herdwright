@@ -328,9 +328,25 @@ def loose_tokens(cmd):
     """The words (Word) and operators (str) of any command line, read as far as it can be, for a hat that edits: a
     backslash-newline joins two lines, a newline ends a command, a `#` at the start of a word begins a comment, a
     here-document's body is skipped, `a{b,c}` is two words, `$( ... )` is read as commands of its own (Word.subs),
-    and a backquoted command, `<( )`, `$'...'` and an array are taken as plain text. Only an unclosed quote, `$(` or
+    `$'...'` is read with its escapes, and a backquoted command, `<( )` and an array are taken as plain text. Only an unclosed quote, `$(` or
     `${` raises Unparsed."""
     return _lex(cmd, 0, False)[0]
+
+
+_ESCAPED = re.compile(r"\\(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3})|(.))", re.S)
+_ESCAPES = dict(zip("abefnrtv", "\a\b\x1b\f\n\r\t\v"))
+
+
+def _unescaped(text):
+    """The text between the quotes of a `$'...'`, its backslash escapes read."""
+
+    def char(m):
+        if m[5]:
+            return _ESCAPES.get(m[5], m[5])
+        code = int(m[4], 8) if m[4] else int(m[1] or m[2] or m[3], 16)
+        return chr(code) if code < 0x110000 else m[0]
+
+    return _ESCAPED.sub(char, text)
 
 
 def _closing(s, i, opener, closer):
@@ -415,7 +431,13 @@ def _lex(s, i, closing):
                 end += 1
             add(s[i:end], True)
             i = end
-        elif nxt in ("'", '"') and not quoted:  # `$'...'`
+        elif nxt == "'" and not quoted:
+            m = re.compile(r"((?:[^'\\]|\\.)*)'", re.S).match(s, i + 2)
+            if not m:
+                raise Unparsed("an unclosed single quote")
+            add(_unescaped(m[1]), True)
+            i = m.end()
+        elif nxt == '"' and not quoted:  # `$"..."`: the quoted text follows
             i += 1
         else:
             add("$", True)

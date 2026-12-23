@@ -214,6 +214,8 @@ class WordTests(unittest.TestCase):
             ("a <(b)", ["a", "<", "(", "b", ")"]),
             ("a=(b c)", ["a=", "(", "b", "c", ")"]),
             ("a $'b'", ["a", "b"]),
+            (r"echo $'it\'s done'", ["echo", "it's done"]),
+            (r"echo $'\x2eh\056\u002e\\n'", ["echo", ".h..\\n"]),
             ("a >! b", ["a", ">", "!", "b"]),
             ("a <<EOF\nb", ["a", ";"]),
             ("a <<EOF\n$(b)\nEOF", ["a", ";"]),
