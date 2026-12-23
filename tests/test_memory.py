@@ -23,7 +23,6 @@ import test_hw_coordinator
 from test_hw_coordinator import CoordinatorCase
 
 import hwopencode  # noqa: E402  (bin/lib is on sys.path once test_hw_coordinator is loaded)
-import hwuse  # noqa: E402
 
 
 def transcript(path, *replies):
@@ -61,138 +60,6 @@ class MemoryCase(CoordinatorCase):
         """`bin/hw memory fold <path>` with the model's answer stubbed."""
         with patch.object(self.z, "fold_model", return_value=json.dumps(answer)):
             self.z.cmd_memory(["fold", str(path)])
-
-
-class ForgettingTests(MemoryCase):
-    """T481: a topic unused for MEMORY_FORGET_AFTER_FOLDS folds leaves the start index and is condensed once; it stays
-    in its file and in `memory search`. The tests use a small number of folds."""
-
-    AFTER = 3
-
-    def setUp(self):
-        super().setUp()
-        self.enterContext(patch.object(self.z, "MEMORY_FORGET_AFTER_FOLDS", self.AFTER, create=True))
-        self.record = hwuse.UseRecord(self.profile / ".cache" / "memory-use.db")
-        self.sessions = 0
-
-    def topic(self, slug, entries=1, text="a note"):
-        """A topic file as an earlier version of memory wrote it (no fold, so nothing is counted for it)."""
-        self.long.mkdir(exist_ok=True)
-        body = "".join(f"\n## 2026-01-0{n + 1}\n{text} {n}\n" for n in range(entries))
-        (self.long / f"{slug}.md").write_text(f"# Title of {slug}\n{body}")
-
-    def fold_on(self, slug="busy", times=1):
-        """`times` folds that write only to topic `slug`."""
-        self.short.mkdir(parents=True, exist_ok=True)
-        for _ in range(times):
-            self.sessions += 1
-            (path := self.short / f"s{self.sessions}.md").write_text("## User\nx\n")
-            self.fold(path, {"topics": [{"slug": slug, "title": slug, "text": "t"}]})
-
-    def command(self, *args):
-        self.output.seek(0)
-        self.output.truncate(0)
-        self.z.cmd_memory(list(args))
-        return self.output.getvalue()
-
-    def indexed(self):
-        return (self.long / "index.md").read_text()
-
-    def test_show_counts_as_use(self):
-        self.fold_on("kept")
-        self.fold_on(times=self.AFTER - 1)
-        self.command("show", "kept")
-        self.fold_on()
-        self.assertIn("- kept:", self.indexed())
-
-    def test_search_counts_only_the_topics_it_lists(self):
-        self.fold_on("listed")
-        self.fold_on("other")
-        self.fold_on(times=self.AFTER - 1)
-        self.topic("listed", text="staging access")
-        self.topic("other", text="release train")
-        self.assertIn("listed:", self.command("search", "staging"))
-        self.assertEqual(self.record.idle_folds("listed"), 0)
-        self.assertGreaterEqual(self.record.idle_folds("other"), self.AFTER - 1)
-
-    def test_a_fold_that_writes_a_topic_counts_as_use(self):
-        self.fold_on("a")
-        self.fold_on(times=self.AFTER - 1)
-        self.fold_on("a")
-        self.assertEqual(self.record.idle_folds("a"), 0)
-
-    def test_counting_never_asks_the_model(self):
-        self.topic("a", text="staging")
-        with patch.object(self.z, "ask_model", side_effect=AssertionError), patch.object(self.z, "fold_model", side_effect=AssertionError):
-            self.command("show", "a")
-            self.assertIn("a:", self.command("search", "staging"))
-
-    def test_a_topic_unused_for_many_folds_leaves_the_start_index(self):
-        for slug in ("read", "never-a", "never-b"):
-            self.fold_on(slug)
-        self.fold_on(times=1)
-        self.command("show", "read")
-        self.fold_on(times=self.AFTER - 1)
-        index = self.indexed()
-        self.assertIn("- read:", index)
-        self.assertNotIn("never-a", index)
-        self.assertNotIn("never-b", index)
-
-    def test_a_forgotten_topic_is_still_searchable(self):
-        self.topic("pen-test-email", text="staging access")
-        self.fold_on(times=self.AFTER + 1)
-        self.assertNotIn("pen-test-email", self.indexed())
-        self.assertIn("pen-test-email:", self.command("search", "staging"))
-        self.assertIn("staging access", self.command("show", "pen-test-email"))  # in full, or as its summary once condensed
-        self.assertTrue((self.long / "pen-test-email.md").exists())
-
-    def test_a_used_topic_comes_back_to_the_start_index(self):
-        self.fold_on("gone")
-        self.fold_on(times=self.AFTER)
-        self.assertNotIn("- gone:", self.indexed())
-        self.command("show", "gone")
-        self.fold_on()
-        self.assertIn("- gone:", self.indexed())
-
-    def test_a_forgotten_topic_is_condensed_once(self):
-        self.topic("old", entries=4)
-        self.fold_on(times=self.AFTER + 1)  # a topic memory has no record of yet starts counting at the first fold
-        text = (self.long / "old.md").read_text()
-        self.assertEqual(text.count("\n## "), 1)
-        self.assertIn("Summary of what was said: staging access.", text)
-        self.assertEqual(self.z.condense_model.call_count, 1)
-        self.fold_on()
-        self.assertEqual(self.z.condense_model.call_count, 1)
-
-    def test_start_says_how_many_topics_were_left_out_for_being_unused(self):
-        self.topic("old")
-        self.fold_on(times=self.AFTER + 1)
-        self.start(env=self.CLAUDE, hook=[])
-        self.assertIn(
-            f"memory: 1 topic(s) unused for {self.AFTER} folds are not in the start index (still found with `bin/hw memory search <words>`)",
-            self.output.getvalue(),
-        )
-
-    def test_counts_survive_a_fold(self):
-        self.fold_on("read")
-        self.fold_on("idle")
-        self.fold_on(times=2)
-        self.command("show", "read")
-        self.fold_on()
-        self.assertEqual(self.record.idle_folds("read"), 1)
-        self.assertEqual(self.record.idle_folds("idle"), 3)
-
-    def test_without_a_record_nothing_is_forgotten(self):
-        for n in range(5):
-            self.topic(f"old-{n}")
-        self.fold_on(times=self.AFTER - 1)
-        self.assertEqual(self.indexed().count("\n- old-"), 5)
-
-    def test_the_use_record_lives_in_the_cache(self):
-        self.fold_on("a")
-        self.command("show", "a")
-        self.assertTrue((self.profile / ".cache" / "memory-use.db").exists())
-        self.assertEqual([p.name for p in self.long.rglob("*") if p.suffix not in (".md", "")], [])
 
 
 class CaptureTests(MemoryCase):
@@ -255,6 +122,15 @@ class FoldTests(MemoryCase):
         for n in range(40):
             self.assertIn(f"- topic-{n}: Title {n}\n", ask.call_args.args[0])
 
+    def test_a_long_unused_topic_is_kept_whole(self):
+        self.long.mkdir()
+        (old := self.long / "old.md").write_text("# Old\n" + "".join(f"\n## 2026-01-0{n}\nentry{n} {'word ' * 600}\n" for n in range(1, 5)))
+        before = old.read_bytes()
+        for _ in range(11):  # as many folds as made a topic forgotten, and one more
+            self.fold(self.previous(), {"topics": [{"slug": "busy", "title": "Busy", "text": "t"}]})
+        self.assertEqual(old.read_bytes(), before)
+        self.assertIn("- old: Old\n", (self.long / "index.md").read_text())
+
     def test_this_sessions_own_file_is_not_folded(self):
         self.short.mkdir(parents=True)
         (self.short / "c1.md").write_text("## User\nhi\n")
@@ -268,16 +144,6 @@ class FoldTests(MemoryCase):
         with patch.object(self.z, "write_lessons", side_effect=OSError("disk full")), self.assertRaises(SystemExit):
             self.fold(path, self.ANSWER)
         self.assertTrue(path.exists())
-
-    def test_a_failed_fold_leaves_no_trace_in_the_use_record(self):
-        path = self.previous()
-        record = hwuse.UseRecord(self.profile / ".cache" / "memory-use.db")
-        record.mark_used(["pen-test-email"])
-        with patch.object(self.z, "write_knowledge", side_effect=OSError("disk full")), self.assertRaises(SystemExit):
-            self.fold(path, self.ANSWER)
-        self.assertEqual(record.idle_folds("pen-test-email"), 0)
-        record.count_fold()
-        self.assertEqual(record.idle_folds("pen-test-email"), 1)  # the failed fold counted nothing
 
     def test_no_previous_memory_means_start_says_nothing_about_it(self):
         with patch.object(self.z, "fold_in_background") as folds:

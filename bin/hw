@@ -59,7 +59,6 @@ import hwpr  # noqa: E402
 import hwrunner  # noqa: E402
 import hwtidy  # noqa: E402
 import hwtranscript  # noqa: E402
-import hwuse  # noqa: E402
 
 # The code lives in parts under bin/lib/hw/, run here in this order inside this one namespace, as if written in this
 # file: a part uses any name another defines, and a test that patches a name on the loaded `hw` reaches every part.

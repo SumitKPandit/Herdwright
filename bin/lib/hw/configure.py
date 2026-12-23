@@ -234,16 +234,10 @@ def cmd_start(args, from_hook=False):
                 fold_in_background(path)
             notes.append(f"memory: folding {len(folds)} earlier session(s)' conversation into {long_memory_dir()} in the background")
         if long_memory_dir().exists():
-            left_out, unused = write_index()
-            if left_out:
+            if left_out := write_index():
                 notes.append(
                     f"memory: {left_out} older topics are not in the start index (it holds the newest, at most {MEMORY_INDEX_LINES}, that fit the context budget): "
                     "`bin/hw memory search <words>`"
-                )
-            if unused:
-                notes.append(
-                    f"memory: {unused} topic(s) unused for {MEMORY_FORGET_AFTER_FOLDS} folds are not in the start index "
-                    "(still found with `bin/hw memory search <words>`)"
                 )
         if (waiting := lessons_waiting_file()).exists():
             notes.append(
@@ -371,8 +365,7 @@ def cmd_help(args):
   memory show <topic> | memory search <words> | memory fold <file>
                                      the coordinator's long-term memory (profile/memory/, its index.md loaded at
                                      start); search: ranked, over every topic; fold: one earlier session's short-term
-                                     file, which start runs. A topic unused for many folds leaves the index (still
-                                     found by search); show and search count as use
+                                     file, which start runs
   hook arm | stop-guard | turn-start Claude hooks (.claude/settings.json): tokenless wake of the coordinator, a turn-end
                                      guard and a turn-start mark; act only in the session holding the lock
   hook session-start [manual] [n]    Claude hook of a session's start: runs `start` itself; with n it prints the

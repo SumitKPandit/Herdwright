@@ -406,14 +406,10 @@ Rule: the coordinator's conversation is kept without being asked, folded at the 
 `lessons.md`, facts to `knowledge/`, never core), deleted only after every write; the start index stays inside the
 context budget, and so do lessons (one that does not fit waits in `lessons-waiting.md`, retried each fold); a
 compacted session is pointed back to its short-term file. A `.folding` file older than `FOLD_CUT_OFF_SECONDS` was left
-by a stopped fold: `previous_memories` renames it `<session>-cut-off.md` and it is folded again. Forgetting by use (T481): code counts, with no model call, when
-a topic is shown (`memory show`), listed by `memory search`, or written by a fold; a topic unused for
-`MEMORY_FORGET_AFTER_FOLDS` folds leaves the start index and is condensed once (in the fold), and stays in its file and
-in `memory search`. The record is `profile/.cache/memory-use.db` (not committed); a lost record forgets nothing.
+by a stopped fold: `previous_memories` renames it `<session>-cut-off.md` and it is folded again.
 Lives in: `bin/lib/hw/memory.py: remember_prompt, remember_reply` (from `bin/lib/hw/watch.py: cmd_hook` turn-start and arm); `previous_memories,
-fold_in_background, memory_fold, fold_answer, write_lessons, write_topics, consolidate, write_index, forgotten_topics,
-condense_forgotten_topics, use_record` (from `bin/lib/hw/configure.py: cmd_start`, which words the forgotten-topics note);
-`bin/lib/hwuse.py: UseRecord` (counts folds and use; names nothing of memory);
+fold_in_background, memory_fold, fold_answer, write_lessons, write_topics, consolidate, write_index` (the last from
+`bin/lib/hw/configure.py: cmd_start`);
 `memory_index, memory_search, cmd_memory`; `bin/lib/hw/watch.py: start_reading` names `profile/memory/index.md`, so `.claude/settings.json`
 has a third start-file hook.
 OpenCode runs no hook that keeps a turn: `bin/lib/hw/board.py: open_coordinator` leaves a mark (`served_mark`) and the
