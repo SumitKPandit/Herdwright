@@ -597,9 +597,10 @@ class KilledWatcher(LoopCase):
         (tools / "git").chmod(0o755)
         env = self.w.env()
         env["PATH"] = f"{tools}{os.pathsep}{env['PATH']}"
+        briefs = [self.w.brief(tid, branch) for tid, branch, _ in spawns]  # all written before a spawn can read the first
         running = []
-        for tid, branch, hat in spawns:
-            args = ["spawn", f"T{tid}", f"repo={REPO}", "base=main", f"branch={branch}", f"brief={self.w.brief(tid, branch)}", f"hat={hat}"]
+        for (tid, branch, hat), brief in zip(spawns, briefs):
+            args = ["spawn", f"T{tid}", f"repo={REPO}", "base=main", f"branch={branch}", f"brief={brief}", f"hat={hat}"]
             running.append(subprocess.Popen([*RUN_HW, *args], env=env, cwd=self.w.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
         said = [self.w.output(p) for p in running]
         return [p.returncode for p in running], said
