@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Update Herdwright: move from version to version</title>
+    <meta
+      name="description"
+      content="Find your version of Herdwright, see what changes for you, and copy the steps. Your tasks, questions and settings come with you."
+    />
+    <link rel="canonical" href="https://hw.sumitkpandit.com/update.html" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Herdwright" />
+    <meta property="og:url" content="https://hw.sumitkpandit.com/update.html" />
+    <meta property="og:title" content="Update Herdwright: move from version to version" />
+    <meta
+      property="og:description"
+      content="Find your version of Herdwright, see what changes for you, and copy the steps. Your tasks, questions and settings come with you."
+    />
+    <meta property="og:image" content="https://hw.sumitkpandit.com/share.png" />
+    <meta name="theme-color" content="#e2f1d2" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0d2a20" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <link rel="preload" href="fonts/Piazzolla.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="fonts/HankenGrotesk.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="base.css" />
+    <link rel="stylesheet" href="site.css" />
+    <link rel="stylesheet" href="update.css" />
+    <script src="copy.js" defer></script>
+    <!-- Every <p>, <li>, <h1>, <td> and <dd> names the test behind it. tests/test_update_page.py types the commands of this page, in order, on each old release. -->
+  </head>
+  <body>
+    <header class="top container">
+      <a class="brand" href="index.html"><img src="favicon.svg" alt="" width="28" height="28" />Herdwright</a>
+      <a href="https://github.com/SumitKPandit/Herdwright"
+        ><svg class="icon" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+          <path
+            d="M16 22.0268V19.1568C16.0375 18.68 15.9731 18.2006 15.811 17.7506C15.6489 17.3006 15.3929 16.8902 15.06 16.5468C18.2 16.1968 21.5 15.0068 21.5 9.54679C21.4997 8.15062 20.9627 6.80799 20 5.79679C20.4558 4.5753 20.4236 3.22514 19.91 2.02679C19.91 2.02679 18.73 1.67679 16 3.50679C13.708 2.88561 11.292 2.88561 8.99999 3.50679C6.26999 1.67679 5.08999 2.02679 5.08999 2.02679C4.57636 3.22514 4.54413 4.5753 4.99999 5.79679C4.03011 6.81549 3.49251 8.17026 3.49999 9.57679C3.49999 14.9968 6.79998 16.1868 9.93998 16.5768C9.61098 16.9168 9.35725 17.3222 9.19529 17.7667C9.03334 18.2112 8.96679 18.6849 8.99999 19.1568V22.0268"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path d="M9 20.0267C6 20.9999 3.5 20.0267 2 17.0267" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" /></svg
+        >GitHub</a
+      >
+    </header>
+    <main>
+      <section class="find container">
+        <div class="find__text">
+          <h1>Move to the newest Herdwright<!-- test: test_update_page.py::MoveTests.test_the_pages_steps_move_an_install_and_keep_its_data --></h1>
+          <p class="lead">
+            Your tasks, questions, notes and settings come with you.<!-- test: test_update_page.py::MoveTests.test_the_pages_steps_move_an_install_and_keep_its_data -->
+          </p>
+        </div>
+        <div>
+          <h2 class="find__title">Which version do you have?</h2>
+          <!-- prettier-ignore -->
+          <div class="command" data-command="version">
+<code>git -C ~/herdwright describe --tags --abbrev=0</code>
+<button class="copy" type="button" aria-live="polite" hidden><svg class="icon icon-before" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M19.4 20H9.6C9.26863 20 9 19.7314 9 19.4V9.6C9 9.26863 9.26863 9 9.6 9H19.4C19.7314 9 20 9.26863 20 9.6V19.4C20 19.7314 19.7314 20 19.4 20Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 9V4.6C15 4.26863 14.7314 4 14.4 4H4.6C4.26863 4 4 4.26863 4 4.6V14.4C4 14.7314 4.26863 15 4.6 15H9" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="icon icon-after" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M5 13L9 17L19 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Copy</span></button></div>
+
+          <p class="after">If it prints the newest version below, you are up to date.<!-- note: how to read the page; the command is run by MoveTests --></p>
+          <p class="small">
+            Is Herdwright in another folder? Use that folder instead of <code>~/herdwright</code> on this page.<!-- note: what the reader changes -->
+          </p>
+        </div>
+      </section>
+      <section class="changes" id="changes">
+        <div class="container">
+          <!-- One <article> per release, newest first. A new release adds its article above the others; the steps below stay. -->
+          <article class="release">
+            <h2>v0.3.0, coming from v0.1.0 or v0.2.0</h2>
+            <div class="release__columns">
+              <div>
+                <h3>Gone</h3>
+                <ul data-changes="gone">
+                  <li>
+                    <code>bin/hw ready</code>, <code>bin/hw adopt</code>, <code>bin/hw tidy</code> and
+                    <code>bin/hw-history insights</code
+                    >.<!-- test: test_update_page.py::UpdatePageTests.test_the_commands_the_page_calls_gone_were_in_the_releases_and_are_gone -->
+                  </li>
+                  <li>
+                    Token caps on tasks. A cap you had set is ignored.<!-- test: test_e2e_upgrade.py::UpgradedProfile.test_the_cap_field_and_flag_are_refused; test_e2e_upgrade.py::UpgradedProfile.test_a_task_with_a_stored_cap_starts_a_worker -->
+                  </li>
+                </ul>
+              </div>
+              <div>
+                <h3>Different</h3>
+                <ul data-changes="different">
+                  <li>
+                    Type <code>herdwright</code> in any folder to open it.<!-- test: test_hw_setup.py::SetupCase.test_setup_makes_a_herdwright_command_that_opens_this_checkout_from_anywhere -->
+                  </li>
+                  <li>
+                    A finished build starts its own QA and review.<!-- test: test_hw_conductor.py::ReviewAndQaAfterBuildTests.test_a_finished_build_starts_its_review_and_its_qa -->
+                  </li>
+                  <li>
+                    With plan approval on, a plan that leaves you nothing to decide no longer waits for you. To see every plan:
+                    <code>bin/hw configure --auto-plan-approval off</code
+                    ><!-- test: test_hw_assign.py::FourStepTests.test_a_checked_plan_with_nothing_open_is_approved_by_rule; test_hw_assign.py::FourStepTests.test_with_plan_approval_by_rule_off_every_plan_waits_for_the_user -->
+                  </li>
+                  <li>
+                    Changes to Herdwright itself merge on their own once QA and review are clean. To merge them yourself:
+                    <code>bin/hw configure --auto-merge off</code
+                    ><!-- test: test_hw_conductor.py::AutomaticMergeTests.test_a_task_with_clean_review_and_qa_is_merged_by_the_conductor; test_hw_conductor.py::AutomaticMergeTests.test_only_a_branch_of_herdwrights_checkout_on_its_branch_is_merged -->
+                  </li>
+                  <li>
+                    The work folder of a finished task is removed once its work has landed. Its branch stays.<!-- test: test_hw.py::HwTests.test_closed_work_check_removes_a_finished_landed_worktree_and_keeps_its_branch -->
+                  </li>
+                  <li>
+                    The task database is no longer kept in git. Step 4 takes it out.<!-- test: test_update_page.py::MoveTests.test_the_pages_steps_move_an_install_and_keep_its_data -->
+                  </li>
+                </ul>
+              </div>
+              <div>
+                <h3>The same</h3>
+                <ul data-changes="same">
+                  <li>
+                    Your tasks, questions, answers and notes.<!-- test: test_update_page.py::MoveTests.test_the_pages_steps_move_an_install_and_keep_its_data -->
+                  </li>
+                  <li>
+                    Your settings, your rules, your lessons and the name you gave it.<!-- test: test_update_page.py::MoveTests.test_the_pages_steps_move_an_install_and_keep_its_data -->
+                  </li>
+                  <li>
+                    Starting it with <code>claude</code> or <code>bin/hw coordinator</code> still works.<!-- test: test_hw_coordinator.py::StartTests.test_the_session_start_hook_runs_start_for_a_known_user_under_the_session_claude_code_names; test_hw_coordinator.py::StartTests.test_a_proven_session_starts_with_the_lock_and_a_digest_that_names_runtime_and_guard -->
+                  </li>
+                </ul>
+              </div>
+            </div>
+            <a class="more" href="https://github.com/SumitKPandit/Herdwright/blob/main/docs/reference.md#upgrading">Every detail, by topic</a>
+          </article>
+        </div>
+      </section>
+      <section class="steps" id="steps">
+        <div class="container">
+          <h2>Five steps to move</h2>
+          <ol>
+            <li class="step">
+              <div>
+                <h3>1. Close Herdwright</h3>
+                <p>
+                  Let your workers finish first: one that is still running cannot report to the new version. Then tell Herdwright this, and close it.<!-- steps -->
+                </p>
+              </div>
+              <div class="step__commands">
+                <!-- prettier-ignore -->
+                <div class="command" data-command="close">
+<code>Close every finished worker, save my profile, then run bin/hw lock release.</code>
+<button class="copy" type="button" aria-live="polite" hidden><svg class="icon icon-before" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M19.4 20H9.6C9.26863 20 9 19.7314 9 19.4V9.6C9 9.26863 9.26863 9 9.6 9H19.4C19.7314 9 20 9.26863 20 9.6V19.4C20 19.7314 19.7314 20 19.4 20Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 9V4.6C15 4.26863 14.7314 4 14.4 4H4.6C4.26863 4 4 4.26863 4 4.6V14.4C4 14.7314 4.26863 15 4.6 15H9" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="icon icon-after" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M5 13L9 17L19 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Copy</span></button></div>
+              </div>
+              <!-- steps -->
+            </li>
+            <li class="step">
+              <div>
+                <h3>2. Keep a copy</h3>
+                <p>In Terminal. The copy is your way back.<!-- steps --></p>
+              </div>
+              <div class="step__commands">
+                <!-- prettier-ignore -->
+                <div class="command" data-command="copy">
+<code>cd ~/herdwright &amp;&amp;
+git branch before-update &amp;&amp;
+cp -R profile ~/herdwright-profile-before</code>
+<button class="copy" type="button" aria-live="polite" hidden><svg class="icon icon-before" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M19.4 20H9.6C9.26863 20 9 19.7314 9 19.4V9.6C9 9.26863 9.26863 9 9.6 9H19.4C19.7314 9 20 9.26863 20 9.6V19.4C20 19.7314 19.7314 20 19.4 20Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 9V4.6C15 4.26863 14.7314 4 14.4 4H4.6C4.26863 4 4 4.26863 4 4.6V14.4C4 14.7314 4.26863 15 4.6 15H9" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="icon icon-after" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M5 13L9 17L19 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Copy</span></button></div>
+              </div>
+              <!-- steps -->
+            </li>
+            <li class="step">
+              <div>
+                <h3>3. Get the new version</h3>
+                <p>It asks before it installs anything that is missing.<!-- steps --></p>
+              </div>
+              <div class="step__commands">
+                <!-- prettier-ignore -->
+                <div class="command" data-command="get">
+<code>git fetch origin &amp;&amp;
+git fetch . origin/main:main &amp;&amp;
+git merge --no-edit main &amp;&amp;
+bin/hw-setup</code>
+<button class="copy" type="button" aria-live="polite" hidden><svg class="icon icon-before" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M19.4 20H9.6C9.26863 20 9 19.7314 9 19.4V9.6C9 9.26863 9.26863 9 9.6 9H19.4C19.7314 9 20 9.26863 20 9.6V19.4C20 19.7314 19.7314 20 19.4 20Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 9V4.6C15 4.26863 14.7314 4 14.4 4H4.6C4.26863 4 4 4.26863 4 4.6V14.4C4 14.7314 4.26863 15 4.6 15H9" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="icon icon-after" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M5 13L9 17L19 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Copy</span></button></div>
+              </div>
+              <!-- steps -->
+            </li>
+            <li class="step">
+              <div>
+                <h3>4. Take the task database out of git</h3>
+                <p>Only once, when you come from v0.2.0 or older. The database stays on your disk.<!-- steps --></p>
+              </div>
+              <div class="step__commands">
+                <!-- prettier-ignore -->
+                <div class="command" data-command="database">
+<code>bin/hw status &amp;&amp;
+git rm -r --cached --quiet --ignore-unmatch profile/db &amp;&amp;
+git commit --allow-empty -m "Stop tracking the profile database"</code>
+<button class="copy" type="button" aria-live="polite" hidden><svg class="icon icon-before" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M19.4 20H9.6C9.26863 20 9 19.7314 9 19.4V9.6C9 9.26863 9.26863 9 9.6 9H19.4C19.7314 9 20 9.26863 20 9.6V19.4C20 19.7314 19.7314 20 19.4 20Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 9V4.6C15 4.26863 14.7314 4 14.4 4H4.6C4.26863 4 4 4.26863 4 4.6V14.4C4 14.7314 4.26863 15 4.6 15H9" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="icon icon-after" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M5 13L9 17L19 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Copy</span></button></div>
+              </div>
+              <!-- steps -->
+            </li>
+            <li class="step">
+              <div>
+                <h3>5. Open it</h3>
+                <p>Your tasks and open questions are listed as you left them.<!-- steps --></p>
+              </div>
+              <div class="step__commands">
+                <!-- prettier-ignore -->
+                <div class="command" data-command="open">
+<code>herdwright</code>
+<button class="copy" type="button" aria-live="polite" hidden><svg class="icon icon-before" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M19.4 20H9.6C9.26863 20 9 19.7314 9 19.4V9.6C9 9.26863 9.26863 9 9.6 9H19.4C19.7314 9 20 9.26863 20 9.6V19.4C20 19.7314 19.7314 20 19.4 20Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 9V4.6C15 4.26863 14.7314 4 14.4 4H4.6C4.26863 4 4 4.26863 4 4.6V14.4C4 14.7314 4.26863 15 4.6 15H9" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="icon icon-after" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M5 13L9 17L19 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Copy</span></button></div>
+              </div>
+              <!-- steps -->
+            </li>
+          </ol>
+        </div>
+      </section>
+      <section class="steps trouble" id="trouble">
+        <div class="container">
+          <h2>If a step stops</h2>
+          <ul>
+            <li class="step">
+              <div>
+                <h3>It says “rejected”</h3>
+                <p>
+                  Your <code>main</code> has commits of its own. This keeps them on a branch. Then do step 3 again.<!-- test: test_update_page.py::StoppedStepTests.test_a_main_with_commits_of_its_own_stops_the_update_until_they_are_kept_on_a_branch -->
+                </p>
+              </div>
+              <div class="step__commands">
+                <!-- prettier-ignore -->
+                <div class="command" data-command="own-main">
+<code>git branch main-before-update main &amp;&amp;
+git branch -f main origin/main</code>
+<button class="copy" type="button" aria-live="polite" hidden><svg class="icon icon-before" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M19.4 20H9.6C9.26863 20 9 19.7314 9 19.4V9.6C9 9.26863 9.26863 9 9.6 9H19.4C19.7314 9 20 9.26863 20 9.6V19.4C20 19.7314 19.7314 20 19.4 20Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 9V4.6C15 4.26863 14.7314 4 14.4 4H4.6C4.26863 4 4 4.26863 4 4.6V14.4C4 14.7314 4.26863 15 4.6 15H9" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="icon icon-after" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M5 13L9 17L19 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Copy</span></button></div>
+              </div>
+              <!-- test: test_update_page.py::StoppedStepTests.test_a_main_with_commits_of_its_own_stops_the_update_until_they_are_kept_on_a_branch -->
+            </li>
+            <li class="step">
+              <div>
+                <h3>It says “CONFLICT”</h3>
+                <p>
+                  You and the new version changed the same lines. This undoes the merge. Open Herdwright as before, ask it to merge <code>main</code>, then do
+                  steps 1 and 3 again.<!-- test: test_update_page.py::StoppedStepTests.test_a_conflict_is_undone_as_the_page_says -->
+                </p>
+              </div>
+              <div class="step__commands">
+                <!-- prettier-ignore -->
+                <div class="command" data-command="conflict">
+<code>git merge --abort</code>
+<button class="copy" type="button" aria-live="polite" hidden><svg class="icon icon-before" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M19.4 20H9.6C9.26863 20 9 19.7314 9 19.4V9.6C9 9.26863 9.26863 9 9.6 9H19.4C19.7314 9 20 9.26863 20 9.6V19.4C20 19.7314 19.7314 20 19.4 20Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 9V4.6C15 4.26863 14.7314 4 14.4 4H4.6C4.26863 4 4 4.26863 4 4.6V14.4C4 14.7314 4.26863 15 4.6 15H9" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="icon icon-after" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M5 13L9 17L19 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Copy</span></button></div>
+              </div>
+              <!-- test: test_update_page.py::StoppedStepTests.test_a_conflict_is_undone_as_the_page_says -->
+            </li>
+            <li class="step">
+              <div>
+                <h3>It says “before-update already exists”</h3>
+                <p>
+                  It is the copy of an earlier update. If you no longer need that way back, remove it. Then do step 2 again.<!-- test: test_update_page.py::StoppedStepTests.test_the_copy_of_an_earlier_update_stops_the_next_until_it_is_removed -->
+                </p>
+              </div>
+              <div class="step__commands">
+                <!-- prettier-ignore -->
+                <div class="command" data-command="old-copy">
+<code>cd ~/herdwright &amp;&amp;
+git branch -d before-update &amp;&amp;
+rm -r ~/herdwright-profile-before</code>
+<button class="copy" type="button" aria-live="polite" hidden><svg class="icon icon-before" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M19.4 20H9.6C9.26863 20 9 19.7314 9 19.4V9.6C9 9.26863 9.26863 9 9.6 9H19.4C19.7314 9 20 9.26863 20 9.6V19.4C20 19.7314 19.7314 20 19.4 20Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 9V4.6C15 4.26863 14.7314 4 14.4 4H4.6C4.26863 4 4 4.26863 4 4.6V14.4C4 14.7314 4.26863 15 4.6 15H9" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="icon icon-after" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M5 13L9 17L19 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Copy</span></button></div>
+              </div>
+              <!-- test: test_update_page.py::StoppedStepTests.test_the_copy_of_an_earlier_update_stops_the_next_until_it_is_removed -->
+            </li>
+            <li class="step">
+              <div>
+                <h3>It does not find <code>herdwright</code></h3>
+                <p>
+                  Open a new Terminal window and type it again.<!-- test: test_hw_setup.py::SetupCase.test_herdr_and_claude_are_found_in_later_terminals_through_one_line_in_zprofile -->
+                </p>
+              </div>
+              <div class="step__commands"></div>
+              <!-- test: test_hw_setup.py::SetupCase.test_herdr_and_claude_are_found_in_later_terminals_through_one_line_in_zprofile -->
+            </li>
+          </ul>
+        </div>
+      </section>
+      <section class="steps back" id="back">
+        <div class="container">
+          <h2>Go back</h2>
+          <ol>
+            <li class="step">
+              <div>
+                <h3>Your old version, as it was</h3>
+                <p>
+                  Do step 1 again, then this. What you did since the update is kept in <code>~/herdwright-profile-after</code>. Start the old version with
+                  <code>claude</code>, or <code>bin/hw coordinator</code> on OpenCode.<!-- test: test_update_page.py::MoveTests.test_the_pages_way_back_restores_the_release_and_its_data -->
+                </p>
+              </div>
+              <div class="step__commands">
+                <!-- prettier-ignore -->
+                <div class="command" data-command="back">
+<code>cd ~/herdwright &amp;&amp;
+git branch after-update &amp;&amp;
+mv profile ~/herdwright-profile-after &amp;&amp;
+git reset --hard before-update &amp;&amp;
+cp -R ~/herdwright-profile-before/. profile/ &amp;&amp;
+mv -f ~/herdwright-profile-after/.cache/board.* profile/.cache/</code>
+<button class="copy" type="button" aria-live="polite" hidden><svg class="icon icon-before" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M19.4 20H9.6C9.26863 20 9 19.7314 9 19.4V9.6C9 9.26863 9.26863 9 9.6 9H19.4C19.7314 9 20 9.26863 20 9.6V19.4C20 19.7314 19.7314 20 19.4 20Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 9V4.6C15 4.26863 14.7314 4 14.4 4H4.6C4.26863 4 4 4.26863 4 4.6V14.4C4 14.7314 4.26863 15 4.6 15H9" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="icon icon-after" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M5 13L9 17L19 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Copy</span></button></div>
+              </div>
+              <!-- test: test_update_page.py::MoveTests.test_the_pages_way_back_restores_the_release_and_its_data -->
+            </li>
+          </ol>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <div class="container">
+        <a class="brand" href="index.html"><img src="favicon.svg" alt="" width="28" height="28" />Herdwright</a>
+        <a href="https://github.com/SumitKPandit/Herdwright"
+          ><svg class="icon" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+            <path
+              d="M16 22.0268V19.1568C16.0375 18.68 15.9731 18.2006 15.811 17.7506C15.6489 17.3006 15.3929 16.8902 15.06 16.5468C18.2 16.1968 21.5 15.0068 21.5 9.54679C21.4997 8.15062 20.9627 6.80799 20 5.79679C20.4558 4.5753 20.4236 3.22514 19.91 2.02679C19.91 2.02679 18.73 1.67679 16 3.50679C13.708 2.88561 11.292 2.88561 8.99999 3.50679C6.26999 1.67679 5.08999 2.02679 5.08999 2.02679C4.57636 3.22514 4.54413 4.5753 4.99999 5.79679C4.03011 6.81549 3.49251 8.17026 3.49999 9.57679C3.49999 14.9968 6.79998 16.1868 9.93998 16.5768C9.61098 16.9168 9.35725 17.3222 9.19529 17.7667C9.03334 18.2112 8.96679 18.6849 8.99999 19.1568V22.0268"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path d="M9 20.0267C6 20.9999 3.5 20.0267 2 17.0267" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" /></svg
+          >GitHub</a
+        >
+        <a href="https://github.com/SumitKPandit/Herdwright/blob/main/docs/reference.md"
+          ><svg class="icon" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+            <path d="M12 21V7C12 5.89543 12.8954 5 14 5H21.4C21.7314 5 22 5.26863 22 5.6V18.7143" stroke="currentColor" stroke-linecap="round" />
+            <path d="M12 21V7C12 5.89543 11.1046 5 10 5H2.6C2.26863 5 2 5.26863 2 5.6V18.7143" stroke="currentColor" stroke-linecap="round" />
+            <path d="M14 19L22 19" stroke="currentColor" stroke-linecap="round" />
+            <path d="M10 19L2 19" stroke="currentColor" stroke-linecap="round" />
+            <path d="M12 21C12 19.8954 12.8954 19 14 19" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M12 21C12 19.8954 11.1046 19 10 19" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" /></svg
+          >Reference</a
+        >
+      </div>
+    </footer>
+  </body>
+</html>

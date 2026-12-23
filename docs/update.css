@@ -1,0 +1,98 @@
+/* The update page: the landing page's type, colours and command block, in rows of words beside commands. */
+.find,
+.step {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: var(--space-lg) var(--space-2xl);
+}
+.find {
+  align-items: center;
+  padding-block: var(--space-2xl) var(--space-4xl);
+}
+.find .lead {
+  margin-top: var(--space-lg);
+}
+.find__title {
+  font-size: 1.75rem;
+  margin-bottom: var(--space-md);
+}
+.find .small {
+  margin-top: var(--space-xs);
+}
+h3 {
+  font-weight: 800;
+  font-size: 1.5rem;
+  line-height: 1.15;
+}
+.command code {
+  white-space: pre-wrap;
+  text-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+/* many commands here, none of them the page's one action: the button is quiet */
+.copy {
+  background: transparent;
+  color: var(--color-ink);
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, currentColor 40%, transparent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .copy:hover {
+    background: color-mix(in oklab, var(--color-ink) 8%, transparent);
+  }
+}
+.changes {
+  background: var(--color-second);
+  color: var(--color-on-second);
+  padding-block: var(--space-4xl);
+  --color-focus: currentColor;
+}
+.release + .release {
+  margin-top: var(--space-4xl);
+}
+.release__columns {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 5fr) minmax(0, 3fr);
+  gap: var(--space-xl) var(--space-2xl);
+  margin-block: var(--space-2xl) var(--space-lg);
+}
+.release li {
+  padding-block: var(--space-sm);
+  border-top: 1.5px solid color-mix(in oklab, currentColor 30%, transparent);
+}
+.release ul {
+  margin-top: var(--space-md);
+}
+.release code {
+  overflow-wrap: anywhere;
+}
+.steps {
+  padding-block: var(--space-4xl) 0;
+}
+.back {
+  padding-bottom: var(--space-4xl);
+}
+.steps ol,
+.steps ul {
+  margin-top: var(--space-xl);
+}
+.step {
+  padding-block: var(--space-lg);
+  border-top: 1.5px solid color-mix(in oklab, currentColor 30%, transparent);
+}
+.step p {
+  margin-top: var(--space-xs);
+  max-width: 48ch;
+}
+@media (max-width: 60rem) {
+  .find,
+  .step,
+  .release__columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .find {
+    padding-block: var(--space-xl) var(--space-4xl);
+  }
+  .step {
+    gap: var(--space-md);
+  }
+}

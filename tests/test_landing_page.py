@@ -288,7 +288,7 @@ class LandingPageTests(unittest.TestCase):
         self.assertLess(max(features), start, "the feature sections come before Start")
         self.assertLess(start, order["footer"], "Start comes before the footer")
         start_links = [attrs.get("href") for tag, attrs, _, ancestors in self.page.elements if tag == "a" and ("section", "start") in ancestors]
-        self.assertEqual(start_links, [TERMINAL], "Start: the command again, then what comes after it")
+        self.assertEqual(start_links, [TERMINAL, "update.html"], "Start: the command again, what comes after it, and the update for who has it")
         links = re.findall(rf'<a [^>]*href="{re.escape(TERMINAL)}"[^>]*>(.*?)</a>', self.html, re.S)
         self.assertEqual([" ".join(t.split()) for t in links], [AFTER_SETUP])
         footer = [attrs.get("href") for n, (tag, attrs, _, _) in enumerate(self.page.elements) if tag == "a" and n > order["footer"]]

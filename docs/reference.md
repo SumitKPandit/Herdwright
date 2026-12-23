@@ -828,9 +828,8 @@ reason, otherwise.
   that conflicts on `main` takes your profile branch's version of the conflicted files, and one last commit, with the
   merge commit's message, brings what the merge commit itself changed; the sync is refused, and `main` left as it
   was, if `main` would then differ from your profile branch in a file it changed. Change folders
-  (`ai-workspace/changes/`) never go to `main`: a commit that changes them is picked without them. To get others' improvements, update
-  `main` (`git fetch && git branch -f main origin/main`, or pull in a separate worktree), then `git merge main` on your
-  profile branch.
+  (`ai-workspace/changes/`) never go to `main`: a commit that changes them is picked without them. To get others' improvements, follow
+  the [update page](https://hw.sumitkpandit.com/update.html#steps).
   <!-- test: test_hw_gates.py::CoreSyncCheckTests.test_check_lists_unsynced_core_commits_and_exits_1; test_hw_gates.py::MergeHookTests.test_merging_main_into_the_profile_branch_is_not_gated; test_hw_gates.py::CoreSyncMergeResolutionTests.test_apply_takes_the_resolution_of_a_merge_commit_for_a_conflicting_pick; test_hw_gates.py::CoreSyncMergeResolutionTests.test_apply_refuses_when_main_would_differ_outside_what_merge_commits_changed; test_hw_gates.py::CoreSyncLeftOutTests.test_a_mixed_commit_is_picked_without_its_change_folder; test_hooks.py::ReferenceTransaction.test_a_branch_that_does_not_move_is_not_gated -->
 - A PR that improves Herdwright is opened with `bin/hw-pr create --head <ref> --base <ref> -- <gh pr create arguments>`,
   which runs GitHub's own PR creation (`gh`) only when the full suite passed on the head's code (`bin/hw gate suite <checkout>` runs it in a
@@ -873,6 +872,9 @@ binary files are not scanned, and a push by URL instead of a remote name scans t
 <!-- note: the stated limit of the check -->
 
 ## Upgrading
+
+The steps, by version, and the way back are on the [update page](https://hw.sumitkpandit.com/update.html). Below is every change in detail, by topic.
+<!-- test: test_update_page.py::MoveTests.test_the_pages_steps_move_an_install_and_keep_its_data; test_update_page.py::MoveTests.test_the_pages_way_back_restores_the_release_and_its_data -->
 
 - **The hand-over is gone (December 2026).** A build is no longer replaced by a fresh one when its context grows: every
   worker is compacted in place. `hw-employee handover` is refused. `handover_tokens` and `coordinator_compact_tokens`
@@ -921,12 +923,7 @@ database, after copying it to `.cache/db-backups/before-old-tables-<time>.db`, w
   imports the old files, stops a watcher and a waiting turn-end hook of the old code (found with `lsof`) and keeps the
   files as `*.imported`. git no longer picks up
   `db/`, and seven daily copies are kept. A new profile needs nothing. A profile that already tracks the database keeps
-  committing it until it is untracked; for that, paste this to your coordinator:
-  "Untrack the profile database. In the Herdwright folder run these one at a time and stop at anything unexpected:
-  `sqlite3 profile/db/hw.db "VACUUM INTO 'profile/.cache/before-untrack.db'"`, `bin/hw start`,
-  `git diff --cached --quiet` (nothing else is staged), `git rm -r --cached --quiet profile/db`, then commit in my commit
-  format with the subject \"Stop tracking the profile database\". After it `git ls-files profile/db` prints nothing and
-  `sqlite3 profile/db/hw.db "PRAGMA quick_check; SELECT COUNT(*) FROM tasks"` prints ok and no fewer tasks."
+  committing it until it is untracked: step 4 of the [update page](https://hw.sumitkpandit.com/update.html#steps) does that, once.
   Afterwards, checking out a profile commit from before this, or popping a stash made before it, silently overwrites the
   live database, and another checkout of the profile loses its database when it pulls the removal. To restore the newest
   daily copy, list them with `ls profile/.cache/db-backups`, then `cp profile/.cache/db-backups/hw-<date>.db profile/db/hw.db`

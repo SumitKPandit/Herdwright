@@ -30,7 +30,7 @@ in [herdr](https://herdr.dev), each in its own git worktree with a written brief
    and log in where asked. It ends with Herdwright open in herdr, asking your name.
    <!-- test: test_hw_install.py::InstallCase.test_nothing_installed_it_installs_each_tool_gets_the_code_and_opens_the_coordinator; test_hw_install.py::InstallCase.test_with_some_or_all_installed_only_what_is_missing_is_installed_and_the_runtime_is_not_asked_for -->
 2. Ask for a small change in a repository: it asks only what that task needs. To open Herdwright again later, in any
-   folder: `herdwright`.
+   folder: `herdwright`. Already have it? [Update it](https://hw.sumitkpandit.com/update.html).
    <!-- steps -->
    <!-- test: test_hw_coordinator.py::OpenHerdwrightTests.test_with_the_server_stopped_or_running_it_opens_a_workspace_types_the_coordinator_in_and_attaches -->
 
