@@ -9,29 +9,7 @@ import re
 from itertools import dropwhile, takewhile
 from pathlib import Path
 
-FILE_WRITERS = {
-    "rm",
-    "mv",
-    "cp",
-    "touch",
-    "mkdir",
-    "tee",
-    "ln",
-    "rmdir",
-    "truncate",
-    "chmod",
-    "chown",
-    "install",
-    "rsync",
-    "unlink",
-    "mkfifo",
-    "mknod",
-    "shred",
-    "ditto",
-    "chgrp",
-    "chflags",
-    "mktemp",
-}
+FILE_WRITERS = set("rm mv cp touch mkdir tee ln rmdir truncate chmod chown install rsync unlink mkfifo mknod shred ditto chgrp chflags mktemp".split())
 FIND_RUNS = ("-exec", "-execdir", "-ok", "-okdir")
 FIND_FILES = ("-fprint", "-fprint0", "-fls", "-fprintf")  # GNU find: the next word is a file it writes
 PIPES = {"|", "|&"}
@@ -604,78 +582,16 @@ def command_words(words, strict=False, files=None):
 
 
 # What the grammar refuses as a command's first word (after its wrappers too): the shell's own syntax ...
-KEYWORDS = {
-    "if",
-    "then",
-    "else",
-    "elif",
-    "fi",
-    "for",
-    "while",
-    "until",
-    "do",
-    "done",
-    "case",
-    "esac",
-    "select",
-    "function",
-    "{",
-    "}",
-    "!",
-    "[[",
-    "]]",
-    "coproc",
-    "repeat",
-    "foreach",
-    "end",
-    "always",
-}
+KEYWORDS = set("if then else elif fi for while until do done case esac select function { } ! [[ ]] coproc repeat foreach end always".split())
 # ... and the builtins and programs whose effect a guard cannot read from their words
 REFUSED_COMMANDS = {
-    "runs text or a file as commands the guard does not read": (
-        "eval",
-        "source",
-        ".",
-        "trap",
-        "emulate",
-        "sched",
-        "zpty",
-        "script",
-        "apply",
-        "compgen",
-        "complete",
-        "compctl",
-        "bind",
-        "zle",
-        "r",
+    "runs text or a file as commands the guard does not read": tuple(
+        "eval source . trap emulate sched zpty script apply compgen complete compctl bind zle r".split()
     ),
-    "changes which program a name runs": (
-        "alias",
-        "unalias",
-        "hash",
-        "unhash",
-        "rehash",
-        "enable",
-        "disable",
-        "functions",
-        "unfunction",
-        "autoload",
-        "zcompile",
-        "zmodload",
-    ),
+    "changes which program a name runs": tuple("alias unalias hash unhash rehash enable disable functions unfunction autoload zcompile zmodload".split()),
     "changes how the shell reads or runs a line": ("set", "setopt", "unsetopt", "shopt", "zstyle"),
     "changes directory in a way the guard does not follow (it follows only `cd <path>`)": ("pushd", "popd", "chdir", "chroot"),
-    "sets a variable or writes a file in a way the guard does not read": (
-        "print",
-        "let",
-        "vared",
-        "zparseopts",
-        "zformat",
-        "zregexparse",
-        "getopts",
-        "history",
-        "fc",
-    ),
+    "sets a variable or writes a file in a way the guard does not read": tuple("print let vared zparseopts zformat zregexparse getopts history fc".split()),
 }
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish"}
 # How a program's name begins. Anything else before a command is the shell's own (zsh's `-` modifier, a job `%1`), so
@@ -961,34 +877,9 @@ DECLARERS = {"export", "declare", "typeset", "readonly", "local", "integer", "fl
 WRITTEN_OUT = FILE_WRITERS | DECLARERS | {"sed", "perl", "dd", "find", "cd"}
 # Programs that cannot set a variable of the shell, whatever their words: a guarded name among them is only text
 # (`grep -rn GIT_DIR bin`, `git log --grep=PATH`). So is any program named by a path (`bin/hw`).
-SETS_NOTHING = FILE_WRITERS | {
-    "echo",
-    "cat",
-    "grep",
-    "egrep",
-    "fgrep",
-    "rg",
-    "ls",
-    "head",
-    "tail",
-    "wc",
-    "sort",
-    "uniq",
-    "cut",
-    "tr",
-    "awk",
-    "sed",
-    "jq",
-    "diff",
-    "find",
-    "git",
-    "gh",
-    "herdr",
-    "python3",
-    "printenv",
-    "test",
-    "[",
-}
+SETS_NOTHING = FILE_WRITERS | set(
+    "echo cat grep egrep fgrep rg ls head tail wc sort uniq cut tr awk sed jq diff find git gh herdr python3 printenv test [".split()
+)
 
 
 def guarded_variable(words, named=NAMES_GUARDED):
@@ -1197,247 +1088,42 @@ def _both(*names):
 
 
 DIFF = ReadForm(
-    {
-        "-p",
-        "-u",
-        "--patch",
-        "-s",
-        "--no-patch",
-        "--raw",
-        "--patch-with-raw",
-        "--patch-with-stat",
-        "--stat",
-        "--shortstat",
-        "--numstat",
-        "--compact-summary",
-        "--summary",
-        "--name-only",
-        "--name-status",
-        "--dirstat",
-        "--cumulative",
-        "-z",
-        "--full-index",
-        "--binary",
-        "--abbrev",
-        "--no-abbrev",
-        "-B",
-        "-M",
-        "-C",
-        "-D",
-        "--irreversible-delete",
-        "--find-copies-harder",
-        "--find-renames",
-        "--find-copies",
-        "--no-renames",
-        "--check",
-        "-R",
-        "--text",
-        "-a",
-        "--minimal",
-        "--patience",
-        "--histogram",
-        "-w",
-        "--ignore-all-space",
-        "-b",
-        "--ignore-space-change",
-        "--ignore-space-at-eol",
-        "--ignore-cr-at-eol",
-        "--ignore-blank-lines",
-        "--function-context",
-        "-W",
-        "--exit-code",
-        "--quiet",
-        "--no-prefix",
-        "--default-prefix",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--ita-invisible-in-index",
-        "--ita-visible-in-index",
-        "--pickaxe-all",
-        "--pickaxe-regex",
-        "--word-diff",
-        "--color-words",
-        "--color-moved",
-        "--no-color-moved",
-        "--color-moved-ws",
-        "--no-color-moved-ws",
-        "--indent-heuristic",
-        "--no-indent-heuristic",
-        "--relative",
-        "--no-relative",
-        "--cached",
-        "--staged",
-        "--merge-base",
-        "--no-index",
-        "--submodule",
-        "--ignore-submodules",
-        "--cc",
-        "-m",
-        "-c",
-        "--combined-all-paths",
-        "--remerge-diff",
-        "--diff-merges",
-        "--no-diff-merges",
-        "-t",
-        "-r",
-        "--root",
-        "--stdin",
-    }
+    set(
+        "-p -u --patch -s --no-patch --raw --patch-with-raw --patch-with-stat --stat --shortstat --numstat --compact-summary --summary --name-only "
+        "--name-status --dirstat --cumulative -z --full-index --binary --abbrev --no-abbrev -B -M -C -D --irreversible-delete --find-copies-harder "
+        "--find-renames --find-copies --no-renames --check -R --text -a --minimal --patience --histogram -w --ignore-all-space -b "
+        "--ignore-space-change --ignore-space-at-eol --ignore-cr-at-eol --ignore-blank-lines --function-context -W --exit-code --quiet --no-prefix "
+        "--default-prefix --no-ext-diff --no-textconv --ita-invisible-in-index --ita-visible-in-index --pickaxe-all --pickaxe-regex --word-diff "
+        "--color-words --color-moved --no-color-moved --color-moved-ws --no-color-moved-ws --indent-heuristic --no-indent-heuristic --relative "
+        "--no-relative --cached --staged --merge-base --no-index --submodule --ignore-submodules --cc -m -c --combined-all-paths --remerge-diff "
+        "--diff-merges --no-diff-merges -t -r --root --stdin".split()
+    )
     | _both("color", "rename-empty"),
-    {
-        "--stat",
-        "--stat-width",
-        "--stat-name-width",
-        "--stat-graph-width",
-        "--stat-count",
-        "--dirstat",
-        "--abbrev",
-        "--unified",
-        "--inter-hunk-context",
-        "--diff-algorithm",
-        "--diff-filter",
-        "--color",
-        "--word-diff",
-        "--word-diff-regex",
-        "--color-words",
-        "--color-moved",
-        "--color-moved-ws",
-        "--relative",
-        "--src-prefix",
-        "--dst-prefix",
-        "--line-prefix",
-        "--find-renames",
-        "--find-copies",
-        "--break-rewrites",
-        "--submodule",
-        "--ignore-submodules",
-        "--diff-merges",
-        "--anchored",
-        "--ws-error-highlight",
-        "--output-indicator-new",
-        "--output-indicator-old",
-        "--output-indicator-context",
-        "--max-depth",
-    },
+    set(
+        "--stat --stat-width --stat-name-width --stat-graph-width --stat-count --dirstat --abbrev --unified --inter-hunk-context --diff-algorithm "
+        "--diff-filter --color --word-diff --word-diff-regex --color-words --color-moved --color-moved-ws --relative --src-prefix --dst-prefix "
+        "--line-prefix --find-renames --find-copies --break-rewrites --submodule --ignore-submodules --diff-merges --anchored --ws-error-highlight "
+        "--output-indicator-new --output-indicator-old --output-indicator-context --max-depth".split()
+    ),
     [r"-U\d+", r"-[MCB]\d+%?", r"-l\d+", r"-S.+", r"-G.+"],
     ANY,
 )
 LOG = DIFF | ReadForm(
-    {
-        "--oneline",
-        "--graph",
-        "--all",
-        "--branches",
-        "--tags",
-        "--remotes",
-        "--decorate",
-        "--no-decorate",
-        "--clear-decorations",
-        "--source",
-        "--no-source",
-        "--first-parent",
-        "--merges",
-        "--no-merges",
-        "--reverse",
-        "--topo-order",
-        "--date-order",
-        "--author-date-order",
-        "--abbrev-commit",
-        "--no-abbrev-commit",
-        "--full-history",
-        "--simplify-merges",
-        "--simplify-by-decoration",
-        "--dense",
-        "--sparse",
-        "--ancestry-path",
-        "--left-right",
-        "--left-only",
-        "--right-only",
-        "--cherry-pick",
-        "--cherry-mark",
-        "--cherry",
-        "--boundary",
-        "--follow",
-        "--no-walk",
-        "--do-walk",
-        "--relative-date",
-        "--parents",
-        "--children",
-        "--full-diff",
-        "--log-size",
-        "-q",
-        "--use-mailmap",
-        "--no-use-mailmap",
-        "--mailmap",
-        "--no-mailmap",
-        "--not",
-        "--all-match",
-        "--invert-grep",
-        "-i",
-        "--regexp-ignore-case",
-        "-E",
-        "--extended-regexp",
-        "-F",
-        "--fixed-strings",
-        "-P",
-        "--perl-regexp",
-        "--basic-regexp",
-        "--count",
-        "--objects",
-        "--objects-edge",
-        "--no-object-names",
-        "--reflog",
-        "--walk-reflogs",
-        "-g",
-        "--single-worktree",
-        "--show-pulls",
-        "--remove-empty",
-        "--no-min-parents",
-        "--no-max-parents",
-        "--show-linear-break",
-        "--notes",
-        "--no-notes",
-        "--standard-notes",
-        "--no-standard-notes",
-        "--expand-tabs",
-        "--no-expand-tabs",
-        "--bisect",
-        "--in-commit-order",
-        "--timestamp",
-        "--header",
-    },
-    {
-        "--max-count",
-        "--skip",
-        "--since",
-        "--after",
-        "--until",
-        "--before",
-        "--since-as-filter",
-        "--author",
-        "--committer",
-        "--grep",
-        "--grep-reflog",
-        "--format",
-        "--pretty",
-        "--date",
-        "--decorate",
-        "--decorate-refs",
-        "--decorate-refs-exclude",
-        "--branches",
-        "--tags",
-        "--remotes",
-        "--glob",
-        "--exclude",
-        "--min-parents",
-        "--max-parents",
-        "--encoding",
-        "--notes",
-        "--expand-tabs",
-        "--show-linear-break",
-        "--abbrev",
-        "--ancestry-path",
-    },
+    set(
+        "--oneline --graph --all --branches --tags --remotes --decorate --no-decorate --clear-decorations --source --no-source --first-parent "
+        "--merges --no-merges --reverse --topo-order --date-order --author-date-order --abbrev-commit --no-abbrev-commit --full-history "
+        "--simplify-merges --simplify-by-decoration --dense --sparse --ancestry-path --left-right --left-only --right-only --cherry-pick "
+        "--cherry-mark --cherry --boundary --follow --no-walk --do-walk --relative-date --parents --children --full-diff --log-size -q --use-mailmap "
+        "--no-use-mailmap --mailmap --no-mailmap --not --all-match --invert-grep -i --regexp-ignore-case -E --extended-regexp -F --fixed-strings -P "
+        "--perl-regexp --basic-regexp --count --objects --objects-edge --no-object-names --reflog --walk-reflogs -g --single-worktree --show-pulls "
+        "--remove-empty --no-min-parents --no-max-parents --show-linear-break --notes --no-notes --standard-notes --no-standard-notes --expand-tabs "
+        "--no-expand-tabs --bisect --in-commit-order --timestamp --header".split()
+    ),
+    set(
+        "--max-count --skip --since --after --until --before --since-as-filter --author --committer --grep --grep-reflog --format --pretty --date "
+        "--decorate --decorate-refs --decorate-refs-exclude --branches --tags --remotes --glob --exclude --min-parents --max-parents --encoding "
+        "--notes --expand-tabs --show-linear-break --abbrev --ancestry-path".split()
+    ),
     [r"-\d+", r"-n\d+"],
     ANY,
 )
@@ -1448,68 +1134,23 @@ def _read(flags=(), values=(), attached=(), positionals=ANY, names=r".+"):
 
 
 STATUS = _read(
-    {
-        "-s",
-        "--short",
-        "-b",
-        "--branch",
-        "--show-stash",
-        "--porcelain",
-        "--long",
-        "-z",
-        "--null",
-        "-v",
-        "--verbose",
-        "-u",
-        "--untracked-files",
-        "--ignored",
-        "--no-renames",
-        "--renames",
-        "-M",
-        "--find-renames",
-    }
+    set(
+        "-s --short -b --branch --show-stash --porcelain --long -z --null -v --verbose -u --untracked-files --ignored --no-renames --renames -M "
+        "--find-renames".split()
+    )
     | _both("ahead-behind", "column"),
     {"--porcelain", "--untracked-files", "--ignored", "--ignore-submodules", "--column", "--find-renames"},
     [r"-u(all|normal|no)", r"-M\d+%?"],
 )
-BRANCH_LIST = {
-    "-a",
-    "--all",
-    "-r",
-    "--remotes",
-    "-v",
-    "-vv",
-    "--verbose",
-    "-i",
-    "--ignore-case",
-    "--show-current",
-    "--merged",
-    "--no-merged",
-    "--contains",
-    "--no-contains",
-    "--omit-empty",
-    "--no-omit-empty",
-} | _both("color", "column", "abbrev")
+BRANCH_LIST = set(
+    "-a --all -r --remotes -v -vv --verbose -i --ignore-case --show-current --merged --no-merged --contains --no-contains --omit-empty --no-omit-empty".split()
+) | _both("color", "column", "abbrev")
 TAG_LIST = {"-i", "--ignore-case", "--merged", "--no-merged", "--contains", "--no-contains", "--omit-empty", "--no-omit-empty", "-n"} | _both("color", "column")
 LIST_VALUES = {"--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format", "--color", "--column", "--abbrev"}
-CONFIG_SCOPE = {
-    "--global",
-    "--system",
-    "--local",
-    "--worktree",
-    "--includes",
-    "--no-includes",
-    "--show-origin",
-    "--show-scope",
-    "-z",
-    "--null",
-    "--name-only",
-    "--bool",
-    "--int",
-    "--bool-or-int",
-    "--path",
-    "--expiry-date",
-}
+CONFIG_SCOPE = set(
+    "--global --system --local --worktree --includes --no-includes --show-origin --show-scope -z --null --name-only --bool --int --bool-or-int "
+    "--path --expiry-date".split()
+)
 CONFIG_VALUES = {"--file", "--blob", "--type", "--default", "--value", "--url"}
 CONFIG_KEY = r"[^.\s=]+\..+"  # a config key always has a section: `user.name`; `edit` or `set` never matches
 
@@ -1527,92 +1168,24 @@ GIT_READS = {
     "diff-files": {None: DIFF},
     "rev-parse": {
         None: _read(
-            {
-                "--abbrev-ref",
-                "--short",
-                "--verify",
-                "--quiet",
-                "-q",
-                "--show-toplevel",
-                "--git-dir",
-                "--absolute-git-dir",
-                "--git-common-dir",
-                "--is-inside-work-tree",
-                "--is-inside-git-dir",
-                "--is-bare-repository",
-                "--is-shallow-repository",
-                "--show-prefix",
-                "--show-cdup",
-                "--show-superproject-working-tree",
-                "--symbolic",
-                "--symbolic-full-name",
-                "--all",
-                "--branches",
-                "--tags",
-                "--remotes",
-                "--sq",
-                "--not",
-                "--revs-only",
-                "--no-revs",
-                "--flags",
-                "--no-flags",
-                "--default",
-                "--show-object-format",
-                "--show-ref-format",
-            },
-            {
-                "--short",
-                "--abbrev-ref",
-                "--branches",
-                "--tags",
-                "--remotes",
-                "--glob",
-                "--exclude",
-                "--since",
-                "--after",
-                "--until",
-                "--before",
-                "--show-object-format",
-                "--disambiguate",
-            },
+            set(
+                "--abbrev-ref --short --verify --quiet -q --show-toplevel --git-dir --absolute-git-dir --git-common-dir --is-inside-work-tree "
+                "--is-inside-git-dir --is-bare-repository --is-shallow-repository --show-prefix --show-cdup --show-superproject-working-tree --symbolic "
+                "--symbolic-full-name --all --branches --tags --remotes --sq --not --revs-only --no-revs --flags --no-flags --default --show-object-format "
+                "--show-ref-format".split()
+            ),
+            set(
+                "--short --abbrev-ref --branches --tags --remotes --glob --exclude --since --after --until --before --show-object-format --disambiguate".split()
+            ),
         )
     },
     "ls-files": {
         None: _read(
-            {
-                "-c",
-                "--cached",
-                "-d",
-                "--deleted",
-                "-m",
-                "--modified",
-                "-o",
-                "--others",
-                "-i",
-                "--ignored",
-                "-s",
-                "--stage",
-                "-u",
-                "--unmerged",
-                "-k",
-                "--killed",
-                "-z",
-                "-t",
-                "-v",
-                "-f",
-                "--directory",
-                "--no-empty-directory",
-                "--eol",
-                "--full-name",
-                "--exclude-standard",
-                "--error-unmatch",
-                "--debug",
-                "--recurse-submodules",
-                "--deduplicate",
-                "--sparse",
-                "--resolve-undo",
-                "--abbrev",
-            },
+            set(
+                "-c --cached -d --deleted -m --modified -o --others -i --ignored -s --stage -u --unmerged -k --killed -z -t -v -f --directory "
+                "--no-empty-directory --eol --full-name --exclude-standard --error-unmatch --debug --recurse-submodules --deduplicate --sparse --resolve-undo "
+                "--abbrev".split()
+            ),
             {"--exclude", "--exclude-per-directory", "--abbrev", "--format"},
         )
     },
@@ -1624,120 +1197,29 @@ GIT_READS = {
     },
     "cat-file": {
         None: _read(
-            {
-                "-t",
-                "-s",
-                "-e",
-                "-p",
-                "--batch-all-objects",
-                "--unordered",
-                "--follow-symlinks",
-                "-Z",
-                "--allow-unknown-type",
-                "--use-mailmap",
-                "--no-use-mailmap",
-                "--mailmap",
-                "--no-mailmap",
-            }
+            set(
+                "-t -s -e -p --batch-all-objects --unordered --follow-symlinks -Z --allow-unknown-type --use-mailmap --no-use-mailmap --mailmap --no-mailmap".split()
+            )
         )
     },
     "blame": {
         None: _read(
-            {
-                "-b",
-                "--root",
-                "--show-stats",
-                "-l",
-                "-t",
-                "-s",
-                "-e",
-                "--show-email",
-                "-n",
-                "--show-name",
-                "--show-number",
-                "-f",
-                "-p",
-                "--porcelain",
-                "--line-porcelain",
-                "-c",
-                "--incremental",
-                "--progress",
-                "--no-progress",
-                "-w",
-                "--minimal",
-                "--abbrev",
-                "-M",
-                "-C",
-                "--color-lines",
-                "--color-by-age",
-            },
+            set(
+                "-b --root --show-stats -l -t -s -e --show-email -n --show-name --show-number -f -p --porcelain --line-porcelain -c --incremental --progress "
+                "--no-progress -w --minimal --abbrev -M -C --color-lines --color-by-age".split()
+            ),
             {"--abbrev", "--date"},
             [r"-L.+", r"-M\d+", r"-C\d+"],
         )
     },
     "grep": {
         None: _read(
-            {
-                "-i",
-                "--ignore-case",
-                "-w",
-                "--word-regexp",
-                "-v",
-                "--invert-match",
-                "-n",
-                "--line-number",
-                "--column",
-                "-l",
-                "--files-with-matches",
-                "--name-only",
-                "-L",
-                "--files-without-match",
-                "-c",
-                "--count",
-                "-h",
-                "-H",
-                "--full-name",
-                "-E",
-                "--extended-regexp",
-                "-F",
-                "--fixed-strings",
-                "-G",
-                "--basic-regexp",
-                "-P",
-                "--perl-regexp",
-                "-z",
-                "--null",
-                "-o",
-                "--only-matching",
-                "-q",
-                "--quiet",
-                "--cached",
-                "--untracked",
-                "--no-index",
-                "--exclude-standard",
-                "--no-exclude-standard",
-                "--recurse-submodules",
-                "-a",
-                "--text",
-                "-I",
-                "--break",
-                "--heading",
-                "-p",
-                "--show-function",
-                "-W",
-                "--function-context",
-                "--all-match",
-                "--and",
-                "--or",
-                "--not",
-                "(",
-                ")",
-                "-r",
-                "--recursive",
-                "--no-recursive",
-                "--color",
-                "--no-color",
-            },
+            set(
+                "-i --ignore-case -w --word-regexp -v --invert-match -n --line-number --column -l --files-with-matches --name-only -L --files-without-match "
+                "-c --count -h -H --full-name -E --extended-regexp -F --fixed-strings -G --basic-regexp -P --perl-regexp -z --null -o --only-matching -q "
+                "--quiet --cached --untracked --no-index --exclude-standard --no-exclude-standard --recurse-submodules -a --text -I --break --heading -p "
+                "--show-function -W --function-context --all-match --and --or --not ( ) -r --recursive --no-recursive --color --no-color".split()
+            ),
             {"--max-depth", "--color", "--threads", "--max-count"},
             [r"-\d+", r"-[ABCm]\d+"],
         )
