@@ -39,7 +39,8 @@ For the coordinator it denies:
     proof against a session that deliberately works around it.
   * an edit-tool call that names no file (it cannot be checked)
   * Agent / Workflow tools (delegate with `bin/hw spawn`; pass --allow-subagents to permit them)
-  * Claude Code's Bash: `bin/hw watch` (`start` and the hooks have one running), unless the stop-guard just asked (watcher_problem)
+  * Claude Code's Bash and Monitor: `bin/hw watch` (`start` and the hooks have one running), unless the stop-guard just asked (watcher_problem)
+What is said of Bash holds for every tool that runs a shell command (hwdeny.SHELL_TOOLS), Claude Code's Monitor too.
 Reads are never blocked. One call is denied in every session: a shell command starting with `hw-pretool-canary`,
 which `bin/hw coordinator` uses to prove the OpenCode plugin is live before the session may act as Herdwright.
 
@@ -342,7 +343,7 @@ def decide(payload, holder=None, roots=None, allow_subagents=False, protected=No
             if not allowed(path, roots, protected, cwd):
                 return f"{path} is outside Herdwright's repo, profile and temp dirs. Herdwright does not edit project files: put it in a brief and spawn a worker (bin/hw spawn)."
     elif shell:
-        if payload.get("tool_name") == "Bash" and (refusal := watcher_problem(inp.get("command", ""))):
+        if payload.get("tool_name") in ("Bash", "Monitor") and (refusal := watcher_problem(inp.get("command", ""))):
             return refusal
         if inp.get("workdir"):  # OpenCode's shell runs in `workdir`, relative to the session's directory
             cwd = os.path.join(cwd, os.path.expanduser(inp["workdir"]))

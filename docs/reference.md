@@ -479,8 +479,10 @@ runtimes' transcripts, which reads a transcript again only when it changed. No f
 ## What the guards are, and what they are not
 
 A guard is a check before each tool call and each plain shell command. It stops a session doing by mistake what its
-role does not allow: a worker what its hat denies, the coordinator a change in a project repository.
-<!-- test: test_hw_deny.py::HookScriptTests.test_exit_2_with_the_reason_on_stderr_for_a_denied_call; test_hw_pretool.py::PretoolTests.test_only_the_lock_holder_is_constrained -->
+role does not allow: a worker what its hat denies, the coordinator a change in a project repository. A command run
+through Claude Code's Monitor tool is checked like one in its shell; a Monitor call that opens a WebSocket runs no
+command, so there is nothing to check. Not checked: Claude Code's PowerShell tool, where it is switched on.
+<!-- test: test_hw_deny.py::HookScriptTests.test_exit_2_with_the_reason_on_stderr_for_a_denied_call; test_hw_pretool.py::PretoolTests.test_only_the_lock_holder_is_constrained; test_hw_deny.py::DecideTests.test_a_monitor_command_is_checked_like_a_shell_command; test_hw_pretool.py::PretoolTests.test_a_monitor_command_is_checked_like_a_shell_command -->
 
 The coordinator's guard, and the guard of a hat that does not edit (review, QA), read a command line by a small grammar
 and refuse everything outside it; they do not try to understand the shell. What they read: plain words; text in single
@@ -590,7 +592,8 @@ Review and QA by sessions that did not write the code, and the git hooks, do not
   end of each turn waits for the watcher's next event, which costs no model turn, and wakes the coordinator with it;
   the same hook retires the events the turn that ended had in front of it, so the coordinator acknowledges none by
   hand. The coordinator may not start a watcher itself: only when a second hook refuses the end of a turn that would
-  leave tracked sessions without one does it start one, once, in the background (`bin/hw watch --once`).
+  leave tracked sessions without one does it start one, once, in the background (`bin/hw watch --once`); the same
+  holds through the Monitor tool.
   <!-- test: test_e2e_watcher.py::ClaudeWatcher.test_session_start_and_a_turn_end_leave_a_detached_watcher; test_e2e_watcher.py::ClaudeWatcher.test_a_killed_watcher_comes_back_by_itself; test_e2e_watcher.py::ClaudeWatcher.test_any_hook_of_the_holder_restarts_what_is_missing; test_e2e_watcher.py::ClaudeWatcher.test_a_new_holder_replaces_the_earlier_holders_watcher; test_e2e_watcher.py::ClaudeWatcher.test_a_new_session_in_the_same_pane_gets_a_watcher_of_its_own; test_e2e_watcher.py::ClaudeWatcher.test_a_changed_program_restarts_the_watcher; test_e2e_watcher.py::ClaudeWatcher.test_a_waiting_hook_wakes_and_types_nothing; test_e2e_watcher.py::ClaudeWatcher.test_a_session_that_never_took_the_lock_is_not_handed_it; test_e2e_watcher.py::ClaudeWatcher.test_a_compaction_keeps_the_lock_and_the_watcher; test_hw.py::HwTests.test_arm_hook_wakes_only_on_events_and_only_when_it_may; test_hw.py::HwTests.test_stop_guard_blocks_a_blind_turn_end_once; test_hw.py::HwTests.test_an_event_is_retired_when_the_turn_it_was_shown_to_ends; test_hw_pretool.py::PretoolTests.test_the_coordinator_does_not_arm_the_watcher_the_stop_hook_arms; test_hw_pretool.py::PretoolTests.test_the_coordinator_arms_the_watcher_when_the_stop_guard_asks -->
 - **With no hook waiting, the wake is typed into the coordinator's pane.** A turn that died (the computer slept, an API
   error) runs no hook. The watcher then types the event into the coordinator's herdr pane, only once it has been idle

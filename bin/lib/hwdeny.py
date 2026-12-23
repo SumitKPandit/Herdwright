@@ -19,13 +19,13 @@ import hwgitrules  # noqa: E402
 import hwshell  # noqa: E402
 from hwshell import unresolved  # noqa: E402
 
-# Tool names are compared in lower case. Claude Code: Edit, Write, NotebookEdit, MultiEdit, Bash, Agent, Task. OpenCode V2
-# (`ctx.tool.list()` on v2.2.7): edit and write (`path`), patch (`patchText`), shell (`command`, `workdir`), subagent.
+# Tool names are compared in lower case. Claude Code: Edit, Write, NotebookEdit, MultiEdit, Bash, Monitor, Agent, Task.
+# OpenCode V2 (`ctx.tool.list()` on v2.2.7): edit and write (`path`), patch (`patchText`), shell (`command`, `workdir`), subagent.
 EDIT_TOOLS = {"edit", "write", "notebookedit", "multiedit", "patch"}
 PATH_KEYS = ("file_path", "path", "notebook_path")
 # OpenCode's patch names its files in marker lines of `patchText` (opencode.ai/docs/tools, read 2026-11-11)
 PATCH_FILE = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.M)
-SHELL_TOOLS = {"bash", "shell"}
+SHELL_TOOLS = {"bash", "monitor", "shell"}  # a Monitor call on a WebSocket has no `command`: nothing to check
 SUBAGENT_TOOLS = {"agent", "task", "subagent"}
 # The shell command spawn asks a new OpenCode worker to run: every hat denies it, so a call that comes back denied with
 # this reason proves the guard is live in that worker's server (a plugin that fails to load blocks nothing).

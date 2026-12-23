@@ -66,6 +66,18 @@ class DecideTests(unittest.TestCase):
             self.assertIn("denied", self.call(hat, "Edit", file_path=config), hat)
             self.assertIn("denied", self.bash(hat, f"echo x >> {config}"), hat)
 
+    def test_a_monitor_command_is_checked_like_a_shell_command(self):
+        refused = ("cat ~/.herdwright-allow-failed-guard", "git push", "gh pr review 1", "git worktree remove --force /code/wt")
+        allowed = "tail -f /tmp/app.log | grep ERROR"
+        for hat in self.manifests:
+            for command in (*refused, allowed, "git log -1", "gh pr merge 1", f"rm -rf {self.wt}/src"):
+                self.assertEqual(self.call(hat, "Monitor", command=command, timeout_ms=1000), self.bash(hat, command), (hat, command))
+            self.assertIn("way past a guard", self.call(hat, "Monitor", command=refused[0]) or "", hat)
+            self.assertIsNone(self.call(hat, "Monitor", command=allowed), hat)
+            self.assertIsNone(self.call(hat, "Monitor", ws={"url": "wss://events.example.com"}), hat)  # no command to check
+        for command in refused:
+            self.assertIsNotNone(self.call("review", "Monitor", command=command), command)
+
     def test_no_hat_may_create_the_guard_switch_by_a_command(self):
         name = ".herdwright-allow-failed-guard"
         for hat in [*self.manifests, "loose"]:

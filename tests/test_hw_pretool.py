@@ -484,6 +484,17 @@ class PretoolTests(unittest.TestCase):
         for tool in ("Edit", "Write"):
             self.assertIn("way past a guard", decide(tool, file_path=f"/hw-home/{name}") or "", tool)
 
+    def test_a_monitor_command_is_checked_like_a_shell_command(self):
+        for cmd in ("cat ~/.herdwright-allow-failed-guard", "git -C /code/proj push", "rm -rf /code/proj", "while true; do ls; done"):
+            self.assertIsNotNone(decide("Monitor", command=cmd), cmd)
+            self.assertEqual(decide("Monitor", command=cmd), bash(cmd), cmd)
+        for cmd in ("git push", "gh pr merge 1", "git worktree remove --force /code/proj"):  # as the shell's answer is, either way
+            self.assertEqual(decide("Monitor", command=cmd), bash(cmd), cmd)
+        for cmd in ("tail -f /code/proj/app.log | grep ERROR", "bin/hw status", "bin/hw start"):
+            self.assertIsNone(decide("Monitor", command=cmd), cmd)
+        self.assertIsNone(decide("Monitor", ws={"url": "wss://events.example.com"}))  # no command to check
+        self.assertIsNone(decide("Monitor", command="rm -rf /code/proj", sid="worker"))  # a worker is not the coordinator
+
     def test_reads_are_never_blocked(self):
         for tool in ("Read", "Grep", "Glob", "WebFetch"):
             self.assertIsNone(decide(tool, file_path="/code/proj/a.py", pattern="x"))
@@ -551,6 +562,7 @@ class PretoolTests(unittest.TestCase):
         for cmd in ("bin/hw watch --once", "/hw-home/bin/hw watch --once 2", "cd /hw-home && bin/hw watch"):
             for background in (True, False):
                 self.assertIn("the Stop hook waits for the watcher's next event", decide("Bash", command=cmd, run_in_background=background), cmd)
+                self.assertIn("the Stop hook waits for the watcher's next event", decide("Monitor", command=cmd) or "", cmd)
         self.assertIsNone(decide("Bash", command="bin/hw watch --once", sid="worker"))  # a worker is not the coordinator
         self.assertIsNone(decide("bash", command="bin/hw watch --once"))  # OpenCode has no Stop hook to wait
 
@@ -558,6 +570,12 @@ class PretoolTests(unittest.TestCase):
         self.guard_asked(True)
         self.assertIsNone(decide("Bash", command="bin/hw watch --once", run_in_background=True))
         self.assertIn("the Stop hook waits for the watcher", decide("Bash", command="bin/hw watch --once", run_in_background=True))  # once
+
+    def test_the_stop_guards_watcher_command_runs_through_monitor_when_it_asks_once(self):
+        printed = re.search(r"Arm one: run `([^`]+)`", (Path(pt.__file__).parent / "lib/hw/watch.py").read_text())[1]
+        self.guard_asked(True)
+        self.assertIsNone(decide("Monitor", command=printed))
+        self.assertIn("the Stop hook waits for the watcher", decide("Monitor", command=printed) or "")
 
     def test_git_writes(self):
         self.assertIsNone(bash("git commit -m x"))  # cwd is Herdwright's repo

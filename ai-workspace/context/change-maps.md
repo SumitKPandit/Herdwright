@@ -27,7 +27,7 @@ Lives in: `bin/lib/hwagents.py: AGENTS, DEFAULT, of_session, screen_patterns`; `
 `bin/lib/hwopencode.py`; `bin/lib/hwtranscript.py` — what both transcript readers count with; `bin/lib/hw/settings.py:
 served_adapter` — whether the coordinator is a session on a server of its own.
 Named outside on purpose: `tests/test_agents.py: EXCEPTIONS`, and what it cannot see: `bin/hw-setup` (shell);
-`bin/hw-pretool` refuses `bin/hw watch` from the tool named `Bash` only; `bin/lib/hw/spawn.py: cmd_spawn` reads
+`bin/hw-pretool` refuses `bin/hw watch` from the tools named `Bash` and `Monitor` only; `bin/lib/hw/spawn.py: cmd_spawn` reads
 `effort_by_kind` from the default agent's config on every install.
 
 Adding an agent:

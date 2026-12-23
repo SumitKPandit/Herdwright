@@ -58,7 +58,7 @@ def deliver(due, record=None, pane=None):
 
 def cmd_watch(args):
     """Emit one line whenever a managed worker changes to a state that needs Herdwright's attention. Three ways to run it:
-      watch            under the Monitor tool: prints events until stopped
+      watch            prints events until stopped (Claude Code: refused to the coordinator like `watch --once`)
       watch --once     exits after the first event(s) and remembers what it has reported, so a re-armed watch only
                        reports new changes (Claude Code: the coordinator runs it only when the stop-guard asks)
       watch --daemon   the long-lived watcher, which `start` and the hooks have run (under `watch --keep`, keep_watcher).

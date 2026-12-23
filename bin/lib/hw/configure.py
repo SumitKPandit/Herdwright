@@ -371,10 +371,10 @@ def cmd_help(args):
                                      it in the background): unlanded work found there becomes one wake event, and the
                                      landed worktrees of finished tasks are removed (their branches stay)
   watch [interval-seconds] [--once | --daemon | --keep]
-                                     run under Monitor, or `watch --once` as a background shell: exits after the first
-                                     event(s). --daemon: long-lived, wakes the coordinator for each event. --keep
-                                     (`start` and the hooks run it): has a --daemon watcher run, and holds the computer
-                                     awake while there is work
+                                     prints events until stopped; --once: exits after the first event(s) (on Claude Code
+                                     the coordinator runs either only when the stop-guard asks). --daemon: long-lived,
+                                     wakes the coordinator for each event. --keep (`start` and the hooks run it): has a
+                                     --daemon watcher run, and holds the computer awake while there is work
   doctor [--quiet]                   check the always-loaded context budget (2500 words; context_budget_words in
                                      config/settings.json); exits 1 when over. The pre-commit hook runs it
   status [--full | --brief]          one line per open task and the open questions' first lines; --full: every
