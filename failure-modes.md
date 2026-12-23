@@ -7,9 +7,9 @@ depend on me. A new failure gets a row here and, where possible, a check in `bin
 |---|---|
 | Worker re-tools, re-reads or redoes finished work | Enforced: plan file required at spawn; watcher `STALL` after 30 min without plan progress |
 | Model or effort above what the work needs; too many parallel sessions | Enforced for what the user set (`bin/hw configure`): the effort, also the ceiling of `effort_by_kind`; `max_running` counts every open session of the runtime and `spawn` queues the rest |
-| A worker asks while still `working` | Enforced: workers append to a status file the watcher reads in any state; the watcher scans working screens for `HW:` blocks; the answer waits for it (`hw-employee answers`) and is prompted once it is idle |
+| A worker asks while still `working` | Enforced: workers report with `hw-employee report`, which the watcher reads in any state; the answer waits for it (`hw-employee answers`) and is prompted once it is idle |
 | A wake event is lost when my turn crashes | Enforced: events queue until `bin/hw ack`; one still un-acked when a whole turn of mine has ended with it is shown again, `start` lists them |
-| A worker idles without a `HW:` block, waits on a permission prompt, or its pane is gone | Enforced: nudge once, wake me on a repeat; `blocked` reported again after 5 min; `gone` reported |
+| A worker ends its turn without a report, waits on a permission prompt, or its pane is gone | Enforced: nudge once, wake me on a repeat; `blocked` reported again after 5 min; `gone` reported |
 | A PR is merged, reviewed or failing and nobody notices | Enforced: the watcher polls open PRs |
 | Watcher died | Enforced: its keeper, `start` and every hook restart it; a Stop hook blocks a turn that ends with tracked work and no watcher (OpenCode: `start` and `spawn` restart it) |
 | A DONE without a real QA line, an incomplete plan, or no `finish` | Enforced: the event flags it and `pr_open` isn't set; the worker Stop guard requires `hw-employee finish`. Practice: send it back |
