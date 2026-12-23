@@ -96,3 +96,9 @@ h3 {
     gap: var(--space-md);
   }
 }
+/* three lines in the page's font and in the one that stands in for it, so a late font moves nothing */
+@media (max-width: 43.7rem) {
+  .find h1 {
+    max-width: 7em;
+  }
+}

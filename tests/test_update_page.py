@@ -7,10 +7,12 @@ clone of this one's HEAD, tagged as the next release. `UpdatePageTests` holds th
 
 import html
 import json
+import os
 import re
 import shutil
 import subprocess
 import unittest
+from unittest import mock
 
 import test_landing_page as landing
 from _e2e import World, free_port
@@ -62,7 +64,7 @@ class Install(World):
     def env(self, coordinator=None):
         env = super().env(coordinator)
         env.pop("HW_PROFILE_DIR")  # the profile is found beside the code, as on a user's machine
-        return env | {"PATH": f"{env['PATH']}:{self.root / 'home' / '.local' / 'bin'}"}
+        return env | {"PATH": f"{self.root / 'home' / '.local' / 'bin'}{os.pathsep}{env['PATH']}"}  # first: never the machine's own `herdwright`
 
     def types(self, command, check=True, coordinator=None, cwd=None):
         """Run what someone types in a plain terminal, or (`coordinator`) what Herdwright runs for them."""
@@ -149,7 +151,32 @@ class MoveTests(InstallCase):
         self.data_is_there()
         self.assertIn("board: http", self.i.asks("bin/hw start"), "the old board replaces the new one")
         self.assertNotIn("After the move", self.i.asks("bin/hw task list --all"))
-        self.assertTrue((self.i.home / "herdwright-profile-after" / "db" / "hw.db").is_file(), "what was done since is kept")
+        self.assertTrue((self.i.home / "herdwright-profile-after" / "profile" / "db" / "hw.db").is_file(), "what was done since is kept")
+
+    def test_the_way_back_keeps_edits_that_were_not_committed(self):
+        before, after = self.i.folder / "LICENSE", self.i.folder / "manual.md"
+        with before.open("a") as file:
+            file.write("Edited before the update\n")
+        self.move()
+        with after.open("a") as file:
+            file.write("Edited after the update\n")
+        self.i.asks("bin/hw start")
+        in_the_way = self.i.folder / "docs/herd.js"  # the old version has a file of this name and would write over it
+        in_the_way.write_text("A new file\n")
+        self.close()
+        self.i.types(commands()["back"])
+        self.assertEqual(self.i.version(), self.RELEASE)
+        self.data_is_there()
+        self.assertIn("after-update", self.i.types("git stash list").stdout)
+        kept = self.i.types("git stash show -p stash@{0}").stdout
+        self.assertIn("+Edited before the update", kept)
+        self.assertIn("+Edited after the update", kept)
+        self.assertEqual(self.i.types("git show 'stash@{0}^3:docs/herd.js'").stdout, "A new file\n")
+        in_the_way.unlink()  # the old version's own file of that name
+        self.i.types("git stash pop")
+        self.assertIn("Edited before the update", before.read_text())
+        self.assertIn("Edited after the update", after.read_text())
+        self.assertEqual(in_the_way.read_text(), "A new file\n")
 
 
 class MoveFromSecondReleaseTests(MoveTests):
@@ -194,6 +221,60 @@ class StoppedStepTests(InstallCase):
         self.assertFalse((self.i.home / "herdwright-profile-before").exists())
         self.i.types(commands()["copy"])
 
+    def test_an_edit_that_was_not_committed_stops_the_merge_until_it_is_committed(self):
+        with (self.i.folder / "CONTRIBUTING.md").open("a") as file:
+            file.write("Mine\n")
+        self.close()
+        self.i.types(commands()["copy"])
+        stopped = self.i.types(commands()["get"], check=False)
+        self.assertNotEqual(stopped.returncode, 0)
+        self.assertIn("Your local changes to the following files would be overwritten by merge", stopped.stderr)
+        self.assertEqual(self.i.version(), self.RELEASE)
+        self.i.types(commands()["own-edits"])
+        again = self.i.types(commands()["get"], check=False)
+        self.assertNotIn("would be overwritten", again.stderr)
+        self.assertIn("Mine", self.i.types("git show before-update:CONTRIBUTING.md").stdout, "the way back has the edit too")
+
+    def test_a_second_way_back_stops_until_the_first_ones_copy_is_moved_aside(self):
+        after = self.i.home / "herdwright-profile-after"
+        self.move()
+        self.i.asks("bin/hw start && bin/hw task add 'title=After the first move'")
+        self.close()
+        self.i.types(commands()["back"])
+        self.i.types(commands()["old-copy"])
+        self.i.asks("bin/hw start")
+        self.move()
+        self.i.asks("bin/hw start")
+        self.close()
+        for left in ("both", "only the folder"):
+            with self.subTest(left):
+                stopped = self.i.types(commands()["back"], check=False)
+                self.assertNotEqual(stopped.returncode, 0)
+                self.assertRegex(stopped.stderr, "herdwright-profile-after.*exists|after-update.*exists")
+                self.assertEqual(self.i.version(), NEXT, "nothing changed")
+                self.assertTrue((self.i.profile / "db" / "hw.db").is_file())
+                self.assertEqual([p.name for p in after.iterdir()], ["profile"], "one profile is never put inside another")
+            if left == "both":
+                self.i.types("git branch -m after-update by-hand")
+        self.i.types("git branch -m by-hand after-update")
+        self.i.types(commands()["old-after"])
+        self.i.types(commands()["back"])
+        self.assertEqual(self.i.version(), self.RELEASE)
+        self.data_is_there()
+        self.assertTrue((after / "profile" / "db" / "hw.db").is_file())
+        kept = [p for p in self.i.home.glob("herdwright-profile-after-*") if (p / "profile" / "db" / "hw.db").is_file()]
+        self.assertEqual(len(kept), 1, "the first way back's copy is still there")
+
+    def test_the_commands_run_the_throwaway_installs_herdwright_and_no_other(self):
+        elsewhere = self.i.root / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "herdwright").write_text(f"#!/bin/sh\ntouch {elsewhere}/ran\n")
+        (elsewhere / "herdwright").chmod(0o755)
+        self.move()
+        with mock.patch.dict(os.environ, {"PATH": f"{elsewhere}{os.pathsep}{os.environ['PATH']}"}):
+            self.i.types(commands()["open"], cwd=self.i.home)
+        self.assertFalse((elsewhere / "ran").exists())
+
 
 class UpdatePageTests(unittest.TestCase):
     @property
@@ -215,7 +296,14 @@ class UpdatePageTests(unittest.TestCase):
                     self.assertRegex(old.stdout, rf'"{command}"')
 
     def test_there_is_a_command_for_each_step(self):
-        self.assertEqual(list(commands()), ["version", "close", "copy", "get", "database", "open", "own-main", "conflict", "old-copy", "back"])
+        self.assertEqual(
+            list(commands()), ["version", "close", "copy", "get", "database", "open", "own-main", "own-edits", "conflict", "old-copy", "old-after", "back"]
+        )
+
+    def test_every_new_default_is_named_with_its_off_switch(self):
+        different = re.search(r'<ul data-changes="different">(.*?)</ul>', PAGE.read_text(), re.S)[1]
+        for switch in ("auto-plan-approval", "auto-merge", "core-sync-after-merge"):
+            self.assertIn(f"<code>bin/hw configure --{switch} off</code", different)
 
     def test_the_version_number_of_the_next_release_stands_once(self):
         self.assertEqual(PAGE.read_text().count(NEXT), 1)
@@ -247,6 +335,12 @@ class UpdatePageTests(unittest.TestCase):
         levels = [int(tag[1]) for tag in tags if re.fullmatch(r"h[1-6]", tag)]
         self.assertEqual([b for a, b in zip(levels, levels[1:]) if b > a + 1], [], "heading levels never skip")
         self.assertNotIn("canvas", tags, "no scene on this page")
+
+    def test_on_a_phone_the_header_wraps_and_a_late_font_moves_nothing(self):
+        rule = landing.LandingPageTests().rule
+        self.assertIn("flex-wrap: wrap", rule(".top"), "with large text the link goes below the name")
+        phone = (SITE / "update.css").read_text().split("@media (max-width: 43.7rem)")[-1]
+        self.assertRegex(phone, r"\.find h1 {\s*max-width: 7em", "three lines in the page's font and in its stand-in")
 
     def test_it_uses_the_sites_own_icons(self):
         self.assertNotIn(None, landing.LandingPageTests().icons(PAGE.read_text()))
