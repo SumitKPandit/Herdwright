@@ -77,9 +77,15 @@ def keep_served_conversations():
     return problems
 
 
+FOLD_CUT_OFF_SECONDS = 3600  # longer than any fold runs: an older `.folding` was left by one that was stopped
+
+
 def previous_memories():
-    """Short-term files of earlier sessions, waiting to be folded."""
+    """Short-term files of earlier sessions, waiting to be folded, those of a cut-off fold among them."""
     own = short_memory_file()
+    for p in short_memory_dir().glob("*.folding"):
+        if time.time() - p.stat().st_mtime > FOLD_CUT_OFF_SECONDS:
+            p.rename(p.with_name(f"{p.stem}-cut-off.md"))  # not over the .md the same session may have written since
     return [p for p in sorted(short_memory_dir().glob("*.md")) if p != own]
 
 
@@ -110,7 +116,7 @@ The learn skill:
 {learn}
 
 Topics already in memory (reuse a slug to add to that topic):
-{index}
+{topics}
 
 The conversation:
 {conversation}"""
@@ -119,8 +125,12 @@ The conversation:
 def fold_model(conversation):
     """The model's answer for one fold (FOLD_PROMPT)."""
     learn = (HW_HOME / ".claude" / "skills" / "learn" / "SKILL.md").read_text()
-    index = long_memory_dir() / "index.md"
-    return ask_model(FOLD_PROMPT.format(learn=learn, index=index.read_text() if index.exists() else "(none)", conversation=conversation))
+    topics = "\n".join(topic_line(p) for p in sorted(long_memory_dir().glob("*.md")) if p.name != "index.md")
+    return ask_model(FOLD_PROMPT.format(learn=learn, topics=topics or "(none)", conversation=conversation))
+
+
+def topic_line(path):
+    return f"- {path.stem}: {path.read_text().splitlines()[0].lstrip('# ').strip()}"
 
 
 def ask_model(prompt):
@@ -201,7 +211,7 @@ def write_index():
     room = budget - sum(n for name, n in words.items() if name != index.name) - len(MEMORY_INDEX_HEADING.split())
     lines = []
     for path in topics[:MEMORY_INDEX_LINES]:
-        line = f"- {path.stem}: {path.read_text().splitlines()[0].lstrip('# ').strip()}"
+        line = topic_line(path)
         if (room := room - len(line.split())) < 0:
             break
         lines.append(line)
@@ -343,6 +353,7 @@ def memory_fold(path):
     succeeded. It is renamed while it folds, so a second start does not fold it too; a failed fold puts it back."""
     folding = path.with_suffix(".folding")
     path.rename(folding)
+    os.utime(folding)  # previous_memories counts from here, not from the conversation's last turn
     try:
         topics, lessons, knowledge = fold_answer(fold_model(folding.read_text()))
         write_lessons(lessons)

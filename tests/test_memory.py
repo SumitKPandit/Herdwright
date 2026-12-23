@@ -228,6 +228,33 @@ class FoldTests(MemoryCase):
         self.assertFalse(path.exists())
         self.assertIn("pen-test-email", (self.long / "index.md").read_text())
 
+    def test_a_fold_cut_off_earlier_is_folded_at_the_next_start(self):
+        path = self.previous()
+        long_ago = time.time() - 7200
+        os.utime(path, (long_ago, long_ago))
+        running = []
+        with patch.object(self.z, "fold_model", side_effect=lambda _: running.extend(self.z.previous_memories()) or json.dumps(self.ANSWER)):
+            self.z.cmd_memory(["fold", str(path)])
+        self.assertEqual(running, [])  # a fold that runs now is not cut off, however old its conversation
+        cut_off = path.with_suffix(".folding")
+        cut_off.write_text("## User\nonly after the 20th\n")
+        os.utime(cut_off, (long_ago, long_ago))
+        path.write_text("## User\nsaid since\n")  # the same session's later turns: both are folded, neither lost
+        folded = []
+        with patch.object(self.z, "fold_in_background", side_effect=lambda p: folded.append(p.read_text())):
+            self.start(env=self.CLAUDE, hook=[])
+        self.assertEqual(sorted(folded), ["## User\nonly after the 20th\n", "## User\nsaid since\n"])
+
+    def test_the_fold_is_told_every_topic(self):
+        self.long.mkdir()
+        for n in range(40):
+            (self.long / f"topic-{n}.md").write_text(f"# Title {n}\n\n## 2026-01-01\nnote\n")
+        (self.long / "index.md").write_text("# Past conversations\n- topic-0: Title 0\n")
+        with patch.object(self.z, "ask_model", return_value="{}") as ask:
+            self.z.fold_model("## User\nx\n")
+        for n in range(40):
+            self.assertIn(f"- topic-{n}: Title {n}\n", ask.call_args.args[0])
+
     def test_this_sessions_own_file_is_not_folded(self):
         self.short.mkdir(parents=True)
         (self.short / "c1.md").write_text("## User\nhi\n")
@@ -351,6 +378,24 @@ class BudgetTests(MemoryCase):
         self.fold(path, {"topics": []})
         self.assertIn("four five six seven", (self.profile / "lessons.md").read_text())
         self.assertFalse((self.profile / "lessons-waiting.md").exists())
+
+    def test_start_leaves_lessons_and_topics_as_they_are(self):
+        self.long.mkdir()
+        files = {
+            self.profile / "lessons.md": "# Lessons\n- Ask before posting.\n",
+            self.profile / "lessons-waiting.md": "- Say what was skipped.\n",
+            **{self.long / f"topic-{n}.md": f"# Title {n}\n\n## 2026-01-0{n + 1}\nmarker{n} " + "word " * 400 + "\n" for n in range(6)},
+        }
+        for path, text in files.items():
+            path.write_text(text)
+        self.start(env=self.CLAUDE, hook=[])
+        for path, text in files.items():
+            self.assertEqual(path.read_bytes(), text.encode(), path.name)
+        for n in range(6):
+            self.output.seek(0)
+            self.output.truncate(0)
+            self.z.cmd_memory(["search", f"marker{n}"])
+            self.assertIn(f"topic-{n}: Title {n}", self.output.getvalue())
 
     def test_a_topic_just_folded_is_in_the_index(self):
         self.fold_topic(0)

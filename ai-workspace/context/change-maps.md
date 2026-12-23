@@ -405,7 +405,8 @@ Checked by: `tests/test_hw_assign.py: SpawnTests` (recipe tests), `tests/test_hw
 Rule: the coordinator's conversation is kept without being asked, folded at the next start into topics (rules to
 `lessons.md`, facts to `knowledge/`, never core), deleted only after every write; the start index stays inside the
 context budget, and so do lessons (one that does not fit waits in `lessons-waiting.md`, retried each fold); a
-compacted session is pointed back to its short-term file. Forgetting by use (T481): code counts, with no model call, when
+compacted session is pointed back to its short-term file. A `.folding` file older than `FOLD_CUT_OFF_SECONDS` was left
+by a stopped fold: `previous_memories` renames it `<session>-cut-off.md` and it is folded again. Forgetting by use (T481): code counts, with no model call, when
 a topic is shown (`memory show`), listed by `memory search`, or written by a fold; a topic unused for
 `MEMORY_FORGET_AFTER_FOLDS` folds leaves the start index and is condensed once (in the fold), and stays in its file and
 in `memory search`. The record is `profile/.cache/memory-use.db` (not committed); a lost record forgets nothing.
