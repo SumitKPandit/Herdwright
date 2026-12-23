@@ -1,10 +1,6 @@
 # The coordinator's short- and long-term memory of its conversations (T460): `hw memory`, the hooks' remember_*.
 
 
-MEMORY_INDEX_LINES = 30  # topics the start index names, newest first: it is always loaded, inside CONTEXT_BUDGET_WORDS
-MEMORY_INDEX_HEADING = "# Past conversations, newest first (kept by hooks; read one: `bin/hw memory show <topic>`; older ones: `bin/hw memory search <words>`)"
-
-
 def short_memory_dir():
     """Short-term memory (T460): one file per coordinator session, its user messages and replies, kept by the
     turn-start and arm hooks; not committed, folded into long_memory_dir() at the next session's start."""
@@ -12,7 +8,7 @@ def short_memory_dir():
 
 
 def long_memory_dir():
-    """Long-term memory (T460): one file per conversation topic plus index.md, committed with the profile."""
+    """Long-term memory (T460): one file per conversation topic, committed with the profile."""
     return PROFILE_DIR / "memory"
 
 
@@ -125,7 +121,7 @@ The conversation:
 def fold_model(conversation):
     """The model's answer for one fold (FOLD_PROMPT)."""
     learn = (HW_HOME / ".claude" / "skills" / "learn" / "SKILL.md").read_text()
-    topics = "\n".join(topic_line(p) for p in sorted(long_memory_dir().glob("*.md")) if p.name != "index.md")
+    topics = "\n".join(topic_line(p) for p in sorted(long_memory_dir().glob("*.md")))
     return ask_model(FOLD_PROMPT.format(learn=learn, topics=topics or "(none)", conversation=conversation))
 
 
@@ -183,48 +179,30 @@ def write_topics(topics, folder):
             f.write((f"# {t['title'].strip()}\n" if new else "") + f"\n## {now()[:10]}\n{t['text'].strip()}\n")
 
 
-def write_index():
-    """Write the start index: the newest topics (by when they last changed), at most MEMORY_INDEX_LINES and only as
-    many as the room left in the context budget allows (Q1376), none and no file when there is no room. Returns how
-    many older topics are left out; they are found with `memory search`."""
+def topics_note():
+    """The `start` note naming the five newest topics, None without one. It removes the index earlier versions wrote."""
     index = long_memory_dir() / "index.md"
-    topics = sorted((p for p in long_memory_dir().glob("*.md") if p != index), key=lambda p: -p.stat().st_mtime_ns)
-    words, budget = context_words()
-    room = budget - sum(n for name, n in words.items() if name != index.name) - len(MEMORY_INDEX_HEADING.split())
-    lines = []
-    for path in topics[:MEMORY_INDEX_LINES]:
-        line = topic_line(path)
-        if (room := room - len(line.split())) < 0:
-            break
-        lines.append(line)
-    if lines:
-        index.write_text("\n".join([MEMORY_INDEX_HEADING, *lines]) + "\n")
-    else:
-        index.unlink(missing_ok=True)
-    return len(topics) - len(lines)
-
-
-def memory_index():
-    """The search index of long-term memory (FTS5), built from the topic files for this search: they are the record."""
-    conn = sqlite3.connect(":memory:")
-    conn.execute("CREATE VIRTUAL TABLE topics USING fts5(slug UNINDEXED, title, text, tokenize='porter')")
-    for path in long_memory_dir().glob("*.md"):
-        if path.name != "index.md":
-            text = path.read_text()
-            conn.execute("INSERT INTO topics VALUES (?,?,?)", (path.stem, text.splitlines()[0].lstrip("# "), text))
-    return conn
+    if index.exists() and index.read_text().startswith("# Past conversations"):
+        index.unlink()
+    if not (topics := sorted(long_memory_dir().glob("*.md"), key=lambda p: -p.stat().st_mtime_ns)):
+        return None
+    head = f"memory: the newest of {len(topics)} past conversation topic(s); read one: `bin/hw memory show <topic>`, find any: `bin/hw memory search <words>`"
+    return "\n".join([head, *map(topic_line, topics[:5])])
 
 
 def memory_search(words):
-    """The ten topics that best match `words` (bm25), one line each with a snippet."""
+    """The ten topics that best match `words` (bm25), one line each with a snippet. The FTS5 index is built from the
+    topic files for each search: they are the record."""
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE VIRTUAL TABLE topics USING fts5(slug UNINDEXED, title, text, tokenize='porter')")
+    for path in long_memory_dir().glob("*.md"):
+        text = path.read_text()
+        conn.execute("INSERT INTO topics VALUES (?,?,?)", (path.stem, text.splitlines()[0].lstrip("# "), text))
     query = " ".join('"' + w.replace('"', '""') + '"' for w in words)
-    conn = memory_index()
-    try:
-        hits = conn.execute(
-            "SELECT slug, title, snippet(topics, 2, '', '', '…', 12) FROM topics WHERE topics MATCH ? ORDER BY bm25(topics, 0, 5, 1) LIMIT 10", (query,)
-        ).fetchall()
-    finally:
-        conn.close()
+    hits = conn.execute(
+        "SELECT slug, title, snippet(topics, 2, '', '', '…', 12) FROM topics WHERE topics MATCH ? ORDER BY bm25(topics, 0, 5, 1) LIMIT 10", (query,)
+    ).fetchall()
+    conn.close()
     for slug, title, snip in hits:
         print(f"{slug}: {title} — {' '.join(snip.split())}")
 
@@ -234,12 +212,12 @@ def lessons_waiting_file():
 
 
 def write_lessons(lessons):
-    """Append lessons to lessons.md while they fit the context budget (the start index gives way first, it is written
-    after); the rest wait in lessons-waiting.md, not always loaded, and every fold tries them again (Q1378)."""
+    """Append lessons to lessons.md while they fit the context budget; the rest wait in lessons-waiting.md, not always
+    loaded, and every fold tries them again (Q1378)."""
     waiting = lessons_waiting_file()
     queue = (waiting.read_text().splitlines() if waiting.exists() else []) + [f"- {l.strip()}" for l in lessons]
     words, budget = context_words()
-    room = budget - sum(n for name, n in words.items() if name != "index.md")
+    room = budget - sum(words.values())
     fits = []
     for line in queue:
         if (room := room - len(line.split())) < 0:
@@ -288,7 +266,6 @@ def memory_fold(path):
         fold_failed_file().write_text(why)
         die(f"memory fold {path.name}: {why}; the short-term file is kept for the next start")
     folding.unlink()
-    write_index()
 
 
 def cmd_memory(args):
@@ -300,7 +277,7 @@ def cmd_memory(args):
     if args[:1] == ["show"] and len(args) == 2 and re.fullmatch(r"[a-z0-9-]+", args[1]):
         path = long_memory_dir() / f"{args[1]}.md"
         if not path.exists():
-            die(f"no topic {args[1]!r} in {long_memory_dir()} (its index.md names them)")
+            die(f"no topic {args[1]!r} in {long_memory_dir()} (`bin/hw memory search <words>` finds them)")
         print(path.read_text(), end="")
         return
     die("memory fold <file> | memory show <topic> | memory search <words>")

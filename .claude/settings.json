@@ -51,11 +51,6 @@
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/bin/hw hook session-start 2",
             "timeout": 15
-          },
-          {
-            "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/bin/hw hook session-start 3",
-            "timeout": 15
           }
         ]
       }

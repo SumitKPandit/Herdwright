@@ -682,7 +682,7 @@ def start_reading():
     """What every Herdwright session reads besides the manual: `start` names them (Claude Code), or they are loaded as
     instructions (OpenCode). playbook.md and failure-modes.md are not among them: the skills of the moments they apply
     to (new-task, check-workers) have them read."""
-    return [PROFILE_DIR / "profile.md", PROFILE_DIR / "lessons.md", long_memory_dir() / "index.md"]
+    return [PROFILE_DIR / "profile.md", PROFILE_DIR / "lessons.md"]
 
 
 HOOK_OUTPUT_CAP = 10_000  # characters of one hook's output Claude Code hands the model whole (its hooks reference)

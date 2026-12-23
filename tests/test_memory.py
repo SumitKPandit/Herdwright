@@ -92,7 +92,7 @@ class FoldTests(MemoryCase):
             self.start(env=self.CLAUDE, hook=[])
         folds.assert_called_once_with(path)
         self.assertFalse(path.exists())
-        self.assertIn("pen-test-email", (self.long / "index.md").read_text())
+        self.assertTrue((self.long / "pen-test-email.md").exists())
 
     def test_a_fold_cut_off_earlier_is_folded_at_the_next_start(self):
         path = self.previous()
@@ -115,7 +115,6 @@ class FoldTests(MemoryCase):
         self.long.mkdir()
         for n in range(40):
             (self.long / f"topic-{n}.md").write_text(f"# Title {n}\n\n## 2026-01-01\nnote\n")
-        (self.long / "index.md").write_text("# Past conversations\n- topic-0: Title 0\n")
         with patch.object(self.z, "ask_model", return_value="{}") as ask:
             self.z.fold_model("## User\nx\n")
         for n in range(40):
@@ -128,7 +127,8 @@ class FoldTests(MemoryCase):
         for _ in range(11):  # as many folds as made a topic forgotten, and one more
             self.fold(self.previous(), {"topics": [{"slug": "busy", "title": "Busy", "text": "t"}]})
         self.assertEqual(old.read_bytes(), before)
-        self.assertIn("- old: Old\n", (self.long / "index.md").read_text())
+        self.z.cmd_memory(["search", "entry1"])
+        self.assertIn("old: Old", self.output.getvalue())
 
     def test_a_fold_keeps_every_entry_of_a_long_topic(self):
         self.long.mkdir()
@@ -204,39 +204,26 @@ class CompactionTests(MemoryCase):
 
 
 class BudgetTests(MemoryCase):
-    def test_the_memory_index_is_loaded_capped_and_counted(self):
+    def test_start_names_the_newest_topics_and_writes_no_index(self):
         self.long.mkdir()
-        self.assertIn(self.long / "index.md", self.z.start_reading())
-        for n in range(400):
-            self.fold_topic(n)
-        lines = (self.long / "index.md").read_text().splitlines()
-        self.assertLessEqual(len(lines), self.z.MEMORY_INDEX_LINES + 1)  # + its heading
-        self.assertIn("index.md", self.z.context_words()[0])
-
-    def test_the_index_takes_only_the_room_left_in_the_budget_and_start_says_what_did_not_fit(self):
-        for n in range(5):
-            self.fold_topic(n)
-        words = sum(self.z.context_words()[0].values())
-        self.settings({"runtime": "claude", "context_budget_words": words - 40})  # room for some topics, not all
+        (generated := self.long / "index.md").write_text("# Past conversations, newest first\n- topic-0: Title 0\n")
+        for n in range(7):
+            (path := self.long / f"topic-{n}.md").write_text(f"# Title {n}\n")
+            os.utime(path, (1000 + n, 1000 + n))
         self.start(env=self.CLAUDE, hook=[])
-        counted, budget = self.z.context_words()
-        self.assertLessEqual(sum(counted.values()), budget)
-        kept = (self.long / "index.md").read_text().count("\n- ")
-        self.assertTrue(0 < kept < 5, kept)
-        self.assertIn("topic-4", (self.long / "index.md").read_text())  # the newest stay
-        self.assertIn(
-            f"memory: {5 - kept} older topics are not in the start index (it holds the newest, at most 30, that fit the context budget): "
-            "`bin/hw memory search <words>`",
-            self.output.getvalue(),
-        )
-        self.settings({"runtime": "claude", "context_budget_words": 10})  # no room at all: search only
+        said = self.output.getvalue()
+        for n in range(2, 7):
+            self.assertIn(f"- topic-{n}: Title {n}\n", said)
+        for n in range(2):
+            self.assertNotIn(f"topic-{n}:", said)
+        self.assertIn("bin/hw memory search <words>", said)
+        self.assertFalse(generated.exists())
+        generated.write_text("# A topic the fold named index\n")
         self.start(env=self.CLAUDE, hook=[])
-        self.assertFalse((self.long / "index.md").exists())
-        self.assertIn("memory: 5 older topics are not in the start index", self.output.getvalue())
+        self.assertEqual(generated.read_text(), "# A topic the fold named index\n")
 
     def test_a_lesson_that_does_not_fit_waits_outside_the_budget_and_the_next_fold_retries_it(self):
-        self.fold_topic(0)
-        words = sum(n for f, n in self.z.context_words()[0].items() if f != "index.md")
+        words = sum(self.z.context_words()[0].values())
         self.settings({"runtime": "claude", "context_budget_words": words + 6})  # room for one short lesson only
         self.short.mkdir(parents=True, exist_ok=True)
         (path := self.short / "s.md").write_text("## User\nx\n")
@@ -276,16 +263,6 @@ class BudgetTests(MemoryCase):
             self.output.truncate(0)
             self.z.cmd_memory(["search", f"marker{n}"])
             self.assertIn(f"topic-{n}: Title {n}", self.output.getvalue())
-
-    def test_a_topic_just_folded_is_in_the_index(self):
-        self.fold_topic(0)
-        self.assertIn("- topic-0: Topic 0", (self.long / "index.md").read_text())
-
-    def fold_topic(self, n):
-        self.short.mkdir(parents=True, exist_ok=True)
-        path = self.short / f"old{n}.md"
-        path.write_text("## User\nx\n")
-        self.fold(path, {"topics": [{"slug": f"topic-{n}", "title": f"Topic {n} " + "word " * 20, "text": "t"}]})
 
 
 class SearchTests(MemoryCase):
@@ -394,7 +371,6 @@ class FoldAgentTests(StandInCase):
         self.assertIn("only after the 20th", seen["stdin"])
         self.assertIn("Answer with one JSON object", seen["stdin"])
         self.assertIn("staging access", (self.long / "pen-test-email.md").read_text())
-        self.assertIn("pen-test-email", (self.long / "index.md").read_text())
         self.assertIn("Never send a pen-test reply", (self.profile / "lessons.md").read_text())
         self.assertIn("port 4000", (self.profile / "knowledge" / "repos" / "shop.md").read_text())
         self.assertFalse(path.exists())

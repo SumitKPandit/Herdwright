@@ -76,7 +76,7 @@ Checked by: `tests/test_hw_compaction.py`, `tests/test_compaction_real.py` (the 
 against a fake model server, off unless `HERDWRIGHT_REAL_AGENTS=1`: run it after either is updated)
 
 ## The coordinator's always-loaded context
-Rule: the coordinator, and no worker, gets `manual.md`, `profile.md`, `lessons.md` and `memory/index.md` at every session start; together
+Rule: the coordinator, and no worker, gets `manual.md`, `profile.md` and `lessons.md` at every session start; together
 they have a word budget. `AGENTS.md` is not among them: it is the repo file, under maintain-context's own budget.
 Lives in: `bin/lib/hw/watch.py: manual_file, manual_parts, start_reading, session_start_hook` — Claude Code, one hook per manual
 part (a hook past the last part prints nothing: the number of parts depends on the checkout path's length) and per start file; `.claude/settings.json` SessionStart — those hooks, one entry each; `bin/lib/hw/board.py: coordinator_kit`
@@ -402,15 +402,14 @@ Checked by: `tests/test_hw_assign.py: SpawnTests` (recipe tests), `tests/test_hw
 
 ## Coordinator memory (T460)
 Rule: the coordinator's conversation is kept without being asked, folded at the next start into topics (rules to
-`lessons.md`, facts to `knowledge/`, never core), deleted only after every write; the start index stays inside the
-context budget, and so do lessons (one that does not fit waits in `lessons-waiting.md`, retried each fold); a
+`lessons.md`, facts to `knowledge/`, never core), deleted only after every write; `start` names the newest topics and writes no index; lessons stay inside the
+context budget (one that does not fit waits in `lessons-waiting.md`, retried each fold); a
 compacted session is pointed back to its short-term file. A `.folding` file older than `FOLD_CUT_OFF_SECONDS` was left
 by a stopped fold: `previous_memories` renames it `<session>-cut-off.md` and it is folded again.
 Lives in: `bin/lib/hw/memory.py: remember_prompt, remember_reply` (from `bin/lib/hw/watch.py: cmd_hook` turn-start and arm); `previous_memories,
-fold_in_background, memory_fold, fold_answer, write_lessons, write_topics, write_index` (the last from
+fold_in_background, memory_fold, fold_answer, write_lessons, write_topics, topics_note` (the last from
 `bin/lib/hw/configure.py: cmd_start`);
-`memory_index, memory_search, cmd_memory`; `bin/lib/hw/watch.py: start_reading` names `profile/memory/index.md`, so `.claude/settings.json`
-has a third start-file hook.
+`memory_search, cmd_memory`.
 OpenCode runs no hook that keeps a turn: `bin/lib/hw/board.py: open_coordinator` leaves a mark (`served_mark`) and the
 next `start` writes the short-term file from the agent's database (`memory.py: keep_served_conversations`;
 `bin/lib/hwopencode.py: conversation`, `None` for Claude Code; a wake sent while a turn runs is part of that turn,

@@ -229,16 +229,12 @@ def cmd_start(args, from_hook=False):
             )
             failed.unlink()
         notes += keep_served_conversations()
+        if topics := topics_note():  # before the folds: an earlier version's index is no topic to tell them
+            notes.append(topics)
         if folds := previous_memories():
             for path in folds:
                 fold_in_background(path)
             notes.append(f"memory: folding {len(folds)} earlier session(s)' conversation into {long_memory_dir()} in the background")
-        if long_memory_dir().exists():
-            if left_out := write_index():
-                notes.append(
-                    f"memory: {left_out} older topics are not in the start index (it holds the newest, at most {MEMORY_INDEX_LINES}, that fit the context budget): "
-                    "`bin/hw memory search <words>`"
-                )
         if (waiting := lessons_waiting_file()).exists():
             notes.append(
                 f"memory: {len(waiting.read_text().splitlines())} lesson(s) wait for room in the context budget in {waiting}; "
@@ -363,9 +359,9 @@ def cmd_help(args):
                                      `git merge --no-ff` only past the gate; --override is the user's call, logged
   adopt <pane-id> <T> [repo=]        track a session Herdwright didn't start (user's own)
   memory show <topic> | memory search <words> | memory fold <file>
-                                     the coordinator's long-term memory (profile/memory/, its index.md loaded at
-                                     start); search: ranked, over every topic; fold: one earlier session's short-term
-                                     file, which start runs
+                                     the coordinator's long-term memory (profile/memory/; start names the newest
+                                     topics); search: ranked, over every topic; fold: one earlier session's
+                                     short-term file, which start runs
   hook arm | stop-guard | turn-start Claude hooks (.claude/settings.json): tokenless wake of the coordinator, a turn-end
                                      guard and a turn-start mark; act only in the session holding the lock
   hook session-start [manual] [n]    Claude hook of a session's start: runs `start` itself; with n it prints the

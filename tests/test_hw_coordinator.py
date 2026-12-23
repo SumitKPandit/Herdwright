@@ -249,7 +249,7 @@ class KitTests(CoordinatorCase):
         self.assertEqual((config["model"], config["agents"]), ("acme/m-1", {"build": {"model": "acme/m-1#minimal"}}))
         self.assertEqual(
             config["instructions"],
-            [str(HOME / "manual.md"), str(self.profile / "profile.md"), str(self.profile / "lessons.md"), str(self.profile / "memory" / "index.md")],
+            [str(HOME / "manual.md"), str(self.profile / "profile.md"), str(self.profile / "lessons.md")],
         )
         rules = config["permissions"]
         self.assertTrue(all(r["action"] == "shell" and r["effect"] == "allow" for r in rules), rules)
@@ -920,7 +920,7 @@ class StartTests(CoordinatorCase):
 
     def test_playbook_and_failure_modes_are_not_loaded_at_start(self):
         """They apply at a spawn or a watcher event, so the skills of those moments name them (new-task, check-workers)."""
-        self.assertEqual(self.z.start_reading(), [self.profile / "profile.md", self.profile / "lessons.md", self.profile / "memory" / "index.md"])
+        self.assertEqual(self.z.start_reading(), [self.profile / "profile.md", self.profile / "lessons.md"])
         for skill in ("new-task", "check-workers"):
             self.assertIn("failure-modes.md", (HOME / ".claude" / "skills" / skill / "SKILL.md").read_text(), skill)
         self.assertIn("playbook.md", (HOME / ".claude" / "skills" / "check-workers" / "SKILL.md").read_text())
