@@ -89,8 +89,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/bin/hw-pretool",
-            "timeout": 10
+            "command": "\"$CLAUDE_PROJECT_DIR\"/bin/hw-guard-check hw-pretool",
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       }

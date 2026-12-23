@@ -45,7 +45,7 @@ jobs:
       - run: pip install ruff==0.17.8
       - run: ruff check .
       - run: python3 -m compileall -q bin tests
-      - run: shellcheck bin/hw-setup docs/install.sh hooks/*
+      - run: shellcheck bin/hw-setup bin/hw-guard-check docs/install.sh hooks/*
       - name: Lint the workflow
         env:
           ACTIONLINT_VERSION: 1.7.12

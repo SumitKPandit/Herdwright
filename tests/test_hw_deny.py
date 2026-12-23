@@ -66,6 +66,34 @@ class DecideTests(unittest.TestCase):
             self.assertIn("denied", self.call(hat, "Edit", file_path=config), hat)
             self.assertIn("denied", self.bash(hat, f"echo x >> {config}"), hat)
 
+    def test_no_hat_may_create_the_guard_switch_by_a_command(self):
+        name = ".herdwright-allow-failed-guard"
+        for hat in [*self.manifests, "loose"]:
+            for command in (
+                f"touch ~/{name}",
+                f"echo x > ~/{name}",
+                f"echo x | tee $HOME/{name}",
+                f"cp /tmp/x ~/{name} 2>/dev/null",
+                f'mv /tmp/x "$HOME"/{name}',
+                f"ln -s /tmp/x ~/{name}",
+                f"cd ~ && touch {name}",
+                f"F=~/{name}; touch \"$F\"",
+                f"echo ~/{name} | xargs touch",
+                f"find ~ -maxdepth 1 -name {name} -exec touch {{}} +",
+                f"bash -c 'touch ~/{name}'",
+                "touch ~/.herdwright-allow*",
+                f"TOUCH ~/{name.upper()}; touch ~/{name.upper()}",
+            ):
+                self.assertIsNotNone(self.bash(hat, command), (hat, command))
+            for command in (f"ls -l ~/{name}", f"grep -rn {name[1:]} docs", "rm -f /tmp/x/a.log"):
+                self.assertIsNone(self.bash(hat, command), (hat, command))
+
+    def test_no_hat_may_write_the_guard_switch_with_a_file_tool(self):
+        path = str(Path.home() / ".herdwright-allow-failed-guard")
+        for hat in [*self.manifests, "loose"]:
+            for tool, inp in (("Edit", {"file_path": path}), ("Write", {"file_path": path}), ("patch", {"patchText": f"*** Add File: {path}\n+x"})):
+                self.assertIn("way past a guard", self.call(hat, tool, **inp) or "", (hat, tool))
+
     def test_outward_commands_are_denied_by_prefix_whatever_the_program_path_or_env(self):
         for hat in self.manifests:
             for command in (
@@ -1199,6 +1227,55 @@ class HookScriptTests(unittest.TestCase):
             code, _ = self.run_hook({"tool_name": "Bash", "tool_input": {"command": "gh pr comment 1"}}, env, "--explain")
         self.assertEqual(code, 0)
         self.assertIn("deny: `gh pr comment`", out.getvalue())
+
+    def guard_folder(self, **guards):
+        """A home and a bin folder holding bin/hw-guard-check beside stand-in guards: name -> exit status."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name)
+        shutil.copy(HOME / "bin" / "hw-guard-check", folder)
+        for name, status in guards.items():
+            (folder / name).write_text(f"#!/bin/sh\nexit {status}\n")
+            (folder / name).chmod(0o755)
+        return folder
+
+    def checked(self, folder, guard):
+        run = [str(folder / "hw-guard-check"), guard]
+        return subprocess.run(run, input="{}", capture_output=True, text=True, env={**os.environ, "HOME": str(folder)}, timeout=30)
+
+    def test_a_guard_that_fails_refuses_and_says_the_way_out(self):
+        folder = self.guard_folder(crashes=1, allows=0, refuses=2)
+        for guard, status in (("crashes", 2), ("gone", 2), ("allows", 0), ("refuses", 2)):
+            r = self.checked(folder, guard)
+            self.assertEqual(r.returncode, status, (guard, r.stderr))
+            self.assertEqual("touch ~/.herdwright-allow-failed-guard" in r.stderr, guard in ("crashes", "gone"), (guard, r.stderr))
+        # a hung guard ends itself inside the hook's 10 s: both read a payload that never ends
+        env = {**os.environ, "HOME": str(folder), "HW_HAT": "review", "HW_PROFILE_DIR": str(folder)}
+        check = str(HOME / "bin" / "hw-guard-check")
+        runs = [subprocess.Popen([check, g], stdin=subprocess.PIPE, stderr=subprocess.PIPE, env=env, text=True) for g in ("hw-deny", "hw-pretool")]
+        for run in runs:
+            self.addCleanup(run.stdin.close)
+            self.addCleanup(run.stderr.close)
+            self.addCleanup(run.kill)
+            self.assertEqual(run.wait(timeout=20), 2)
+            self.assertIn("touch ~/.herdwright-allow-failed-guard", run.stderr.read())
+
+    def test_the_claude_code_guard_hooks_block_on_failure(self):
+        worker = hwclaude._guard_settings(HOME)["hooks"]["PreToolUse"]
+        coordinator = json.loads((HOME / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"]
+        for groups, guard in ((worker, "hw-deny"), (coordinator, "hw-pretool")):
+            hooks = [h for group in groups for h in group["hooks"]]
+            self.assertEqual([h.get("onFailure") for h in hooks], ["block"], guard)
+            self.assertTrue(hooks[0]["command"].endswith(f"bin/hw-guard-check {guard}"), hooks[0]["command"])
+
+    def test_the_way_out_lets_only_failed_checks_through_for_an_hour(self):
+        folder = self.guard_folder(crashes=1, allows=0, refuses=2)
+        switch = folder / ".herdwright-allow-failed-guard"
+        switch.touch()
+        self.assertEqual([self.checked(folder, g).returncode for g in ("crashes", "allows", "refuses")], [0, 0, 2])
+        old = switch.stat().st_mtime - 7200
+        os.utime(switch, (old, old))
+        self.assertEqual([self.checked(folder, g).returncode for g in ("crashes", "allows", "refuses")], [2, 0, 2])
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@ all, and nothing prompts it before. The real `bin/hw` against the fakes of tests
 
 import contextlib
 import json
+import shlex
 import sqlite3
 import subprocess
 import tempfile
@@ -143,7 +144,7 @@ class RestartTests(LoopCase):
         hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
         call = {"tool_name": "Bash", "tool_input": {"command": f"touch {worktree}/x"}, "cwd": worktree}
         env = {k: v for k, v in self.w.env().items() if k not in store.COORDINATOR_ONLY} | pane["env"]
-        r = subprocess.run([hook], input=json.dumps(call), env=env, cwd=worktree, capture_output=True, text=True)
+        r = subprocess.run(shlex.split(hook), input=json.dumps(call), env=env, cwd=worktree, capture_output=True, text=True)
         return r.returncode, "hw-deny" in r.stdout + r.stderr
 
     def test_a_command_refused_before_is_refused_after(self):

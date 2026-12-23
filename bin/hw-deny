@@ -5,7 +5,8 @@ Runs as a Claude Code hook (`--settings`; spawn writes the file). It acts only i
 session that has HW_HAT in its environment; every other session passes untouched. It reads the hook
 JSON on stdin and, to deny, writes the reason to stderr and exits 2 (Claude Code blocks on that and shows the reason
 to the model). An unknown hat allows the call (no policy); any other internal error, a hat file that cannot be read
-among them, denies it (fails closed).
+among them, denies it (fails closed). Claude Code runs it through bin/hw-guard-check, which refuses when it ends
+otherwise or hangs.
 
 It denies, per the hat: edits matching `deny.edit` (`**` = nothing in the worktree), shell commands starting with a
 `deny.commands` prefix, shell writes (redirects, rm/mv/cp/tee..., sed -i) to a denied path, for a hat that may not edit
@@ -23,6 +24,7 @@ Test:  echo '{"tool_name":"Bash","tool_input":{"command":"gh pr comment 1"}}' | 
 import argparse
 import json
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -56,4 +58,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    signal.alarm(8)  # inside the hook's 10 s: a check that hangs ends here, failed (bin/hw-guard-check)
     sys.exit(main())

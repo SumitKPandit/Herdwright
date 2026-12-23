@@ -3,6 +3,7 @@ bin/hw-deny only feeds it a tool call. It runs as a PreToolUse command hook in a
 (`claude --settings`) or from an OpenCode V2 plugin (each agent's adapter writes its own); git itself is guarded by bin/hw-guard, which spawn installs in the worktree.
 """
 
+import fnmatch
 import os
 import re
 import subprocess
@@ -62,6 +63,8 @@ GIT_MAKES = {
     ),
     "init": hwgitrules.ReadForm({"-q", "--quiet", "--bare"}, {"--initial-branch"}, positionals=1),
 }
+SWITCH = ".herdwright-allow-failed-guard"  # in the home folder: the user's way past a failed guard (bin/hw-guard-check)
+SWITCH_REFUSAL = f"`{SWITCH}` is the user's own way past a guard that fails: no session creates or changes it"
 SCRATCH = "its scratch folder (a folder under the temp directory, outside the worktree and the profile)"
 
 
@@ -245,6 +248,39 @@ def command_denied(words, prefixes):
     return None
 
 
+def inner_line(words):
+    """The command line a shell's `-c`, or `eval`, runs in the simple command `words` (its program first), else ""."""
+    name = Path(words[0]).name if words else ""
+    if name not in hwshell.SHELLS:
+        return " ".join(words[1:]) if name == "eval" else ""
+    flag = next((i for i, w in enumerate(words) if i and re.fullmatch(r"-\w*c\w*", w)), None)
+    return words[flag + 1] if flag is not None and flag + 1 < len(words) else ""
+
+
+def names_switch(path):
+    """Whether `path` is SWITCH, in any folder, written out or as a dot pattern the shell may match it with."""
+    name = os.path.basename(str(path).rstrip("/")).lower()
+    return name == SWITCH or (name.startswith(".h") and fnmatch.fnmatch(SWITCH, name))
+
+
+def switch_problem(cmds, named=False):
+    """SWITCH_REFUSAL when `cmds` (hwshell.scoped_commands) would create or change SWITCH: a write to that name or, on a
+    line naming it, to a target only the shell knows. Every word of a command that writes counts, so none is hidden."""
+    cmds = list(cmds)
+    named = named or any(SWITCH in w.lower() for words, _ in cmds for w in words)
+    for words, _ in cmds:
+        own = hwshell.command_words(words) + (["{}"] if "xargs" in words else [])  # what xargs adds, no guard knows
+        targets = hwshell.redirect_targets(words) + (own[1:] if hwshell.write_targets(own) else [])
+        inner = [(run, ()) for _, run in hwshell.find_runs(own)] if own and Path(own[0]).name == "find" else []
+        try:
+            inner += hwshell.scoped_commands(hwshell.loose_tokens(inner_line(own)))
+        except ValueError:  # an unclosed quote: it runs nothing
+            pass
+        if any(names_switch(t) or (named and (unresolved(t) or "{}" in t)) for t in targets) or (inner and switch_problem(inner, named)):
+            return SWITCH_REFUSAL
+    return None
+
+
 def identity_tampering(words):
     """A reason when the simple command `words` sets or unsets one of IDENTITY_VARS (inline `VAR=x cmd`, `export`,
     `unset`, `env`, `env -uVAR`, `--unset=VAR`, ...), clears the environment (`env -i`, which would make a hat shell look
@@ -282,13 +318,8 @@ def identity_tampering(words):
         for i, w in enumerate(words[1:], 1):
             if Path(w).name in ENV_SETTERS | hwshell.SHELLS | {"eval"} and (problem := identity_tampering(words[i:])):
                 return problem
-    if name in hwshell.SHELLS:
-        flag = next((i for i, w in enumerate(words) if i and re.fullmatch(r"-\w*c\w*", w)), None)
-        inner = words[flag + 1] if flag is not None and flag + 1 < len(words) else ""
-    else:
-        inner = " ".join(words[1:]) if name == "eval" else ""
     try:
-        return next((p for sub, _ in hwshell.scoped_commands(hwshell.loose_tokens(inner)) if (p := identity_tampering(sub))), None)
+        return next((p for sub, _ in hwshell.scoped_commands(hwshell.loose_tokens(inner_line(words))) if (p := identity_tampering(sub))), None)
     except ValueError:  # an unclosed quote: shell_problem decides what a line that cannot be read means for the hat
         return None
 
@@ -301,7 +332,7 @@ def shell_problem(cmd, manifest, worktree, profile, cwd):
     read_only = "**" in manifest["deny"]["edit"]  # a hat that may not edit at all may not commit either
     try:
         cmds = hwshell.scoped_commands(hwshell.tokens(cmd) if read_only else hwshell.loose_tokens(cmd))
-        return commands_problem(cmds, manifest, worktree, profile, cwd, read_only)
+        return switch_problem(cmds) or commands_problem(cmds, manifest, worktree, profile, cwd, read_only)
     except hwshell.Unparsed as e:
         if not read_only:
             return f"this command line cannot be read ({e}), so it is denied: write it plainly, or put it in a script file"
@@ -428,6 +459,8 @@ def _decide(payload, manifest, worktree, profile):
     cwd = payload.get("cwd") or os.getcwd()
     if tool in EDIT_TOOLS:
         paths = edit_paths(inp)
+        if any(map(names_switch, paths)):
+            return SWITCH_REFUSAL
         if not paths:
             return "an edit that names no file cannot be checked, so it is denied" if "**" in manifest["deny"]["edit"] else None
         for path in paths:

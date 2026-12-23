@@ -98,7 +98,9 @@ class OnClaudeStart(WorkerStart, LoopCase):
             {
                 "permissions": {"deny": ["AskUserQuestion", "Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents", "ShareOnboardingGuide", "Skill"]},
                 "hooks": {
-                    "PreToolUse": [hook("{home}/bin/hw-deny", matcher="*")],
+                    "PreToolUse": [
+                        {"matcher": "*", "hooks": [{"type": "command", "command": "{home}/bin/hw-guard-check hw-deny", "timeout": 10, "onFailure": "block"}]}
+                    ],
                     "Stop": [hook("{home}/bin/hw-employee stop-guard")],
                     "SessionStart": [
                         hook(

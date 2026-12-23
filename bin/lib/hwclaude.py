@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 
 import hwcompact
 import hwdeny
@@ -222,11 +223,12 @@ def _guard_settings(hw_home, deny_tools=(), connectors_off=()):
     tool names a hat session may not call (`worker.deny_tools` in the profile's config/settings.json), e.g. a connector's
     write tools: only Herdwright, with the user present, posts. `connectors_off` are the connectors the session starts
     without, by the name Claude Code lists them under: denying a connector's tools would leave its manual in the start."""
+    guard = f"{shlex.quote(str(pathlib.Path(hw_home) / 'bin' / 'hw-guard-check'))} hw-deny"  # a failed check refuses
     return {
         "permissions": {"deny": list(deny_tools)},
         **({"deniedMcpServers": [{"serverName": name} for name in connectors_off]} if connectors_off else {}),
         "hooks": {
-            "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hwdeny.hook_command(hw_home), "timeout": 10}]}],
+            "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": guard, "timeout": 10, "onFailure": "block"}]}],
             "Stop": [{"hooks": [{"type": "command", "command": hwdeny.stop_command(hw_home), "timeout": 10}]}],
         },
     }

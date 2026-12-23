@@ -52,6 +52,7 @@ import contextlib
 import json
 import os
 import re
+import signal
 import sys
 import tempfile
 from pathlib import Path
@@ -119,7 +120,8 @@ def bash_problem(cmd, cwd, roots, protected=()):
     """Reason to deny the shell command `cmd`, run in `cwd`, or None. A command line outside the grammar the guard
     reads is denied, not passed (hwshell.tokens, hwshell.simple_command)."""
     try:
-        return commands_problem(tokens(cmd), cwd, roots, protected)
+        toks = tokens(cmd)
+        return hwdeny.switch_problem(scoped_commands(toks)) or commands_problem(toks, cwd, roots, protected)
     except Unparsed as e:
         return f"the guard reads only plain command lines and refuses the rest. Refused here: {e}. What it reads: {GRAMMAR}."
     except Exception as e:  # a command the guard trips over is not known to be safe
@@ -333,6 +335,8 @@ def decide(payload, holder=None, roots=None, allow_subagents=False, protected=No
         if not paths:
             return "an edit that names no file cannot be checked, so it is denied: name the file by its path."
         for path in paths:
+            if hwdeny.names_switch(path):
+                return hwdeny.SWITCH_REFUSAL
             if not allowed(path, roots, protected, cwd):
                 return f"{path} is outside Herdwright's repo, profile and temp dirs. Herdwright does not edit project files: put it in a brief and spawn a worker (bin/hw spawn)."
     elif shell:
@@ -354,8 +358,9 @@ def main(argv=None):
     try:
         payload = json.load(sys.stdin)
         reason = decide(payload, allow_subagents=a.allow_subagents)
-    except Exception:  # an unreadable payload passes: a guard bug outside a shell command must never brick the coordinator
-        return 0
+    except Exception as e:  # not allowed: bin/hw-guard-check refuses, and names the user's way past a broken guard
+        print(f"hw-pretool: could not read the call, or check it ({type(e).__name__}: {e})", file=sys.stderr)
+        return 1
     if a.explain:
         print(f"deny: {reason}" if reason else "allow")
     elif reason:
@@ -374,4 +379,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    signal.alarm(8)  # inside the hook's 10 s: a check that hangs ends here, failed (bin/hw-guard-check)
     sys.exit(main())

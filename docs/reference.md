@@ -546,6 +546,13 @@ and it is no `push`, no `fetch` or `pull` with a refspec, no `config` of another
 is checked, or be made by a `git clone` or `git init` earlier on the line. A line that sets `HOME` names no path by `~`.
 <!-- test: test_hw_deny.py::DecideTests.test_git_only_reads_outside_the_scratch_folder_and_a_scratch_clone_keeps_to_it; test_hw_deny.py::DecideTests.test_the_scratch_folder_lies_under_the_temp_directory; test_hw_deny.py::DecideTests.test_a_hat_of_a_project_without_worktrees_works_in_the_scratch_folder_spawn_handed_it; test_hw_assign.py::SpawnTests.test_a_session_of_a_project_without_worktrees_is_handed_its_scratch_folder; test_hw_deny.py::DecideTests.test_another_worktree_of_the_same_repo_is_not_a_scratch_clone; test_hw_deny.py::DecideTests.test_on_a_real_shell_what_a_read_only_hat_is_allowed_of_the_grammar_leaves_its_worktree_as_it_was; test_hwshell.py::GrammarTests.test_a_guarded_name_is_found_by_the_set_of_names_asked_for; test_hw_deny.py::DecideTests.test_git_in_a_scratch_clone_stays_in_it_by_its_options_too; test_hw_deny.py::DecideTests.test_a_line_that_sets_home_names_no_path_by_a_tilde; test_hwshell.py::GrammarTests.test_a_path_git_is_given_is_found_behind_a_group_of_short_options; test_hwshell.py::GrammarTests.test_an_option_that_names_a_program_for_git_is_known_by_any_beginning_git_takes -->
 
+**A guard that fails refuses.** On Claude Code a guard that crashes, hangs (it ends itself after 8 s) or cannot run
+refuses the call, and says so. To let calls through while a guard is broken, run this yourself, in your own terminal:
+`touch ~/.herdwright-allow-failed-guard`. It lasts an hour and lets through only calls whose check failed: a working
+guard still refuses what it refuses, among it every session's command or file edit that would create or change that file
+(a script a session runs is not seen). OpenCode has no such way: there a failed guard refuses until it is mended.
+<!-- test: test_hw_deny.py::HookScriptTests.test_a_guard_that_fails_refuses_and_says_the_way_out; test_hw_deny.py::HookScriptTests.test_the_way_out_lets_only_failed_checks_through_for_an_hour; test_hw_deny.py::HookScriptTests.test_the_claude_code_guard_hooks_block_on_failure; test_hw_deny.py::DecideTests.test_no_hat_may_create_the_guard_switch_by_a_command; test_hw_deny.py::DecideTests.test_no_hat_may_write_the_guard_switch_with_a_file_tool; test_hw_pretool.py::PretoolTests.test_the_coordinator_may_not_create_the_guard_switch; test_hw_pretool.py::HookTests.test_a_payload_the_coordinator_guard_cannot_read_is_not_allowed -->
+
 **The guards are not a sandbox.** They stop ordinary commands and refuse what they cannot read; they are not proof
 against a session that deliberately works around them, for example by writing a program and running it. Not followed: a
 write made by a program the guard does not know as a file writer (`python3 -c …`, `gzip`, `tar`, `uniq`, `awk`, `sort
@@ -719,6 +726,7 @@ exists only on your profile branch. The hooks refuse a commit on `main` that tou
 | `templates/` | The worker rules, the brief skeleton and the rules a first-run profile starts with |
 | `bin/hw` | The task database and herdr session driver (`bin/hw help`) |
 | `bin/hw-setup` | Prerequisite check and, on macOS, install; GitHub login (`--github`); git guard hooks (`hooks/`), runtime |
+| `bin/hw-guard-check` | Runs a guard for Claude Code's hooks, so that one that fails refuses |
 | `bin/hw-employee`, `bin/hw-deny` | Hats for workers (plan, build, review, qa, analyst): `hw spawn hat=`, `hw-employee finish`, each hat's deny policy |
 | `templates/hats/`, `templates/skills/` | Each hat's charter, deny policy and skills. A worker's first prompt names its hat's skills on either runtime, and `hw-employee skill show <name>` prints one |
 | `bin/hw-review` | The mechanical facts of a review and the check on its findings draft: `check-draft` refuses a review blocker that names no ground (`requirement`, `bug` or `rule <n>`) |

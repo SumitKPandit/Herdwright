@@ -1,13 +1,16 @@
 import fcntl
+import io
 import json
 import os
 import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import unittest.mock
+from contextlib import redirect_stderr
 from pathlib import Path
 
 import _load
@@ -416,6 +419,14 @@ def no_keeper(test, profile):
     fcntl.flock(lock, fcntl.LOCK_EX)
 
 
+class HookTests(unittest.TestCase):
+    def test_a_payload_the_coordinator_guard_cannot_read_is_not_allowed(self):
+        err = io.StringIO()
+        with unittest.mock.patch.object(sys, "stdin", io.StringIO("{oops")), redirect_stderr(err):
+            self.assertEqual(pt.main([]), 1)
+        self.assertIn("could not read", err.getvalue())
+
+
 class PretoolTests(unittest.TestCase):
     def setUp(self):
         # the tree of these tests (/hw-home, /code/proj) is not on disk: every folder a `cd` names counts as there.
@@ -437,6 +448,14 @@ class PretoolTests(unittest.TestCase):
         self.assertIn("spawn a worker", decide("Edit", file_path="/code/proj/a.py"))
         self.assertIsNotNone(decide("NotebookEdit", notebook_path="/code/proj/n.ipynb"))
         self.assertIsNotNone(decide("Edit", file_path="/hw-home/../code/x.py"))
+
+    def test_the_coordinator_may_not_create_the_guard_switch(self):
+        name = ".herdwright-allow-failed-guard"
+        for cmd in (f"touch {name}", f"echo x > /hw-home/{name}", f"cp /tmp/x /hw-home/{name}", f'F={name}; touch "$F"', f"ln -s /tmp/x {name}"):
+            self.assertIn("way past a guard", bash(cmd) or "", cmd)
+        for tool in ("Edit", "Write"):
+            self.assertIn("way past a guard", decide(tool, file_path=f"/hw-home/{name}") or "", tool)
+        self.assertIsNone(bash(f"ls -l /hw-home/{name}"))
 
     def test_reads_are_never_blocked(self):
         for tool in ("Read", "Grep", "Glob", "WebFetch"):
@@ -1406,7 +1425,7 @@ class PretoolTests(unittest.TestCase):
         self.assertIsNone(decide("shell", sid="ses_new", command="echo hw-pretool-canary"))
         self.assertIsNone(decide("read", sid="ses_new", path="hw-pretool-canary"))
 
-    def test_hook_json_and_fail_open(self):
+    def test_hook_json_and_an_unreadable_payload(self):
         with tempfile.TemporaryDirectory() as d:
             payload = json.dumps({"session_id": "s", "tool_name": "Write", "tool_input": {"file_path": "/code/x"}})
             # no lock held by "s" in the real profile: allowed, no output
@@ -1423,8 +1442,10 @@ class PretoolTests(unittest.TestCase):
             self.assertEqual((r.returncode, out["permissionDecision"]), (0, "deny"))
             self.assertIn("hw-pretool:", out["permissionDecisionReason"])
             self.assertFalse((Path(d) / ".cache" / "watch.log").exists(), "a keeper was started, and outlives the test")
-            bad = subprocess.run([str(_load.HOME / "bin" / "hw-pretool")], input="not json", capture_output=True, text=True)
-            self.assertEqual((bad.returncode, bad.stdout), (0, ""))
+            bad = subprocess.run(
+                [str(_load.HOME / "bin" / "hw-pretool")], input="not json", capture_output=True, text=True, env={"HW_PROFILE_DIR": d, "PATH": "/usr/bin:/bin"}
+            )
+            self.assertEqual((bad.returncode, bad.stdout), (1, ""))
 
 
 @unittest.skipUnless(shutil.which("node"), "node is needed to run the OpenCode plugin")

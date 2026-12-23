@@ -2,9 +2,9 @@
 #   ruff format . && ruff check .
 target-version = "py39"  # the lowest the code runs on, Apple's own python3 (the python39 job in checks.yml). A later target rewrites `except (A, B):` to a form only 3.14 reads
 line-length = 160  # the width that changes the fewest lines of the existing code
-# Python scripts without a .py name; bin/hw-setup is a shell script.
+# Python scripts without a .py name; bin/hw-setup and bin/hw-guard-check are shell scripts.
 extend-include = ["bin/hw", "bin/hw-*", "tests/fakes/bin/*"]
-extend-exclude = ["bin/hw-setup"]
+extend-exclude = ["bin/hw-setup", "bin/hw-guard-check"]
 
 [format]
 quote-style = "preserve"

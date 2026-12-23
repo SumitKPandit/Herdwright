@@ -178,7 +178,7 @@ class SpawnTests(AssignCase):
         self.assertIn(str(out / "build-t20-rules.md"), start)
         self.assertEqual(start[start.index("--settings") + 1], str(out / "build-t20-settings.json"))
         hook = json.loads((out / "build-t20-settings.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]
-        self.assertEqual(hook["command"], str(HOME / "bin" / "hw-deny"))
+        self.assertEqual(hook["command"], f"{HOME / 'bin' / 'hw-guard-check'} hw-deny")
         prompt = self.mock_prompt_worker.call_args.args[1]
         self.assertIn("You wear the build hat.", prompt)
         self.assertIn(f"are in {HOME / 'bin'}: call them by that path when they are not on your PATH", prompt)  # no bin/ on a worker's PATH
@@ -1291,7 +1291,7 @@ class RenderedPolicyTests(AssignCase):
         self.assertEqual(claude[claude.index("--settings") + 1], str(kit["claude_settings"]))
         self.assertEqual(claude[claude.index("--append-system-prompt-file") + 1], str(kit["rules"]))
         settings = json.loads(kit["claude_settings"].read_text())
-        self.assertEqual(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"], str(HOME / "bin" / "hw-deny"))
+        self.assertEqual(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"], f"{HOME / 'bin' / 'hw-guard-check'} hw-deny")
         self.assertEqual(settings["hooks"]["Stop"][0]["hooks"][0]["command"], f"{HOME / 'bin' / 'hw-employee'} stop-guard")
         self.assertIn("HW_HAT=review", env)
         self.assertEqual(settings["permissions"]["deny"], CORE_TOOLS_OFF)  # no profile setting: only what core turns off
