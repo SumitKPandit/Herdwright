@@ -229,7 +229,9 @@ def cmd_start(args, from_hook=False):
             )
             failed.unlink()
         notes += keep_served_conversations()
-        if topics := topics_note():  # before the folds: an earlier version's index is no topic to tell them
+        if (index := long_memory_dir() / "index.md").exists() and index.read_text().startswith("# Past conversations"):
+            index.unlink()  # an earlier version's index, no topic (plan step 11): gone before topics are listed or folded
+        if topics := topics_note():
             notes.append(topics)
         if folds := previous_memories():
             for path in folds:

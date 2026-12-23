@@ -180,10 +180,7 @@ def write_topics(topics, folder):
 
 
 def topics_note():
-    """The `start` note naming the five newest topics, None without one. It removes the index earlier versions wrote."""
-    index = long_memory_dir() / "index.md"
-    if index.exists() and index.read_text().startswith("# Past conversations"):
-        index.unlink()
+    """The `start` note naming the five newest topics, None without one."""
     if not (topics := sorted(long_memory_dir().glob("*.md"), key=lambda p: -p.stat().st_mtime_ns)):
         return None
     head = f"memory: the newest of {len(topics)} past conversation topic(s); read one: `bin/hw memory show <topic>`, find any: `bin/hw memory search <words>`"
