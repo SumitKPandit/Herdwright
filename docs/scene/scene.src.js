@@ -2,7 +2,7 @@
 // plan, build, QA and review to merged. Both share one grid of four rows, so a switch moves nothing across anything else.
 // docs/scene/build.sh bundles this file into docs/scene.js; run it after any change here.
 import { PerspectiveCamera, Vector3 } from "three";
-import { clamp, colour, ease, flat, group, mix, sheet, slab, span, stage, token } from "./stage.js";
+import { calm, clamp, colour, ease, flat, group, mix, sheet, slab, span, stage, token } from "./stage.js";
 
 const HEAD = "Piazzolla",
   BODY = '"Hanken Grotesk"';
@@ -67,8 +67,6 @@ for (const b of buttons)
     press();
     if (scene3d?.paused()) ((jump = true), scene3d.draw()); // paused: the switch still answers, without motion
   });
-document.querySelector(".switch").hidden = false;
-press();
 
 const lines = (words, { w, h, size, weight, color, font, align = "center" }) =>
   sheet(w, h, (c, W, H) => {
@@ -185,8 +183,8 @@ function world({ scene }) {
       const dt = clamp(time - before, 0, 0.1);
       before = time;
       since ||= time;
-      if (!chosen && time - since > HOLD[goal]) ((since = time), (goal = 1 - goal), press());
-      k = jump ? goal : clamp(k + (goal ? dt : -dt) / 1.7);
+      if (!calm.matches && !chosen && time - since > HOLD[goal]) ((since = time), (goal = 1 - goal), press());
+      k = jump || calm.matches ? goal : clamp(k + (goal ? dt : -dt) / 1.7);
       jump = false;
       if (k === 1) laneTime += dt; // the lanes stand still while cards travel to or from them
       // each thing shrinks away where it was, then grows where it belongs, so nothing ever crosses

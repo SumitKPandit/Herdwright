@@ -17,6 +17,8 @@ import {
 } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 
+export const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const used = []; // what the scene holds on the graphics card, freed when it is built again
 const pixel = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
 
 /** A CSS colour token as sRGB text, whatever colour space it is written in. */
@@ -35,6 +37,7 @@ export const colour = (name) => new Color(token(name));
 export function slab(w, h, d, color, radius = 0.09) {
   const mesh = new Mesh(new RoundedBoxGeometry(w, h, d, 3, Math.min(radius, h / 2, w / 2, d / 2)), new MeshLambertMaterial({ color }));
   mesh.castShadow = mesh.receiveShadow = true;
+  used.push(mesh.geometry, mesh.material);
   return mesh;
 }
 
@@ -47,7 +50,9 @@ export function sheet(w, h, draw, scale = 2) {
   const map = new CanvasTexture(canvas);
   map.colorSpace = SRGBColorSpace;
   map.anisotropy = 8;
-  return new Mesh(new PlaneGeometry(w, h), new MeshBasicMaterial({ map, transparent: true, depthWrite: false }));
+  const mesh = new Mesh(new PlaneGeometry(w, h), new MeshBasicMaterial({ map, transparent: true, depthWrite: false }));
+  used.push(mesh.geometry, mesh.material, map);
+  return mesh;
 }
 
 export function flat(mesh, x, y, z) {
@@ -70,7 +75,8 @@ export const span = (t, from, to) => clamp((t - from) / (to - from));
 export async function stage(figure, make, { shadow = 14, fonts = [] } = {}) {
   const canvas = figure.querySelector("canvas");
   const button = document.querySelector("[data-pause]");
-  await Promise.all(fonts.map((f) => document.fonts.load(f)));
+  const controls = document.querySelectorAll(".switch, [data-pause]");
+  await Promise.allSettled(fonts.map((f) => document.fonts.load(f)));
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "low-power" });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
@@ -78,10 +84,12 @@ export async function stage(figure, make, { shadow = 14, fonts = [] } = {}) {
     clock = 3.2, // the moment the still pictures show, so the scene starts where they stand
     last = 0,
     seen = true,
+    live = false,
     paused = CHECK, // the build for the still pictures stands still
     raf = 0;
 
   function build() {
+    for (const item of used.splice(0)) item.dispose();
     const scene = new Scene();
     scene.add(new AmbientLight(0xffffff, 1.9));
     const sun = new DirectionalLight(0xffffff, 1.7);
@@ -94,6 +102,7 @@ export async function stage(figure, make, { shadow = 14, fonts = [] } = {}) {
     scene.add(sun, sun.target);
     const ground = flat(new Mesh(new PlaneGeometry(90, 60), new ShadowMaterial({ opacity: 0.16 })), 0, 0, 0);
     ground.receiveShadow = true;
+    used.push(sun, ground.geometry, ground.material);
     scene.add(ground);
     world = { scene, ...make({ scene }) };
     resize();
@@ -118,25 +127,39 @@ export async function stage(figure, make, { shadow = 14, fonts = [] } = {}) {
   }
   function run() {
     cancelAnimationFrame(raf);
-    if (paused || !seen || document.hidden) return;
+    if (!live || paused || !seen || document.hidden) return;
     last = performance.now();
     raf = requestAnimationFrame(tick);
   }
 
+  /** The running scene with its controls, or the still picture alone. */
+  function show(on) {
+    live = on;
+    figure.classList.toggle("is-live", on);
+    controls.forEach((control) => (control.hidden = !on));
+    run();
+  }
+  function pause(on) {
+    paused = on;
+    button.setAttribute("aria-label", paused ? "Play the animation" : "Pause the animation");
+    button.classList.toggle("is-paused", paused);
+    run();
+  }
+  function settle() {
+    if (calm.matches) (pause(true), draw());
+  }
+
   build();
-  figure.classList.add("is-live");
   new ResizeObserver(resize).observe(figure);
   new IntersectionObserver(([entry]) => ((seen = entry.isIntersecting), run())).observe(figure);
   document.addEventListener("visibilitychange", run);
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", build);
-  button.hidden = false;
-  button.addEventListener("click", () => {
-    paused = !paused;
-    button.setAttribute("aria-label", paused ? "Play the animation" : "Pause the animation");
-    button.classList.toggle("is-paused", paused);
-    run();
-  });
+  matchMedia(calm.media).addEventListener("change", settle); // its own list: Chrome drops the event of one whose `matches` each frame reads
+  canvas.addEventListener("webglcontextlost", () => show(false));
+  canvas.addEventListener("webglcontextrestored", () => (draw(), show(true)));
+  button.addEventListener("click", () => pause(!paused));
   if (CHECK) window.sceneStill = () => (draw(), canvas.toDataURL("image/webp", 0.86));
-  run();
+  settle();
+  show(true);
   return { draw, paused: () => paused };
 }

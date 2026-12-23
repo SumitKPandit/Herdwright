@@ -126,7 +126,7 @@
         font-variant-numeric: tabular-nums;
       }
       ::selection {
-        background: var(--color-accent-soft);
+        background: var(--color-paper-3);
         color: var(--color-ink);
       }
       :focus-visible {
@@ -283,6 +283,10 @@
         letter-spacing: var(--tracking-display);
         line-height: 1;
         color: var(--color-accent);
+      }
+      /* its highlight is taller than its line and would cover the heading above */
+      .plate .figure::selection {
+        background: transparent;
       }
       .needs {
         display: grid;

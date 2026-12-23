@@ -123,11 +123,14 @@ footer a:not(.brand),
 }
 .controls {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
+  gap: var(--space-xs) var(--space-2xs);
   min-height: 52px;
 }
 .switch {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2xs);
   padding: var(--space-2xs);
   border-radius: var(--radius-card);
@@ -151,6 +154,13 @@ footer a:not(.brand),
 .switch button[aria-pressed="true"] {
   background: var(--color-ink);
   color: var(--color-paper);
+}
+/* hidden until the scene runs; their space is kept, however many rows they take */
+@media (scripting: enabled) {
+  .controls [hidden] {
+    display: inline-flex !important;
+    visibility: hidden;
+  }
 }
 /* a still picture until the 3D scene has drawn, in a box whose size depends on neither */
 .scene {
@@ -177,7 +187,9 @@ footer a:not(.brand),
 .pause {
   display: grid;
   place-items: center;
+  flex: none;
   width: 48px;
+  min-height: 48px;
   margin-left: auto;
   padding: 0;
   border: 0;

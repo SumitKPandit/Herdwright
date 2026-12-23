@@ -781,6 +781,16 @@ class BoardPageTests(BoardCase):
         for colour, used in {"ink": "strip-ink", "ink-2": "strip-ink", "muted": "strip-muted", "hover": "strip-hover", "focus": "color-accent"}.items():
             self.assertIn(f"--color-{colour}: var(--{used});", strip, "the dark strip has its own ink and focus ring")
 
+    def test_selected_text_is_readable_on_the_board(self):
+        light, _, dark = self.page().partition(':root[data-theme="dark"] {')
+        marked = re.search(r"::selection \{([^}]*)\}", self.page())[1]
+        ground, text = (re.search(rf"(?<![-\w]){name}: var\((--[\w-]+)\)", marked)[1] for name in ("background", "color"))
+        strip = dict(re.findall(r"(--[\w-]+): var\((--[\w-]+)\)", re.search(r"\.strip \.container \{([^}]*)\}", self.page())[1]))
+        for theme, css in (("light", light), ("dark", dark)):
+            for place, names in (("page", (text, ground)), ("strip", (strip.get(text, text), strip.get(ground, ground)))):
+                with self.subTest(theme, place=place):
+                    self.assertGreaterEqual(contrast(*(luminance(variable(css, name)) for name in names)), READABLE)
+
     def test_the_board_shows_the_herdwright_mark_from_inside_the_page(self):
         page = self.page()
         shapes = re.search(r"<g .*</g>", (HOME / "docs" / "favicon.svg").read_text())[0]

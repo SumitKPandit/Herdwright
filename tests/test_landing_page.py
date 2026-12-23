@@ -11,12 +11,15 @@ import hashlib
 import html
 import json
 import math
+import os
 import re
 import shutil
 import struct
 import subprocess
+import tempfile
 import unittest
 from html.parser import HTMLParser
+from pathlib import Path
 
 from test_readme_claims import HOME, KINDS, MARKER, PROMISE, TESTS, tests_in
 
@@ -594,6 +597,56 @@ class LandingPageTests(unittest.TestCase):
         for ancestors in controls:
             self.assertIn(("div", "scene"), ancestors)
             self.assertNotIn("header", [tag for tag, _ in ancestors])
+
+    def test_the_controls_show_only_while_the_scene_runs(self):
+        source = scene_source()
+        self.assertIn('querySelectorAll(".switch, [data-pause]")', source, "one place shows and hides them")
+        self.assertEqual(re.findall(r"\.hidden = [^;)]+", source), [".hidden = !on"])
+        self.assertGreater(source.index("  show(true);"), source.index("\n  build();"), "after the first frame is drawn")
+        self.assertIn("Promise.allSettled(fonts", source, "one missing font does not cost the scene")
+
+    def test_reduced_motion_turned_on_during_a_visit_stops_the_scene(self):
+        source = scene_source()
+        self.assertIn('calm = matchMedia("(prefers-reduced-motion: reduce)")', source)
+        self.assertIn('matchMedia(calm.media).addEventListener("change", settle)', source)
+        self.assertIn("!calm.matches && !chosen && ", source, "nor does the switch move by itself")
+
+    def test_a_lost_graphics_context_brings_the_still_back(self):
+        source = scene_source()
+        self.assertRegex(source, r'"webglcontextlost", \(\) => show\(false\)')
+        self.assertRegex(source, r'"webglcontextrestored", \(\) => \(?draw\(\), show\(true\)')
+        self.assertRegex(source, r"if \(!live \|\| ", "nothing is drawn meanwhile")
+
+    def test_a_theme_change_frees_the_old_scene(self):
+        body = scene_source().split("function build() {")[1]
+        self.assertLess(body.index(".dispose()"), body.index("new Scene()"))
+
+    def test_the_scene_controls_wrap_and_keep_their_place(self):
+        for selector in (".controls", ".switch"):
+            self.assertIn("flex-wrap: wrap", self.rule(selector), selector)
+        self.assertIn("flex: none", self.rule(".pause"), "never squeezed")
+        self.assertIn("min-height: 48px", self.rule(".pause"))
+        reserved = r"@media \(scripting: enabled\) {\s*\.controls \[hidden\] {[^}]*visibility: hidden"
+        self.assertRegex((SITE / "site.css").read_text(), reserved, "so nothing moves when they appear")
+
+    def test_the_board_picture_says_what_needs_input(self):
+        alt = self.screenshots()[0]["alt"]
+        self.assertIn("three things that need input", alt)
+        for one in ("question", "plan", "review"):
+            self.assertIn(one, alt)
+
+    def test_a_failed_scene_build_leaves_no_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tools, work = Path(tmp, "bin"), Path(tmp, "work")
+            tools.mkdir()
+            work.mkdir()
+            for name, script in (("npm", "exit 1"), ("mktemp", f'mkdir "{work}/made" && echo "{work}/made"')):
+                (tools / name).write_text(f"#!/bin/sh\n{script}\n")
+                (tools / name).chmod(0o755)
+            path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+            r = subprocess.run(["sh", SITE / "scene" / "build.sh", Path(tmp, "out.js")], env={**os.environ, "PATH": path}, capture_output=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertEqual(list(work.iterdir()), [])
 
     def test_nothing_on_the_page_plays_or_pins_with_the_scroll(self):
         for name, script in (("page.js", (SITE / "page.js").read_text()), ("the scene", scene_source())):
