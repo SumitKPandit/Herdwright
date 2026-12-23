@@ -43,4 +43,4 @@
 | answers being sent | the answers a watcher claimed and is prompting; a mark left behind means it was stopped midway | `answers_sending` (watcher memory) | `bin/lib/hw/reports.py: deliver_answers` |
 | review and QA due | the hats a closed build still needs started | `review_and_qa_due` (conductor memory) | `bin/lib/hwconductor.py: tick` |
 | reserved session number | the number a spawn or adopt takes before it inserts its session | `reserve_session_number`, `reserved_session_numbers` | `bin/lib/hw/store.py` |
-| standing work | an active task with nothing waiting on the user while no worker is at work; a background run counts as work for 30 minutes | `standing_check`, `alerts["standing"]` | `bin/lib/hw/watch.py` |
+| standing work | an active task with nothing waiting on the user while no worker of it is at work; a background run counts as work for 30 minutes | `standing_check`, `alerts["standing"]` | `bin/lib/hw/watch.py` |

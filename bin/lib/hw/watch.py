@@ -328,44 +328,44 @@ STANDING_NAMED = 5  # the most tasks a standing-work line names
 
 
 def standing_check(conn, live, alerts, now=None):
-    """Work that stands still: no worker is working, or on a background run under BACKGROUND_WORK_SECONDS, and an active
-    task has nothing waiting on the user. After STANDING_SECONDS in which nothing moved (no new event or question, no
-    change of a task's or a session's state) Herdwright is woken with the returned line, once, until something moves."""
+    """Work that stands still: an active task with nothing waiting on the user, none of whose workers is working or on a
+    background run under BACKGROUND_WORK_SECONDS. After STANDING_SECONDS in which nothing of it moved (no new event or
+    question, no change of its sessions' state) Herdwright is woken with the returned line, once, until the task moves.
+    A task waiting for a slot starts by itself, so it counts only while no worker at all is at work."""
     now = time.time() if now is None else now
-    state = alerts.setdefault("standing", {})
-    tasks = conn.execute("SELECT * FROM tasks ORDER BY id").fetchall()
+    before = alerts.get("standing", {})
     on_user = {item["task"] for item in needs_input(conn)}
-    standing = [t for t in tasks if t["status"] == "active" and f"T{t['id']}" not in on_user]
-    busy, seen, runs = False, [], {}
+    busy, seen, runs = set(), {}, {}
     for s in conn.execute("SELECT * FROM sessions WHERE status IN ('running','waiting_user') ORDER BY id").fetchall():
         a = live.get(s["pane_id"]) or {}
         status = a.get("agent_status")
-        seen.append([s["id"], s["status"], status, a.get("state_change_seq")])
+        seen.setdefault(s["task_id"], []).append([s["id"], s["status"], status, a.get("state_change_seq")])
         if status == "working":
-            busy = True
+            busy.add(s["task_id"])
         elif status in ("idle", "done") and (alerts.get(s["id"]) or {}).get("waiting"):
-            since = runs[str(s["id"])] = state.get("runs", {}).get(str(s["id"]), now)
-            busy = busy or now - since < BACKGROUND_WORK_SECONDS
-    mark = [
-        conn.execute("SELECT MAX(id) FROM events").fetchone()[0],
-        conn.execute("SELECT MAX(id) FROM questions").fetchone()[0],
-        [[t["id"], t["status"]] for t in tasks],
-        seen,
-    ]
-    if busy or not standing:  # nothing of this look is stored but the runs, so a look at work writes nothing
-        state.clear()
-        state.update({"runs": runs} if runs else {})
+            since = runs[str(s["id"])] = before.get("runs", {}).get(str(s["id"]), now)
+            if now - since < BACKGROUND_WORK_SECONDS:
+                busy.add(s["task_id"])
+    queued = {tid for tid, _, _ in hwconductor.waiting_for_slot(conn)} if busy else set()
+    state = alerts["standing"] = {"runs": runs} if runs else {}  # nothing is kept of a task at work
+    standing = []
+    for t in conn.execute("SELECT * FROM tasks WHERE status='active' ORDER BY id").fetchall():
+        tid = t["id"]
+        if f"T{tid}" in on_user or tid in busy or tid in queued:
+            continue
+        moves = conn.execute("SELECT (SELECT MAX(id) FROM events WHERE task_id=?), (SELECT MAX(id) FROM questions WHERE task_id=?)", (tid, tid))
+        mark = [*moves.fetchone(), seen.get(tid, [])]
+        clock = before.get(str(tid), {})
+        if clock.get("mark") != mark:
+            clock = {"mark": mark, "since": now}
+        if "woken" not in clock and now - clock["since"] >= STANDING_SECONDS:
+            clock["woken"] = now
+            standing.append(t)
+        state[str(tid)] = clock
+    if not standing:
         return []
-    if state.get("mark") != mark:
-        state.clear()
-        state.update(mark=mark, since=now, runs=runs)
-        return []
-    state["runs"] = runs
-    if "woken" in state or now - state["since"] < STANDING_SECONDS:
-        return []
-    state["woken"] = now
     names = ", ".join(f"T{t['id']} {t['title']}" for t in standing[:STANDING_NAMED])
-    return [f"STANDING: nothing has moved for {STANDING_SECONDS // 60} min and no worker is at work: {names}. Take each one's next step, or park it."]
+    return [f"STANDING: nothing has moved for {STANDING_SECONDS // 60} min and no worker of it is at work: {names}. Take each one's next step, or park it."]
 
 
 def wait_for_events():

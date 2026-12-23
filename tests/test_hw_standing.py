@@ -9,6 +9,8 @@ that runs these: test_e2e_watcher.py.
 | A worker's box is read on both runtimes, wrapping aside      | test_a_workers_input_box_is_read_on_both_runtimes             |
 | A box held for 15 minutes notifies once                      | test_a_box_held_for_15_minutes_notifies_once                  |
 | Standing work wakes once and notifies nobody                 | test_standing_work_wakes_once_and_notifies_nobody             |
+| A task with no worker wakes although others work             | test_a_task_with_no_worker_wakes_while_another_tasks_worker_works |
+| A task waiting for a slot is left to start by itself         | test_a_task_waiting_for_a_slot_is_not_named_while_a_worker_works |
 | A background run past 30 minutes is no longer work           | test_a_background_run_past_30_minutes_is_no_longer_work       |
 | A move restarts the clock                                    | test_a_move_restarts_the_clock                                |
 | A long run or a wait on the user raises nothing              | test_a_long_run_or_a_wait_on_the_user_raises_nothing          |
@@ -77,6 +79,26 @@ class StandingTests(AssignCase):
         (line,) = self.at(900)
         self.assertIn("T20", line)
         self.assertEqual((self.woken(901, 1799, 1800, 2700, 9000), self.told), ([], []))
+
+    def second_task(self):
+        self.conn.execute("INSERT INTO tasks(id,title,worktype,status,created_at,updated_at) VALUES (21,'Second','task','active','x','x')")
+        self.conn.commit()
+
+    def test_a_task_with_no_worker_wakes_while_another_tasks_worker_works(self):
+        self.second_task()
+        self.worker("working")
+        self.assertEqual(self.woken(0, 899), [])
+        (line,) = self.at(900)
+        self.assertIn("T21", line)
+        self.assertNotIn("T20", line)
+        self.assertEqual(self.woken(901, 9000), [])
+
+    def test_a_task_waiting_for_a_slot_is_not_named_while_a_worker_works(self):
+        self.second_task()
+        self.conn.execute("INSERT INTO events(task_id, ts, kind, text) VALUES (21,'x','queued','build waits for a slot')")
+        self.conn.commit()
+        self.worker("working")
+        self.assertEqual(self.woken(0, 900, 1800), [])
 
     def test_a_background_run_past_30_minutes_is_no_longer_work(self):
         self.worker("idle", waiting="the test suite")
