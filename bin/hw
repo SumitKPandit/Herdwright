@@ -69,7 +69,6 @@ for _part in PARTS:
 
 COMMANDS = {
     "task": cmd_task,
-    "ready": cmd_ready,
     "log": cmd_log,
     "q": cmd_q,
     "next": cmd_next,
@@ -83,7 +82,6 @@ COMMANDS = {
     "gate": cmd_gate,
     "merge": cmd_merge,
     "close": cmd_close,
-    "adopt": cmd_adopt,
     "watch": cmd_watch,
     "status": cmd_status,
     "brief": cmd_brief,

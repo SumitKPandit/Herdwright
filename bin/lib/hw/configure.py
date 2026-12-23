@@ -310,9 +310,6 @@ def cmd_help(args):
   plan approve <T> [repo=<repo>] "<words>"   the user's approval of the plan, needed only when they switched it on
                                      (`configure --plan-approval on`). repo= when the task has a plan per repository
   task show <T> | task list [--all]
-  ready <T>                          the message for the user on a finished task, from its records: what changed, how
-                                     QA proved it, what review found, the lines most worth their eyes; first its
-                                     token total and expected tokens
   log <T|-> <text...> [kind=note]
   q add <T|-> <question...> [session=S] | q answer <Q> [--herdwright] <answer...> | q list (first lines) | q show <Q> (whole)
   next                               the oldest item that needs the user, as blocks to paste (`relay` skill)
@@ -357,7 +354,6 @@ def cmd_help(args):
   gate check <sha|branch> [dir]      exit 1 unless the commit's code (profile/, plan files aside) has a clean review and qa by non-authors (read-only)
   merge <branch> [dir] [--override "<reason>"]
                                      `git merge --no-ff` only past the gate; --override is the user's call, logged
-  adopt <pane-id> <T> [repo=]        track a session Herdwright didn't start (user's own)
   memory show <topic> | memory search <words> | memory fold <file>
                                      the coordinator's long-term memory (profile/memory/; start names the newest
                                      topics); search: ranked, over every topic; fold: one earlier session's

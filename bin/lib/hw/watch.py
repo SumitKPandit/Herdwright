@@ -510,7 +510,7 @@ def finished_at_work(conn):
 def gone_events(conn, s, live, alerts):
     """Close a session whose agent is gone (killed, crashed, its pane closed), keeping its worktree and scratch, and say
     so once: missing from GONE_LOOKS looks in a row in which herdr answered (`live`, live_agents()). A look where herdr
-    could not be reached (HERDR_UNREACHABLE) counts nothing. External sessions are the user's (cmd_adopt): never closed."""
+    could not be reached (HERDR_UNREACHABLE) counts nothing. External sessions are the user's: never closed."""
     seen = alerts.setdefault(s["id"], {})
     if s["external"] or live is HERDR_UNREACHABLE:
         return []

@@ -817,49 +817,6 @@ def remove_landed_worktrees(conn):
     return []
 
 
-def cmd_adopt(args):
-    """adopt <pane-id> <task-id> [repo=] — track an agent session Herdwright didn't start. Never closed by Herdwright."""
-    if len(args) < 2:
-        die("adopt <pane-id> <task-id> [repo=<name>]")
-    pane_id, tid = args[0], task_number(args[1])
-    kv = parse_kv(args[2:])
-    conn = db()
-    require_lock()
-    get_task(conn, tid)
-    a = live_agents().get(pane_id)
-    if not a:
-        die(f"no live agent in pane {pane_id}")
-    cwd = a.get("cwd") or ""
-    branch = run(["git", "-C", cwd, "branch", "--show-current"], check=False).stdout.strip() or "-"
-    ts = now()
-    sid = reserve_session_number(conn)
-    conn.execute(
-        "INSERT INTO sessions(id,task_id,repo,base,branch,worktree,agent,workspace_id,pane_id,claude_session_id,status,external,"
-        "created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?,?)",
-        (
-            sid,
-            tid,
-            kv.get("repo", Path(cwd).name),
-            "-",
-            branch,
-            cwd,
-            a.get("name") or pane_id,
-            a["workspace_id"],
-            pane_id,
-            (a.get("agent_session") or {}).get("value"),
-            "running",
-            ts,
-            ts,
-        ),
-    )
-    log_event(conn, tid, "adopt", f"S{sid} adopted external session in {pane_id} ({cwd})")
-    conn.execute("UPDATE tasks SET status='active' WHERE id=? AND status='intake'", (tid,))
-    touch_task(conn, tid)
-    conn.commit()
-    notify_waiting(conn)
-    print(f"S{sid}")
-
-
 def read_screen(agent, source="visible", lines=None):
     r = hwrunner.read_screen(agent, source, lines)
     return r.stdout if r.returncode == 0 else ""

@@ -12,7 +12,6 @@
 | finish | the end of a hat session: checks the plan, records a verdict | `finish` | `bin/lib/hwemployee.py` |
 | verdict | a review's or QA's result: `clean` or `blockers` | `VERDICTS` | `bin/lib/hwemployee.py` |
 | blocker to answer | a blocker of a findings file recorded with verdict `blockers` since the task's last finished build; named `S<session>#<n>` (n-th in the file), or `S<session>` when none can be read | `blockers_to_answer`, `findings_blockers` | `bin/lib/hwemployee.py`, `bin/lib/hwlib.py` |
-| ready message | the short message on a finished task: what changed, how QA proved it, what review found, lines worth the user's eyes | `cmd_ready` | `bin/hw` |
 | standing go-ahead | an action the user approved once for every task, done without asking each time: the automatic merge, plan approval by rule, core sync after merge | `GO_AHEADS`, `auto_merge`, `auto_plan_approval`, `core_sync_after_merge` (settings) | `bin/hw`, `bin/lib/hwlib.py`, `bin/lib/hwconductor.py: merge_clean` |
 | open decision | a product, design or business decision a plan leaves open (`plan check <T> ok open=<owner>`), or an open question of the task: the plan waits for the user | `OPEN_OWNERS`, `plan_checked` | `bin/hw` |
 | core / profile | shared code on `main` / one user's data, never on `main` | `PROFILE_ENTRY`, `core_tree` | `bin/lib/hwlib.py` |
@@ -40,5 +39,5 @@
 | login expired | a worker's screen shows Claude's login has expired: one item on what waits on the user, never notified | `login_check`, `login_expired` (watcher memory), `LOGIN_EXPIRED_ITEM` | `bin/lib/hw/watch.py`, `bin/lib/hw/status.py` |
 | answers being sent | the answers a watcher claimed and is prompting; a mark left behind means it was stopped midway | `answers_sending` (watcher memory) | `bin/lib/hw/reports.py: deliver_answers` |
 | review and QA due | the hats a closed build still needs started | `review_and_qa_due` (conductor memory) | `bin/lib/hwconductor.py: tick` |
-| reserved session number | the number a spawn or adopt takes before it inserts its session | `reserve_session_number`, `reserved_session_numbers` | `bin/lib/hw/store.py` |
+| reserved session number | the number a spawn takes before it inserts its session | `reserve_session_number`, `reserved_session_numbers` | `bin/lib/hw/store.py` |
 | standing work | an active task with nothing waiting on the user while no worker of it is at work; a background run counts as work for 30 minutes | `standing_check`, `alerts["standing"]` | `bin/lib/hw/watch.py` |

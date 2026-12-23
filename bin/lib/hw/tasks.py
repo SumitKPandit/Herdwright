@@ -122,22 +122,17 @@ def cmd_task(args):
     notify_waiting(conn)
 
 
-READY_EYES = 3  # the two or three lines most worth the user's eyes (T375, P1/P2)
-READY_FILES = 5  # file names shown in "What changed"; the rest are counted
-FINDING_LINE = re.compile(r"^\s*- (\[[^\]]+\] .+)$", re.M)  # a findings draft's `- [<tag>] path:line text`
-
-
 def one_line(text, width=160):
     first = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
     return first if len(first) <= width else first[: width - 1] + "…"
 
 
-def session_records(conn, tid, s):
-    """(done summary, findings file) of session s, each None when not recorded. The summary is on the session
-    (record_block). Recorded before that, its done event is the last one between its own spawn and close events that
-    no other session's close came after (Herdwright closes a session right after its done)."""
-    tag, done, findings, inside, between = f"S{s['id']} ", s["summary"], None, False, None
-    for e in conn.execute("SELECT kind, text FROM events WHERE task_id=? AND kind IN ('spawn','close','done','findings') ORDER BY id", (tid,)):
+def done_summary(conn, tid, s):
+    """Session s's DONE summary, or None. It is on the session (record_block). Recorded before that, its done event is
+    the last one between its own spawn and close events that no other session's close came after (Herdwright closes a
+    session right after its done)."""
+    tag, done, inside, between = f"S{s['id']} ", s["summary"], False, None
+    for e in conn.execute("SELECT kind, text FROM events WHERE task_id=? AND kind IN ('spawn','close','done') ORDER BY id", (tid,)):
         ours = e["text"].startswith(tag)
         if e["kind"] == "spawn" and ours:
             inside = True
@@ -145,146 +140,7 @@ def session_records(conn, tid, s):
             done, inside, between = done or (between if ours else None), inside and not ours, None
         elif e["kind"] == "done" and inside:
             between = e["text"]
-        elif e["kind"] == "findings" and ours and ": " in e["text"]:
-            findings = Path(e["text"].split(": ", 1)[1].strip())
-    return done, findings
-
-
-def merge_commit(git, sha, into):
-    """The merge commit on `into` whose second parent is the branch head `sha` (a prefix), or None."""
-    for line in git("log", "--merges", "--ancestry-path", "--format=%H %P", f"{sha}..{into}").stdout.splitlines():
-        h, *parents = line.split()
-        if len(parents) > 1 and parents[1].startswith(sha):
-            return h
-    return None
-
-
-def changed_files(conn, tid, s):
-    """The files the task's branch changes, read-only from git in its worktree, or in Herdwright's checkout (where
-    `merge` merges by default) once a wrap-up removed it: once merged, the merge commit the task's merge event names
-    (its branch may be gone), else the branch against its base. None when git has neither."""
-    if not s:
-        return None
-    where = s["worktree"] if Path(s["worktree"]).is_dir() else str(HW_HOME)
-
-    def git(*a):
-        return run(["git", "-C", where, *a], check=False)
-
-    merged = conn.execute("SELECT text FROM events WHERE task_id=? AND kind='merge' ORDER BY id DESC", (tid,)).fetchone()
-    m = merged and re.match(r"\S+ ([0-9a-f]{7,}) into ([^\s;]+)", merged["text"])
-    h = m and merge_commit(git, m[1], m[2])
-    r = git("diff", "--name-only", f"{h}^1...{h}^2" if h else f"{s['base']}...{s['branch']}")
-    return r.stdout.split() if r.returncode == 0 else None
-
-
-def qa_gaps(text):
-    """The cases of a QA report (hw-qa's `### <n>. <case>` ... `Result:`) that QA skipped or was blocked on."""
-    out = []
-    for case in text.split("\n### ")[1:]:
-        if m := re.search(r"^Result: (skipped|blocked)\b", case, re.M):
-            out.append(f"QA could not check: {case.splitlines()[0].strip()} ({m[1]})")
-    return out
-
-
-def cmd_ready(args):
-    """`ready <T>`: the message for the user on a finished task, from its records only (T375): what changed, how QA
-    proved it, what review found (the latest round of each), and the lines most worth their eyes, in a fixed order:
-    unfixed review findings, what QA could not check, the workers' follow-ups. Reads; changes no record."""
-    if not args:
-        die("ready <T>")
-    tid = task_number(args[0])
-    conn = db()
-    try:
-        t = get_task(conn, tid)
-        token_index(refresh=True)  # a session that just finished counts (T380, E4)
-        print(ready_message(conn, tid, t))
-    finally:
-        conn.close()  # tests run many commands in one process: an open connection warns into their output
-
-
-def without_you(conn, tid):
-    """The ready message's one line on what the standing go-aheads did for task tid, or None: the latest plan approval
-    when it was by rule, the conductor's merge and its core sync (hwconductor: merge_clean)."""
-
-    def latest(kind, like):
-        row = conn.execute("SELECT text FROM events WHERE task_id=? AND kind=? AND text LIKE ? ORDER BY id DESC", (tid, kind, like)).fetchone()
-        return row["text"] if row else None
-
-    approval = conn.execute("SELECT text FROM events WHERE task_id=? AND kind='plan-approve' ORDER BY id DESC", (tid,)).fetchone()
-    merged = latest("conductor", "merged % without the user")
-    synced = latest("conductor", "core sync after merge: % carried to main")
-    parts = (
-        (["plan approved by rule"] if approval and APPROVED_BY_RULE in approval["text"] else [])
-        + ([merged.removesuffix(" without the user")] if merged else [])
-        + ([synced.removeprefix("core sync after merge: ")] if synced else [])
-    )
-    return "Without you: " + "; ".join(parts) if parts else None
-
-
-def ready_message(conn, tid, t):
-    """The text of `ready` for task t."""
-    rounds = {
-        hat: conn.execute("SELECT * FROM sessions WHERE task_id=? AND hat=? ORDER BY id", (tid, hat)).fetchall() for hat in ("plan", "build", "review", "qa")
-    }
-    latest = {hat: rs[-1] for hat, rs in rounds.items() if rs}
-
-    def rnd(hat):
-        return f"round {len(rounds[hat])} of {len(rounds[hat])}"
-
-    def records(hat):
-        return session_records(conn, tid, latest[hat]) if hat in latest else (None, None)
-
-    lines = [f"T{tid} ready for you: {t['title']}"]
-    tt = task_tokens(conn, tid)
-    lines.append(
-        "Tokens: "
-        + (fmt_usage(tt["total"]) if tt["counted"] else "none counted")
-        + (f" ({not_counted_note(tt['not_counted'])})" if tt["not_counted"] else "")
-        + " · expected"
-        + (f" for a {t['size']} task" if t["size"] else "")
-        + f": {expected_tokens(conn, t)}"
-    )
-    done, _ = records("build")
-    lines.append("What changed: " + (f"{one_line(done) or 'none recorded'} (build {rnd('build')})" if "build" in latest else "none recorded"))
-    last = conn.execute("SELECT * FROM sessions WHERE task_id=? ORDER BY id DESC", (tid,)).fetchone()
-    files = changed_files(conn, tid, last)
-    lines.append(
-        f"  Files ({len(files)}): " + ", ".join(files[:READY_FILES]) + (f" and {len(files) - READY_FILES} more" if len(files) > READY_FILES else "")
-        if files
-        else "  Files: none recorded"
-    )
-    eyes = []
-    qa_done, qa_file = records("qa")
-    lines.append(
-        "How QA proved it: "
-        + (f"{latest['qa']['verdict'] or 'no verdict'} ({rnd('qa')}): {one_line(qa_done) or 'none recorded'}" if "qa" in latest else "none recorded")
-    )
-    _, review_file = records("review")
-    if "review" not in latest:
-        lines.append("What review found: none recorded")
-    else:
-        verdict = latest["review"]["verdict"] or "no verdict"
-        if review_file is None:
-            lines.append(f"What review found: {verdict}, no findings file ({rnd('review')})")
-        elif not review_file.is_file():
-            lines.append(f"What review found: {verdict} ({rnd('review')}), findings file missing: {review_file}")
-        else:
-            found = FINDING_LINE.findall(review_file.read_text(errors="replace"))
-            lines.append(f"What review found: {verdict}, {len(found)} finding{'' if len(found) == 1 else 's'} ({rnd('review')}): {review_file}")
-            eyes += [f"review: {one_line(f)}" for f in found]
-    if qa_file and qa_file.is_file():
-        eyes += qa_gaps(qa_file.read_text(errors="replace"))
-    ids = {f"S{s['id']}" for s in latest.values()}
-    for e in conn.execute("SELECT text FROM events WHERE task_id=? AND kind='follow-ups' ORDER BY id", (tid,)):
-        sid, _, text = e["text"].partition(": ")
-        if sid in ids and f"follow-up: {one_line(text)}" not in eyes:
-            eyes.append(f"follow-up: {one_line(text)}")
-    lines += [line] if (line := without_you(conn, tid)) else []
-    lines.append("Worth your eyes:")
-    lines += [f"  - {e}" for e in eyes[:READY_EYES]] or ["  - nothing flagged"]
-    if len(eyes) > READY_EYES:
-        lines.append(f"  - and {len(eyes) - READY_EYES} more")
-    return "\n".join(lines)
+    return done
 
 
 def cmd_log(args):

@@ -566,7 +566,7 @@ class World:
             del state["workspaces"][pane["workspace_id"]]
 
     def adopted(self, sid):
-        """The session is one of the user's own that Herdwright only tracks (`bin/hw adopt`): never prompted."""
+        """The session is one of the user's own that Herdwright only tracks (an earlier version adopted it): never prompted."""
         conn = sqlite3.connect(self.profile / "db" / "hw.db")
         with conn:
             conn.execute("UPDATE sessions SET external=1 WHERE id=?", (int(str(sid).lstrip("S")),))

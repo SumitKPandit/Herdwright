@@ -128,26 +128,20 @@ Rule: the first `spawn` of a task (no session of it yet) prints `expected tokens
 with the start)` before its JSON line:
 the 25th-75th percentile of the totals of the other `done` tasks of the same `tasks.size` whose every session is
 counted; with fewer than `EXPECTED_MIN_TASKS` (5) such tasks "no history yet (n …; 5 needed)", with no size "no
-range, the task has no size". Reads the token index as it is (no refresh). The ready message repeats it (T380). A
+range, the task has no size". Reads the token index as it is (no refresh). A
 queued first spawn started by the watcher carries the line in its started wake entry (T386).
-Lives in: `bin/lib/hw/status.py: expected_tokens, EXPECTED_MIN_TASKS, cmd_spawn, ready_message`, `bin/lib/hwconductor.py: start_waiting`; the line itself tells the coordinator to pass it on (no `manual.md` line: its word budget, E7).
+Lives in: `bin/lib/hw/status.py: expected_tokens, EXPECTED_MIN_TASKS, cmd_spawn`, `bin/lib/hwconductor.py: start_waiting`; the line itself tells the coordinator to pass it on (no `manual.md` line: its word budget, E7).
 Find all: `grep -n "expected_tokens\|EXPECTED_MIN_TASKS" bin/hw bin/lib/hw/*.py`
-Checked by: `tests/test_hw_expected_tokens.py: ExpectedTokensTests`, `tests/test_hw_ready.py: ReadyMessageTests`, `tests/test_hw_conductor.py: FreedSlotTests`
+Checked by: `tests/test_hw_expected_tokens.py: ExpectedTokensTests`, `tests/test_hw_conductor.py: FreedSlotTests`
 
-## A finished task's ready message
-Rule: `bin/hw ready T<id>` prints, after its title, a tokens line (the task total by `fmt_usage`, "none counted" and
-sessions not counted as the digest says, then its expected tokens; the token index is refreshed first, T380), then four parts from records only, the latest round of each hat ("round N of M"): what
-changed (build's summary; files from read-only git, in the worktree or, once removed, Herdwright's checkout: the
-merge commit the task's `merge` event names, else branch against base), how QA proved it (QA verdict and `done` summary), what review found (verdict, finding count,
-findings file), then up to three lines worth the user's eyes: review finding lines, QA report cases `skipped` or
-`blocked`, `follow-ups` events; "none recorded" / "nothing flagged" when a record is missing. A session's summary is
-`sessions.summary` (set by `record_block`); a `done` event names no session, so for sessions recorded before that
-column it is the last `done` between the session's own `spawn` and `close` that no other session's `close` followed
-(a done may come before its `finish`, T342). Changes no record (T375); the index refresh writes only the history cache.
-Lives in: `bin/lib/hw/tasks.py: cmd_ready, ready_message, session_records, changed_files, merge_commit, qa_gaps`; `record_block` —
-`sessions.summary` and the `follow-ups` event.
-Find all: `grep -n "def cmd_ready\|def session_records\|def changed_files\|def qa_gaps\|'follow-ups'" bin/hw bin/lib/hw/*.py`
-Checked by: `tests/test_hw_ready.py: ReadyMessageTests`
+## A finished task's result line
+Rule: `status` and the board give a done task the first sentence of its latest build's DONE summary, else its latest
+report. The summary is `sessions.summary` (set by `record_block`); for sessions recorded before that column it is the
+last `done` event between the session's own `spawn` and `close` that no other session's `close` followed (T342). A
+DONE's follow-ups and learnings are events, for wrap-up (T448).
+Lives in: `bin/lib/hw/tasks.py: done_summary`; `bin/lib/hw/status.py: result_line`; `bin/lib/hw/reports.py: record_block, keep_notes`.
+Find all: `grep -rn "def done_summary\|def result_line\|'follow-ups'" bin/lib/hw`
+Checked by: `tests/test_hw_ready.py: FinishedTaskTests`, `tests/test_hw_board.py`
 
 ## Blockers a fix build answers
 Rule: a build after a verdict of `blockers` finishes only when each blocker since the task's last finished build is
@@ -162,19 +156,18 @@ Find all: `grep -rn "blockers_to_answer\|findings_blockers\|ANSWER_BLOCKERS" bin
 Checked by: `tests/test_hw_finish.py: FinishTests` (the blocker tests), `tests/test_hw_employee.py: FindingsInTheFirstPromptTests`
 
 ## Session numbers
-Rule (T542): `spawn` and `adopt` take a session's number from `reserve_session_number` (one write into
+Rule (T542): `spawn` takes a session's number from `reserve_session_number` (one write into
 `reserved_session_numbers`: above every session and every reserved number), so two at once never take the same one.
 A number whose spawn then failed is not used again. `cmd_spawn` also holds a flock per repo
 (`worktree-<repo>.lock`) while it writes the worktree, branch and hooks, since git locks the repo's config for those; it
 drops it before the repo's setup recipe. A `sqlite3.IntegrityError` is worded as a broken constraint of an
 intact database, never as a restore (`database_failure`).
 Lives in: `bin/lib/hw/store.py: SCHEMA, reserve_session_number`; `bin/lib/hw/spawn.py: cmd_spawn`;
-`bin/lib/hw/sessions.py: cmd_adopt`; `bin/lib/hwlib.py: database_failure`.
+`bin/lib/hw/store.py: reserve_session_number`; `bin/lib/hwlib.py: database_failure`.
 Find all: `grep -rn "reserve_session_number\|INSERT INTO sessions" bin`
 Checked by: `tests/test_e2e_watcher.py: KilledWatcher.test_two_spawns_at_once_take_different_session_numbers`,
 `KilledWatcher.test_two_spawns_of_one_task_at_once_do_not_share_its_worktree`,
-`tests/test_hw.py: HwTests.test_an_adopted_session_takes_no_reserved_number,
-test_a_constraint_error_never_suggests_a_restore`
+`tests/test_hw.py: HwTests.test_a_constraint_error_never_suggests_a_restore`
 
 ## Queue order
 Rule: queued spawns start moved first (latest move first), then tasks with a ticket (`tasks.ticket` not blank), then
@@ -215,12 +208,11 @@ With plan approval on, `plan check <T> ok` also records a `plan-approve` event "
 `open=<Product|Design|Business>` is given, the task has an open question or the judged plan session left follow-ups (T475). When a conductor pass closes a review or
 QA session, it merges the task's branch with `bin/hw merge <branch>` if it belongs to Herdwright's checkout, is based
 on its current branch, is not in it and passes the gate (`clean_unmerged`), then runs `hw-core-sync --apply` (never
-`--push`) and `--check`; a refused merge or stopped sync wakes once per reason. Each logs a `conductor` event the
-ready message's "Without you:" line reads (`without_you`).
-Lives in: `bin/lib/hwlib.py`; `bin/lib/hw/configure.py: cmd_configure, GO_AHEADS, plan_checked, without_you`; `bin/lib/hwconductor.py: clean_unmerged, merge_clean, tick`
+`--push`) and `--check`; a refused merge or stopped sync wakes once per reason. Each logs a `conductor` event.
+Lives in: `bin/lib/hwlib.py`; `bin/lib/hw/configure.py: cmd_configure, GO_AHEADS, plan_checked`; `bin/lib/hwconductor.py: clean_unmerged, merge_clean, tick`
 Tell: `AGENTS.md` (Core directive 1), `manual.md`, `docs/reference.md`, `templates/aidlc-layer.md`
 Checked by: `tests/test_hw_conductor.py: AutomaticMergeTests`, `tests/test_hw_assign.py: FourStepTests`,
-`tests/test_hw_configure.py`, `tests/test_hw_ready.py`
+`tests/test_hw_configure.py`
 
 ## A worker's turn end, as the watcher reports it
 Rule: a worker says something only with `hw-employee report`; nothing it prints is read as a report (T543). Each look

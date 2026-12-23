@@ -1978,13 +1978,16 @@ class HwTests(unittest.TestCase):
         for never in ("restore", "cp ", "cannot be read"):
             self.assertNotIn(never, line)
 
-    def test_an_adopted_session_takes_no_reserved_number(self):
+    def test_removed_commands_are_unknown(self):
         conn = self.session()
-        reserved = self.z.reserve_session_number(conn)
-        agent = {"workspace_id": "w9", "cwd": str(self.root)}
-        with patch.object(self.z, "require_lock"), patch.object(self.z, "live_agents", return_value={"w9:p1": agent}):
-            self.z.cmd_adopt(["w9:p1", "1"])
-        self.assertEqual(conn.execute("SELECT id FROM sessions WHERE external=1").fetchone()[0], reserved + 1)
+        conn.execute("UPDATE tasks SET status='done' WHERE id=1")
+        conn.execute("INSERT INTO events(task_id,ts,kind,text) VALUES (1,'now','done','Greeting added. More detail.')")
+        conn.commit()
+        for argv in (["ready", "T1"], ["adopt", "w1:p1", "1"]):
+            with self.subTest(argv[0]), self.assertRaises(SystemExit) as refused:
+                self.z.main(argv)
+            self.assertEqual(refused.exception.code, 2)
+        self.assertIn(" — Greeting added.", self.z.render_digest(conn))
 
     def end_turns(self, n):
         """`n` turns of Herdwright begin (the user's prompt) and end (Stop)."""

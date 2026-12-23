@@ -576,7 +576,7 @@ def result_line(conn, t):
     if t["status"] != "done":
         return None
     build = conn.execute("SELECT * FROM sessions WHERE task_id=? AND hat='build' ORDER BY id DESC LIMIT 1", (t["id"],)).fetchone()
-    said = build and session_records(conn, t["id"], build)[0]
+    said = build and done_summary(conn, t["id"], build)
     if not said:
         latest = conn.execute(
             "SELECT text FROM events WHERE task_id=? AND kind='done' AND text!='(no summary)' ORDER BY id DESC LIMIT 1", (t["id"],)

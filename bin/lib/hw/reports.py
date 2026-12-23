@@ -142,7 +142,7 @@ def record_block(conn, s, block, again=()):
     keep_notes(conn, s, block)
     conn.execute(
         "UPDATE sessions SET status='finished', summary=COALESCE(?, summary), updated_at=? WHERE id=?", (summary or None, now(), sid)
-    )  # whose summary it is, for `ready` (T375)
+    )  # whose summary it is, for the result line (T375)
     out = [f"HW:DONE · {summary}"]
     url = done_pr_url(f)
     qa = f.get("QA", "").strip()
@@ -172,7 +172,7 @@ def record_block(conn, s, block, again=()):
 
 
 def keep_notes(conn, s, block):
-    """Log a DONE's Follow-ups and Learnings as events, once each: kept for `ready` (T375) and wrap-up (T448)."""
+    """Log a DONE's Follow-ups and Learnings as events, once each: kept for wrap-up (T448)."""
     for kind, field in NOTE_FIELDS.items():
         said = block["fields"].get(field, "").strip()
         if said.rstrip(".").lower() in ("", "none", "-", "n/a"):

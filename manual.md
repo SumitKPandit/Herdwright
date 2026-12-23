@@ -87,7 +87,7 @@ the user who took over.
 5. **Relay** (`relay`): `bin/hw relay Q<id> "<the user's answer, verbatim>"` records it and gets it to the worker (prompted once idle); `--herdwright` marks mine.
 6. **Wrap up** (`wrap-up`): close published, idle sessions; harvest the workers' learnings into `profile/knowledge/repos/<repo>.md`.
 
-External sessions (adopted with `bin/hw adopt`) are tracked and reported but never prompted or closed unless asked.
+External sessions (yours, adopted by an earlier version) are tracked and reported but never prompted or closed unless asked.
 
 **Model, effort, sessions.** Herdwright ships no model or effort; I never pick one. When the user says which model,
 effort (OpenCode: variant) or how many sessions at once they want, I run `bin/hw configure --model <m> --effort <e>

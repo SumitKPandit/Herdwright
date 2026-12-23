@@ -157,7 +157,6 @@ READS = [
     ["runtime"],
     ["lock", "status"],
     ["memory", "search", "digest"],
-    ["ready", "1"],
 ]
 # Commands of `bin/hw` (COMMANDS) that are not in READS, and where they are checked instead or why they are left out.
 # What each shows of the saved profile (the open question only: `q list` lists open ones; the answered one is `q show 1`).
@@ -173,7 +172,7 @@ SHOWS = {
 ELSEWHERE = {c: "written to a saved profile below (WriteOnSavedProfileTests)" for c in ("task", "q", "log", "name", "configure", "setup-done", "ack")}
 ELSEWHERE |= {
     c: "needs a live herdr pane or agent session: tests/test_e2e_*.py and test_hw_assign.py run it in the fake world"
-    for c in ("spawn", "prompt", "relay", "relay-post", "adopt", "close", "watch", "hook", "coordinator", "open")
+    for c in ("spawn", "prompt", "relay", "relay-post", "close", "watch", "hook", "coordinator", "open")
 }
 ELSEWHERE |= {
     c: "acts on a repo's worktree and plan files, which a saved profile has none of (its sessions are closed)"
