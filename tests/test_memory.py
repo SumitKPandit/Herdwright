@@ -55,6 +55,12 @@ class MemoryCase(CoordinatorCase):
         ):
             self.z.cmd_hook([mode])
 
+    def search(self, *words):
+        self.output.seek(0)
+        self.output.truncate(0)
+        self.z.cmd_memory(["search", *words])
+        return self.output.getvalue().splitlines()
+
     def fold(self, path, answer):
         """`bin/hw memory fold <path>` with the model's answer stubbed."""
         with patch.object(self.z, "fold_model", return_value=json.dumps(answer)):
@@ -129,15 +135,9 @@ class FoldTests(MemoryCase):
         self.assertEqual(old.read_bytes(), before)
         self.z.cmd_memory(["search", "entry1"])
         self.assertIn("old: Old", self.output.getvalue())
-
-    def test_a_fold_keeps_every_entry_of_a_long_topic(self):
-        self.long.mkdir()
-        (path := self.long / "long.md").write_text("# Long\n\n## 2026-01-01\n" + "word " * 2000 + "\n")
-        before = path.read_text()
-        with patch.object(self.z, "ask_model", return_value="A summary."):
-            self.fold(self.previous(), {"topics": [{"slug": "long", "title": "Long", "text": "said since"}]})
-        self.assertTrue(path.read_text().startswith(before))
-        self.assertTrue(path.read_text().endswith("\nsaid since\n"))
+        self.fold(self.previous(), {"topics": [{"slug": "old", "title": "Old", "text": "said since"}]})  # written to again: still every entry
+        self.assertTrue(old.read_bytes().startswith(before))
+        self.assertTrue(old.read_text().endswith("\nsaid since\n"))
 
     def test_this_sessions_own_file_is_not_folded(self):
         self.short.mkdir(parents=True)
@@ -259,22 +259,13 @@ class BudgetTests(MemoryCase):
         for path, text in files.items():
             self.assertEqual(path.read_bytes(), text.encode(), path.name)
         for n in range(6):
-            self.output.seek(0)
-            self.output.truncate(0)
-            self.z.cmd_memory(["search", f"marker{n}"])
-            self.assertIn(f"topic-{n}: Title {n}", self.output.getvalue())
+            self.assertTrue(self.search(f"marker{n}")[0].startswith(f"topic-{n}: Title {n}"))
 
 
 class SearchTests(MemoryCase):
     def topic(self, slug, title, text):
         self.long.mkdir(exist_ok=True)
         (self.long / f"{slug}.md").write_text(f"# {title}\n\n## 2026-01-01\n{text}\n")
-
-    def search(self, *words):
-        self.output.seek(0)
-        self.output.truncate(0)
-        self.z.cmd_memory(["search", *words])
-        return self.output.getvalue().splitlines()
 
     def test_search_finds_the_right_topic_first_and_fast_in_a_large_memory(self):
         for n in range(10_000):

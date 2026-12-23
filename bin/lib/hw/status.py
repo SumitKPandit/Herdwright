@@ -58,9 +58,8 @@ def history_paths():
 
 
 def token_index(refresh=False):
-    """hw-history's index of every session's tokens. refresh: bring it up to date first (hw-history reads only the
-    transcripts that changed since); `status`, `task show` and the watcher do that once per run or look, everything
-    else reads it as it is, and builds it only when there is none yet."""
+    """hw-history's index of every session's tokens. refresh: bring it up to date first (hw-history reads only the transcripts that changed since),
+    which `status`, `task show` and the watcher do once per run or look; everything else reads it as it is, and builds it only when there is none yet."""
     global _token_index
     paths = history_paths()
     if not refresh and _token_index is None:

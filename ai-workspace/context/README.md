@@ -69,7 +69,9 @@ start (`bin/lib/hwopencode.py: _SHELL_SECONDS`) and replaces `board_line`, so `s
 and outlives the world; `tests/test_hw.py: HwTests` and `tests/test_hw_assign.py: AssignCase` stub it the same way,
 `tests/test_hw_board.py` starts and stops its own; a throwaway copy of the checkout runs through it too, named by
 `FAKE_HW_PROGRAM`, as `tests/test_hw_rename.py: OldNamesInACheckout` does); a world file `herdr-busy` makes new panes busy and `herdr-slow`
-makes every call slow (`tests/fakes/bin/herdr`). Git in a world and in `tests/real_shell.py` runs its auto-maintenance in the foreground
+makes every call slow (`tests/fakes/bin/herdr`). `run_hw.py: answered` answers the fake herdr's reads inside `bin/hw`,
+so such a read ignores its time limit; a write, or a read under `herdr-slow`, `herdr-holds-once` or `herdr-refuses`,
+starts the fake. Git in a world and in `tests/real_shell.py` runs its auto-maintenance in the foreground
 (`maintenance.autoDetach=false`): a detached one outlives its command and writes into the folder while the test removes it.
 Every end-to-end wait has one limit, `_e2e.HANG_SECONDS`, which only catches a hang (`watch_state_changes` counts it from
 the last look); no test passes a limit of its own (`tests/test_e2e_fakes.py: Waits`).
