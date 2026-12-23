@@ -337,8 +337,8 @@ class SetupCase(unittest.TestCase):
     def in_a_terminal(self, typed, **kwargs):
         """Run hw-setup with a terminal as its input, in which the user types `typed`."""
         user, terminal = pty.openpty()
-        self.addCleanup(os.close, user)
         self.addCleanup(os.close, terminal)
+        self.addCleanup(os.close, user)  # closed first: with output unread, macOS holds up the other end's close
         os.write(user, typed.encode())
         return self.setup(stdin=terminal, **kwargs)
 
