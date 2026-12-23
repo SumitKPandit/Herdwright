@@ -397,7 +397,8 @@ Rule: the coordinator's conversation is kept without being asked, folded at the 
 `lessons.md`, facts to `knowledge/`, never core), deleted only after every write; `start` names the newest topics and writes no index; lessons stay inside the
 context budget (one that does not fit waits in `lessons-waiting.md`, retried each fold); a
 compacted session is pointed back to its short-term file. A `.folding` file older than `FOLD_CUT_OFF_SECONDS` was left
-by a stopped fold: `previous_memories` renames it `<session>-cut-off.md` and it is folded again.
+by a stopped fold: `previous_memories` renames it `<session>-cut-off.md` and it is folded again. No rename
+writes over a part that waits: it stays for a later start.
 Lives in: `bin/lib/hw/memory.py: remember_prompt, remember_reply` (from `bin/lib/hw/watch.py: cmd_hook` turn-start and arm); `previous_memories,
 fold_in_background, memory_fold, fold_answer, write_lessons, write_topics, topics_note` (the last from
 `bin/lib/hw/configure.py: cmd_start`);

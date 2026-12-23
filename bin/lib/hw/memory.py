@@ -250,6 +250,8 @@ def memory_fold(path):
     succeeded. It is renamed while it folds, so a second start does not fold it too; a failed fold puts it back,
     unless the name is taken by then."""
     folding = path.with_suffix(".folding")
+    if folding.exists():
+        return  # another part of that name folds or waits: a later start takes this one
     path.rename(folding)
     os.utime(folding)  # previous_memories counts from here, not from the conversation's last turn
     try:

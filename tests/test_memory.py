@@ -169,6 +169,9 @@ class FoldTests(MemoryCase):
             self.z.cmd_memory(["fold", str(path)])
         self.assertEqual(path.read_text(), "## User\nsaid since\n")
         self.assertIn("only after the 20th", path.with_suffix(".folding").read_text())
+        self.fold(path, self.ANSWER)  # the next start's fold of the later turns waits: the kept part is not written over
+        self.assertEqual(path.read_text(), "## User\nsaid since\n")
+        self.assertIn("only after the 20th", path.with_suffix(".folding").read_text())
 
     def test_no_previous_memory_means_start_says_nothing_about_it(self):
         with patch.object(self.z, "fold_in_background") as folds:
