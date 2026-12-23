@@ -6,7 +6,8 @@ if (navigator.clipboard) {
       const command = button.previousElementSibling;
       navigator.clipboard.writeText(command.textContent.trim()).then(
         () => {
-          button.textContent = "Copied";
+          button.querySelector("span").textContent = "Copied";
+          button.classList.add("is-copied");
         },
         () => getSelection().selectAllChildren(command), // refused: selected, ready for Cmd-C
       );

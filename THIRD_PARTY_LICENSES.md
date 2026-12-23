@@ -39,21 +39,20 @@ SOFTWARE.
 
 ## Piazzolla and Hanken Grotesk
 
-The board's page (`board/index.html`) uses these fonts, bundled unmodified from
-[google/fonts](https://github.com/google/fonts) (`ofl/piazzolla`, `ofl/hankengrotesk`) and served by the board itself.
+The board's page (`board/index.html`) and the landing page (`docs/index.html`) use these fonts. The board's are bundled
+unmodified from [google/fonts](https://github.com/google/fonts) (`ofl/piazzolla`, `ofl/hankengrotesk`); the landing
+page's are the Latin WOFF2 files of [Fontsource](https://fontsource.org) 5.3.1, unmodified.
 Copyright 2018 The Piazzolla Project Authors (https://github.com/huertatipografica/piazzolla). Copyright 2021 The Hanken
-Grotesk Project Authors (https://github.com/marcologous/hanken-grotesk). They are published under the SIL Open Font
-License, Version 1.1; its full text is beside each font.
+Grotesk Project Authors (https://github.com/marcologous/hanken-grotesk). They are published under the
+SIL Open Font License, Version 1.1; its full text is beside each font.
 
 - `board/fonts/Piazzolla.ttf`, licence in `board/fonts/OFL-Piazzolla.txt`
 - `board/fonts/HankenGrotesk.ttf`, licence in `board/fonts/OFL-HankenGrotesk.txt`
+- `docs/fonts/Piazzolla.woff2`, licence in `docs/fonts/OFL-Piazzolla.txt`
+- `docs/fonts/HankenGrotesk.woff2`, licence in `docs/fonts/OFL-HankenGrotesk.txt`
 
-## Red Hat Display and Red Hat Text
+## three.js
 
-The landing page (`docs/index.html`) uses these two fonts, converted from the TTF files of
-[google/fonts](https://github.com/google/fonts) (`ofl/redhatdisplay`, `ofl/redhattext`) to WOFF2 with no other change.
-Copyright 2024 The Red Hat Project Authors (https://github.com/RedHatOfficial/RedHatFont). They are published under the
-SIL Open Font License, Version 1.1; its full text is in `docs/fonts/OFL-RedHat.txt`.
-
-- `docs/fonts/RedHatDisplay.woff2`
-- `docs/fonts/RedHatText.woff2`
+The landing page's scene, `docs/scene.js`, is built from `docs/scene/` with the parts it uses of
+[three.js](https://github.com/mrdoob/three.js) 0.188.0. Copyright 2010-2026 three.js authors. It is published under the
+MIT licence; its full text is in `docs/scene/LICENSE-three.txt`.

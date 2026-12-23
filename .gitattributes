@@ -1,0 +1,4 @@
+# built by docs/scene/build.sh: its diff says nothing, its source does
+docs/scene.js -diff
+# licence texts stay as published, trailing spaces included
+OFL-*.txt -whitespace

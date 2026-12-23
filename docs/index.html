@@ -2,12 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <!-- Search words from the keyword research (plan D10, T391 report). -->
     <title>Herdwright: a Claude Code orchestrator for tested, reviewed work</title>
     <meta
       name="description"
-      content="Orchestrate Claude Code and OpenCode sessions from one coordinator: plan, build, QA and review. Nothing merges without a clean QA and review."
+      content="Herdwright runs Claude Code and OpenCode sessions through plan, build, QA and review. Nothing merges without a clean QA and review."
     />
     <link rel="canonical" href="https://hw.sumitkpandit.com/" />
     <meta property="og:type" content="website" />
@@ -17,35 +17,37 @@
     <meta property="og:title" content="Herdwright: a Claude Code orchestrator for tested, reviewed work" />
     <meta
       property="og:description"
-      content="Orchestrate Claude Code and OpenCode sessions from one coordinator: plan, build, QA and review. Nothing merges without a clean QA and review."
+      content="Herdwright runs Claude Code and OpenCode sessions through plan, build, QA and review. Nothing merges without a clean QA and review."
     />
     <meta property="og:image" content="https://hw.sumitkpandit.com/share.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Herdwright: a herd of tasks gathered by one coordinator, through plan and build, QA and review, to a merge" />
+    <meta
+      property="og:image:alt"
+      content="Your agents write code. Who runs them? Beside it, tasks move in lanes through plan, build, QA and review to merged"
+    />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Herdwright: a Claude Code orchestrator for tested, reviewed work" />
     <meta
       name="twitter:description"
-      content="Orchestrate Claude Code and OpenCode sessions from one coordinator: plan, build, QA and review. Nothing merges without a clean QA and review."
+      content="Herdwright runs Claude Code and OpenCode sessions through plan, build, QA and review. Nothing merges without a clean QA and review."
     />
     <meta name="twitter:image" content="https://hw.sumitkpandit.com/share.png" />
-    <meta name="twitter:image:alt" content="Herdwright: a herd of tasks gathered by one coordinator, through plan and build, QA and review, to a merge" />
-    <meta name="theme-color" content="#f6f1ea" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#1a2943" media="(prefers-color-scheme: dark)" />
+    <meta
+      name="twitter:image:alt"
+      content="Your agents write code. Who runs them? Beside it, tasks move in lanes through plan, build, QA and review to merged"
+    />
+    <meta name="theme-color" content="#e2f1d2" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0d2a20" media="(prefers-color-scheme: dark)" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-    <link rel="preload" href="fonts/RedHatDisplay.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="fonts/Piazzolla.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="fonts/HankenGrotesk.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="base.css" />
     <link rel="stylesheet" href="site.css" />
-    <script src="herd.js" defer></script>
     <script src="copy.js" defer></script>
-    <noscript
-      ><style>
-        .herd {
-          display: none;
-        }
-      </style></noscript
-    >
+    <script src="page.js" defer></script>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -58,170 +60,354 @@
         "sameAs": "https://github.com/SumitKPandit/Herdwright"
       }
     </script>
-    <!-- Every <p>, <li> and <h1> names the test behind it, as README.md does; tests/test_landing_page.py checks it. -->
+    <!-- Every <p>, <li>, <h1>, <td> and <dd> names the test behind it, as README.md does; tests/test_landing_page.py checks it. -->
   </head>
   <body>
-    <header class="nav">
-      <div class="container nav__inner">
-        <a class="brand" href="#top"><img src="favicon.svg" alt="" width="28" height="28" />Herdwright</a>
-        <a class="nav__link" href="https://github.com/SumitKPandit/Herdwright/blob/main/docs/reference.md">Reference</a>
-      </div>
+    <header class="top container">
+      <a class="brand" href="#top"><img src="favicon.svg" alt="" width="28" height="28" />Herdwright</a>
+      <a href="https://github.com/SumitKPandit/Herdwright"
+        ><svg class="icon" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+          <path
+            d="M16 22.0268V19.1568C16.0375 18.68 15.9731 18.2006 15.811 17.7506C15.6489 17.3006 15.3929 16.8902 15.06 16.5468C18.2 16.1968 21.5 15.0068 21.5 9.54679C21.4997 8.15062 20.9627 6.80799 20 5.79679C20.4558 4.5753 20.4236 3.22514 19.91 2.02679C19.91 2.02679 18.73 1.67679 16 3.50679C13.708 2.88561 11.292 2.88561 8.99999 3.50679C6.26999 1.67679 5.08999 2.02679 5.08999 2.02679C4.57636 3.22514 4.54413 4.5753 4.99999 5.79679C4.03011 6.81549 3.49251 8.17026 3.49999 9.57679C3.49999 14.9968 6.79998 16.1868 9.93998 16.5768C9.61098 16.9168 9.35725 17.3222 9.19529 17.7667C9.03334 18.2112 8.96679 18.6849 8.99999 19.1568V22.0268"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path d="M9 20.0267C6 20.9999 3.5 20.0267 2 17.0267" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" /></svg
+        >GitHub</a
+      >
     </header>
     <main>
-      <section class="hero" id="top">
-        <div class="container hero__inner">
-          <div class="hero__text">
-            <h1 data-feature="promise">
-              Run a team of coding agents without babysitting them.<!-- test: test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges -->
-            </h1>
-            <p class="lead" data-feature="one-coordinator">
-              Stop babysitting terminals: one coordinator hands each task to its own Claude Code or OpenCode sessions.<!-- test: test_e2e_loop.py::Record.test_a_task_is_recorded; test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief; test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run -->
-            </p>
-            <div class="command">
-              <!-- prettier-ignore -->
-              <code>curl -fsSL https://<wbr>hw.sumitkpandit.com/<wbr>install.sh | sh</code>
-              <button class="btn btn--primary copy" type="button" aria-live="polite" hidden>Copy</button>
-            </div>
-            <p class="needs" data-feature="setup-check">
-              Paste into Terminal on a Mac. Setup installs the rest.<!-- test: test_hw_install.py::InstallCase.test_nothing_installed_it_installs_each_tool_gets_the_code_and_opens_the_coordinator; test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run; test_hw_setup.py::SetupCase.test_a_complete_machine_passes_and_gets_the_guard_hooks -->
-            </p>
-            <p class="needs">Free and open source.<!-- test: test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text --></p>
-            <!-- Pawel's quote goes here, only once the user confirms Pawel agreed (T467 round 2). -->
-          </div>
-          <picture class="shot">
-            <source srcset="board-dark.png" media="(prefers-color-scheme: dark)" />
-            <img
-              src="board-light.png"
-              width="1360"
-              height="440"
-              alt="The Herdwright board in a browser: what needs you, above tasks from backlog through planning, building, verifying and reviewing to done"
-            />
-          </picture>
-        </div>
-      </section>
-
-      <canvas class="herd herd--lane herd--hero" data-herd="hero" aria-hidden="true"></canvas>
-
-      <section class="part part--band" id="see-it-all">
-        <div class="container stack">
-          <h2>See who needs you</h2>
-          <ul class="rows">
-            <li data-feature="question-once">
-              <span class="icon icon--chat-bubble-question" aria-hidden="true"></span>A question reaches you once; your answer goes back in your words<!-- test: test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged; test_e2e_loop.py::Relay.test_an_answer_is_relayed_verbatim_and_recorded_and_a_working_worker_is_not_interrupted -->
-            </li>
-            <li data-feature="live-board">
-              <span class="icon icon--view-columns-3" aria-hidden="true"></span>A live board of every task, on your machine<!-- test: test_hw_board.py::BoardStartTests.test_start_starts_the_board_and_prints_its_link; test_hw_board.py::BoardServerTests.test_the_board_follows_each_write -->
-            </li>
-            <li data-feature="tokens">
-              <span class="icon icon--coins" aria-hidden="true"></span>Every task’s tokens, counted at no model call<!-- test: test_hw_tokens.py::TokenTests.test_status_reads_each_transcript_at_most_once -->
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <section class="part" id="team">
-        <div class="container">
-          <h2>A team that comes back with tested, reviewed work</h2>
-          <p class="lead" data-feature="four-steps">
-            Plan, build, then QA and review side by side, each its own session.<!-- test: test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges -->
+      <section class="hero container" id="top">
+        <div class="hero__text">
+          <h1 data-feature="promise">
+            Your agents write code. <br />Who runs them?<!-- test: test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges -->
+          </h1>
+          <p class="lead" data-feature="one-coordinator">
+            Herdwright runs Claude Code and OpenCode sessions as one team, and brings you each question once.<!-- test: test_e2e_loop.py::Record.test_a_task_is_recorded; test_e2e_loop.py::FourSteps.test_a_task_runs_plan_build_then_qa_and_review_together_and_merges; test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged; test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run -->
           </p>
-          <div class="roles">
-            <div class="role">
-              <h3><span class="icon icon--page-edit" aria-hidden="true"></span>Planner</h3>
-              <p data-feature="test-first-plan">
-                Test first: what to protect, what must fail first<!-- test: test_hw_plan.py::CheckTests.test_a_plan_without_the_behaviour_to_protect_or_the_new_tests_is_refused -->
-              </p>
-            </div>
-            <div class="role">
-              <h3><span class="icon icon--code" aria-hidden="true"></span>Builder</h3>
-              <p data-feature="hats">
-                Only a build may change the code<!-- test: test_hw_finish.py::FinishTests.test_a_review_that_changed_the_code_is_its_author_and_gives_no_verdict -->
-              </p>
-            </div>
-            <div class="role">
-              <h3><span class="icon icon--check-circle" aria-hidden="true"></span>Tester and reviewer</h3>
-              <p data-feature="complete-before-review">
-                Start only when the build’s plan is complete<!-- test: test_hw_assign.py::FourStepTests.test_review_and_qa_wait_for_a_build_on_a_normal_task -->
-              </p>
-            </div>
-            <div class="role role--merge">
-              <h3><span class="icon icon--git-merge" aria-hidden="true"></span>Merge</h3>
-              <p data-feature="merge-gate">
-                Only after a clean QA and review by sessions that did not write the code<!-- test: test_hooks.py::ReferenceTransaction.test_unreviewed_work_is_not_merged; test_hw_gates.py::MergeGateTests.test_refused_when_one_hat_is_missing_or_has_blockers; test_hw_gates.py::MergeGateTests.test_a_verdict_row_of_an_author_hat_never_counts -->
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="part part--band" id="rules">
-        <div class="container stack">
-          <h2>Your rules, your models</h2>
-          <ul class="rows">
-            <li data-feature="coordinator-hands-off">
-              <span class="icon icon--shield-check" aria-hidden="true"></span>The coordinator runs only git reads in your repositories<!-- test: test_hw_pretool.py::PretoolTests.test_only_git_reads_run_in_a_project_repo -->
-            </li>
-            <li data-feature="no-outward-posting">
-              <span class="icon icon--lock" aria-hidden="true"></span>Workers cannot post outward<!-- test: test_hw_deny.py::DecideTests.test_outward_commands_are_denied_by_prefix_whatever_the_program_path_or_env -->
-            </li>
-            <li data-feature="model-per-step">
-              <span class="icon icon--cpu" aria-hidden="true"></span>Each step runs the model and effort you give it<!-- test: test_hw_configure.py::OnClaudeCode.test_each_step_runs_on_its_own_model_and_effort_and_what_it_lacks_is_what_holds_for_every_session -->
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <section class="part" id="faq">
-        <div class="container">
-          <h2>Questions before you try it</h2>
-          <div class="faq">
-            <div>
-              <h3>Does it touch my main branch?</h3>
-              <p data-feature="brief-and-worktree">
-                Each worker builds in its own git worktree; nothing merges without a clean QA and review.<!-- test: test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief; test_hooks.py::ReferenceTransaction.test_unreviewed_work_is_not_merged -->
-              </p>
-            </div>
-            <div>
-              <h3>What does it cost?</h3>
-              <p data-feature="two-runtimes">
-                Nothing. Tokens come from your own Claude Code or OpenCode plan; one of them is enough.<!-- test: test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text; test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run -->
-              </p>
-            </div>
-            <div>
-              <h3>What leaves my Mac?</h3>
-              <p data-feature="board-local">
-                What your agents send Claude Code or OpenCode. The board stays on this machine, and workers cannot post outward.<!-- test: test_hw_board.py::BoardServerTests.test_the_board_listens_on_this_machine_only; test_hw_deny.py::DecideTests.test_outward_commands_are_denied_by_prefix_whatever_the_program_path_or_env -->
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <canvas class="herd herd--lane" data-herd="merge" aria-hidden="true"></canvas>
-
-      <section class="part part--start" id="start">
-        <div class="container stack stack--center">
-          <h2>Hand it your next task</h2>
+          <!-- prettier-ignore -->
           <div class="command">
-            <!-- prettier-ignore -->
-            <code>curl -fsSL https://<wbr>hw.sumitkpandit.com/<wbr>install.sh | sh</code>
-            <button class="btn btn--primary copy" type="button" aria-live="polite" hidden>Copy</button>
+<code>curl -fsSL https://<wbr>hw.sumitkpandit.com/<wbr>install.sh | sh</code>
+<button class="copy" type="button" aria-live="polite" hidden><svg class="icon icon-before" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M19.4 20H9.6C9.26863 20 9 19.7314 9 19.4V9.6C9 9.26863 9.26863 9 9.6 9H19.4C19.7314 9 20 9.26863 20 9.6V19.4C20 19.7314 19.7314 20 19.4 20Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 9V4.6C15 4.26863 14.7314 4 14.4 4H4.6C4.26863 4 4 4.26863 4 4.6V14.4C4 14.7314 4.26863 15 4.6 15H9" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="icon icon-after" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M5 13L9 17L19 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Copy</span></button></div>
+          <p class="small" data-feature="setup-check">
+            Paste into Terminal on a Mac. Setup installs the rest. Free and open source.<!-- test: test_hw_install.py::InstallCase.test_nothing_installed_it_installs_each_tool_gets_the_code_and_opens_the_coordinator; test_hw_setup.py::SetupCase.test_in_a_terminal_one_yes_installs_every_missing_tool; test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text -->
+          </p>
+        </div>
+        <div class="show" id="scene">
+          <div class="controls">
+            <div class="switch" role="group" aria-label="Compare" hidden>
+              <button type="button" data-mode="0" aria-pressed="false">On its own</button>
+              <button type="button" data-mode="1" aria-pressed="true">With Herdwright</button>
+            </div>
+            <button class="pause" type="button" data-pause aria-label="Pause the animation" hidden>
+              <svg class="icon icon-before" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M6 18.4V5.6C6 5.26863 6.26863 5 6.6 5H9.4C9.73137 5 10 5.26863 10 5.6V18.4C10 18.7314 9.73137 19 9.4 19H6.6C6.26863 19 6 18.7314 6 18.4Z"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                />
+                <path
+                  d="M14 18.4V5.6C14 5.26863 14.2686 5 14.6 5H17.4C17.7314 5 18 5.26863 18 5.6V18.4C18 18.7314 17.7314 19 17.4 19H14.6C14.2686 19 14 18.7314 14 18.4Z"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                /></svg
+              ><svg class="icon icon-after" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M6.90588 4.53682C6.50592 4.2998 6 4.58808 6 5.05299V18.947C6 19.4119 6.50592 19.7002 6.90588 19.4632L18.629 12.5162C19.0211 12.2838 19.0211 11.7162 18.629 11.4838L6.90588 4.53682Z"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </button>
           </div>
-          <a class="nav__link" href="https://github.com/SumitKPandit/Herdwright#start">What happens after you paste it</a>
+          <figure
+            class="scene"
+            data-scene="scene.js"
+            role="group"
+            aria-label="On their own, every session puts its questions to you at any time. With Herdwright, tasks move in lanes through plan and build; then QA and review check each task at the same time, and the gate to merged opens only when both have passed. Each question reaches you once."
+          >
+            <picture>
+              <source media="(prefers-color-scheme: dark) and (max-width: 43.7rem)" srcset="still-dark-phone.webp" />
+              <source media="(prefers-color-scheme: dark)" srcset="still-dark.webp" />
+              <source media="(max-width: 43.7rem)" srcset="still-light-phone.webp" />
+              <img class="still" src="still-light.webp" alt="" />
+            </picture>
+            <canvas aria-hidden="true"></canvas>
+          </figure>
+        </div>
+      </section>
+
+      <section class="adds" id="adds">
+        <div class="container">
+          <h2>What does it add to Claude Code or OpenCode on its own?</h2>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col"><span class="visually-hidden">What</span></th>
+                <th scope="col">On its own</th>
+                <th scope="col">With Herdwright</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">
+                  <svg class="icon" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+                    <path
+                      d="M9 9C9 5.49997 14.5 5.5 14.5 9C14.5 11.5 12 10.9999 12 13.9999"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path d="M12 18.01L12.01 17.9989" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+                    <path
+                      d="M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 13.8214 2.48697 15.5291 3.33782 17L2.5 21.5L7 20.6622C8.47087 21.513 10.1786 22 12 22Z"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /></svg
+                  >Questions
+                </th>
+                <td data-as="On its own">
+                  You reply to each session separately.<!-- note: what the person does; code.claude.com/docs/en/agent-view, opencode.ai/docs/tui, read 2026-12-23 -->
+                </td>
+                <td data-as="With Herdwright" data-feature="question-once">
+                  They reach you in one list, once each.<!-- test: test_e2e_loop.py::Watch.test_a_question_is_reported_once_until_acknowledged; test_hw_board.py::OneListTests.test_status_start_next_and_board_name_the_same_items -->
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <svg class="icon" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+                    <path d="M8.5 11.5L11.5 14.5L16.5 9.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+                    <path
+                      d="M5 18L3.13036 4.91253C3.05646 4.39524 3.39389 3.91247 3.90398 3.79912L11.5661 2.09641C11.8519 2.03291 12.1481 2.03291 12.4339 2.09641L20.096 3.79912C20.6061 3.91247 20.9435 4.39524 20.8696 4.91252L19 18C18.9293 18.495 18.5 21.5 12 21.5C5.5 21.5 5.07071 18.495 5 18Z"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /></svg
+                  >Checking
+                </th>
+                <td data-as="On its own">
+                  You decide when it has been checked enough.<!-- note: no required QA and review found in code.claude.com/docs/en/agent-teams or opencode.ai/docs/agents, read 2026-12-23 -->
+                </td>
+                <td data-as="With Herdwright" data-feature="two-checks">
+                  QA and review are separate sessions, and both must be clean.<!-- test: test_hw_conductor.py::ReviewAndQaAfterBuildTests.test_a_finished_build_starts_its_review_and_its_qa; test_hw_gates.py::MergeGateTests.test_refused_when_one_hat_is_missing_or_has_blockers -->
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <svg class="icon" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+                    <path
+                      d="M18 20C19.1046 20 20 19.1046 20 18C20 16.8954 19.1046 16 18 16C16.8954 16 16 16.8954 16 18C16 19.1046 16.8954 20 18 20Z"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path d="M6 21V7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+                    <path d="M6 7V9C6 12.5 8.5 18 14.5 18H16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+                    <path
+                      d="M6 7C7.10457 7 8 6.10457 8 5C8 3.89543 7.10457 3 6 3C4.89543 3 4 3.89543 4 5C4 6.10457 4.89543 7 6 7Z"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /></svg
+                  >Merging
+                </th>
+                <td data-as="On its own">
+                  You decide when it is safe to merge.<!-- note: what the person does; code.claude.com/docs/en/agent-view, opencode.ai/docs/permissions, read 2026-12-23 -->
+                </td>
+                <td data-as="With Herdwright" data-feature="merge-gate">
+                  Refused until every check has passed.<!-- test: test_hw_gates.py::MergeGateTests.test_refused_when_one_hat_is_missing_or_has_blockers; test_hooks.py::ReferenceTransaction.test_unreviewed_work_is_not_merged -->
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <svg class="icon" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+                    <path
+                      d="M20 12V5.74853C20 5.5894 19.9368 5.43679 19.8243 5.32426L16.6757 2.17574C16.5632 2.06321 16.4106 2 16.2515 2H4.6C4.26863 2 4 2.26863 4 2.6V21.4C4 21.7314 4.26863 22 4.6 22H11"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path d="M8 10H16M8 6H12M8 14H11" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+                    <path
+                      d="M17.9541 16.9394L18.9541 15.9394C19.392 15.5015 20.102 15.5015 20.5399 15.9394V15.9394C20.9778 16.3773 20.9778 17.0873 20.5399 17.5252L19.5399 18.5252M17.9541 16.9394L14.963 19.9305C14.8131 20.0804 14.7147 20.2741 14.6821 20.4835L14.4394 22.0399L15.9957 21.7973C16.2052 21.7646 16.3988 21.6662 16.5487 21.5163L19.5399 18.5252M17.9541 16.9394L19.5399 18.5252"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path d="M16 2V5.4C16 5.73137 16.2686 6 16.6 6H20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" /></svg
+                  >Setting up
+                </th>
+                <td data-as="On its own">
+                  You start it with a prompt you write.<!-- note: what the person does; code.claude.com/docs/en/agent-teams, code.claude.com/docs/en/agent-view, opencode.ai/docs/tui, read 2026-12-23 -->
+                </td>
+                <td data-as="With Herdwright" data-feature="brief-and-worktree">
+                  A worktree and a written brief for every task.<!-- test: test_e2e_loop.py::Spawn.test_a_worker_starts_in_its_own_worktree_with_its_brief -->
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">
+                  <svg class="icon" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+                    <path
+                      d="M6.67742 20.5673C2.53141 18.0212 0.758026 12.7584 2.71678 8.1439C4.87472 3.0601 10.7453 0.68822 15.8291 2.84617C20.9129 5.00412 23.2848 10.8747 21.1269 15.9585C20.2837 17.945 18.8736 19.5174 17.1651 20.5673"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path d="M17 16V20.4C17 20.7314 17.2686 21 17.6 21H22" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+                    <path d="M12 22.01L12.01 21.9989" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" /></svg
+                  >After a restart
+                </th>
+                <td data-as="On its own">
+                  You find and resume each session.<!-- note: code.claude.com/docs/en/agent-view: shutting down stops running sessions; opencode.ai/docs/tui: /sessions returns to one; read 2026-12-23 -->
+                </td>
+                <td data-as="With Herdwright" data-feature="restart">
+                  Workers come back with their rules and conversation.<!-- test: test_hw_restore.py::RestartTests.test_a_claude_worker_comes_back_with_its_whole_kit_and_conversation; test_hw_restore.py::RestartTests.test_an_opencode_worker_comes_back_with_its_guard_and_session -->
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="board" id="board">
+        <div class="container">
+          <h2>One look tells you who is waiting</h2>
+          <figure class="shot">
+            <picture>
+              <source srcset="board-dark.png" media="(prefers-color-scheme: dark)" />
+              <img
+                src="board-light.png"
+                width="1480"
+                height="490"
+                loading="lazy"
+                alt="The Herdwright board: one question that needs input, above tasks in Backlog, Planning, Building, Verifying, Reviewing and Done"
+              />
+            </picture>
+            <figcaption>
+              <p class="small" data-feature="board-local">
+                The board runs on your machine. The tasks shown are made up.<!-- test: test_hw_board.py::BoardServerTests.test_the_board_listens_on_this_machine_only; test_hw_board.py::BoardStartTests.test_start_starts_the_board_and_prints_its_link -->
+              </p>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="start" id="start">
+        <div class="container">
+          <h2>Let it run the next one</h2>
+          <div>
+            <!-- prettier-ignore -->
+            <div class="command">
+<code>curl -fsSL https://<wbr>hw.sumitkpandit.com/<wbr>install.sh | sh</code>
+<button class="copy" type="button" aria-live="polite" hidden><svg class="icon icon-before" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M19.4 20H9.6C9.26863 20 9 19.7314 9 19.4V9.6C9 9.26863 9.26863 9 9.6 9H19.4C19.7314 9 20 9.26863 20 9.6V19.4C20 19.7314 19.7314 20 19.4 20Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M15 9V4.6C15 4.26863 14.7314 4 14.4 4H4.6C4.26863 4 4 4.26863 4 4.6V14.4C4 14.7314 4.26863 15 4.6 15H9" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="icon icon-after" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none"><path d="M5 13L9 17L19 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Copy</span></button></div>
+            <p class="after" data-feature="opens-anywhere">
+              After setup, <code>herdwright</code> opens it from any folder.<!-- test: test_hw_setup.py::SetupCase.test_setup_makes_a_herdwright_command_that_opens_this_checkout_from_anywhere -->
+            </p>
+            <a class="more" href="https://github.com/SumitKPandit/Herdwright#start">What happens after you paste it</a>
+            <dl>
+              <div>
+                <dt>
+                  <svg class="icon" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+                    <path
+                      d="M16 13C13.2386 13 11 11.8807 11 10.5C11 9.11929 13.2386 8 16 8C18.7614 8 21 9.11929 21 10.5C21 11.8807 18.7614 13 16 13Z"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M11 14.5C11 15.8807 13.2386 17 16 17C18.7614 17 21 15.8807 21 14.5"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M3 9.5C3 10.8807 5.23858 12 8 12C9.12583 12 10.1647 11.814 11.0005 11.5"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M3 13C3 14.3807 5.23858 15.5 8 15.5C9.12561 15.5 10.1643 15.314 11 15.0002"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M3 5.5V16.5C3 17.8807 5.23858 19 8 19C9.12563 19 10.1643 18.8139 11 18.5"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path d="M13 8.5V5.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+                    <path
+                      d="M11 10.5V18.5C11 19.8807 13.2386 21 16 21C18.7614 21 21 19.8807 21 18.5V10.5"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M8 8C5.23858 8 3 6.88071 3 5.5C3 4.11929 5.23858 3 8 3C10.7614 3 13 4.11929 13 5.5C13 6.88071 10.7614 8 8 8Z"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /></svg
+                  >Cost
+                </dt>
+                <dd data-feature="two-runtimes">
+                  Free. The tokens come from your own Claude Code or OpenCode plan; one of them is enough.<!-- test: test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text; test_hw_setup.py::SetupCase.test_one_runtime_is_enough_and_none_fails_the_run -->
+                </dd>
+              </div>
+              <div>
+                <dt>
+                  <svg class="icon" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+                    <path
+                      d="M16 12H17.4C17.7314 12 18 12.2686 18 12.6V19.4C18 19.7314 17.7314 20 17.4 20H6.6C6.26863 20 6 19.7314 6 19.4V12.6C6 12.2686 6.26863 12 6.6 12H8M16 12V8C16 6.66667 15.2 4 12 4C8.8 4 8 6.66667 8 8V12M16 12H8"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    /></svg
+                  >Privacy
+                </dt>
+                <dd data-feature="no-outward-posting">
+                  Your agent sends its provider what it always does. Workers are denied commands that post outward. The guards stop mistakes; they are not a
+                  sandbox.<!-- test: test_hw_deny.py::DecideTests.test_outward_commands_are_denied_by_prefix_whatever_the_program_path_or_env -->
+                </dd>
+              </div>
+            </dl>
+          </div>
         </div>
       </section>
     </main>
-    <footer class="footer">
-      <div class="container footer__inner">
+    <footer>
+      <div class="container">
         <a class="brand" href="#top"><img src="favicon.svg" alt="" width="28" height="28" />Herdwright</a>
-        <p>
-          More features, and how each works, are in the
-          <a href="https://github.com/SumitKPandit/Herdwright/blob/main/docs/reference.md">reference</a>.<!-- note: a link, not a claim -->
-        </p>
+        <a href="https://github.com/SumitKPandit/Herdwright"
+          ><svg class="icon" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+            <path
+              d="M16 22.0268V19.1568C16.0375 18.68 15.9731 18.2006 15.811 17.7506C15.6489 17.3006 15.3929 16.8902 15.06 16.5468C18.2 16.1968 21.5 15.0068 21.5 9.54679C21.4997 8.15062 20.9627 6.80799 20 5.79679C20.4558 4.5753 20.4236 3.22514 19.91 2.02679C19.91 2.02679 18.73 1.67679 16 3.50679C13.708 2.88561 11.292 2.88561 8.99999 3.50679C6.26999 1.67679 5.08999 2.02679 5.08999 2.02679C4.57636 3.22514 4.54413 4.5753 4.99999 5.79679C4.03011 6.81549 3.49251 8.17026 3.49999 9.57679C3.49999 14.9968 6.79998 16.1868 9.93998 16.5768C9.61098 16.9168 9.35725 17.3222 9.19529 17.7667C9.03334 18.2112 8.96679 18.6849 8.99999 19.1568V22.0268"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path d="M9 20.0267C6 20.9999 3.5 20.0267 2 17.0267" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" /></svg
+          >GitHub</a
+        >
+        <a href="https://github.com/SumitKPandit/Herdwright/blob/main/docs/reference.md"
+          ><svg class="icon" aria-hidden="true" width="24" height="24" stroke-width="1.5" viewBox="0 0 24 24" fill="none">
+            <path d="M12 21V7C12 5.89543 12.8954 5 14 5H21.4C21.7314 5 22 5.26863 22 5.6V18.7143" stroke="currentColor" stroke-linecap="round" />
+            <path d="M12 21V7C12 5.89543 11.1046 5 10 5H2.6C2.26863 5 2 5.26863 2 5.6V18.7143" stroke="currentColor" stroke-linecap="round" />
+            <path d="M14 19L22 19" stroke="currentColor" stroke-linecap="round" />
+            <path d="M10 19L2 19" stroke="currentColor" stroke-linecap="round" />
+            <path d="M12 21C12 19.8954 12.8954 19 14 19" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M12 21C12 19.8954 11.1046 19 10 19" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" /></svg
+          >Reference</a
+        >
         <p data-feature="licence">
-          Open source, Apache License 2.0.<!-- test: test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text -->
+          Apache License 2.0. Built by Sumit Kumar Pandit.<!-- test: test_hw_release.py::LicenceTests.test_licence_is_the_unmodified_apache_2_text --><!-- note: the author, named by the user's decision (T467 D3b) -->
         </p>
-        <p>Built by Sumit Kumar Pandit.<!-- note: the author, named by the user's decision (T467 D3b) --></p>
       </div>
     </footer>
   </body>
