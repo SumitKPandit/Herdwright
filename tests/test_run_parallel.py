@@ -127,10 +127,10 @@ class RunnerTests(unittest.TestCase):
         self.addCleanup(bystander.wait)
         self.addCleanup(bystander.kill)
         # one slot: the classes after test_hang.Hangs run only if its slot is freed
-        code, out = self.run_runner(folder, "--jobs", "1", "--limit", "60")
+        code, out = self.run_runner(folder, "--jobs", "1", "--limit", "20")
         self.assertEqual(code, 1, out)
         self.assertIn("FAILED test_hang.Hangs", out)
-        self.assertIn("still running after 60 s: stopped", out)
+        self.assertIn("still running after 20 s: stopped", out)
         self.assertIn("test_never_ends_in_time", out)  # what it had printed
         self.assertIn("ok test_two.Third", out)
         self.assertEqual(self.total(out), 4)
