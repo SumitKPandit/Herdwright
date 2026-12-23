@@ -158,6 +158,18 @@ class FoldTests(MemoryCase):
             self.fold(path, self.ANSWER)
         self.assertTrue(path.exists())
 
+    def test_a_failed_fold_is_put_back_only_onto_a_free_name(self):
+        path = self.previous()
+
+        def fails(_):
+            path.write_text("## User\nsaid since\n")  # the name is taken while the fold runs
+            raise OSError("disk full")
+
+        with patch.object(self.z, "fold_model", side_effect=fails), self.assertRaises(SystemExit):
+            self.z.cmd_memory(["fold", str(path)])
+        self.assertEqual(path.read_text(), "## User\nsaid since\n")
+        self.assertIn("only after the 20th", path.with_suffix(".folding").read_text())
+
     def test_no_previous_memory_means_start_says_nothing_about_it(self):
         with patch.object(self.z, "fold_in_background") as folds:
             self.start(env=self.CLAUDE, hook=[])

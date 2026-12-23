@@ -247,7 +247,8 @@ def fold_failed_file():
 
 def memory_fold(path):
     """Fold one short-term file into long-term memory, lessons.md and knowledge/; delete it only after every write
-    succeeded. It is renamed while it folds, so a second start does not fold it too; a failed fold puts it back."""
+    succeeded. It is renamed while it folds, so a second start does not fold it too; a failed fold puts it back,
+    unless the name is taken by then."""
     folding = path.with_suffix(".folding")
     path.rename(folding)
     os.utime(folding)  # previous_memories counts from here, not from the conversation's last turn
@@ -257,7 +258,8 @@ def memory_fold(path):
         write_topics(topics, long_memory_dir())
         write_knowledge(knowledge)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError, SystemExit) as e:
-        folding.rename(path)
+        if not path.exists():  # else it stays a .folding, which a later start takes for cut off
+            folding.rename(path)
         # SystemExit: a refused model config, which die() has already printed
         why = f"see {PROFILE_DIR / '.cache' / 'memory-fold.log'}" if isinstance(e, SystemExit) else str(e)
         fold_failed_file().parent.mkdir(parents=True, exist_ok=True)
