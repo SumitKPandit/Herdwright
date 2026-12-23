@@ -23,7 +23,7 @@ from _e2e import FAKES, clean_env, store
 HOME = Path(__file__).resolve().parents[1]
 SCRIPT = HOME / "docs" / "install.sh"
 UPSTREAM = "https://github.com/SumitKPandit/Herdwright.git"
-SHELL_TOOLS = ("dirname", "head", "env", "sh", "bash", "grep", "tail", "git", "python3", "ps", "tr", "tty")
+SHELL_TOOLS = ("dirname", "head", "env", "sh", "bash", "grep", "tail", "git", "python3", "ps", "tr", "tty", "sed", "cat", "mkdir", "chmod")
 HERDR = "curl -fsSL https://herdr.dev/install.sh"
 AGAIN = "run the same command again"
 SECONDS = 60  # one run of the script: past this it is killed, with everything it started, and the test fails

@@ -13,7 +13,7 @@ Everything the coordinator does by rule is a script in `bin/`; the model is used
   second one refuses; only `--session <name>` gives a separate socket (seen on 0.9.5, T441).
 - herdr resumes agents itself after a restart (`[session] resume_agents_on_restore`): it types `claude --resume <id>`, so every launch flag, the rules file and the `workspace create --env` variables are lost; the pane keeps its id and folder and gets a new `terminal_id`. What it types can be set per pane over its socket only (`pane.report_agent_session`, `resume_argv`; `hwrunner.report_resume`): with `["true"]` the pane comes back a bare shell that `agent list` still names, so `agent start` under that name is refused (seen on 0.9.5, T533). Change map: "A restarted worker's kit".
 - The one pasted command: `docs/install.sh` (served as `https://hw.sumitkpandit.com/install.sh` once published) gets
-  Apple's tools and the code into `~/herdwright`, then `bin/hw-setup --start`, which ends in `bin/hw open`. Its questions
+  Apple's tools and the code into `~/herdwright`, then `bin/hw-setup --start`, which ends in `bin/hw open`. Setup writes `~/.local/bin/herdwright` (a script that runs that for this checkout; `write_herdwright_command`), never over one it did not write or one of another checkout still there. Its questions
   come from the terminal by its device name (`/dev/ttysNNN`): Claude Code and OpenCode cannot watch `/dev/tty` on macOS
   (kqueue); `tests/test_hw_install.py` runs it for real, and reads the pty it gives it (unread output keeps
   macOS from ending the terminal's session leader: the run hangs past any signal).

@@ -1,5 +1,5 @@
 #!/bin/sh
-# hw-setup — check Herdwright's prerequisites and, on macOS in a terminal after one yes, install the missing ones; install its git guard hooks. Safe to re-run.
+# hw-setup — check Herdwright's prerequisites and, on macOS in a terminal after one yes, install the missing ones; install its git guard hooks. Writes the `herdwright` command. Safe to re-run.
 # docs/install.sh (the one pasted command) gets the code and runs this with --start.
 usage() { echo "usage: hw-setup [--runtime claude|opencode] [--start] | --github" >&2; exit 2; }
 chosen=''; start=; github=
@@ -17,7 +17,7 @@ while [ $# -gt 0 ]; do
       echo "In a terminal it asks for git's name and email when git has none, and until there is a profile it offers"
       echo "OpenCode's login again while OpenCode lists none."
       echo "GitHub waits until a pull request needs it: --github installs gh (with Homebrew) and runs gh auth login."
-      echo "--start then opens Herdwright in herdr (bin/hw open)."
+      echo "--start then opens Herdwright in herdr (bin/hw open). Later, herdwright opens it from any folder."
       echo "  hw-setup [--runtime claude|opencode] [--start] | --github"
       exit 0;;
     --runtime) [ -n "$2" ] || usage; chosen=$2; shift;;
@@ -91,17 +91,43 @@ wait_for_apple_tools() {
     tries=$((tries + 1)); sleep 5
   done
 }
-# herdr and Claude Code install into ~/.local/bin, which a Mac's PATH does not hold: one line tells later terminals.
+# A Mac's PATH does not hold ~/.local/bin (herdr, claude, herdwright): one line tells later terminals.
+# shellcheck disable=SC2016  # written as is: each shell that reads it expands it
+path_line='export PATH="$HOME/.local/bin:$PATH"'
 add_to_zprofile() {
   case ":$start_path:" in *":$HOME/.local/bin:"*) return;; esac
   file=$HOME/.zprofile
   grep -v '^[[:space:]]*#' "$file" 2>/dev/null | grep -qF '.local/bin' && return
   [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ] && echo >> "$file"
-  # shellcheck disable=SC2016  # written as is: each shell that reads the file expands it
-  line='export PATH="$HOME/.local/bin:$PATH"'
   names=
-  for tool in herdr claude; do [ -x "$HOME/.local/bin/$tool" ] && names="${names:+$names and }$tool"; done
-  echo "$line" >> "$file" && echo "added    to ~/.zprofile, so later terminals find $names: $line"
+  for tool in herdr claude herdwright; do [ -x "$HOME/.local/bin/$tool" ] && names="${names:+$names and }$tool"; done
+  [ -n "$names" ] || return 0
+  echo "$path_line" >> "$file" && echo "added    to ~/.zprofile, so later terminals find $names: $path_line"
+}
+# `herdwright` opens this checkout from any folder; one setup did not write, or of another checkout still there, stays.
+write_herdwright_command() {
+  command_file=$HOME/.local/bin/herdwright
+  mark='# Written by bin/hw-setup. Opens the Herdwright checkout: '
+  by_hand="open this one with: $PWD/bin/hw open"
+  if [ -e "$command_file" ] || [ -L "$command_file" ]; then
+    other=
+    [ -f "$command_file" ] && [ ! -L "$command_file" ] && other=$(sed -n "s|^$mark||p" "$command_file")
+    [ -n "$other" ] || { opens="note     $command_file is not one setup wrote, so it is left as it is: $by_hand"; return; }
+    [ "$other" != "$PWD" ] && [ -x "$other/bin/hw" ] &&
+      { opens="note     herdwright opens another checkout, $other, and is left so. To point it here: rm '$command_file' && '$PWD/bin/hw-setup'"; return; }
+  fi
+  quoted=$(printf '%s\n' "$PWD/bin/hw" | sed "s/'/'\\\\''/g")
+  text=$(printf "#!/bin/sh\n%s%s\nexec '%s' open \"\$@\"" "$mark" "$PWD" "$quoted")
+  if [ "$(cat "$command_file" 2>/dev/null)" != "$text" ] &&
+    ! { mkdir -p "$HOME/.local/bin" && printf '%s\n' "$text" > "$command_file" && chmod +x "$command_file"; }; then
+    opens="note     could not write $command_file: $by_hand"; return
+  fi
+  first=$(PATH=$start_path; command -v herdwright)
+  if [ -n "$first" ] && [ "$first" != "$command_file" ]; then
+    opens="note     another herdwright comes first on your PATH, $first: $by_hand"; return
+  fi
+  opens="ok       herdwright, in any folder, opens Herdwright again"
+  case ":$start_path:" in *":$HOME/.local/bin:"*) ;; *) opens="$opens (in a terminal that has: $path_line)";; esac
 }
 # Whether a tool, or Homebrew (brew), is there to use.
 found() {
@@ -198,8 +224,9 @@ if [ -n "$asking" ] && [ -n "$todo" ]; then
       if tools_missing || [ -n "$login_missing" ]; then missing=1; else missing=0; fi;;
   esac
 fi
+opens=; [ -z "$github" ] && write_herdwright_command
 # Installed by this run or before it: without the line a later terminal does not find them.
-if [ -n "$asking" ] && { [ -x "$HOME/.local/bin/herdr" ] || [ -x "$HOME/.local/bin/claude" ]; }; then add_to_zprofile; fi
+[ -n "$asking" ] && add_to_zprofile
 if [ -n "$github" ]; then
   present gh || exit 1
   gh auth status >/dev/null 2>&1 || { [ -t 0 ] && gh auth login; }
@@ -263,5 +290,6 @@ elif [ -z "$start" ]; then
   echo "note     no profile yet: start Herdwright here (inside herdr): it asks you for a name, makes your profile and asks for a first task. 'claude' on Claude Code,"
   echo "         'bin/hw coordinator' on OpenCode"
 fi
+[ -n "$opens" ] && echo "$opens"
 [ -n "$start" ] && [ "$missing" -eq 0 ] && exec bin/hw open
 exit $missing

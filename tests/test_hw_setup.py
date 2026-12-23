@@ -20,7 +20,19 @@ HOME = Path(__file__).resolve().parents[1]
 REQUIRED = ("herdr", "git", "gh", "python3")  # gh: only pull requests need it (--github installs it)
 USAGE = "usage: hw-setup [--runtime claude|opencode] [--start] | --github\n"
 RUNTIMES = ("claude", "opencode")  # one of them is enough: an install runs on one
-SHELL_TOOLS = ("dirname", "head", "env", "sh", "bash", "grep", "tail")  # what the script and the install lines run besides the tools it checks
+SHELL_TOOLS = (
+    "dirname",
+    "head",
+    "env",
+    "sh",
+    "bash",
+    "grep",
+    "tail",
+    "sed",
+    "cat",
+    "mkdir",
+    "chmod",
+)  # what the script and the install lines run besides the tools it checks
 
 # Fakes of what setup installs with and asks, linked into the test's PATH folder: each logs its call to $FAKE_LOG, so a
 # test reads what was run; an installer "installs" a tool by linking its fake from $FAKE_STATE/fakes into $FAKE_TOOLS (on
@@ -355,7 +367,8 @@ class SetupCase(unittest.TestCase):
                 self.assertEqual(self.installs(), [])
 
     def test_a_complete_machine_in_a_terminal_asks_nothing_and_installs_nothing(self):
-        first, again = self.in_a_terminal(""), self.in_a_terminal("")
+        path = [self.root / "home" / ".local" / "bin"]  # on PATH, so no line for later terminals
+        first, again = self.in_a_terminal("", extra_path=path), self.in_a_terminal("", extra_path=path)
         self.assertEqual((first.returncode, first.stderr), (0, ""), first.stdout)
         self.assertRegex(first.stdout, r"(?m)^ok +GitHub login$")
         self.assertEqual(again.stdout, first.stdout)
@@ -449,7 +462,7 @@ class SetupCase(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 kept = "" if before is None else before.removesuffix("\n") + "\n"
                 self.assertEqual(zprofile.read_text(), kept + line)
-                self.assertRegex(r.stdout, r"(?m)^added +.*~/\.zprofile.* find herdr: ")  # claude is elsewhere
+                self.assertRegex(r.stdout, r"(?m)^added +.*~/\.zprofile.* find herdr and herdwright: ")  # claude is elsewhere
                 again = self.in_a_terminal("y\n", missing=["herdr"])  # the same terminal: its PATH still lacks the folder
                 self.assertNotIn("added", again.stdout)
                 self.assertEqual(zprofile.read_text(), kept + line)
@@ -463,7 +476,7 @@ class SetupCase(unittest.TestCase):
                     (local / "claude").rename(self.root / "claude.aside")
                 r = self.in_a_terminal("", missing=[name], runtimes=() if name == "claude" else ("claude",))
                 self.assertEqual((r.returncode, zprofile.read_text()), (0, line), r.stdout)
-                self.assertIn(f"find {name}: ", r.stdout)
+                self.assertIn(f"find {name} and herdwright: ", r.stdout)
                 if name == "herdr":
                     (self.root / "claude.aside").rename(local / "claude")
         (local / "claude").unlink()
@@ -589,6 +602,82 @@ class SetupCase(unittest.TestCase):
         first, again = self.setup(), self.setup()
         self.assertEqual((again.returncode, again.stdout), (first.returncode, first.stdout))
         self.assertEqual(self.hooks_path(), "hooks")
+
+    def spaced_checkout(self, name="my checkout"):
+        """Move the checkout to a path with a space; returns where setup writes the `herdwright` command."""
+        self.repo = self.repo.rename(self.root / name)
+        return self.root / "home" / ".local" / "bin" / "herdwright"
+
+    def test_setup_makes_a_herdwright_command_that_opens_this_checkout_from_anywhere(self):
+        command = self.spaced_checkout("it's my checkout")
+        r = self.setup()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("herdwright", "\n".join(r.stdout.splitlines()[-4:]))
+        (self.repo / "bin").unlink()
+        (self.repo / "bin").mkdir()
+        (self.repo / "bin" / "hw").write_text('#!/bin/sh\necho "$0 $*"\n')
+        (self.repo / "bin" / "hw").chmod(0o755)
+        ran = subprocess.run([command, "--more"], cwd=self.root, env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual((ran.stdout, ran.stderr), (f"{self.repo}/bin/hw open --more\n", ""))
+
+    def test_running_setup_again_leaves_the_herdwright_command_as_it_was(self):
+        command = self.spaced_checkout()
+        first = self.setup()
+        before = (command.read_bytes(), command.stat().st_mtime_ns)
+        again = self.setup()
+        self.assertEqual((command.read_bytes(), command.stat().st_mtime_ns), before)
+        self.assertEqual(again.stdout, first.stdout)
+
+    def test_a_herdwright_that_is_not_ours_is_named_and_left_alone(self):
+        command = self.spaced_checkout()
+        command.parent.mkdir(parents=True)
+        own = self.root / "own-herdwright"
+        own.write_text("#!/bin/sh\necho mine\n")
+        own.chmod(0o755)
+        for name, make in (("file", lambda: command.write_text("#!/bin/sh\necho mine\n")), ("link", lambda: command.symlink_to(own))):
+            with self.subTest(name):
+                command.unlink(missing_ok=True)
+                make()
+                before = (command.is_symlink(), command.read_bytes())
+                r = self.setup()
+                self.assertEqual((r.returncode, command.is_symlink(), command.read_bytes()), (0, *before), r.stdout)
+                self.assertIn(str(command), r.stdout)
+                self.assertIn(f"{self.repo}/bin/hw open", r.stdout)
+        with self.subTest("earlier on PATH"):
+            command.unlink()
+            ahead = self.root / "ahead"
+            ahead.mkdir()
+            own.rename(ahead / "herdwright")
+            r = self.setup(extra_path=[ahead])
+            self.assertEqual((ahead / "herdwright").read_text(), "#!/bin/sh\necho mine\n")
+            self.assertIn(str(ahead / "herdwright"), r.stdout)
+            self.assertIn(f"{self.repo}/bin/hw open", r.stdout)
+
+    def test_another_checkouts_command_stays_until_that_checkout_is_gone(self):
+        command = self.spaced_checkout("the first")
+        self.setup()
+        first, written = self.repo, command.read_bytes()
+        self.repo = self.root / "the second"
+        self.repo.mkdir()
+        (self.repo / "bin").symlink_to(HOME / "bin")
+        self.git("init", "-q", "-b", "main")
+        r = self.setup()
+        self.assertEqual(command.read_bytes(), written)
+        self.assertIn(str(first), r.stdout)
+        self.assertIn(f"rm '{command}' && '{self.repo}/bin/hw-setup'", r.stdout)
+        first.rename(self.root / "gone")
+        self.setup()
+        self.assertIn(str(self.repo), command.read_text())
+        self.assertNotIn(str(first), command.read_text())
+
+    def test_a_later_terminal_finds_herdwright(self):
+        zprofile, line = self.root / "home" / ".zprofile", 'export PATH="$HOME/.local/bin:$PATH"'
+        r = self.setup()
+        self.assertFalse(zprofile.exists())  # without a terminal the line is only printed
+        self.assertIn(line, r.stdout)
+        r = self.in_a_terminal("")
+        self.assertEqual(zprofile.read_text(), line + "\n", r.stdout)
+        self.assertIn("find herdwright: ", r.stdout)
 
     def test_it_works_on_its_own_checkout_wherever_it_is_run_from(self):
         elsewhere = self.root / "elsewhere"

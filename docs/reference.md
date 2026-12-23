@@ -225,7 +225,8 @@ By hand (on Linux, or to choose each step):
 
 1. Install the tools above and log in to your runtime. On macOS, setup (step 2) does this for you after one `y`: it runs
    the commands below for what is missing, and waits for Apple's installer. herdr and Claude Code install into
-   `~/.local/bin`; when that is not on your PATH, setup adds one line to `~/.zprofile` and says so. It runs
+   `~/.local/bin`, where setup also puts `herdwright`, the command that opens this checkout from any folder; when that is not
+   on your PATH, setup adds one line to `~/.zprofile` and says so (without a terminal it only prints it). It runs
    `opencode auth login` after installing OpenCode, and offers it again while OpenCode lists no login and there is no
    profile yet; Claude Code asks for its login when it starts. When git has no name
    or email, setup asks for each once. `gh` and Homebrew wait until your first pull request: `bin/hw-setup --github`
@@ -253,14 +254,15 @@ By hand (on Linux, or to choose each step):
    clone, and settles the runtime: one that is installed, never one that is not. With neither installed it asks, in a terminal on macOS,
    which one to install; with both it asks which one you use; outside a terminal it tells you to run
    `bin/hw-setup --runtime claude|opencode`. Do what it lists as `left for you` (`opencode auth login`)
-   and run it again; a run with nothing missing asks nothing and changes nothing.
+   and run it again; a run with nothing missing asks nothing, and run again it changes nothing. A `herdwright` that setup did
+   not write, or one that opens another checkout still there, is named and left as it is.
    <!-- test: test_hw_setup.py::SetupCase.test_with_no_runtime_it_asks_which_to_install_installs_it_and_logs_opencode_in; test_hw_setup.py::SetupCase.test_a_first_run_without_gh_installs_neither_it_nor_homebrew_and_logs_in_to_nothing; test_hw_setup.py::SetupCase.test_a_complete_machine_in_a_terminal_asks_nothing_and_installs_nothing; test_hw_setup.py::SetupCase.test_homebrew_is_not_installed_when_nothing_needs_it; test_hw_setup.py::SetupCase.test_a_complete_machine_passes_and_gets_the_guard_hooks; test_hw_setup.py::SetupCase.test_with_both_runtimes_installed_it_asks_in_a_terminal_which_one_and_stores_the_answer; test_hw_setup.py::SetupCase.test_with_both_runtimes_and_no_answer_nothing_is_chosen_and_the_run_fails_until_one_is_named; test_hw_setup.py::SetupCase.test_running_it_again_changes_nothing -->
-4. Run `bin/hw open` (`bin/hw-setup --start` ends with it): it starts herdr's server if none runs, opens a workspace for
+4. Run `herdwright`, or `bin/hw open` in the checkout (`bin/hw-setup --start` ends with it): it starts herdr's server if none runs, opens a workspace for
    the Herdwright folder, starts the coordinator there with a first message and attaches; inside herdr it runs it in your
    pane. Or do it yourself: run `herdr` in a terminal. In its pane, go to the Herdwright folder (`cd ~/herdwright`) and start the
    coordinator: `claude` on Claude Code, `bin/hw coordinator` on OpenCode. To give it a workspace of its own instead,
    run `herdr workspace create --cwd ~/herdwright --label herdwright` from any herdr pane and switch to it.
-   <!-- steps -->
+   <!-- steps; test_hw_setup.py::SetupCase.test_setup_makes_a_herdwright_command_that_opens_this_checkout_from_anywhere; test_hw_setup.py::SetupCase.test_running_setup_again_leaves_the_herdwright_command_as_it_was; test_hw_setup.py::SetupCase.test_a_herdwright_that_is_not_ours_is_named_and_left_alone; test_hw_setup.py::SetupCase.test_another_checkouts_command_stays_until_that_checkout_is_gone; test_hw_setup.py::SetupCase.test_a_later_terminal_finds_herdwright -->
    <!-- test: test_hw_coordinator.py::OpenHerdwrightTests.test_with_the_server_stopped_or_running_it_opens_a_workspace_types_the_coordinator_in_and_attaches; test_hw_coordinator.py::OpenHerdwrightTests.test_from_inside_a_herdr_pane_the_coordinator_runs_in_that_pane; test_hw_coordinator.py::OpenHerdwrightTests.test_with_one_already_open_no_second_coordinator_starts; test_hw_setup.py::SetupCase.test_start_opens_herdwright_only_after_a_clean_run -->
 
    The first time `claude` starts in this folder it asks whether you trust it, and says it pre-approves the tool
