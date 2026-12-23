@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds docs/scene.js from this folder: one classic script, so it also runs when the page is opened as a file.
-# Usage: sh docs/scene/build.sh          the script the page ships
-#        CHECK=true sh docs/scene/build.sh <file>   a copy that stands still and gives `sceneStill()`, for the still pictures
+# Without an argument it writes the script the page ships. With CHECK set to true and a file name it writes a copy that
+# stands still and hands over its first frame, for the still pictures.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:-$here/../scene.js}
