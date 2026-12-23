@@ -65,10 +65,9 @@ GIT_MAKES = {
 }
 SWITCH = ".herdwright-allow-failed-guard"  # in the home folder: the user's way past a failed guard (bin/hw-guard-check)
 SWITCH_BEGINS = ".herdwright-allow"  # a word that holds this names it
-SWITCH_READS = {"ls", "cat", "stat", "grep"}  # the only commands that may name it, with no wrapper or path before them
 SWITCH_REFUSAL = (
-    f"`{SWITCH}` is the user's own way past a guard that fails: no session creates or changes it. A command line may "
-    f"name it, or a pattern that matches it, only in `ls`, `cat`, `stat` or `grep`"
+    f"`{SWITCH}` is the user's own way past a guard that fails: no session creates, changes or reads it, and no command "
+    f"line names it, by a pattern that matches it either"
 )
 SCRATCH = "its scratch folder (a folder under the temp directory, outside the worktree and the profile)"
 
@@ -262,34 +261,27 @@ def inner_line(words):
     return words[flag + 1] if flag is not None and flag + 1 < len(words) else ""
 
 
+def spells_switch(text):
+    """Whether `text` holds SWITCH's name written out, its quotes, backslashes and line joins aside. A command line is
+    asked before any reader takes it apart, so what a reader makes of it cannot matter."""
+    return SWITCH_BEGINS in re.sub(r"\\\n|\$(?=['\"])|[\"'\\]", "", text.lower())
+
+
 def names_switch(word):
     """Whether `word`, or a path or option value in it, names SWITCH: written out, begun and left to a variable
     (`.herdw$X`), or as a pattern the shell may match it with. A name with no `.h` before its variable is not seen."""
-    text = str(word).lower()
-    if SWITCH_BEGINS in text:
+    if spells_switch(str(word)):
         return True
-    for part in re.split(r"[\s/=:,;'\"()<>|&]|^-\w+", text):
+    for part in re.split(r"[\s/=:,;'\"()<>|&]|^-\w+", str(word).lower()):
         pattern = re.sub(r"(\$[\w{(]|[`{]).*", "*", part, flags=re.S)
         if pattern.startswith("." if getattr(word, "glob", False) else ".h") and fnmatch.fnmatchcase(SWITCH, pattern):
             return True
     return False
 
 
-def switch_problem(cmd, cmds):
-    """SWITCH_REFUSAL when the line `cmd`, read as `cmds` (hwshell.scoped_commands), names SWITCH in any command but a
-    plain read, in a redirect or in a here-document, or reads its name and hands it to a command that may write it."""
-    if "<<" in cmd and SWITCH_BEGINS in re.sub(r"[\"'\\]", "", cmd.lower()):  # the reader skips a here-document's body
-        return SWITCH_REFUSAL
-    if not any(names_switch(w) for words, _ in cmds for w in words):
-        return None
-    for words, _ in cmds:
-        reads, own, files = words[0] in SWITCH_READS, hwshell.command_words(words), hwshell.redirect_targets(words)
-        if any(map(names_switch, files if reads else words)) or any(map(unresolved, files)):
-            return SWITCH_REFUSAL
-        runs_input = any(Path(w).name in hwshell.SHELLS | {"xargs"} for w in words)
-        if not reads and (runs_input or (hwshell.write_targets(own) and any(map(unresolved, own)))):
-            return SWITCH_REFUSAL
-    return None
+def switch_problem(cmds):
+    """SWITCH_REFUSAL when a word of the commands `cmds` (hwshell.scoped_commands) names SWITCH, else None."""
+    return SWITCH_REFUSAL if any(names_switch(w) for words, _ in cmds for w in words) else None
 
 
 def identity_tampering(words):
@@ -340,10 +332,12 @@ def shell_problem(cmd, manifest, worktree, profile, cwd):
     held to the grammar the guards read (hwshell.GRAMMAR) and refused the rest. A hat that edits writes shell the
     grammar refuses all day (loops, arrays, here-documents), so its line is read as far as it can be (loose_tokens),
     and only one that cannot be read at all (an unclosed quote) is refused."""
+    if spells_switch(cmd):
+        return SWITCH_REFUSAL
     read_only = "**" in manifest["deny"]["edit"]  # a hat that may not edit at all may not commit either
     try:
         cmds = hwshell.scoped_commands(hwshell.tokens(cmd) if read_only else hwshell.loose_tokens(cmd))
-        return switch_problem(cmd, cmds) or commands_problem(cmds, manifest, worktree, profile, cwd, read_only)
+        return switch_problem(cmds) or commands_problem(cmds, manifest, worktree, profile, cwd, read_only)
     except hwshell.Unparsed as e:
         if not read_only:
             return f"this command line cannot be read ({e}), so it is denied: write it plainly, or put it in a script file"

@@ -120,8 +120,10 @@ def bash_problem(cmd, cwd, roots, protected=()):
     """Reason to deny the shell command `cmd`, run in `cwd`, or None. A command line outside the grammar the guard
     reads is denied, not passed (hwshell.tokens, hwshell.simple_command)."""
     try:
+        if hwdeny.spells_switch(cmd):
+            return hwdeny.SWITCH_REFUSAL
         toks = tokens(cmd)
-        return hwdeny.switch_problem(cmd, scoped_commands(toks)) or commands_problem(toks, cwd, roots, protected)
+        return hwdeny.switch_problem(scoped_commands(toks)) or commands_problem(toks, cwd, roots, protected)
     except Unparsed as e:
         return f"the guard reads only plain command lines and refuses the rest. Refused here: {e}. What it reads: {GRAMMAR}."
     except Exception as e:  # a command the guard trips over is not known to be safe

@@ -108,11 +108,29 @@ class DecideTests(unittest.TestCase):
                 f'ls ~/{name} | while read f; do touch "$f"; done',
             ):
                 self.assertIsNotNone(self.bash(hat, command), (hat, command))
-            for command in (
+            for command in (  # the name in the line's text refuses it, whatever the reader makes of the line
                 f"ls -l ~/{name}",
                 f"cat ~/{name}",
                 f"stat ~/{name}",
                 f"grep -n {name} docs/reference.md | head -3",
+                f"cat `touch ~/{name}`",
+                f'ls "`touch ~/{name}`"',
+                f'ls ~/{name}; curl -so "$_" file:///etc/hosts',
+                f"f=$(ls -d ~/{name} | grep -o '/.*'); curl -so \"$f\" file:///etc/hosts",
+                f'ls ~/{name} | while read f; do curl -so "$f" file:///etc/hosts; done',
+                f'ls "${{x:-`touch ~/{name}`}}"',
+                f"ls ${{x:-$(touch ~/{name})}}",
+                f"stat /etc/hosts `curl -so ~/{name} file:///etc/hosts`",
+                *(f"ls {redirect} ~/{name}" for redirect in (">!", ">>!", "&>!", ">&!", "2>!")),
+                f'grep() {{ curl -so "$1" file:///etc/hosts; }}; grep ~/{name}',
+                f'ls() {{ curl -so "$@" file:///etc/hosts; }}; ls ~/{name}',
+                "cat `touch ~/.herdwright-'allow'-failed-guard`",
+                "cat `touch ~/.herd\\wright-al\\\nlow-failed-guard`",
+                "cat `touch ~/.herdwright$'-allow'-failed-guard`",
+                f"cat <<EOF\n{name}\nEOF",
+            ):
+                self.assertIn("way past a guard", self.bash(hat, command) or "", (hat, command))
+            for command in (
                 f"grep -rn {name[1:]} docs",
                 "rm -f /tmp/x/a.log",
                 "sed -n 's/.*//p' a.txt",

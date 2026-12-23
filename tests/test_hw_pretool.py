@@ -462,11 +462,27 @@ class PretoolTests(unittest.TestCase):
             f"tar -cf ~/{name} /etc/hosts",
             "S=guard; curl -o ~/.herdwright-allow-failed-$S file:///x",
             "touch ~/.*guard",
+            f"ls -l /hw-home/{name}",
+            f"cat ~/{name}",
+            f"stat ~/{name}",
+            f"grep -n {name} docs/reference.md",
+            f"cat `touch ~/{name}`",
+            f'ls "`touch ~/{name}`"',
+            f'ls ~/{name}; curl -so "$_" file:///etc/hosts',
+            f"f=$(ls -d ~/{name} | grep -o '/.*'); curl -so \"$f\" file:///etc/hosts",
+            f'ls ~/{name} | while read f; do curl -so "$f" file:///etc/hosts; done',
+            f'ls "${{x:-`touch ~/{name}`}}"',
+            f"ls ${{x:-$(touch ~/{name})}}",
+            f"stat /etc/hosts `curl -so ~/{name} file:///etc/hosts`",
+            *(f"ls {redirect} ~/{name}" for redirect in (">!", ">>!", "&>!", ">&!", "2>!")),
+            f'grep() {{ curl -so "$1" file:///etc/hosts; }}; grep ~/{name}',
+            f'ls() {{ curl -so "$@" file:///etc/hosts; }}; ls ~/{name}',
+            "cat `touch ~/.herdwright-'allow'-failed-guard`",
+            f"cat <<EOF\n{name}\nEOF",
         ):
             self.assertIn("way past a guard", bash(cmd) or "", cmd)
         for tool in ("Edit", "Write"):
             self.assertIn("way past a guard", decide(tool, file_path=f"/hw-home/{name}") or "", tool)
-        self.assertIsNone(bash(f"ls -l /hw-home/{name}"))
 
     def test_reads_are_never_blocked(self):
         for tool in ("Read", "Grep", "Glob", "WebFetch"):

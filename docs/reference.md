@@ -550,8 +550,10 @@ is checked, or be made by a `git clone` or `git init` earlier on the line. A lin
 refuses the call, and says so. To let calls through while a guard is broken, run this yourself, in your own terminal:
 `touch ~/.herdwright-allow-failed-guard`. It lasts an hour and lets through only calls whose check failed: a working
 guard still refuses what it refuses, among it every session's file edit of that file and every command line that names
-it, by a pattern or a beginning too (`.herdw$X`), other than in `ls`, `cat`, `stat` or `grep` (a script a session runs
-is not seen). OpenCode has no such way: there a failed guard refuses until it is mended.
+it, reading it included. So a session cannot write the file's name in a commit message or a report command either. The
+limits: a script a session runs can create the file; a command that hides the name (puts it together from variables,
+say) can get past; and a pattern that matches the name can refresh an old file left behind, so delete the file once the
+guard is mended. OpenCode has no such way: there a failed guard refuses until it is mended.
 <!-- test: test_hw_deny.py::HookScriptTests.test_a_guard_that_fails_refuses_and_says_the_way_out; test_hw_deny.py::HookScriptTests.test_the_way_out_lets_only_failed_checks_through_for_an_hour; test_hw_deny.py::HookScriptTests.test_the_claude_code_guard_hooks_block_on_failure; test_hw_deny.py::DecideTests.test_no_hat_may_create_the_guard_switch_by_a_command; test_hw_deny.py::DecideTests.test_no_hat_may_write_the_guard_switch_with_a_file_tool; test_hw_pretool.py::PretoolTests.test_the_coordinator_may_not_create_the_guard_switch; test_hw_pretool.py::HookTests.test_a_payload_the_coordinator_guard_cannot_read_is_not_allowed -->
 
 **The guards are not a sandbox.** They stop ordinary commands and refuse what they cannot read; they are not proof
