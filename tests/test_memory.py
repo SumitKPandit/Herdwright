@@ -42,7 +42,6 @@ class MemoryCase(CoordinatorCase):
         super().setUp()
         self.armed, self.holders = [], []
         self.settings({"runtime": "claude"})
-        self.enterContext(patch.object(self.z, "condense_model", return_value="Summary of what was said: staging access."))  # never the real model
         self.short = self.profile / ".cache" / "memory"
         self.long = self.profile / "memory"
 
@@ -130,6 +129,15 @@ class FoldTests(MemoryCase):
             self.fold(self.previous(), {"topics": [{"slug": "busy", "title": "Busy", "text": "t"}]})
         self.assertEqual(old.read_bytes(), before)
         self.assertIn("- old: Old\n", (self.long / "index.md").read_text())
+
+    def test_a_fold_keeps_every_entry_of_a_long_topic(self):
+        self.long.mkdir()
+        (path := self.long / "long.md").write_text("# Long\n\n## 2026-01-01\n" + "word " * 2000 + "\n")
+        before = path.read_text()
+        with patch.object(self.z, "ask_model", return_value="A summary."):
+            self.fold(self.previous(), {"topics": [{"slug": "long", "title": "Long", "text": "said since"}]})
+        self.assertTrue(path.read_text().startswith(before))
+        self.assertTrue(path.read_text().endswith("\nsaid since\n"))
 
     def test_this_sessions_own_file_is_not_folded(self):
         self.short.mkdir(parents=True)
@@ -320,26 +328,6 @@ class ShowTests(MemoryCase):
         self.assertIn(f"no topic 'no-such-topic' in {self.long}", self.output.getvalue())
 
 
-class ConsolidationTests(MemoryCase):
-    def test_a_topic_past_its_size_cap_keeps_its_newest_entries_and_a_summary_of_the_rest(self):
-        self.short.mkdir(parents=True)
-        with (
-            patch.object(self.z, "MEMORY_TOPIC_WORDS", 60),
-            patch.object(self.z, "condense_model", return_value="The testers wanted staging; the user said wait.") as condense,
-        ):
-            for n in range(6):
-                path = self.short / f"s{n}.md"
-                path.write_text("## User\nx\n")
-                self.fold(path, {"topics": [{"slug": "pen-test-email", "title": "Pen-test email", "text": f"entry {n} " + "word " * 15}]})
-        text = (self.long / "pen-test-email.md").read_text()
-        self.assertTrue(condense.called)
-        self.assertIn("The testers wanted staging; the user said wait.", text)
-        self.assertIn("## Summary of entries up to ", text)
-        self.assertIn("entry 5 ", text)  # the newest entry is kept whole
-        self.assertNotIn("entry 0 ", text)  # the oldest lives on in the summary (and git history)
-        self.assertLessEqual(len(text.split()), 60)
-
-
 class StandInCase(MemoryCase):
     """A fold that runs a real program: a stand-in under the agent's name, on a PATH that holds nothing else, so the
     other agent cannot be started at all."""
@@ -413,20 +401,6 @@ class FoldAgentTests(StandInCase):
         self.stand_in("opencode")
         self.z.cmd_memory(["fold", str(self.waiting())])
         self.assertEqual(self.seen()["argv"][-2:], ["--model", "acme/coordinator#xhigh"])
-
-    def test_an_empty_answer_never_replaces_a_topics_entries(self):
-        self.stand_in("claude", answer="\n")
-        self.long.mkdir()
-        path = self.long / "old.md"
-        path.write_text("# Old\n" + "".join(f"\n## 2026-01-0{n}\n{'word ' * 30}\n" for n in range(1, 4)))
-        before = path.read_text()
-        with (
-            patch.object(self.z, "MEMORY_TOPIC_WORDS", 40),
-            patch.object(self.z, "condense_model", side_effect=self.z.ask_model),
-            self.assertRaises(ValueError),
-        ):
-            self.z.consolidate(path)
-        self.assertEqual(path.read_text(), before)
 
 
 class FoldThatCannotRunTests(StandInCase):

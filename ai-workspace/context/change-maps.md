@@ -408,7 +408,7 @@ context budget, and so do lessons (one that does not fit waits in `lessons-waiti
 compacted session is pointed back to its short-term file. A `.folding` file older than `FOLD_CUT_OFF_SECONDS` was left
 by a stopped fold: `previous_memories` renames it `<session>-cut-off.md` and it is folded again.
 Lives in: `bin/lib/hw/memory.py: remember_prompt, remember_reply` (from `bin/lib/hw/watch.py: cmd_hook` turn-start and arm); `previous_memories,
-fold_in_background, memory_fold, fold_answer, write_lessons, write_topics, consolidate, write_index` (the last from
+fold_in_background, memory_fold, fold_answer, write_lessons, write_topics, write_index` (the last from
 `bin/lib/hw/configure.py: cmd_start`);
 `memory_index, memory_search, cmd_memory`; `bin/lib/hw/watch.py: start_reading` names `profile/memory/index.md`, so `.claude/settings.json`
 has a third start-file hook.

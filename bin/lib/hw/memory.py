@@ -181,7 +181,6 @@ def write_topics(topics, folder):
         new = not path.exists()
         with path.open("a") as f:
             f.write((f"# {t['title'].strip()}\n" if new else "") + f"\n## {now()[:10]}\n{t['text'].strip()}\n")
-        consolidate(path)
 
 
 def write_index():
@@ -203,42 +202,6 @@ def write_index():
     else:
         index.unlink(missing_ok=True)
     return len(topics) - len(lines)
-
-
-MEMORY_TOPIC_WORDS = 1500  # size cap of one topic file; past it its oldest entries are condensed (Q1375)
-
-
-def condense_model(entries):
-    return ask_model(
-        "Condense these dated notes of one conversation topic between an engineering lead and their "
-        "assistant into one short summary. Keep decisions, the user's own words where they matter, names "
-        "and dates. Answer with the summary only.\n\n" + entries
-    )
-
-
-def consolidate(path):
-    """Past MEMORY_TOPIC_WORDS, a topic keeps its newest entries (up to half the cap) and one dated summary of the
-    rest; the originals stay in git history (Q1375)."""
-    text = path.read_text()
-    if len(text.split()) <= MEMORY_TOPIC_WORDS:
-        return
-    title, *entries = re.split(r"(?m)^(?=## )", text)
-    kept, words = [], 0
-    for entry in reversed(entries):
-        if kept and words + len(entry.split()) > MEMORY_TOPIC_WORDS // 2:
-            break
-        kept.insert(0, entry)
-        words += len(entry.split())
-    old = entries[: len(entries) - len(kept)]
-    if old:
-        condense(path, title, old, kept)
-
-
-def condense(path, title, old, kept):
-    """Rewrite a topic file as its title, one dated summary of the entries `old`, then the entries `kept`."""
-    up_to = re.match(r"## (?:Summary of entries up to )?(\S+)", old[-1]).group(1)
-    summary = f"## Summary of entries up to {up_to}\n{condense_model(''.join(old)).strip()}\n\n"
-    path.write_text(title + summary + "".join(kept))
 
 
 def memory_index():
