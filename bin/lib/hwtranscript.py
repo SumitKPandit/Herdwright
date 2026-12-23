@@ -113,34 +113,3 @@ def named_in(text):
     """The session number a prompt names in the words of brief_names_session, or None."""
     found = NAMES_SESSION.search(text)
     return int(found.group(1)) if found else None
-
-
-FILE_READERS = frozenset({"cat", "head", "tail", "sed"})  # shell programs whose last plain word is the file they read
-
-
-def shell_read_paths(command):
-    """The file each shell read (cat, head, tail, sed) in command reads: its path word, or None when that word is not
-    plain (a variable, a quote). A reader with no file (it reads a pipe) is no read, nor is `sed -i` (it writes).
-    shortcut: paths compare as written, so a relative and an absolute path to one file are two files; resolve them
-    against the session's working folder if that undercount matters."""
-    for segment in SEGMENT_SPLIT.split(command):
-        words = segment.split()
-        while words and ASSIGNMENT.match(words[0]):
-            words.pop(0)
-        program = words[0].rsplit("/", 1)[-1] if words else None
-        if program not in FILE_READERS or (program == "sed" and any(w.startswith(("-i", "--in-place")) for w in words)):
-            continue
-        args = read_arguments(program, words[1:])
-        if args and not args[-1].isdigit():  # a bare number is a line count (`head -n 20`): it reads a pipe
-            yield args[-1] if PLAIN_WORD.fullmatch(args[-1]) else None
-
-
-def read_arguments(program, words):
-    """A reader's words without its flags, redirections (`2>&1`, `>out`, and the target after a bare `>`) and sed's
-    script."""
-    args, after_output_redirect = [], False
-    for w in words:
-        if not (after_output_redirect or w.startswith("-") or "<" in w or ">" in w):
-            args.append(w)
-        after_output_redirect = w.endswith(">")
-    return args[1:] if program == "sed" else args

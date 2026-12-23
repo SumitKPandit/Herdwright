@@ -445,11 +445,6 @@ runtimes' transcripts, which reads a transcript again only when it changed. No f
   began), and is in no task's figure: one coordinator session serves every task at once. Each session that takes the
   lock is recorded for this, so the count starts from the first start after this feature.
   <!-- test: test_hw_tokens.py::TokenTests.test_status_shows_the_coordinators_use_apart; test_hw_tokens.py::TokenTests.test_acquiring_the_lock_records_the_coordinator_session_once; test_hw_tokens.py::TokenTests.test_worker_sessions_are_not_coordinator_use -->
-- **Where a task's tokens went**: `bin/hw-history insights --task T<id>` reads that task's transcripts and lists, largest
-  first, its cache reads against new input and its starts (each session's first call) in tokens, then its long command
-  output and its re-reads of one file in characters, each with the fix that would have saved most. The tokens of a
-  single result are not recorded, so they are named "not measured", never estimated; no file path or text is printed.
-  <!-- test: test_hw_insights.py::TokenRowTests.test_starts_sum_each_sessions_first_call; test_hw_insights.py::TokenRowTests.test_cache_reads_against_new_input; test_hw_insights.py::TokenRowTests.test_rows_are_largest_first_within_their_unit; test_hw_insights.py::CharacterRowTests.test_long_output_is_counted_in_characters; test_hw_insights.py::CharacterRowTests.test_rereads_count_read_and_shell_reads_of_one_path; test_hw_insights.py::NotMeasuredTests.test_unmeasured_figures_are_named_not_guessed; test_hw_insights.py::FixTests.test_each_fix_names_its_figure; test_hw_insights.py::FixTests.test_no_content_path_or_secret_in_the_output -->
 - **A worker's context is compacted in place.** At 200,000 tokens each worker, of every step, is compacted by its own
   agent's auto-compaction, between two model steps of its turn: no tool call is cut, background runs survive, its rules
   and guards stay, and it carries on. The message it gets then asks it first to read its brief and plan again, and

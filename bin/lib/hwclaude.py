@@ -385,15 +385,6 @@ class Reader(dict):
                         return path
         return None
 
-    def transcript_of(self, row):
-        """The transcript to count for the task DB session row: the recorded id's when its first prompt names the session
-        (or when it names none and nothing else does), else the one that does. The recorded id can be a nested Claude Code
-        session's, started by a test in the worker's pane (T502), in any folder."""
-        recorded = self.get(row.get("claude_session_id"))
-        if recorded and self.names(recorded) == row.get("id"):
-            return recorded
-        return self.named_by(row, recorded) or recorded
-
     def names(self, path):
         if path not in self.named:
             self.named[path] = _names_session(path)
@@ -421,13 +412,6 @@ class Reader(dict):
         if named != row.get("id") and (own := self.named_by(row, exclude=pathlib.Path(prints[0][0]))):
             return self._count(own)
         return None
-
-    def figures(self, row):
-        """The task DB session row's figures for insights (_claude_figures)."""
-        path = self.transcript_of(row)
-        if path is None:
-            raise hwtranscript.Unreadable(self.missing(row.get("created_at")))
-        return _claude_figures(path)
 
     def close(self):
         pass
@@ -468,89 +452,6 @@ def _merge(total, part):
     for key, pick in (("start", min), ("end", max)):
         values = [v for v in (total[key], part[key]) if v]
         total[key] = pick(values) if values else None
-
-
-def _text_length(content):
-    """Characters of a tool result's text (a string, or a list of blocks)."""
-    if isinstance(content, str):
-        return len(content)
-    return sum(len(b["text"]) for b in content or [] if isinstance(b, dict) and isinstance(b.get("text"), str))
-
-
-def _line_blocks(line):
-    """The content blocks (dicts) of one transcript line's message; none for a line of another shape."""
-    try:
-        message = json.loads(line).get("message")
-    except (ValueError, AttributeError):
-        return []
-    content = message.get("content") if isinstance(message, dict) else None
-    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
-
-
-def _transcript_blocks(path):
-    """Each content block of one transcript file, in order; raises Unreadable."""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            yield from (block for line in fh for block in _line_blocks(line))
-    except OSError as e:
-        raise hwtranscript.Unreadable(f"cannot read ({e.__class__.__name__})") from None
-
-
-def _tool_target(block):
-    """(tool name, the command of a shell call or the file of a Read, else None): all of a call the figures need."""
-    name, tool_input = block.get("name"), block.get("input")
-    tool_input = tool_input if isinstance(tool_input, dict) else {}
-    key = "command" if name in _SHELL_TOOLS else "file_path" if name == "Read" else None
-    target = tool_input.get(key) if key else None
-    return name, target if isinstance(target, str) else None
-
-
-def _read_tool_figures(path):
-    """(lengths of shell results, [(read path or None, its result's length)] in call order) of one transcript file.
-    Paths are compared in memory and never kept past the report."""
-    uses, lengths = {}, {}
-    for block in _transcript_blocks(path):
-        if block.get("type") == "tool_use" and isinstance(block.get("id"), str):
-            uses[block["id"]] = _tool_target(block)
-        elif block.get("type") == "tool_result" and isinstance(block.get("tool_use_id"), str):
-            lengths[block["tool_use_id"]] = _text_length(block.get("content"))
-    outputs, reads = [], []
-    for uid, (name, target) in uses.items():
-        length = lengths.get(uid, 0)
-        if name in _SHELL_TOOLS:
-            outputs.append(length)
-            paths = list(hwtranscript.shell_read_paths(target)) if target else []
-            # one result per command: its characters go to the command's last read only
-            reads += [(p, length if n == len(paths) - 1 else 0) for n, p in enumerate(paths)]
-        elif name == "Read":
-            reads.append((target, length))
-    return outputs, reads
-
-
-def _transcript_file_figures(path, own):
-    """(counts, shell results' lengths, reads) of one transcript file, or None when a sub-agent's is unreadable;
-    raises Unreadable for the session's own transcript (own)."""
-    try:
-        return _read_claude_file(path), *_read_tool_figures(path)
-    except hwtranscript.Unreadable:
-        if own:
-            raise
-        return None  # a broken sub-agent transcript does not hide its session
-
-
-def _claude_figures(path):
-    """A Claude Code session's API calls in order (usage once per message id; its first is the session's start), its
-    shell results' lengths, and its reads per transcript file (each file is one context); raises Unreadable."""
-    messages, outputs, reads = {}, [], []
-    for n, f in enumerate(_transcript_files(path)):
-        figures = _transcript_file_figures(f, own=n == 0)
-        if figures is None:
-            continue
-        for mid, u in figures[0]["messages"].items():
-            messages.setdefault(mid, u)
-        outputs += figures[1]
-        reads.append(figures[2])
-    return {"runtime": KEY, "calls": list(messages.values()), "outputs": outputs, "reads": reads}
 
 
 def last_reply(transcript_path):

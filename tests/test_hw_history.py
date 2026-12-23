@@ -552,7 +552,6 @@ class UsageTests(unittest.TestCase):
         for word in (
             "index",
             "usage",
-            "insights",
             "--since",
             "--task",
             "--by",

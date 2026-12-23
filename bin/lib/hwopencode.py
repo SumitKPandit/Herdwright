@@ -419,9 +419,6 @@ class Reader:
     def own_session(self, row, named, prints):
         return None  # its database is asked by id: no other session's can be read in its place
 
-    def figures(self, row):
-        return {"runtime": KEY, "calls": list(self._read(row["claude_session_id"])["messages"].values())}
-
     def _read(self, sid):
         counts = hwtranscript.empty_counts()
         try:
