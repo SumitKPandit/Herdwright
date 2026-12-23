@@ -39,6 +39,8 @@ GITHUB_BACKGROUNDS = {"GitHub light": "#ffffff", "GitHub dark": "#0d1117"}  # wh
 BLOCKS = {"p", "li", "h1"}
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 OUTSIDE = re.compile(r"^([a-z][a-z0-9+.-]*:|//)", re.I)  # a URL with a scheme, or protocol-relative
+SCRIPT_URL = re.compile(r"""["'`]\s*((?:https?:|wss?:)?//[^"'`\s]+)""")  # a string in a script that starts as another site's address
+XML_NAMESPACE = "http://www.w3.org/"  # names a vocabulary, never fetched
 CSS_URL = re.compile(r"""url\(\s*['"]?([^'")]+)""")
 CSS_IMPORT = re.compile(r"""@import\s+['"]([^'"]+)""")
 FONT_FACE = re.compile(r"@font-face\s*{([^}]*)}")
@@ -470,6 +472,14 @@ class LandingPageTests(unittest.TestCase):
 
     def test_the_page_loads_nothing_from_the_network(self):
         self.assertEqual([ref for _, ref in self.loaded() if OUTSIDE.match(ref.strip())], [])
+
+    def test_no_script_of_the_page_fetches_from_another_site(self):
+        scripts = sorted(SITE.glob("*.js"))
+        self.assertTrue(scripts)
+        for script in scripts:
+            with self.subTest(script.name):
+                self.assertEqual([url for url in SCRIPT_URL.findall(script.read_text()) if not url.startswith(XML_NAMESPACE)], [])
+        self.assertEqual(SCRIPT_URL.findall('fetch("https://a.example/x"); import(`//b.example/y`) // a comment'), ["https://a.example/x", "//b.example/y"])
 
     def test_every_local_file_the_page_refers_to_exists_by_a_relative_path(self):
         links = [(PAGE, attrs["href"]) for tag, attrs, _, _ in self.page.elements if tag == "a" and "href" in attrs]
