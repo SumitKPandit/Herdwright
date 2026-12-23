@@ -116,6 +116,11 @@ class FoldTests(MemoryCase):
         with patch.object(self.z, "fold_in_background", side_effect=lambda p: folded.append(p.read_text())):
             self.start(env=self.CLAUDE, hook=[])
         self.assertEqual(sorted(folded), ["## User\nonly after the 20th\n", "## User\nsaid since\n"])
+        cut_off.write_text("## User\nthe third part\n")  # cut off too, while the first cut-off part still waits
+        os.utime(cut_off, (long_ago, long_ago))
+        waiting = self.z.previous_memories()
+        self.assertIn("## User\nonly after the 20th\n", [p.read_text() for p in waiting])
+        self.assertEqual(cut_off.read_text(), "## User\nthe third part\n")  # it waits for a later start
 
     def test_the_fold_is_told_every_topic(self):
         self.long.mkdir()

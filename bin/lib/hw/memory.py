@@ -80,8 +80,9 @@ def previous_memories():
     """Short-term files of earlier sessions, waiting to be folded, those of a cut-off fold among them."""
     own = short_memory_file()
     for p in short_memory_dir().glob("*.folding"):
-        if time.time() - p.stat().st_mtime > FOLD_CUT_OFF_SECONDS:
-            p.rename(p.with_name(f"{p.stem}-cut-off.md"))  # not over the .md the same session may have written since
+        cut_off = p.with_name(f"{p.stem}-cut-off.md")  # not the .md the same session may have written since
+        if time.time() - p.stat().st_mtime > FOLD_CUT_OFF_SECONDS and not cut_off.exists():  # else a later start's
+            p.rename(cut_off)
     return [p for p in sorted(short_memory_dir().glob("*.md")) if p != own]
 
 
