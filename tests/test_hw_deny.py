@@ -83,10 +83,43 @@ class DecideTests(unittest.TestCase):
                 f"bash -c 'touch ~/{name}'",
                 "touch ~/.herdwright-allow*",
                 f"TOUCH ~/{name.upper()}; touch ~/{name.upper()}",
+                "S=guard; touch ~/.herdwright-allow-failed-$S",
+                "touch ~/.herd$S",
+                "touch ~/.*guard",
+                f"touch $'\\x2e{name[1:]}'",
+                f"cd ~ && dd if=/dev/null of={name}",
+                f"curl -o ~/{name} file:///x",
+                f"curl -so ~/{name} file:///etc/hosts",
+                f"curl -s --output=/home/u/{name} file:///etc/hosts",
+                f"sort -o ~/{name} /etc/hosts",
+                f"wget -O /home/u/{name} http://localhost/",
+                f"tar -cf ~/{name} /etc/hosts",
+                f"zip ~/{name} /etc/hosts",
+                f"patch -o ~/{name} /dev/null /dev/null",
+                f"sqlite3 ~/{name} 'create table t(x)'",
+                f"openssl rand -out /home/u/{name} 1",
+                f"xattr -w a b ~/{name}",
+                f"git log -1 --output=/home/u/{name}",
+                f"git diff --output /home/u/{name}",
+                f"sh <<'EOF'\ntouch ~/{name}\nEOF",
+                f"cat /dev/null > ~/{name}",
+                f"ls ~/{name} | xargs touch",
+                f"touch $(ls ~/{name})",
+                f'ls ~/{name} | while read f; do touch "$f"; done',
             ):
                 self.assertIsNotNone(self.bash(hat, command), (hat, command))
-            for command in (f"ls -l ~/{name}", f"grep -rn {name[1:]} docs", "rm -f /tmp/x/a.log"):
+            for command in (
+                f"ls -l ~/{name}",
+                f"cat ~/{name}",
+                f"stat ~/{name}",
+                f"grep -n {name} docs/reference.md | head -3",
+                f"grep -rn {name[1:]} docs",
+                "rm -f /tmp/x/a.log",
+                "sed -n 's/.*//p' a.txt",
+            ):
                 self.assertIsNone(self.bash(hat, command), (hat, command))
+        for command in ("sed -i 's/.h$/.c/' a.txt", 'echo x > "$OUT/.$name.tmp"', "cp src/*.h* inc/"):  # like it, but not it
+            self.assertIsNone(self.bash("build", command), command)
 
     def test_no_hat_may_write_the_guard_switch_with_a_file_tool(self):
         path = str(Path.home() / ".herdwright-allow-failed-guard")

@@ -453,6 +453,17 @@ class PretoolTests(unittest.TestCase):
         name = ".herdwright-allow-failed-guard"
         for cmd in (f"touch {name}", f"echo x > /hw-home/{name}", f"cp /tmp/x /hw-home/{name}", f'F={name}; touch "$F"', f"ln -s /tmp/x {name}"):
             self.assertIn("way past a guard", bash(cmd) or "", cmd)
+        for cmd in (
+            f"cd /hw-home && dd if=/dev/null of={name}",
+            f"sort -o ~/{name} /etc/hosts",
+            f"curl -so ~/{name} file:///etc/hosts",
+            f"curl --output ~/{name} file:///etc/hosts",
+            f"git log -1 --output=/hw-home/{name}",
+            f"tar -cf ~/{name} /etc/hosts",
+            "S=guard; curl -o ~/.herdwright-allow-failed-$S file:///x",
+            "touch ~/.*guard",
+        ):
+            self.assertIn("way past a guard", bash(cmd) or "", cmd)
         for tool in ("Edit", "Write"):
             self.assertIn("way past a guard", decide(tool, file_path=f"/hw-home/{name}") or "", tool)
         self.assertIsNone(bash(f"ls -l /hw-home/{name}"))

@@ -549,8 +549,9 @@ is checked, or be made by a `git clone` or `git init` earlier on the line. A lin
 **A guard that fails refuses.** On Claude Code a guard that crashes, hangs (it ends itself after 8 s) or cannot run
 refuses the call, and says so. To let calls through while a guard is broken, run this yourself, in your own terminal:
 `touch ~/.herdwright-allow-failed-guard`. It lasts an hour and lets through only calls whose check failed: a working
-guard still refuses what it refuses, among it every session's command or file edit that would create or change that file
-(a script a session runs is not seen). OpenCode has no such way: there a failed guard refuses until it is mended.
+guard still refuses what it refuses, among it every session's file edit of that file and every command line that names
+it, by a pattern or a beginning too (`.herdw$X`), other than in `ls`, `cat`, `stat` or `grep` (a script a session runs
+is not seen). OpenCode has no such way: there a failed guard refuses until it is mended.
 <!-- test: test_hw_deny.py::HookScriptTests.test_a_guard_that_fails_refuses_and_says_the_way_out; test_hw_deny.py::HookScriptTests.test_the_way_out_lets_only_failed_checks_through_for_an_hour; test_hw_deny.py::HookScriptTests.test_the_claude_code_guard_hooks_block_on_failure; test_hw_deny.py::DecideTests.test_no_hat_may_create_the_guard_switch_by_a_command; test_hw_deny.py::DecideTests.test_no_hat_may_write_the_guard_switch_with_a_file_tool; test_hw_pretool.py::PretoolTests.test_the_coordinator_may_not_create_the_guard_switch; test_hw_pretool.py::HookTests.test_a_payload_the_coordinator_guard_cannot_read_is_not_allowed -->
 
 **The guards are not a sandbox.** They stop ordinary commands and refuse what they cannot read; they are not proof
