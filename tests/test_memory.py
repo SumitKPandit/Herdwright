@@ -303,7 +303,6 @@ class SearchTests(MemoryCase):
         for n in range(10_000):
             self.topic(f"topic-{n}", f"Topic {n}", f"Routine note {n} about the release train and standups.")
         self.topic("pen-test-email", "Pen-test email", "The testers asked for staging access; the user said: only after the 20th.")
-        self.search("warm")  # builds the index once
         started = time.process_time()  # this process's own work: a busy machine does not add to it
         hits = self.search("pen-test", "staging")
         self.assertLess(time.process_time() - started, 1.0)
@@ -314,8 +313,8 @@ class SearchTests(MemoryCase):
         self.assertTrue(self.search("staging"))
         self.topic("pen-test-email", "Pen-test email", "nothing else")
         self.assertEqual(self.search("staging"), [])
-        (self.profile / ".cache" / "memory-index.db").unlink()  # the index can always be rebuilt from the files
         self.assertTrue(self.search("nothing"))
+        self.assertEqual(list(self.profile.rglob("memory-index*")), [])  # built for the search, kept nowhere
 
     def test_search_lists_at_most_ten_topics(self):
         for n in range(12):

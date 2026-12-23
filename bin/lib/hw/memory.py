@@ -205,30 +205,19 @@ def write_index():
 
 
 def memory_index():
-    """The search index of long-term memory (FTS5, in .cache: rebuilt from the topic files, which stay the record),
-    brought up to date with the files first: a changed file is indexed again, a removed one dropped."""
-    conn = sqlite3.connect(PROFILE_DIR / ".cache" / "memory-index.db")
-    conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS topics USING fts5(slug UNINDEXED, title, text, tokenize='porter')")
-    conn.execute("CREATE TABLE IF NOT EXISTS seen(slug TEXT PRIMARY KEY, mtime INTEGER)")
-    seen = dict(conn.execute("SELECT slug, mtime FROM seen"))
-    files = {p.stem: p for p in long_memory_dir().glob("*.md") if p.name != "index.md"}
-    with conn:
-        for slug in seen.keys() - files.keys():
-            conn.execute("DELETE FROM topics WHERE slug = ?", (slug,))
-            conn.execute("DELETE FROM seen WHERE slug = ?", (slug,))
-        for slug, path in files.items():
-            if seen.get(slug) != (mtime := path.stat().st_mtime_ns):
-                text = path.read_text()
-                conn.execute("DELETE FROM topics WHERE slug = ?", (slug,))
-                conn.execute("INSERT INTO topics VALUES (?,?,?)", (slug, text.splitlines()[0].lstrip("# "), text))
-                conn.execute("INSERT OR REPLACE INTO seen VALUES (?,?)", (slug, mtime))
+    """The search index of long-term memory (FTS5), built from the topic files for this search: they are the record."""
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE VIRTUAL TABLE topics USING fts5(slug UNINDEXED, title, text, tokenize='porter')")
+    for path in long_memory_dir().glob("*.md"):
+        if path.name != "index.md":
+            text = path.read_text()
+            conn.execute("INSERT INTO topics VALUES (?,?,?)", (path.stem, text.splitlines()[0].lstrip("# "), text))
     return conn
 
 
 def memory_search(words):
     """The ten topics that best match `words` (bm25), one line each with a snippet."""
     query = " ".join('"' + w.replace('"', '""') + '"' for w in words)
-    (PROFILE_DIR / ".cache").mkdir(parents=True, exist_ok=True)
     conn = memory_index()
     try:
         hits = conn.execute(
