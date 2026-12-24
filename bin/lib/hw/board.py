@@ -128,7 +128,8 @@ def board_line():
             start_new_session=True,
             env=os.environ | {"HW_PROFILE_DIR": str(PROFILE_DIR)},
         )
-    for _ in range(20):
+    # a slow machine (the CI runner) can need more than the old 5 s for the board server to write its pid file
+    for _ in range(120):
         time.sleep(0.25)
         if (board_alive() or 0) > 0:
             return link
