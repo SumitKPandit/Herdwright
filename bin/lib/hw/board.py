@@ -120,8 +120,9 @@ def board_line():
         stop_board(running["pid"])
     if port_taken(port):
         return f"board: not started: port {port} is taken by another program (choose another with board_port in config/settings.json)"
+    proc = None
     with open(BOARD_LOG_PATH, "a") as log:
-        subprocess.Popen(
+        proc = subprocess.Popen(
             [sys.executable, str(HW_HOME / "bin" / "hw"), "board", "serve"],
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -133,6 +134,10 @@ def board_line():
         time.sleep(0.25)
         if (board_alive() or 0) > 0:
             return link
+        # the board process exited shortly after launch (bad port, import error, bind failure):
+        # it will never become alive, so report failure at once instead of waiting the full 30 s.
+        if proc.poll() is not None:
+            return f"board: did not start: read {BOARD_LOG_PATH}"
     return f"board: did not start: read {BOARD_LOG_PATH}"
 
 

@@ -872,6 +872,24 @@ class BoardStartTests(BoardCase):
         self.assertIn(f"\nboard: not started: port {port} is taken by another program", out)
         self.assertIsNone(self.z.board_alive())
 
+    def test_start_reports_a_crashed_board_at_once(self):
+        """A board server that exits right after launch is reported quickly, not after the 30 s budget."""
+        port = free_port()
+        self.settings({"runtime": "claude", "board_port": port})
+
+        class Dead:
+            """A Popen handle whose process exited right after launch."""
+            def poll(self):
+                return 1
+
+        with patch.object(self.z.subprocess, "Popen", return_value=Dead()):
+            started = time.time()
+            result = self.z.board_line()
+            elapsed = time.time() - started
+        self.assertEqual(result, f"board: did not start: read {self.z.BOARD_LOG_PATH}")
+        self.assertLess(elapsed, 5, "a crashed board must be reported at once, not after 30 s")
+        self.assertIsNone(self.z.board_alive())
+
     def test_start_replaces_a_board_that_runs_older_code(self):
         """QA S1424: a board started before an update kept serving the old code."""
         port = free_port()
