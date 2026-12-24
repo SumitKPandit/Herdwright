@@ -879,6 +879,7 @@ class BoardStartTests(BoardCase):
 
         class Dead:
             """A Popen handle whose process exited right after launch."""
+
             def poll(self):
                 return 1
 
