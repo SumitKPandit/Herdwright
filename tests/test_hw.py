@@ -2562,6 +2562,38 @@ class HwTests(unittest.TestCase):
         self.assertFalse(wt.exists())
         self.assertIn("removed worktree", self.output.getvalue())
 
+    def test_close_preserves_git_ignored_files_on_forced_removal(self):
+        """A landed worktree closed with `--force` (cache leftovers force it) must not silently delete git-ignored
+        files such as `.env`: they are backed up next to the worktree and survive the removal."""
+        repo, wt = self.repo_with_worktree()
+        (wt / ".gitignore").write_text(".env\n")
+        self.git(wt, "add", ".gitignore"), self.git(wt, "commit", "-qm", "ignore .env")
+        (wt / ".env").write_text("KEEPME\n")
+        (wt / "__pycache__").mkdir()
+        (wt / "__pycache__" / "a.pyc").write_text("cache")
+        conn = self.worktree_session(repo, wt)
+        self.closing(conn, repo, "force")
+        self.assertFalse(wt.exists())
+        self.assertEqual(self.status(conn), "closed")
+        self.assertIn("removed worktree", self.output.getvalue())
+        self.assertEqual((self.root / ".ignored-backups" / wt.name / ".env").read_text(), "KEEPME\n")
+
+    def test_close_keeps_ignored_files_when_keep_worktree(self):
+        """`keep-worktree` keeps the worktree (and its ignored `.env`) even when it holds cache leftovers that
+        would otherwise force removal; nothing is backed up because nothing is removed."""
+        repo, wt = self.repo_with_worktree()
+        (wt / ".gitignore").write_text(".env\n")
+        self.git(wt, "add", ".gitignore"), self.git(wt, "commit", "-qm", "ignore .env")
+        (wt / ".env").write_text("KEEPME\n")
+        (wt / "__pycache__").mkdir()
+        (wt / "__pycache__" / "a.pyc").write_text("cache")
+        conn = self.worktree_session(repo, wt)
+        self.closing(conn, repo, "keep-worktree")
+        self.assertTrue(wt.exists())
+        self.assertEqual(self.status(conn), "closed")
+        self.assertEqual((wt / ".env").read_text(), "KEEPME\n")
+        self.assertFalse((self.root / ".ignored-backups").exists())
+
     def test_close_handles_an_uncommitted_deleted_or_changed_png(self):
         """T532: finish_tick_only read the PNG from `git show` as UTF-8, so `close` died with UnicodeDecodeError."""
         repo, wt = self.repo_with_worktree()

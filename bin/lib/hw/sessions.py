@@ -709,10 +709,44 @@ def own_scratch(s):
         return scratch
 
 
+def ignored_files(worktree):
+    """The git-ignored files in the worktree that are not reproducible cache leftovers: user files (e.g. `.env`)
+    that `git worktree remove --force` would silently delete. Cache folders go with the worktree; these do not."""
+    out = hwlib.git(worktree, "status", "--ignored", "--short", "-z").stdout.split("\0")
+    ignored = [entry[3:] for entry in out if entry.startswith("!! ")]
+    leftovers = hwlib.cache_leftovers(worktree)
+    kept = []
+    for path in ignored:
+        p = Path(path)
+        if any(str(p).startswith(c) for c in leftovers):
+            continue
+        kept.append(path)
+    return kept
+
+
+def backup_ignored_files(worktree, paths):
+    """Copy git-ignored user files out of the worktree before it is removed, so `--force` does not silently delete
+    them. The backup lives next to the worktree (outside it), so it survives `git worktree remove`."""
+    backup = Path(worktree).parent / ".ignored-backups" / Path(worktree).name
+    for path in paths:
+        target = Path(worktree) / path
+        dest = backup / path
+        if target.is_dir() and not target.is_symlink():
+            shutil.copytree(target, dest, dirs_exist_ok=True)
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(target, dest)
+    return backup
+
+
 def remove_worktree(repo, wt, force=False, check=True):
     """`git worktree remove` of a landed worktree, or with `force` of any. git refuses one with untracked or changed
-    files: a landed one holds only cache leftovers and the plan's finish tick (landed_blockers), which go with it."""
+    files: a landed one holds only cache leftovers and the plan's finish tick (landed_blockers), which go with it.
+    Git-ignored user files (e.g. `.env`) are backed up first so `--force` does not silently delete them."""
     forced = force or hwlib.cache_leftovers(wt) or hwlib.changes(wt)
+    keep = ignored_files(wt)
+    if keep:
+        backup_ignored_files(wt, keep)
     return run(["git", "-C", str(repo), "worktree", "remove", *(["--force"] if forced else []), str(wt)], check=check)
 
 
