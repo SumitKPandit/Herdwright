@@ -9,6 +9,10 @@ from pathlib import Path
 import _load  # noqa: F401  (puts bin/lib on sys.path)
 import hwlib
 
+# git's auto maintenance (`maintenance run --auto`) can leave `.git/objects/maintenance.lock` in a repo it works on;
+# the test asserts the object store is unchanged, so its git calls must not trigger auto maintenance.
+GIT_ENV = {**os.environ, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false"}
+
 
 class HwlibTests(unittest.TestCase):
     def test_run_bounded_ok_missing_and_timeout(self):
@@ -36,7 +40,7 @@ class HwlibTests(unittest.TestCase):
     def test_reading_a_worktrees_state_leaves_nothing_in_its_object_store(self):
         with tempfile.TemporaryDirectory() as wt:
             for args in (["init", "-q"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"]):
-                subprocess.run(["git", "-C", wt, *args], check=True, capture_output=True)
+                subprocess.run(["git", "-C", wt, *args], check=True, capture_output=True, env=GIT_ENV)
             Path(wt, "new.txt").write_text("untracked\n")
 
             def stored():
