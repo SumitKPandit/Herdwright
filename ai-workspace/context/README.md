@@ -57,6 +57,7 @@ it holds one of `--jobs` flock slot files (`<temp>/herdwright-test-run.slot.<n>`
 `RunnerTests` sets it so nested runs don't wait on the outer one; `tests/run_parallel.py: class_slot`), so runs together
 run no more classes than one alone. A class past `CLASS_LIMIT_SECONDS` (900 s, `--limit`) is stopped and fails; its
 processes are found by an environment mark and their parents (`tests/run_parallel.py: started_by`, macOS `ps -E`).
+The runner prints each completed failure and its captured output as it becomes available (`run_all`, `print_class_result`).
 Recorded passes and `--rerun`: change-maps.md "Core PR gate". Unit tests load scripts with
 `tests/_load.py`, which also points `hwlib.USER_SKILLS` at a folder that does not exist, so installed skills never make
 a test repo AI-DLC.

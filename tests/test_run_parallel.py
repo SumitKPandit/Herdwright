@@ -86,6 +86,71 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("arithmetic is off", out)
         self.assertEqual(self.total(out), 5)
 
+    def test_a_completed_failure_is_reported_while_an_earlier_class_is_still_running(self):
+        folder = self.folder(
+            {
+                "test_a_hold.py": """
+                    import time, unittest
+                    from pathlib import Path
+
+                    class Earlier(unittest.TestCase):
+                        def test_waits_for_release(self):
+                            Path("started").touch()
+                            while not Path("release").exists():
+                                time.sleep(0.05)
+                """,
+                "test_z_fail.py": """
+                    import atexit, unittest
+                    from pathlib import Path
+
+                    class Later(unittest.TestCase):
+                        def test_fails(self):
+                            atexit.register(Path("failed-exited").touch)
+                            self.fail("sentinel failure")
+                """,
+            }
+        )
+        summary = "FAILED test_z_fail.Later (1 tests,"
+        trace = "AssertionError: sentinel failure"
+        stdout = folder / "runner-output"
+        with stdout.open("w") as log:
+            runner = subprocess.Popen(
+                [sys.executable, "-B", str(RUNNER), "--jobs", "2", "--limit", "120"],
+                cwd=folder,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                env={**os.environ, "HW_TEST_RUN_SLOT": str(folder / ".slot")},
+            )
+        release = folder / "release"
+        self.addCleanup(runner.wait, timeout=60)
+        self.addCleanup(lambda: runner.poll() is None and os.killpg(runner.pid, signal.SIGKILL))
+        self.addCleanup(release.touch)
+        deadline = time.monotonic() + 30
+        while True:
+            before_release = stdout.read_text()
+            held = (folder / "started").exists()
+            failed = (folder / "failed-exited").exists()
+            if (held and failed and trace in before_release) or runner.poll() is not None or time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+        self.assertTrue(held, "the earlier class did not start")
+        self.assertTrue(failed, "the failing class did not exit")
+        self.assertIsNone(runner.poll(), before_release)
+        self.assertNotIn("ok test_a_hold.Earlier", before_release)
+
+        release.touch()
+        code = runner.wait(timeout=60)
+        out = stdout.read_text()
+        self.assertEqual(code, 1, out)
+        self.assertIn("ran 2 tests in 2 classes", out)
+        self.assertIn("ok test_a_hold.Earlier", out)
+        self.assertEqual(out.count(summary), 1, out)
+        self.assertEqual(out.count(trace), 1, out)
+        for text in (summary, "Traceback (most recent call last):", trace):
+            with self.subTest(text=text):
+                self.assertIn(text, before_release, "missing output while the earlier class was still held")
+
     def test_a_module_that_fails_to_import_fails_the_run(self):
         folder = self.folder({**PASSING, "test_noimport.py": "raise RuntimeError('cannot load me')\n"})
         code, out = self.run_runner(folder)

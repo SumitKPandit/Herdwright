@@ -4,8 +4,8 @@ Usage: cd tests && python3 -B run_parallel.py [--jobs N] [--rerun] [--limit SECO
 
 Each class runs as `python3 -B -m unittest -v <module.Class>` (a module that does not import runs as `<module>`, so
 its import error is shown). The run fails when it finds no class, or any class fails or ends without a unittest
-summary; each failing class's output is printed in full. Each class's seconds are kept in .timings.json (not
-committed) to order the next run: classes with no record first, then the slowest.
+summary; each failing class's output is printed in full as soon as its result is available. Each class's seconds are kept
+in .timings.json (not committed) to order the next run: classes with no record first, then the slowest.
 
 A class still running after the limit fails by name: the processes its run started are stopped and its slot is freed.
 
@@ -258,6 +258,16 @@ def main(argv):
     return run_all(args.jobs, args.limit)[0]
 
 
+def print_class_result(result):
+    summary = f"{result['unit']} ({result['tests']} tests, {result['seconds']} s)"
+    if result["passed"]:
+        print(f"ok {summary}", flush=True)
+        return
+    divider = "=" * 70
+    reason = f"\n{result['why']}" if result["why"] else ""
+    print(f"\n{divider}\nFAILED {summary}{reason}\n{divider}\n{result['output']}", flush=True)
+
+
 def run_all(jobs, limit):
     started = time.monotonic()
     units = slowest_first(runnable_units(Path.cwd()), read_timings())
@@ -271,16 +281,16 @@ def run_all(jobs, limit):
             return run_unit(unit, limit)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        for result in pool.map(in_a_slot, units):
+        pending = [pool.submit(in_a_slot, unit) for unit in units]
+        for future in concurrent.futures.as_completed(pending):
+            result = future.result()
             results.append(result)
-            print(f"{'ok' if result['passed'] else 'FAILED'} {result['unit']} ({result['tests']} tests, {result['seconds']} s)", flush=True)
+            print_class_result(result)
     TIMINGS.write_text(json.dumps({r["unit"]: r["seconds"] for r in results}, indent=1, sort_keys=True) + "\n")
-    failed = [r for r in results if not r["passed"]]
-    for r in failed:
-        print(f"\n{'=' * 70}\nFAILED {r['unit']}" + (f" ({r['why']})" if r["why"] else "") + f"\n{'=' * 70}\n{r['output']}")
+    failed = [r["unit"] for r in results if not r["passed"]]
     tests = sum(r["tests"] for r in results)
     print(f"\nran {tests} tests in {len(results)} classes, {jobs} at a time, in {round(time.monotonic() - started)} s")
-    print("FAILED: " + ", ".join(r["unit"] for r in failed) if failed else "OK")
+    print("FAILED: " + ", ".join(failed) if failed else "OK")
     return 1 if failed else 0, tests
 
 
