@@ -735,7 +735,8 @@ def remove_worktree(repo, wt, force=False, check=True):
 def cmd_close(args):
     """close <S|agent> [keep-worktree] [keep-scratch] [force] [force-unfinished] — stop the worker, close its herdr workspace,
     then remove its scratch folder and its worktree unless they hold unique work (the landed-work test; see
-    scratch_unique_work). A hat session that reported DONE is closed only once it has run `hw-employee finish`."""
+    scratch_unique_work). Name any ignored user files and refuse removal unless forced. A hat session that reported DONE
+    is closed only once it has run `hw-employee finish`."""
     if not args:
         die("close <S|agent> [keep-worktree] [keep-scratch] [force] [force-unfinished]")
     conn = db()
@@ -765,27 +766,22 @@ def cmd_close(args):
         if "keep-worktree" not in args:
             die(f"S{s['id']} is not landed, so its worktree stays:\n{report}\nResolve these, or pass 'keep-worktree' (close the session only) / 'force'.")
         print(f"note: S{s['id']} is not landed yet (worktree kept):\n{report}")
+    remove_wt = "keep-worktree" not in args and wt.exists()
     ignored = ignored_user_files(wt) if wt.exists() else []
     report = []
     if ignored:
-        named = ", ".join(ignored)
-        if "force" in args:
-            remove_wt = True
-            report.append(f"removing worktree {wt} (holds ignored user files: {named})")
-        else:
-            # Daily clean-up keep-worktree and explicit close without --force both keep the worktree
-            # and name the ignored user files rather than silently deleting them.
-            remove_wt = False
-            report.append(f"kept worktree {wt} (holds ignored user files: {named})")
-    else:
-        remove_wt = "keep-worktree" not in args and wt.exists()
+        details = f"holds ignored user files: {', '.join(ignored)}"
+        if remove_wt and "force" not in args:
+            die(f"S{s['id']}: worktree {wt} {details}\nPass 'keep-worktree' (close the session only) or 'force' (remove the worktree).")
+        action = "removing" if remove_wt else "kept"
+        report.append(f"{action} worktree {wt} ({details})")
     record_spend(conn, s)
     if s["workspace_id"]:
         close_workspace(s["workspace_id"])
     if remove_wt:
         remove_worktree(expand(project(s["repo"])["path"]), wt, force="force" in args)
         report.append(f"removed worktree {wt}")
-    elif not in_place and wt.exists():
+    elif not ignored and not in_place and wt.exists():
         report.append(f"kept worktree {wt}")
     scratch = own_scratch(s)
     if scratch and "keep-scratch" not in args:
@@ -817,8 +813,8 @@ def running_folders():
 
 def remove_landed_worktrees(conn):
     """Remove each worktree that is done with: every session on it closed and Herdwright's own, their tasks done or
-    cancelled, their work landed (landed_blockers) and no program running in it. The branch stays. Returns the lines to
-    wake Herdwright with: one when what runs cannot be listed, and then nothing is removed."""
+    cancelled, their work landed (landed_blockers), no program running in it, and no ignored user files. The branch stays.
+    Returns the lines to wake Herdwright with: one when what runs cannot be listed, and then nothing is removed."""
     repos = projects()["repos"] if PROJECTS_PATH.exists() else {}
     folders = {}
     for s in conn.execute("SELECT s.*, t.status AS task_status FROM sessions s JOIN tasks t ON t.id = s.task_id ORDER BY s.id").fetchall():
@@ -837,6 +833,8 @@ def remove_landed_worktrees(conn):
         return [f"kept {len(landed)} finished, landed worktree(s): cannot tell what runs in them ({why}); tried again tomorrow"]
     for wt, sessions in landed:
         if any(f"{folder}{os.sep}".startswith(f"{wt.lower()}{os.sep}") for folder in running):
+            continue
+        if ignored_user_files(wt):
             continue
         if remove_worktree(expand(repos[sessions[-1]["repo"]]["path"]), wt, check=False).returncode:
             continue  # git's own refusal (a locked worktree): it stays

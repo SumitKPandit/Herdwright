@@ -337,10 +337,11 @@ def cmd_help(args):
   queue drop <T> [hat=]              drop a wait so it never starts (hat= needed when several hats wait)
   session list | session set <S|agent> key=value... (status pr_url claude_session_id pane_id workspace_id base brief)
   close <S|agent> [keep-worktree] [keep-scratch] [force] [force-unfinished]
-                                     (external sessions are only untracked; the landed-work test below
-                                     must pass before the worktree is removed; the session's scratch
-                                     folder is removed too unless it holds unique work; a hat session
-                                     that reported DONE waits for its `hw-employee finish`)
+                                      (external sessions are only untracked; without force, the landed-work
+                                      test must pass and ignored user files block removal and are named;
+                                      keep-worktree closes the session and keeps the worktree; the session's
+                                      scratch folder is removed unless it holds unique work; a hat session that
+                                      reported DONE waits for its `hw-employee finish`)
   landed <S|agent>                   landed-work test: pushed, nothing uncommitted, PR merged/closed, plan
                                      complete, no open questions; prints exactly what blocks closing
   prompt <S|agent> [--redirect] <text | --file F>
@@ -368,8 +369,9 @@ def cmd_help(args):
   ack <E-id>... | ack --all          retire handled watcher events (Claude Code: the Stop hook retires those a turn
                                      read); un-acked ones are shown again (up to 3 times) and always by `start`
   closed-work-check                  the once-a-day look at closed sessions' worktrees (`start` and the watcher start
-                                     it in the background): unlanded work found there becomes one wake event, and the
-                                     landed worktrees of finished tasks are removed (their branches stay)
+                                      it in the background): unlanded work found there becomes one wake event. Landed
+                                      worktrees of finished tasks are removed if they hold no ignored user files
+                                      (their branches stay).
   watch [interval-seconds] [--once | --daemon | --keep]
                                      prints events until stopped; --once: exits after the first event(s) (on Claude Code
                                      the coordinator runs either only when the stop-guard asks). --daemon: long-lived,
