@@ -69,9 +69,10 @@ import shutil
 import subprocess
 import sys
 import unittest
+from datetime import datetime
 from pathlib import Path
 
-from _e2e import BASE, FILL, HANG_SECONDS, HOME, MODELS, REPO, RUN_HW, LoopCase, ask, done, per_runtime, store
+from _e2e import BASE, FILL, HANG_SECONDS, HOME, MODELS, REPO, RUN_HW, LoopCase, World, ask, done, per_runtime, store
 
 BRANCH = "task/demo"
 FINISH = {"run": ["{bin}/hw-employee", "finish"]}
@@ -827,6 +828,14 @@ class Lock(LoopCase):
         self.assertIn("acquired the lock", out)
 
 
+def run_closed_work_check(world: World) -> None:
+    # T48: a scan racing auto-close can legitimately wake the coordinator about the unpushed fixture commit.
+    world.hw("closed-work-check")
+    stamp = world.profile / ".cache" / "closed-work-check.stamp"
+    stamp.parent.mkdir(parents=True, exist_ok=True)
+    stamp.write_text(f"{datetime.now():%Y-%m-%d}")
+
+
 class Merge(LoopCase):
     BUILD = [
         [
@@ -848,6 +857,7 @@ class Merge(LoopCase):
         self.w.script(**{f"build_t{self.tid}": {"turns": self.BUILD}}, default={"turns": [[WAIT]]})
         self.w.brief(self.tid, BRANCH)
         self.w.spawn(self.tid, BRANCH)
+        run_closed_work_check(self.w)
         self.w.watch_ticks(2)
         self.assertEqual(self.w.wakes(), [])
         self.assertEqual(self.w.rows("SELECT hat FROM sessions WHERE status='running' ORDER BY id"), [{"hat": "review"}, {"hat": "qa"}])
@@ -947,13 +957,15 @@ class FourSteps(LoopCase):
         self.assertEqual(self.w.git("status", "--porcelain", cwd=self.worktree).stdout, "")
         self.refused(tid, "has not been checked against the brief")
 
-    def build(self, tid, turns):
+    def build(self, tid, turns, *, scan_before_watch=False):
         """The build session, finished: its DONE wakes nobody, and the review and the QA the conductor starts on it
         wait until `verified_together` (T448)."""
         self.w.script(**{f"build_t{tid}": {"turns": turns}}, default={"turns": [[WAIT]]})
         raised = len(self.w.wakes())
         s = self.w.agent(self.w.spawn(tid, BRANCH, hat="build")["agent"])
         self.assertEqual(s["results"][-1]["rc"], 0, s["results"][-1]["out"])
+        if scan_before_watch:
+            run_closed_work_check(self.w)
         self.w.watch_ticks(2)
         self.assertEqual(len(self.w.wakes()), raised)
         return s
@@ -1026,7 +1038,9 @@ class FourSteps(LoopCase):
         tid = self.w.task(size="small")
         self.w.brief(tid, BRANCH)
         build = self.build(
-            tid, [[{"plan": ["Add the greeting"], "test_first": True}, {"tick": "all"}, *self.WORK, FINISH, *done("Added the greeting", qa="ran it")]]
+            tid,
+            [[{"plan": ["Add the greeting"], "test_first": True}, {"tick": "all"}, *self.WORK, FINISH, *done("Added the greeting", qa="ran it")]],
+            scan_before_watch=True,
         )
         self.assertNotIn("The plan is written", build["prompts"][0])
         self.verified_together(tid)

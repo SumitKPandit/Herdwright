@@ -215,11 +215,14 @@ class Hold(LoopCase):
         (self.w.herdr / "caffeinate-exits").write_text("")
         self.running()
         watcher = self.watcher()
+        self.hold_started(2)
         self.w.watch_state_changes(6, running=watcher)
         self.assertIsNone(watcher.poll())  # it did not crash
         out = self.w.stop(watcher)
-        self.assertGreaterEqual(len(self.starts()), 2)  # tried again
-        self.assertLessEqual(len(self.starts()), 8)  # at most once per look (six looks and the ones around them)
+        starts = len(self.starts())
+        completed_looks = (self.w.herdr / "looks").stat().st_size
+        self.assertGreaterEqual(starts, 2)  # tried again
+        self.assertLessEqual(starts, completed_looks + 1)  # stop can interrupt one look
         self.assertEqual(out.count("KEEP AWAKE:"), 1, out)
 
 
