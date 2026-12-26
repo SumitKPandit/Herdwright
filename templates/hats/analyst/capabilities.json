@@ -2,7 +2,7 @@
   "scripts": ["hw-plan", "hw-employee"],
   "skills": ["analysis", "completion-evidence", "finish"],
   "deny": {"edit": ["**", "profile/**"], "commands": ["gh pr review", "gh pr comment", "gh pr create"],
-           "except": ["profile/briefs/*-plan.md", "profile/.cache/status/{session}.log", "profile/{report}", "profile/{evidence}", "profile/{evidence}/**"]},
+           "except": ["profile/briefs/*-plan.md", "profile/{report}", "profile/{evidence}", "profile/{evidence}/**"]},
   "subagents": "read-only",
   "kind": "investigation"
 }

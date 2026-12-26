@@ -1,4 +1,4 @@
-"""Manual check of the coordinator guard's git allow list (hwshell.GIT_READS) against real git. Not part of the default
+"""Manual check of the coordinator guard's git allow list (hwgitrules.GIT_READS) against real git. Not part of the default
 test run (its name does not match `test_*.py`): it runs some 25,000 git commands and takes several minutes.
 
     cd tests && python3 probe_git_reads.py [--allowed-only]
@@ -13,6 +13,7 @@ printed:
   refused-harmless   reads the guard refuses although git did not write (the price of a strict allow list)
 The helpers here (probe_repo, repo_state) also serve the suite's fixed real-git cases in test_hw_pretool.py.
 """
+
 import concurrent.futures
 import os
 import re
@@ -23,7 +24,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin" / "lib"))
-import hwshell  # noqa: E402
+import hwgitrules  # noqa: E402
 
 PROGRAM = "@PROGRAM@"  # in a probe form: the path of a program that records that it ran
 
@@ -32,8 +33,7 @@ def probe_repo(tmp):
     """A repo at `tmp/repo` with an origin, branches, tags, a stash, a note, a reflog and an untracked file, and
     `tmp/mark`: a program that leaves `tmp/ran` behind when anything runs it."""
     tmp = Path(tmp)
-    git = lambda *a, cwd=tmp: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd,
-                                              capture_output=True, text=True, check=True)
+    git = lambda *a, cwd=tmp: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd, capture_output=True, text=True, check=True)
     git("init", "-q", "-b", "main", "origin")
     git("commit", "-q", "--allow-empty", "-m", "root", cwd=tmp / "origin")
     git("clone", "-q", "origin", "repo")
@@ -63,8 +63,11 @@ def probe_repo(tmp):
 def repo_state(repo):
     """Everything a read must leave as it was: refs, reflogs, HEAD, config, stash, notes, worktrees (the .git files but
     its objects), the index's entries and the work tree's files."""
-    files = {str(p.relative_to(repo)): p.read_bytes() for p in sorted(Path(repo).rglob("*"))
-             if p.is_file() and "objects" not in p.relative_to(repo).parts and p.name != "index"}
+    files = {
+        str(p.relative_to(repo)): p.read_bytes()
+        for p in sorted(Path(repo).rglob("*"))
+        if p.is_file() and "objects" not in p.relative_to(repo).parts and p.name != "index"
+    }
     staged = subprocess.run(["git", "-C", str(repo), "ls-files", "-s"], capture_output=True, text=True).stdout
     return files, staged
 
@@ -76,8 +79,7 @@ def run_git(repo, words, timeout=30):
     env = {**os.environ, "GIT_EDITOR": mark, "EDITOR": mark, "VISUAL": mark, "GIT_PAGER": mark}
     words = [mark if w == PROGRAM else w.replace(PROGRAM, mark) for w in words]
     try:
-        subprocess.run(["git", "-C", str(repo), *words], capture_output=True, stdin=subprocess.DEVNULL, env=env,
-                       timeout=timeout)
+        subprocess.run(["git", "-C", str(repo), *words], capture_output=True, stdin=subprocess.DEVNULL, env=env, timeout=timeout)
     except subprocess.TimeoutExpired:
         pass
 
@@ -92,12 +94,12 @@ def help_options(sub):
 def probe_forms(extra=()):
     """The forms to try (see the module docstring), plus `extra` (shell-quoted strings)."""
     seen = set()
-    for sub, forms in hwshell.GIT_READS.items():
+    for sub, forms in hwgitrules.GIT_READS.items():
         words = [w for w in forms if w]
         options = help_options(sub)
         for form in forms.values():
             options |= form.flags | {f"{v}=x" for v in form.values}
-        names = len(forms) > 1 or any(f.positionals is not hwshell.ANY for f in forms.values())
+        names = len(forms) > 1 or any(f.positionals is not hwgitrules.ANY for f in forms.values())
         tails = ([], ["x"], [PROGRAM], ["HEAD", "x"]) if names else ([], [PROGRAM])  # a pure read creates no name
         for prefix in [[]] + [[w] for w in words]:
             for tail in ([], ["x"], ["x", "y"], ["HEAD"]):
@@ -119,7 +121,7 @@ def probe(chunk):
     with tempfile.TemporaryDirectory() as root:
         repo = probe_repo(tempfile.mkdtemp(dir=root))
         for words in chunk:
-            allowed = hwshell.git_only_reads(["git", *words])
+            allowed = hwgitrules.git_only_reads(["git", *words])
             before = repo_state(repo)
             run_git(repo, list(words))
             changed = (repo.parent / "ran").exists() or repo_state(repo) != before
@@ -132,7 +134,7 @@ def probe(chunk):
 def main():
     forms = probe_forms()
     if "--allowed-only" in sys.argv:
-        forms = [f for f in forms if hwshell.git_only_reads(["git", *f])]
+        forms = [f for f in forms if hwgitrules.git_only_reads(["git", *f])]
     workers = os.cpu_count() or 4
     with concurrent.futures.ThreadPoolExecutor(workers) as pool:
         results = sum(pool.map(probe, [forms[i::workers] for i in range(workers)]), [])

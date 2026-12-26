@@ -1,0 +1,285 @@
+# The coordinator's short- and long-term memory of its conversations (T460): `hw memory`, the hooks' remember_*.
+
+
+def short_memory_dir():
+    """Short-term memory (T460): one file per coordinator session, its user messages and replies, kept by the
+    turn-start and arm hooks; not committed, folded into long_memory_dir() at the next session's start."""
+    return PROFILE_DIR / ".cache" / "memory"
+
+
+def long_memory_dir():
+    """Long-term memory (T460): one file per conversation topic, committed with the profile."""
+    return PROFILE_DIR / "memory"
+
+
+def short_memory_file():
+    session = me()["agent_session"]
+    return short_memory_dir() / f"{session}.md" if session else None
+
+
+def turn_entry(who, when, text):
+    return f"## {who}, {when}\n{text.strip()}\n\n"
+
+
+def remember(who, text):
+    """Append one side of a turn to this session's short-term file."""
+    if (path := short_memory_file()) and text.strip():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as f:
+            f.write(turn_entry(who, now(), text))
+
+
+def remember_prompt(data):
+    """`hook turn-start`: the user's message. A wake turn has no prompt (no UserPromptSubmit), so it marks nothing
+    and its reply is not kept either."""
+    if (path := short_memory_file()) and (data.get("prompt") or "").strip():
+        remember("User", data["prompt"])
+        path.with_suffix(".turn").touch()
+
+
+def remember_reply(data):
+    """`hook arm`: the reply of a turn the user started (remember_prompt marked it)."""
+    if not (path := short_memory_file()) or not (mark := path.with_suffix(".turn")).exists():
+        return
+    mark.unlink()
+    remember("Coordinator", hwclaude.last_reply(data.get("transcript_path")))
+
+
+def served_mark(session):
+    """A served coordinator session (OpenCode) runs no hook that keeps its turns: `coordinator` leaves this mark, and
+    the next start reads them from the agent's own store."""
+    return short_memory_dir() / f"{session}.served"
+
+
+def keep_served_conversations():
+    """Write the short-term file of each marked earlier session: the user's turns and their replies, no wake turns.
+    Returns a note for each that could not be read; its mark stays for the next start."""
+    own, problems = short_memory_file(), []
+    for mark in sorted(short_memory_dir().glob("*.served")):
+        if own and mark.stem == own.stem:
+            continue
+        try:
+            turns = hwagents.of_session(mark.stem).conversation(mark.stem, WAKE_HEADING)
+        except (sqlite3.Error, ValueError, KeyError, TypeError) as e:
+            problems.append(f"memory: the conversation of {mark.stem} could not be read ({e}); tried again at the next start")
+            continue
+        text = ""
+        for created, said, reply in turns:
+            when = f"{datetime.fromtimestamp(created / 1000):%Y-%m-%d %H:%M}"
+            text += turn_entry("User", when, said) + (turn_entry("Coordinator", when, reply) if reply else "")
+        if text:
+            mark.with_suffix(".md").write_text(text)
+        mark.unlink()
+    return problems
+
+
+FOLD_CUT_OFF_SECONDS = 3600  # longer than any fold runs: an older `.folding` was left by one that was stopped
+
+
+def previous_memories():
+    """Short-term files of earlier sessions, waiting to be folded, those of a cut-off fold among them."""
+    own = short_memory_file()
+    for p in short_memory_dir().glob("*.folding"):
+        cut_off = p.with_name(f"{p.stem}-cut-off.md")  # not the .md the same session may have written since
+        if time.time() - p.stat().st_mtime > FOLD_CUT_OFF_SECONDS and not cut_off.exists():  # else a later start's
+            p.rename(cut_off)
+    return [p for p in sorted(short_memory_dir().glob("*.md")) if p != own]
+
+
+def fold_in_background(path):
+    """Fold one earlier session's short-term file without holding up the start (`memory fold`)."""
+    log = (PROFILE_DIR / ".cache" / "memory-fold.log").open("a")
+    subprocess.Popen(
+        [sys.executable, str(HW_HOME / "bin" / "hw"), "memory", "fold", str(path)],
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+        env=os.environ | {"HW_PROFILE_DIR": str(PROFILE_DIR)},
+    )
+
+
+FOLD_PROMPT = """You fold the conversation below, between an engineering lead (User) and their assistant Herdwright
+(Coordinator), into Herdwright's long-term memory. Follow the rules of the `learn` skill below for what is worth keeping.
+Answer with one JSON object and nothing else:
+{{"topics": [{{"slug": "kebab-case-name", "title": "one line", "text": "what was said and decided, with the user's own
+words where they matter, enough to pick the conversation up later"}}],
+ "lessons": ["a working rule the user stated, one line, with their words"],
+ "knowledge": [{{"file": "path under knowledge/, e.g. repos/<repo>.md or people.md", "text": "a durable fact"}}]}}
+A rule goes only in lessons, a fact only in knowledge, never also in a topic. Tasks and their progress are recorded
+elsewhere: leave them out. Lists may be empty.
+
+The learn skill:
+{learn}
+
+Topics already in memory (reuse a slug to add to that topic):
+{topics}
+
+The conversation:
+{conversation}"""
+
+
+def fold_model(conversation):
+    """The model's answer for one fold (FOLD_PROMPT)."""
+    learn = (HW_HOME / ".claude" / "skills" / "learn" / "SKILL.md").read_text()
+    topics = "\n".join(topic_line(p) for p in sorted(long_memory_dir().glob("*.md")))
+    return ask_model(FOLD_PROMPT.format(learn=learn, topics=topics or "(none)", conversation=conversation))
+
+
+def topic_line(path):
+    return f"- {path.stem}: {path.read_text().splitlines()[0].lstrip('# ').strip()}"
+
+
+def ask_model(prompt):
+    """The answer of the install's agent to `prompt`, run as a worker (HW_SESSION) in an empty folder so no coordinator
+    start or memory hook runs in it. OpenCode answers on the coordinator's choice of model, Claude Code on the user's
+    default."""
+    adapter = hwagents.AGENTS[install_runtime()]
+    with tempfile.TemporaryDirectory() as folder:
+        command, env = adapter.ask(folder, lambda: step_choice(adapter.KEY, COORDINATOR))
+        run = subprocess.run(
+            command,
+            input=prompt,
+            capture_output=True,
+            text=True,
+            cwd=folder,
+            env=os.environ | env | {"HW_SESSION": "memory-fold"},
+            timeout=600,
+        )
+    program = " ".join(command[:2])
+    if run.returncode:
+        raise ValueError(f"{program} exited {run.returncode}: {hwlib.ANSI.sub('', run.stderr).strip()[:300]}")
+    if not run.stdout.strip():
+        raise ValueError(f"{program} answered nothing")
+    return run.stdout
+
+
+def fold_answer(raw):
+    """The model's answer, checked before anything is written: slugs are plain names, knowledge files stay inside
+    the profile's knowledge/ folder (core is never touched)."""
+    answer = json.loads(re.sub(r"^```(json)?|```$", "", raw.strip(), flags=re.M))
+    topics, lessons, knowledge = answer.get("topics", []), answer.get("lessons", []), answer.get("knowledge", [])
+    for t in topics:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", t["slug"]):
+            raise ValueError(f"topic name {t['slug']!r} is not kebab-case")
+    root = (PROFILE_DIR / "knowledge").resolve()
+    for k in knowledge:
+        k["file"] = k["file"].removeprefix("knowledge/")  # the model often names the folder too (QA, 2026-12-17)
+        if not (root / k["file"]).resolve().is_relative_to(root):
+            raise ValueError(f"knowledge file {k['file']!r} is outside {root}")
+    return topics, lessons, knowledge
+
+
+def write_topics(topics, folder):
+    """Add each topic's entry to its file in `folder`."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for t in topics:
+        path = folder / f"{t['slug']}.md"
+        new = not path.exists()
+        with path.open("a") as f:
+            f.write((f"# {t['title'].strip()}\n" if new else "") + f"\n## {now()[:10]}\n{t['text'].strip()}\n")
+
+
+def topics_note():
+    """The `start` note naming the five newest topics, None without one."""
+    if not (topics := sorted(long_memory_dir().glob("*.md"), key=lambda p: -p.stat().st_mtime_ns)):
+        return None
+    head = f"memory: the newest of {len(topics)} past conversation topic(s); read one: `bin/hw memory show <topic>`, find any: `bin/hw memory search <words>`"
+    return "\n".join([head, *map(topic_line, topics[:5])])
+
+
+def memory_search(words):
+    """The ten topics that best match `words` (bm25), one line each with a snippet. The FTS5 index is built from the
+    topic files for each search: they are the record."""
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE VIRTUAL TABLE topics USING fts5(slug UNINDEXED, title, text, tokenize='porter')")
+    for path in long_memory_dir().glob("*.md"):
+        text = path.read_text()
+        conn.execute("INSERT INTO topics VALUES (?,?,?)", (path.stem, text.splitlines()[0].lstrip("# "), text))
+    query = " ".join('"' + w.replace('"', '""') + '"' for w in words)
+    hits = conn.execute(
+        "SELECT slug, title, snippet(topics, 2, '', '', '…', 12) FROM topics WHERE topics MATCH ? ORDER BY bm25(topics, 0, 5, 1) LIMIT 10", (query,)
+    ).fetchall()
+    conn.close()
+    for slug, title, snip in hits:
+        print(f"{slug}: {title} — {' '.join(snip.split())}")
+
+
+def lessons_waiting_file():
+    return PROFILE_DIR / "lessons-waiting.md"
+
+
+def write_lessons(lessons):
+    """Append lessons to lessons.md while they fit the context budget; the rest wait in lessons-waiting.md, not always
+    loaded, and every fold tries them again (Q1378)."""
+    waiting = lessons_waiting_file()
+    queue = (waiting.read_text().splitlines() if waiting.exists() else []) + [f"- {l.strip()}" for l in lessons]
+    words, budget = context_words()
+    room = budget - sum(words.values())
+    fits = []
+    for line in queue:
+        if (room := room - len(line.split())) < 0:
+            break
+        fits.append(line)
+    if fits:
+        path = PROFILE_DIR / "lessons.md"
+        old = path.read_text() if path.exists() else ""
+        with path.open("a") as f:
+            f.write(("\n" if old and not old.endswith("\n") else "") + "".join(f"{l}\n" for l in fits))
+    if rest := queue[len(fits) :]:
+        waiting.write_text("".join(f"{l}\n" for l in rest))
+    else:
+        waiting.unlink(missing_ok=True)
+
+
+def write_knowledge(knowledge):
+    for k in knowledge:
+        path = PROFILE_DIR / "knowledge" / k["file"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as f:
+            f.write(f"\n{k['text'].strip()}\n")
+
+
+def fold_failed_file():
+    """Why the last failed fold failed: the next start says it and removes it."""
+    return PROFILE_DIR / ".cache" / "memory-fold-failed"
+
+
+def memory_fold(path):
+    """Fold one short-term file into long-term memory, lessons.md and knowledge/; delete it only after every write
+    succeeded. It is renamed while it folds, so a second start does not fold it too; a failed fold puts it back,
+    unless the name is taken by then."""
+    folding = path.with_suffix(".folding")
+    if folding.exists():
+        return  # another part of that name folds or waits: a later start takes this one
+    path.rename(folding)
+    os.utime(folding)  # previous_memories counts from here, not from the conversation's last turn
+    try:
+        topics, lessons, knowledge = fold_answer(fold_model(folding.read_text()))
+        write_lessons(lessons)
+        write_topics(topics, long_memory_dir())
+        write_knowledge(knowledge)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError, SystemExit) as e:
+        if not path.exists():  # else it stays a .folding, which a later start takes for cut off
+            folding.rename(path)
+        # SystemExit: a refused model config, which die() has already printed
+        why = f"see {PROFILE_DIR / '.cache' / 'memory-fold.log'}" if isinstance(e, SystemExit) else str(e)
+        fold_failed_file().parent.mkdir(parents=True, exist_ok=True)
+        fold_failed_file().write_text(why)
+        die(f"memory fold {path.name}: {why}; the short-term file is kept for the next start")
+    folding.unlink()
+
+
+def cmd_memory(args):
+    """memory fold <file> | memory show <topic> | memory search <words> — the coordinator's long-term memory (T460)."""
+    if args[:1] == ["search"] and len(args) > 1:
+        return memory_search(args[1:])
+    if args[:1] == ["fold"] and len(args) == 2:
+        return memory_fold(Path(args[1]))
+    if args[:1] == ["show"] and len(args) == 2 and re.fullmatch(r"[a-z0-9-]+", args[1]):
+        path = long_memory_dir() / f"{args[1]}.md"
+        if not path.exists():
+            die(f"no topic {args[1]!r} in {long_memory_dir()} (`bin/hw memory search <words>` finds them)")
+        print(path.read_text(), end="")
+        return
+    die("memory fold <file> | memory show <topic> | memory search <words>")

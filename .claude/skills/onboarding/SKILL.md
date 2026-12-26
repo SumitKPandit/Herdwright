@@ -46,15 +46,15 @@ The no-assumption rule applies in full: write down only what the user said or wh
    - `bin/hw name --set "<name>"` when the user chose a name for the assistant.
    - `bin/hw configure --model … --effort … --max-sessions …` only for what the user asked for (see step 2).
    - `bin/hw lock acquire` (this session becomes the profile's one active Herdwright), then `bin/hw status`
-     creates the task DB and `profile/STATUS.md`.
+     creates the task DB.
 
 4. **Connect and verify every account** the user named. Never store a secret in the repo.
    - Claude Code, by starting a session the way workers will run it: `cd /tmp && claude -p "Reply OK"` (it uses a
      little of their plan, so ask first; if login is needed they run `claude` themselves). Run it from `/tmp`, as
      written: started in Herdwright's folder it reads this manual and answers as Herdwright, which proves nothing.
      Then `cd` back into Herdwright's folder by its full path: the shell stays where a `cd` leaves it.
-   - GitHub: `gh auth status` (if needed the user runs `! gh auth login`); check `gh api user` matches
-     their handle.
+   - GitHub: `gh auth status` (if `gh` is missing or not logged in, the user runs `bin/hw-setup --github` in a
+     terminal); check `gh api user` matches their handle.
    - Tools exposed as MCP servers (e.g. a ticket tracker, a wiki, chat): find their tools with ToolSearch;
      if a server needs auth, call its `authenticate` tool and let the user finish in the browser;
      then make one read-only call that proves it works (e.g. the current user's profile). List the

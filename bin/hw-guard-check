@@ -1,0 +1,9 @@
+#!/bin/sh
+# hw-guard-check <guard> — a Claude Code PreToolUse hook: run bin/<guard>, which allows (exit 0) or refuses (2). Any
+# other end is a failed check, refused too, unless the user touched ~/.herdwright-allow-failed-guard in the last hour.
+"$(dirname "$0")/$1"
+status=$?
+case $status in 0|2) exit $status;; esac
+[ -n "$(find "$HOME/.herdwright-allow-failed-guard" -prune -type f -mmin -60 2>/dev/null)" ] && exit 0
+echo "$1 failed (exit $status), so this call is refused. Only you, the user, can let calls through while it is broken, for an hour: touch ~/.herdwright-allow-failed-guard" >&2
+exit 2

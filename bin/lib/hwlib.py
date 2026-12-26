@@ -4,15 +4,21 @@ firstmate: Copyright (c) 2026 Kun Chen, MIT licence, see THIRD_PARTY_LICENSES.md
 Each script puts this folder on sys.path itself and imports what it needs.
 Nothing here touches the task DB for writing; the scripts are read-only unless they say otherwise.
 """
+
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
 import re
+import shlex
 import sqlite3
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HW_HOME = Path(__file__).resolve().parent.parent.parent
@@ -35,14 +41,19 @@ class Result:
         return self.returncode == 0 and not self.timed_out
 
 
-def run_bounded(cmd, timeout=DEFAULT_TIMEOUT, cwd=None, env=None):
-    """Run cmd with a hard time limit; never raises. A missing binary is returncode 127, a timeout is timed_out."""
+def run_bounded(cmd, timeout=DEFAULT_TIMEOUT, cwd=None, env=None, **options):
+    """Run cmd with a hard time limit; never raises. A missing binary is returncode 127, a timeout is timed_out. A byte
+    that is not UTF-8 (a binary file in `git show` or a patch) is replaced."""
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env, timeout=timeout)
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", cwd=cwd, env=env, timeout=timeout, **options)
         return Result(r.returncode, r.stdout, r.stderr)
     except subprocess.TimeoutExpired as e:
-        return Result(124, (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or ""),
-                      (e.stderr or b"").decode() if isinstance(e.stderr, bytes) else (e.stderr or ""), timed_out=True)
+        return Result(
+            124,
+            (e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or ""),
+            (e.stderr or b"").decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or ""),
+            timed_out=True,
+        )
     except FileNotFoundError:
         return Result(127, "", f"{cmd[0]}: command not found")
 
@@ -54,7 +65,7 @@ def git(path, *args, timeout=DEFAULT_TIMEOUT):
 def cap_lines(lines, limit=40, width=200):
     """At most `limit` lines of at most `width` chars each, then '... N more omitted'."""
     lines = list(lines)
-    out = [ln if len(ln) <= width else ln[:width - 1] + "…" for ln in lines[:limit]]
+    out = [ln if len(ln) <= width else ln[: width - 1] + "…" for ln in lines[:limit]]
     if len(lines) > limit:
         out.append(f"... {len(lines) - limit} more omitted")
     return out
@@ -69,6 +80,11 @@ def read_json(path, default=None):
 
 def projects():
     return (read_json(PROJECTS_PATH, {}) or {}).get("repos", {})
+
+
+def processes_with(argvs, program, flag, value):
+    """The command lines of `argvs` that run `program` (by name, or as an interpreter's script) with `flag value`."""
+    return [a for a in argvs if any(Path(w).name == program for w in a[:2]) and flag in a and a[a.index(flag) + 1 :][:1] == [value]]
 
 
 def settings():
@@ -107,8 +123,9 @@ def scratch_unique_work(scratch):
             dirs[:] = []  # a repo: don't look inside it
             continue
         plain.extend(os.path.relpath(os.path.join(root, name), scratch) for name in files)
-        plain.extend(os.path.relpath(os.path.join(root, name), scratch) for name in dirs
-                     if os.path.islink(os.path.join(root, name)))  # a symlinked folder is a file to its owner
+        plain.extend(
+            os.path.relpath(os.path.join(root, name), scratch) for name in dirs if os.path.islink(os.path.join(root, name))
+        )  # a symlinked folder is a file to its owner
     return reasons + [f"{rel}: file outside a git repo" for rel in sorted(plain)]
 
 
@@ -116,8 +133,44 @@ def refuse_old_database(program):
     """Stop a command that would create an empty database in front of the one a profile from before the rename
     still has under its old name: the tasks, sessions and questions in it would look gone."""
     if OLD_DB_PATH.exists() and not DB_PATH.exists():
-        sys.exit(f"{program}: this profile is from before the rename to Herdwright: its database is still {OLD_DB_PATH}. "
-                 "Run `bin/hw start` first: it renames the profile's old names once.")
+        sys.exit(
+            f"{program}: this profile is from before the rename to Herdwright: its database is still {OLD_DB_PATH}. "
+            "Run `bin/hw start` first: it renames the profile's old names once."
+        )
+
+
+def db_copies_path(database):
+    """Where the daily copies of the profile's `database` are (T400 D1: .cache is not committed)."""
+    return database.parent.parent / ".cache" / "db-backups"
+
+
+def latest_copy(database):
+    return max(db_copies_path(database).glob("hw-*.db"), default=None)  # named by date, so the greatest name is the newest
+
+
+def refuse_missing_database(database):
+    """Stop a command that would create an empty database where one with daily copies is missing: everything would look
+    gone, and each later day's copy would be of the empty one (T536)."""
+    if not database.exists() and latest_copy(database):
+        raise sqlite3.DatabaseError("it is missing")
+
+
+def database_failure(error, database):
+    """The one plain line for a database a command cannot use (T400): the cause and what to do, never a traceback."""
+    if "locked" in str(error):
+        return f"the task database {database} is locked by another process: wait for it to finish, then run the command again."
+    if isinstance(error, sqlite3.IntegrityError):
+        return (
+            f"a write broke a constraint of the task database {database} ({error}) and was not made: the database is intact. "
+            "Run the command again; if it fails again, report it as a bug in Herdwright."
+        )
+    copy = latest_copy(database)
+    fix = (
+        f"restore the latest daily copy: `cp {shlex.quote(str(copy))} {shlex.quote(str(database))}`"
+        if copy
+        else "there is no daily copy yet (`bin/hw start` makes one each day)"
+    )
+    return f"the task database {database} cannot be read: {error}. To recover, {fix}."
 
 
 def db_readonly():
@@ -143,6 +196,7 @@ def session_by_ref(conn, ref):
 def live_agents():
     """herdr agents by pane id; {} when herdr is unavailable."""
     import hwrunner  # here, not at the top: hwrunner imports this module
+
     r = hwrunner.list_agents_bounded()
     if not r.ok:
         return {}
@@ -154,12 +208,30 @@ def live_agents():
 
 # a session wears a hat and may carry a verdict: `verdict_tree` is the core-tree hash it is about (core_tree), `core_start`
 # the same hash when the session began. Databases from older versions keep their unused columns and tables.
-SESSION_COLUMNS = [("hat", "TEXT"), ("verdict", "TEXT"), ("verdict_tree", "TEXT"), ("plan", "TEXT"), ("core_start", "TEXT")]
+SESSION_COLUMNS = [
+    ("hat", "TEXT"),
+    ("verdict", "TEXT"),
+    ("verdict_tree", "TEXT"),
+    ("plan", "TEXT"),
+    ("core_start", "TEXT"),
+    ("leftover_accepted", "TEXT"),
+    ("terminal_id", "TEXT"),
+]
+# the records programs other than bin/hw write too
+RECORD_TABLES = (
+    "CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, kind TEXT NOT NULL, "
+    "text TEXT NOT NULL, pr TEXT, qa TEXT, at TEXT NOT NULL, read_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS spend (session_id INTEGER PRIMARY KEY, record TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS suite_passes (id INTEGER PRIMARY KEY AUTOINCREMENT, tree TEXT NOT NULL UNIQUE, record TEXT NOT NULL)",
+)
 
 
 def ensure_session_schema(conn):
     """Add the columns hat sessions need to the sessions table, a task's `size` to the tasks table (TASK_SIZES), and the one answers need to the questions table
-    (`delivered_at`: when the session that asked was given the answer; empty while it has not read it). Idempotent."""
+    (`delivered_at`: when the session that asked was given the answer; empty while it has not read it; `answered_by`:
+    whose answer it is); and create RECORD_TABLES. Idempotent."""
+    for table in RECORD_TABLES:
+        conn.execute(table)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}
     for col, decl in SESSION_COLUMNS if cols else []:  # no sessions table yet: bin/hw creates it, then calls us again
         if col not in cols:
@@ -167,35 +239,54 @@ def ensure_session_schema(conn):
     tasks = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
     if tasks and "size" not in tasks:  # a task from before the four steps has none: it keeps the flow it started in
         conn.execute("ALTER TABLE tasks ADD COLUMN size TEXT")
-    if tasks and "token_cap" not in tasks:  # no cap: NULL, as for every task until the user sets one
-        conn.execute("ALTER TABLE tasks ADD COLUMN token_cap INTEGER")
     asked = {r[1] for r in conn.execute("PRAGMA table_info(questions)")}
     if asked and "delivered_at" not in asked:
         conn.execute("ALTER TABLE questions ADD COLUMN delivered_at TEXT")
         conn.execute("UPDATE questions SET delivered_at=answered_at WHERE status='answered'")  # answered before answers were tracked: given then
+    if asked and "answered_by" not in asked:  # NULL: the user's answer; HERDWRIGHT_ANSWER: Herdwright's own (T477)
+        conn.execute("ALTER TABLE questions ADD COLUMN answered_by TEXT")
 
 
 def take_answers(conn, sid, stamp):
     """The user's answers to session `sid`'s questions that it has not been given yet, each claimed for the caller (the
     worker reading them, or the watcher about to prompt it) in the same step, so no answer is given twice: rows of
     (id, question, answer). The caller commits."""
-    rows = conn.execute("SELECT id, question, answer FROM questions WHERE session_id=? AND status='answered' AND delivered_at IS NULL "
-                        "ORDER BY id", (sid,)).fetchall()
-    return [r for r in rows
-            if conn.execute("UPDATE questions SET delivered_at=? WHERE id=? AND delivered_at IS NULL", (stamp, r["id"])).rowcount]
+    rows = conn.execute(
+        "SELECT id, question, answer, answered_by FROM questions WHERE session_id=? AND status='answered' AND delivered_at IS NULL ORDER BY id", (sid,)
+    ).fetchall()
+    return [r for r in rows if conn.execute("UPDATE questions SET delivered_at=? WHERE id=? AND delivered_at IS NULL", (stamp, r["id"])).rowcount]
 
 
 def task_answers(conn, task_id, sid):
     """The user's answers to questions that sessions on task `task_id` before session `sid` asked (all of them when
     `sid` is None: a session not yet recorded), oldest first: rows of (id, session_id, question, answer). Read only:
     nothing is marked given."""
-    return conn.execute("SELECT id, session_id, question, answer FROM questions WHERE task_id=? AND (? IS NULL OR session_id < ?) "
-                        "AND status='answered' ORDER BY id", (task_id, sid, sid)).fetchall()
+    return conn.execute(
+        "SELECT id, session_id, question, answer, answered_by FROM questions WHERE task_id=? AND (? IS NULL OR session_id < ?) "
+        "AND status='answered' ORDER BY id",
+        (task_id, sid, sid),
+    ).fetchall()
 
 
-def answer_line(q, answer=None):
-    """How an answer is handed to the worker that asked: its question's id and first line, then the answer verbatim."""
-    return f"Answer from the user to your question Q{q['id']} ({q['question'].splitlines()[0][:120]}): {q['answer'] if answer is None else answer}"
+def stop_guard_asked_path(profile=None):
+    """Touched by the stop-guard hook when it asks the coordinator to arm the watcher: bin/hw-pretool then lets it run
+    `bin/hw watch` once (T477 D1), which it refuses otherwise, the hooks having one running by themselves."""
+    return (profile or PROFILE_DIR) / ".cache" / "stop-guard-asked.stamp"
+
+
+HERDWRIGHT_ANSWER = "herdwright"  # questions.answered_by of an answer Herdwright gave itself (T477 D3)
+
+
+def answerer(q, by=None):
+    """Who answered `q`, as a worker is told: `by` when given (an answer not recorded yet), else its record."""
+    by = by or (q["answered_by"] if "answered_by" in q.keys() else None)
+    return "Herdwright" if by == HERDWRIGHT_ANSWER else "the user"
+
+
+def answer_line(q, answer=None, by=None):
+    """How an answer is handed to the worker that asked: who gave it, its question's id and first line, then the answer
+    verbatim."""
+    return f"Answer from {answerer(q, by)} to your question Q{q['id']} ({q['question'].splitlines()[0][:120]}): {q['answer'] if answer is None else answer}"
 
 
 # AI-DLC: a repository runs on the five lifecycle skills wherever all five are installed, at user level or in the
@@ -228,29 +319,70 @@ PROFILE_ENTRY = "profile"  # the top-level directory holding a profile inside a 
 CORE_MARKER = "profile.template"  # present in a Herdwright checkout only
 
 
-def core_tree(worktree, rev="HEAD"):
-    """A hash of what `rev` holds apart from the profile: a verdict is about this, not about the commit, so a commit
-    that touches only `profile/` keeps it and any other change replaces it. In a Herdwright checkout (it has
-    profile.template/) the tree's `profile` entry is left out; in any other repo the hash is its tree id.
-    None when the worktree is not a git checkout."""
-    listing = git(worktree, "ls-tree", rev)
-    if not listing.ok:
+CHANGE_FOLDERS = "ai-workspace/changes"  # a change's plan and reports (the lifecycle skills' folder)
+PLAN_FILE_KINDS = (".md", ".png")  # what such a folder holds that nothing runs; any other file there is code
+
+
+def own_store(worktree, tmp):
+    """(environment, the checkout's index file): git run with it reads the checkout's objects but writes its index and
+    new objects under `tmp`, so the checkout's stay as they are. None when the worktree is not a git checkout."""
+    index, objects = (git(worktree, "rev-parse", "--path-format=absolute", "--git-path", name) for name in ("index", "objects"))
+    if not (index.ok and objects.ok):
         return None
+    env = os.environ | {
+        "GIT_INDEX_FILE": str(Path(tmp) / "index"),
+        "GIT_OBJECT_DIRECTORY": str(Path(tmp) / "objects"),
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects.stdout.strip(),
+    }
+    Path(env["GIT_OBJECT_DIRECTORY"]).mkdir()
+    return env, Path(index.stdout.strip())
+
+
+def core_tree(worktree, rev="HEAD"):
+    """A hash of what `rev` holds apart from the profile and the plan files: a verdict and a suite run are about this, not
+    about the commit, so a commit that touches only those keeps them and any other change replaces them. Plan files are
+    the PLAN_FILE_KINDS under CHANGE_FOLDERS, left out in any repository; `profile/` is left out in a Herdwright checkout
+    (it has profile.template/). The hash of a repository with neither is its tree id. None when the worktree is not a git
+    checkout."""
+    found = git(worktree, "ls-tree", "-r", "-z", "--name-only", rev, "--", CHANGE_FOLDERS)
+    if not found.ok:
+        return None
+    plan_files = [path for path in found.stdout.split("\0") if path.endswith(PLAN_FILE_KINDS)]
+    with tempfile.TemporaryDirectory() as tmp:
+        env, tree = None, f"{rev}^{{tree}}"
+        if plan_files:
+            store = own_store(worktree, tmp)
+            if store is None:
+                return None
+            env = store[0]
+            removed = "".join(f"{path}\0" for path in plan_files)  # on standard input: there is no limit to how many
+            for args in (["read-tree", rev], ["update-index", "--force-remove", "-z", "--stdin"], ["write-tree"]):
+                done = run_bounded(["git", "-C", str(worktree), *args], env=env, input=removed)
+                if not done.ok:
+                    return None
+            tree = done.stdout.strip()
+        found, listing = (run_bounded(["git", "-C", str(worktree), *args, tree], env=env) for args in (["rev-parse"], ["ls-tree"]))
+    if not (found.ok and listing.ok):
+        return None
+    tree = found.stdout.strip()
     lines = listing.stdout.splitlines()
-    names = {ln.split("\t", 1)[1] for ln in lines if "\t" in ln}
-    if CORE_MARKER not in names:
-        tree = git(worktree, "rev-parse", f"{rev}^{{tree}}")
-        return tree.stdout.strip() if tree.ok else None
+    if CORE_MARKER not in {ln.split("\t", 1)[1] for ln in lines if "\t" in ln}:
+        return tree
     kept = [ln for ln in lines if ln.split("\t", 1)[-1] != PROFILE_ENTRY]
     return hashlib.sha256("\n".join(kept).encode()).hexdigest()
+
+
+def is_herdwright_checkout(folder):
+    """Whether `folder` is in a Herdwright checkout: it or a folder above it holds `profile.template/` (CORE_MARKER)."""
+    path = Path(folder).resolve()
+    return any((p / CORE_MARKER).is_dir() for p in (path, *path.parents))
 
 
 def session_scratch(conn, worktree):
     """The scratch folders of the sessions recorded on `worktree`: an in-place project holds them all in one
     checkout. A closed session's folder is among them while it is there (`close` keeps one that holds unique work,
     and no longer records one it removed)."""
-    return [r["scratch"] for r in conn.execute("SELECT scratch FROM sessions WHERE worktree=? AND scratch IS NOT NULL",
-                                               (str(worktree),))]
+    return [r["scratch"] for r in conn.execute("SELECT scratch FROM sessions WHERE worktree=? AND scratch IS NOT NULL", (str(worktree),))]
 
 
 # Folders a test run or a linter leaves behind. A project's `.gitignore` usually names them; one that does not must
@@ -294,8 +426,7 @@ def changes(worktree, left_out=()):
     """The paths of the worktree's uncommitted changes and untracked files that are work: the cache leftovers left
     out, and what lies under the top entries `left_out` (for a plan session: left_out_entries, as `worktree_state`
     compares; for a worktree about to be removed: nothing, all of it would be lost)."""
-    return [path for code, path in uncommitted(worktree)
-            if not is_cache_leftover(code, path) and Path(path).parts[0] not in left_out]
+    return [path for code, path in uncommitted(worktree) if not is_cache_leftover(code, path) and Path(path).parts[0] not in left_out]
 
 
 def worktree_state(worktree, scratch=(), without=()):
@@ -308,18 +439,29 @@ def worktree_state(worktree, scratch=(), without=()):
     into an object store of its own, so the checkout's index and objects stay as they are. None when the worktree is
     not a git checkout."""
     head = core_tree(worktree)
-    index, objects = (git(worktree, "rev-parse", "--path-format=absolute", "--git-path", name) for name in ("index", "objects"))
-    if head is None or not (index.ok and objects.ok):
+    if head is None:
         return None
     with tempfile.TemporaryDirectory() as tmp:
-        env = os.environ | {"GIT_INDEX_FILE": str(Path(tmp) / "index"), "GIT_OBJECT_DIRECTORY": str(Path(tmp) / "objects"),
-                            "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects.stdout.strip()}
-        Path(env["GIT_OBJECT_DIRECTORY"]).mkdir()
-        if Path(index.stdout.strip()).is_file():
-            shutil.copy2(index.stdout.strip(), env["GIT_INDEX_FILE"])
-        added = run_bounded(["git", "-C", str(worktree), "add", "-A", "--", ".",
-                             *[f":(exclude){name}" for name in left_out_entries(worktree, scratch)],
-                             *[f":(exclude,literal){path.rstrip('/')}" for path in [*cache_leftovers(worktree), *without]]], env=env)
+        store = own_store(worktree, tmp)
+        if store is None:
+            return None
+        env, index = store
+        if index.is_file():
+            shutil.copy2(index, env["GIT_INDEX_FILE"])
+        added = run_bounded(
+            [
+                "git",
+                "-C",
+                str(worktree),
+                "add",
+                "-A",
+                "--",
+                ".",
+                *[f":(exclude){name}" for name in left_out_entries(worktree, scratch)],
+                *[f":(exclude,literal){path.rstrip('/')}" for path in [*cache_leftovers(worktree), *without]],
+            ],
+            env=env,
+        )
         tree = run_bounded(["git", "-C", str(worktree), "write-tree"], env=env)
     if not (added.ok and tree.ok):
         return None
@@ -335,8 +477,14 @@ SECRET_PATTERNS = [
     ("API key", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}")),
     ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
     ("bearer token", re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{16,}", re.I)),
-    ("credential assignment", re.compile(r"\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)\b"
-                                         r"[\"']?\s*[:=]\s*[\"']?[^\s\"',;]{6,}", re.I)),
+    (
+        "credential assignment",
+        re.compile(
+            r"\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)\b"
+            r"[\"']?\s*[:=]\s*[\"']?[^\s\"',;]{6,}",
+            re.I,
+        ),
+    ),
 ]
 
 
@@ -364,8 +512,17 @@ def parse_plan_steps(text):
     for m in re.finditer(r"^\s*- \[([ xX])\]\s*(.*)$", text, re.M):
         body = m.group(2)
         n = re.match(r"(\d+)\.", body)
-        steps.append({"n": int(n.group(1)) if n else len(steps) + 1, "numbered": bool(n), "done": m.group(1) != " ",
-                      "text": body, "line": m.group(0), "box": m.start(1), "end": m.end()})
+        steps.append(
+            {
+                "n": int(n.group(1)) if n else len(steps) + 1,
+                "numbered": bool(n),
+                "done": m.group(1) != " ",
+                "text": body,
+                "line": m.group(0),
+                "box": m.start(1),
+                "end": m.end(),
+            }
+        )
     return steps
 
 
@@ -379,7 +536,9 @@ EXEMPT_STEP = re.compile(
     r"|push\s+`[^`]*`"
     r"|push\s+and\s+(?:raise|open|create)\s+(?:an?\s+|the\s+)?(?:draft\s+)?(?:prs?|pull\s+requests?)"
     r"|(?:rais(?:e|es)|open|creat(?:e|es)|fil(?:e|es)|submit)\s+(?:an?\s+|the\s+|my\s+)?(?:draft\s+|ready\s+)?(?:prs?|pull\s+requests?))"
-    r"(?=\s*$|\s*[.:;,(\u2014\u2013-]|\s+(?:against|to|for|on|with|from|once|after|then|vs|and)\b)", re.I)
+    r"(?=\s*$|\s*[.:;,(\u2014\u2013-]|\s+(?:against|to|for|on|with|from|once|after|then|vs|and)\b)",
+    re.I,
+)
 # A tick that covers several steps at once: "1-5 done", "steps 2 to 4", "all done".
 CATCH_ALL_STEP = re.compile(r"^(?:\d+\s*(?:-|\u2013|\u2014|to|\.\.)\s*\d+\b|steps?\s+\d+\s*(?:-|\u2013|\u2014|to|,|and|&)\s*\d+\b|all\b[^.]*\bdone\b)", re.I)
 # The step a worker can only tick by finishing: `hw-employee finish` ticks it itself. It is exactly the line the brief
@@ -473,15 +632,23 @@ STEP_TESTS = re.compile(r"\bTests:\s*\S", re.I)
 STEP_EVIDENCE = re.compile(r"\bEvidence:\s*\S", re.I)
 
 
-RULES_HATS_MARKER = re.compile(r"^(## [^\n]*\n)<!-- hats: ([^>]*?) -->\n", re.M)
+RULES_SCOPE_LINE = r"<!-- (hats|not in): ([^>]*?) -->\n"
+RULES_SCOPE_MARKERS = re.compile(rf"^(## [^\n]*\n)((?:{RULES_SCOPE_LINE})*)", re.M)
 
 
-def profile_rules_for(hat, text):
-    """The profile's rules.md as a session of `hat` loads it: a `## ` section whose next line is
-    `<!-- hats: build qa -->` only for the hats it names, without that line; an unmarked section for every hat (T350)."""
-    sections = re.split(r"(?m)^(?=## )", text)
-    kept = [s for s in sections if (m := RULES_HATS_MARKER.match(s)) is None or hat in m.group(2).split()]
-    return RULES_HATS_MARKER.sub(r"\1", "".join(kept))
+def profile_rules_for(hat, text, repo=None):
+    """The profile's rules.md as a session of `hat` on `repo` loads it. A `## ` section may open with
+    `<!-- hats: build qa -->` (only those hats load it, T350) and `<!-- not in: api web -->` (not loaded on those
+    repositories, T539), in either order, names separated by spaces or commas; the marker lines never reach a
+    worker, and an unmarked section is for every session."""
+    kept = []
+    for section in re.split(r"(?m)^(?=## )", text):
+        marked = RULES_SCOPE_MARKERS.match(section)
+        lines = re.findall(RULES_SCOPE_LINE, marked.group(2)) if marked else []
+        scope = {key: names.replace(",", " ").split() for key, names in lines}
+        if hat in scope.get("hats", [hat]) and repo not in scope.get("not in", []):
+            kept.append(section)
+    return RULES_SCOPE_MARKERS.sub(r"\1", "".join(kept))
 
 
 def plan_section(text, title):
@@ -518,7 +685,7 @@ def plan_scenarios(text):
     body = part.group(1) if part else ""
     found = list(SCENARIO.finditer(body))
     ends = [m.start() for m in found[1:]] + [len(body)]
-    return [(m.group(1).strip(), re.split(r"^#", body[m.start():end], maxsplit=1, flags=re.M)[0]) for m, end in zip(found, ends)]
+    return [(m.group(1).strip(), re.split(r"^#", body[m.start() : end], maxsplit=1, flags=re.M)[0]) for m, end in zip(found, ends)]
 
 
 def aidlc_plan_problems(text):
@@ -567,8 +734,11 @@ def section_problems(text, titles):
 
 def unevidenced_ticks(steps):
     """A problem for each ticked step (not the finish line) that does not say where its evidence is."""
-    return [f"step {st['n']}: ticked without 'Evidence: <test name or commit>'"
-            for st in steps if st["done"] and not is_finish_step(st) and not STEP_EVIDENCE.search(st["full"])]
+    return [
+        f"step {st['n']}: ticked without 'Evidence: <test name or commit>'"
+        for st in steps
+        if st["done"] and not is_finish_step(st) and not STEP_EVIDENCE.search(st["full"])
+    ]
 
 
 ANALYST_HAT = "analyst"  # answers questions by reading and ends in a report: changes no code, lands nothing
@@ -641,19 +811,6 @@ def reader_plan_name(hat, task_id, sid):
     return f"T{task_id}-{hat}-S{sid}-plan.md"
 
 
-def handover_note(task_id, sid):
-    """Where a build hands over (T392): its note to the fresh build, in the profile beside findings drafts. Tactical,
-    so never in the repo."""
-    return PROFILE_DIR / "briefs" / f"T{task_id}-handover-S{sid}.md"
-
-
-def handed_over(conn, sid):
-    """The text of session `sid`'s `handover` event (`hw-employee handover`), or None."""
-    row = conn.execute("SELECT text FROM events WHERE kind='handover' AND text LIKE ? ORDER BY id DESC",
-                       (f"S{sid} %",)).fetchone()
-    return row[0] if row else None
-
-
 PLAN_HAT = "plan"  # writes the plan a build follows, and nothing else
 # How much of the four steps (plan, build, qa, review) a task runs: `normal` all four, `small` without the plan
 # session (its build writes the plan itself). A task with no size is from before the four steps and runs as small.
@@ -663,6 +820,23 @@ TASK_SIZES = ("normal", "small")
 def plan_approval():
     """Whether the user asked to approve each plan before its build starts (`bin/hw configure --plan-approval on`)."""
     return settings().get("plan_approval") is True
+
+
+# The standing go-aheads: what the user approved once for every task, each on unless settings.json holds false for it
+# (`bin/hw configure --auto-merge|--auto-plan-approval|--core-sync-after-merge on|off`).
+def auto_merge_on():
+    """Whether the conductor merges a task's branch into Herdwright's checkout once its review and QA are clean."""
+    return settings().get("auto_merge") is not False
+
+
+def auto_plan_approval_on():
+    """Whether `plan check <T> ok` also approves a plan that leaves no product, design or business decision open."""
+    return settings().get("auto_plan_approval") is not False
+
+
+def core_sync_after_merge_on():
+    """Whether the conductor carries the core commits of its merge to the local main (`hw-core-sync --apply`, no push)."""
+    return settings().get("core_sync_after_merge") is not False
 
 
 def task_size(conn, task_id):
@@ -676,6 +850,24 @@ def finish_event_text(sid, hat, verdict=None):
     return f"S{sid} {hat}" + (f" {verdict}" if verdict else "")
 
 
+# A blocker in a findings draft: a list item tagged `[blocker]` (as `hw-review check-draft` reads a finding), or a QA
+# report's case whose result is fail or blocked (as `hw-qa report-check` reads a case)
+BLOCKER_ITEM = re.compile(r"^\s*(?:[-*]|\d+[.)])\s*\[\s*blocker\s*\]\s*(.*)$", re.I | re.M)
+QA_CASE = re.compile(r"^###\s+\d+\.\s*(.*)$", re.M)
+QA_CASE_OPEN = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*)?Result(?:\*\*)?\s*:\s*[`*]*(?:fail|blocked)\b", re.I | re.M)
+
+
+def findings_blockers(text):
+    """The blockers of a findings draft, in file order: the first line of each, without its tag or case number."""
+    found = [(m.start(), m.group(1)) for m in BLOCKER_ITEM.finditer(text)]
+    heads = list(QA_CASE.finditer(text))
+    for head, nxt in zip(heads, heads[1:] + [None]):
+        body = re.split(r"^##\s", text[head.end() : nxt.start() if nxt else len(text)], flags=re.M)[0]
+        if QA_CASE_OPEN.search(body):
+            found.append((head.start(), head.group(1)))
+    return [line.strip() for _, line in sorted(found)]
+
+
 def finish_ran(conn, sid):
     """Whether session `sid` has run `hw-employee finish` (its `finish` event; `finish` refuses an incomplete plan)."""
     return bool(conn.execute("SELECT 1 FROM events WHERE kind='finish' AND text LIKE ?", (f"S{sid} %",)).fetchone())
@@ -686,8 +878,9 @@ def written_plans(conn, task_id):
     latest plan session that wrote it, with `finished`, the id of its `finish` event. A task has one per brief."""
     latest = {}
     for s in conn.execute("SELECT * FROM sessions WHERE task_id=? AND hat=?", (task_id, PLAN_HAT)).fetchall():
-        done = conn.execute("SELECT MAX(id) FROM events WHERE task_id=? AND kind='finish' AND text=?",
-                            (task_id, finish_event_text(s["id"], PLAN_HAT))).fetchone()[0]
+        done = conn.execute(
+            "SELECT MAX(id) FROM events WHERE task_id=? AND kind='finish' AND text=?", (task_id, finish_event_text(s["id"], PLAN_HAT))
+        ).fetchone()[0]
         if done and (s["plan"] not in latest or done > latest[s["plan"]]["finished"]):
             latest[s["plan"]] = dict(s) | {"finished": done}
     return sorted(latest.values(), key=lambda s: -s["finished"])
@@ -701,8 +894,40 @@ def plan_event_text(plan, said):
 def plan_recorded(conn, task_id, planned, kind):
     """Whether a `kind` event (`plan-check`, `plan-approve`) about the plan `planned` (a `written_plans` entry) was
     recorded after its plan session finished it."""
-    return any(r["text"].startswith(plan_event_text(planned["plan"], "")) for r in conn.execute(
-        "SELECT text FROM events WHERE task_id=? AND kind=? AND id>?", (task_id, kind, planned["finished"])))
+    return plan_record(conn, task_id, planned, kind) is not None
+
+
+def plan_record(conn, task_id, planned, kind):
+    """The latest `kind` event (ts, text) about the plan `planned` recorded after its plan session finished it, or None."""
+    return next(
+        (
+            r
+            for r in conn.execute("SELECT ts, text FROM events WHERE task_id=? AND kind=? AND id>? ORDER BY id DESC", (task_id, kind, planned["finished"]))
+            if r["text"].startswith(plan_event_text(planned["plan"], ""))
+        ),
+        None,
+    )
+
+
+def plan_records_line(conn, task_id, plan):
+    """What a build's first prompt says of its plan's recorded check and approval (T477), so it cites them instead of
+    asking: "" when no finished plan session wrote `plan` or it has no check."""
+    planned = next((s for s in written_plans(conn, task_id) if session_plan(s) == Path(plan)), None)
+    check = planned and plan_record(conn, task_id, planned, "plan-check")
+    if not check:
+        return ""
+    checked = f'checked ({check["ts"]}: "{check["text"]}")'
+    if approve := plan_record(conn, task_id, planned, "plan-approve"):
+        return (
+            f'Its plan is on record as {checked} and approved ({approve["ts"]}: "{approve["text"]}"): an AI-DLC '
+            "plan's `Status: approved on <date>` cites both. "
+        )
+    if not plan_approval():
+        return (
+            f"Its plan is on record as {checked}; plan approval is off, so it needs no approval: an AI-DLC plan's "
+            "`Status: approved on <date>` cites the check. "
+        )
+    return ""
 
 
 def build_wait_problem(conn, task_id, plan):
@@ -715,17 +940,19 @@ def build_wait_problem(conn, task_id, plan):
     plans = written_plans(conn, task_id)
     planned = next((s for s in plans if session_plan(s) == Path(plan)), None)
     if not planned:
-        return (f"no plan session has finished on T{task_id} for {Path(plan).name}: spawn one with hat={PLAN_HAT} first. "
-                f"A small task skips it (`bin/hw task set T{task_id} size=small`): its build writes the plan itself")
+        return (
+            f"no plan session has finished on T{task_id} for {Path(plan).name}: spawn one with hat={PLAN_HAT} first. "
+            f"A small task skips it (`bin/hw task set T{task_id} size=small`): its build writes the plan itself"
+        )
     which = f"T{task_id}" + (f" repo={planned['repo']}" if len(plans) > 1 else "")
+
     def recorded(kind):
         return plan_recorded(conn, task_id, planned, kind)
+
     if not recorded("plan-check"):
-        return (f"the plan {Path(plan).name} of S{planned['id']} has not been checked against the brief: read both, then "
-                f"`bin/hw plan check {which} ok`")
+        return f"the plan {Path(plan).name} of S{planned['id']} has not been checked against the brief: read both, then `bin/hw plan check {which} ok`"
     if plan_approval() and not recorded("plan-approve"):
-        return (f"plan approval is on and the user has not approved this plan: show it to them, then "
-                f"`bin/hw plan approve {which} \"<their words>\"`")
+        return f"plan approval is on and the user has not approved this plan: show it to them, then `bin/hw plan approve {which} \"<their words>\"`"
     return None
 
 
@@ -782,8 +1009,10 @@ def open_steps_problem(steps, what, skip=()):
         return None
     shown = "; ".join(f"step {s['n']}" + (" (catch-all tick)" if s["done"] else "") + ": " + step_label(s) for s in blocking[:4])
     more = f" (+{len(blocking) - 4} more)" if len(blocking) > 4 else ""
-    return (f"{what} has {len(blocking)} step(s) not ticked individually: {shown}{more}. "
-            f"Tick each as it is done; only merge/push/raise-PR steps ({AFTER_REVIEW_MARKER} or starting with that action) may stay open")
+    return (
+        f"{what} has {len(blocking)} step(s) not ticked individually: {shown}{more}. "
+        f"Tick each as it is done; only merge/push/raise-PR steps ({AFTER_REVIEW_MARKER} or starting with that action) may stay open"
+    )
 
 
 def plan_gate_problem(conn, task_id):
@@ -818,3 +1047,63 @@ def tick_step(path, step):
     text = Path(path).read_text()
     Path(path).write_text(text.replace(step["line"], step["line"].replace("[ ]", "[x]", 1), 1))
 
+
+def finish_tick_only(worktree, path):
+    """Whether the uncommitted change to `path` is only `hw-employee finish` ticking the plan's last line, as
+    `tick_step` does: finish ticks it after the build's last commit, so it is no work to keep a worktree for."""
+    head = git(worktree, "show", f"HEAD:{path}")
+    step = finish_step(parse_plan_steps(head.stdout)) if head.ok else None
+    try:
+        return bool(step) and (Path(worktree) / path).read_text() == head.stdout.replace(step["line"], step["line"].replace("[ ]", "[x]", 1), 1)
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def flock_held(path):
+    """Whether a live process holds the flock on `path` (made if it is not there)."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
+def spawn_lock_path(conn, task_id):
+    """Flocked by `bin/hw spawn` from its checks until task `task_id`'s session is recorded, so that another spawn of the
+    task is judged against that session; beside the database `conn` is open on."""
+    database = Path(conn.execute("PRAGMA database_list").fetchone()[2])
+    return database.parent.parent / ".cache" / f"spawn-T{task_id}.lock"
+
+
+def lock_holder(profile):
+    """The session that is this profile's Herdwright, as its lock file names it (None with no lock)."""
+    lock = read_json(Path(profile) / ".cache" / "hw.lock", {}) or {}
+    return lock.get("agent_session") or lock.get("claude_session") or lock.get("pid")
+
+
+def ensure_keeper(profile, command=None):
+    """Have the keeper of this profile's watcher run (`bin/hw watch --keep`), for its lock holder: `start` and every
+    hook of the holder call this. Returns True, or "replaced" when the keeper of an earlier holder was ended for it
+    (its watcher ends by itself once it sees the lock is lost). It waits only for that keeper to go."""
+    cache = Path(profile) / ".cache"
+    path, replaced = cache / "keeper.lock", False
+    if flock_held(path):
+        record = read_json(path, {})
+        if not record or record.get("holder") == lock_holder(profile):  # none written yet: one is starting
+            return True
+        with contextlib.suppress(OSError, KeyError):
+            os.kill(record["pid"], signal.SIGTERM)
+        for _ in range(40):
+            if not flock_held(path):
+                break
+            time.sleep(0.05)
+        replaced = True
+    command = command or [sys.executable, str(HW_HOME / "bin" / "hw"), "watch", "--keep"]
+    with open(cache / "watch.log", "a") as log:  # in a session of its own: it outlives the hook that starts it
+        subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    return "replaced" if replaced else True
+
+
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")

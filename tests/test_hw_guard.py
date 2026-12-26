@@ -6,7 +6,6 @@ import unittest
 from pathlib import Path
 
 import _load
-import hwlib
 
 guard = _load.load("hw-guard")
 GUARD = str(_load.HOME / "bin" / "hw-guard")
@@ -42,8 +41,8 @@ class PureTests(unittest.TestCase):
         def gate(commit):
             asked.append(commit)
             return "no review verdict"
-        lines = [f"refs/heads/x {sha} refs/heads/feat {zero}", f"(delete) {zero} refs/heads/gone {sha}",
-                 f"refs/tags/v1 {sha} refs/tags/v1 {zero}"]
+
+        lines = [f"refs/heads/x {sha} refs/heads/feat {zero}", f"(delete) {zero} refs/heads/gone {sha}", f"refs/tags/v1 {sha} refs/tags/v1 {zero}"]
         problems = guard.push_problems(lines, guard.DEFAULT_PROTECTED, lambda o, n: True, gate)
         self.assertEqual(asked, [sha])
         self.assertEqual(problems[0], "push of 'feat' refused: no review verdict")
@@ -53,11 +52,13 @@ class PureTests(unittest.TestCase):
     def test_push_problems(self):
         anc = lambda old, new: old == "a" * 40
         sha, zero = "b" * 40, guard.ZERO
-        lines = [f"refs/heads/x {sha} refs/heads/main {'a' * 40}",
-                 f"refs/heads/x {sha} refs/heads/feat {'c' * 40}",
-                 f"(delete) {zero} refs/heads/feat2 {sha}",
-                 f"refs/heads/x {sha} refs/heads/feat3 {'a' * 40}",
-                 f"refs/tags/v1 {sha} refs/tags/v1 {zero}"]
+        lines = [
+            f"refs/heads/x {sha} refs/heads/main {'a' * 40}",
+            f"refs/heads/x {sha} refs/heads/feat {'c' * 40}",
+            f"(delete) {zero} refs/heads/feat2 {sha}",
+            f"refs/heads/x {sha} refs/heads/feat3 {'a' * 40}",
+            f"refs/tags/v1 {sha} refs/tags/v1 {zero}",
+        ]
         text = "\n".join(guard.push_problems(lines, guard.DEFAULT_PROTECTED, anc))
         self.assertIn("protected branch 'main'", text)
         self.assertIn("force-push to 'feat'", text)
@@ -135,8 +136,9 @@ class HookTests(unittest.TestCase):
     def test_profile_settings_drive_branches_and_format(self):
         prof = self.r / "profile"
         (prof / "config").mkdir(parents=True)
-        (prof / "config" / "settings.json").write_text(json.dumps({"guard": {
-            "protected": ["deploy", "rel-*"], "commit_format": r"^TKT#\d+: \S", "commit_example": "TKT#1: Add it"}}))
+        (prof / "config" / "settings.json").write_text(
+            json.dumps({"guard": {"protected": ["deploy", "rel-*"], "commit_format": r"^TKT#\d+: \S", "commit_example": "TKT#1: Add it"}})
+        )
         self.install("--base", "dev", profile=str(prof))
         bad = self.commit("ABC-1 | wrong format")
         self.assertNotEqual(bad.returncode, 0)
@@ -191,15 +193,17 @@ class HookTests(unittest.TestCase):
         self.install("--ticket", "ABC-9")
         cfg = Path(git(self.wt, "config", "--get", "core.hooksPath").stdout.strip()) / "config.json"
         self.assertFalse(json.loads(cfg.read_text())["gate"])
-        again = subprocess.run([GUARD, "install", str(self.wt), "--gate"], capture_output=True, text=True,
-                               env={**os.environ, "HW_PROFILE_DIR": str(self.r / "no-profile")})
+        again = subprocess.run(
+            [GUARD, "install", str(self.wt), "--gate"], capture_output=True, text=True, env={**os.environ, "HW_PROFILE_DIR": str(self.r / "no-profile")}
+        )
         self.assertEqual(again.returncode, 2)
         self.assertIn("already pointing", again.stderr)
         self.assertTrue(json.loads(cfg.read_text())["gate"])
 
     def reinstall(self, *flags):
-        return subprocess.run([GUARD, "install", str(self.wt), *flags], capture_output=True, text=True,
-                              env={**os.environ, "HW_PROFILE_DIR": str(self.r / "no-profile")})
+        return subprocess.run(
+            [GUARD, "install", str(self.wt), *flags], capture_output=True, text=True, env={**os.environ, "HW_PROFILE_DIR": str(self.r / "no-profile")}
+        )
 
     def test_a_refused_reinstall_without_the_gate_never_turns_an_enabled_gate_off(self):
         self.install("--ticket", "ABC-9", "--gate")

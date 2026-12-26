@@ -12,6 +12,7 @@ Usage
                                            exit 0 clean or not public, 1 refused, 2 no such remote or ref
   hw-public-push hook <remote> <url>      git's pre-push hook (reads its stdin); called by hooks/pre-push and hw-guard
 """
+
 import argparse
 import sys
 from pathlib import Path
@@ -49,8 +50,10 @@ def cmd_check(a):
 
 
 def cmd_hook(a):
-    updates = [(local_sha, remote_ref, remote_sha) for _, local_sha, remote_ref, remote_sha
-               in (ln.split() for ln in sys.stdin.read().splitlines() if len(ln.split()) == 4)]
+    updates = [
+        (local_sha, remote_ref, remote_sha)
+        for _, local_sha, remote_ref, remote_sha in (ln.split() for ln in sys.stdin.read().splitlines() if len(ln.split()) == 4)
+    ]
     problems = hwpublic.push_problems(Path.cwd(), a.remote, a.url, updates)
     return report(a.remote, a.url, problems) if problems else 0
 

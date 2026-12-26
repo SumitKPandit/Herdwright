@@ -2,6 +2,7 @@
 
 Each test builds a throwaway repo with a bare remote `public` (its URL matches the profile's `guard.public_remotes`)
 and a bare remote `private` (it does not), and a profile with the deny-list. Terms are invented."""
+
 import json
 import subprocess
 import tempfile
@@ -66,6 +67,13 @@ class Check(Repo):
         sha = self.commit("Add notes", "notes.txt", "one\ntwo\nmade for ACME\n")
         self.assert_refused(self.check(), f"{sha[:9]} notes.txt:3: matches 'acme'")
 
+    def test_a_file_that_is_not_utf8_is_still_scanned(self):
+        (self.repo / "logo.bin").write_bytes(b"\x89 made for acme\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "Add a logo")
+        sha = self.git("rev-parse", "HEAD")
+        self.assert_refused(self.check(), f"{sha[:9]} logo.bin:1: matches 'acme'")
+
     def test_a_term_in_a_commit_message_is_refused(self):
         sha = self.commit("Port the repo-x helper")
         self.assert_refused(self.check(), f"{sha[:9]} message: matches 're:repo-[a-z]'")
@@ -87,8 +95,7 @@ class Check(Repo):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "Add placeholders")
         sha = self.git("rev-parse", "HEAD")[:9]
-        self.assert_refused(self.check(), f"{sha} path acme notes/.keep: matches 'acme'",
-                            f"{sha} path logo-acme.bin: matches 'acme'")
+        self.assert_refused(self.check(), f"{sha} path acme notes/.keep: matches 'acme'", f"{sha} path logo-acme.bin: matches 'acme'")
 
     def test_only_commits_the_remote_does_not_have_are_scanned(self):
         self.commit("Add notes", "notes.txt", "acme\n")

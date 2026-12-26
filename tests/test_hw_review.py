@@ -11,7 +11,7 @@ import _load
 
 review = _load.load("hw-review")
 
-KEY = "AKIA" + "ABCDEFGHIJKLMNOP"   # built in two parts so this file holds no key-shaped literal
+KEY = "AKIA" + "ABCDEFGHIJKLMNOP"  # built in two parts so this file holds no key-shaped literal
 BIG = "".join(f"+    step_{i} = compute({i})\n" for i in range(55))
 DIFF = f"""diff --git a/app/service.py b/app/service.py
 index 111..222 100644
@@ -81,8 +81,7 @@ class PrepTests(unittest.TestCase):
         self.assertEqual(self.facts["tests_changed"], ["tests/test_models.py"])
         # models.py has test_models.py; service.py and big.py have none; migrations, docs and package files are not source
         self.assertEqual(self.facts["source_without_test"], ["app/service.py", "app/big.py"])
-        self.assertEqual(review.files_without_test(review.parse_diff(DIFF.split("diff --git a/tests")[0])),
-                         ["app/service.py", "app/big.py", "app/models.py"])
+        self.assertEqual(review.files_without_test(review.parse_diff(DIFF.split("diff --git a/tests")[0])), ["app/service.py", "app/big.py", "app/models.py"])
 
     def test_debug_leftovers_use_new_file_line_numbers_and_skip_tests_and_docs(self):
         found = {(d["file"], d["line"], d["kind"]) for d in self.facts["debug_leftovers"]}
@@ -95,6 +94,31 @@ class PrepTests(unittest.TestCase):
         got = {(d["file"], d["name"]) for d in self.facts["new_dependencies"]}
         self.assertEqual(got, {("package.json", "lodash"), ("requirements.txt", "requests")})
 
+    def test_a_package_json_line_counts_as_a_dependency_only_when_its_value_is_a_version(self):
+        """T417: script names and build settings in app/package.json were reported as new dependencies."""
+        lines = [
+            '"start": "npm run build && electron .",',
+            '"productName": "Herdwright",',
+            '"output": "release"',
+            '"identity": "-"',
+            '"target": "dmg",',
+            '"electron": "^45.7.0",',
+            '"typescript": "~7.0",',
+            '"x": "1.2.3",',
+            '"y": "*",',
+            '"z": "latest",',
+            '"w": "npm:other@^1",',
+            '"v": "file:../v",',
+            '"u": "github:o/u",',
+            '"t": "git+https://h/t.git",',
+            '"s": "workspace:*",',
+            '"r": ">=2 <3",',
+            '"version": "0.1.0",',
+        ]
+        self.assertEqual(
+            [review.dep_name(line, "npm") for line in lines], [None] * 5 + ["electron", "typescript", "x", "y", "z", "w", "v", "u", "t", "s", "r", None]
+        )
+
     def test_migrations_large_functions_and_secrets_without_values(self):
         self.assertEqual(self.facts["migrations"], ["app/migrations/0007_add_col.py"])
         self.assertEqual(self.facts["large_changes"], [{"file": "app/big.py", "function": "def giant(x):", "changed": 55}])
@@ -102,9 +126,26 @@ class PrepTests(unittest.TestCase):
         self.assertNotIn(KEY, json.dumps(self.facts))
         self.assertNotIn(KEY, "\n".join(review.render_facts(self.facts)))
 
+    def test_a_line_moved_to_another_file_is_not_new(self):
+        """T449: moving code out of bin/hw flagged its old password and print lines as new; a changed line still counts."""
+        moved = (
+            f"diff --git a/bin/old.py b/bin/old.py\n--- a/bin/old.py\n+++ b/bin/old.py\n@@ -1,3 +1,0 @@\n"
+            f'-    token = "{KEY}"\n-    print(x)\n-    keep = 1\n'
+            f"diff --git a/bin/new.py b/bin/new.py\nnew file mode 100644\n--- /dev/null\n+++ b/bin/new.py\n@@ -0,0 +1,3 @@\n"
+            f'+    token = "{KEY}"\n+    print(x)\n+    print(y)\n'
+        )
+        facts = review.analyze(moved)
+        self.assertEqual(facts["secrets"], [])
+        self.assertEqual([(d["line"], d["text"]) for d in facts["debug_leftovers"]], [(3, "print(y)")])
+
     def test_clean_diff_says_none(self):
         text = "\n".join(review.render_facts(review.analyze("")))
-        for fact in ("Debug leftovers in added lines: none", "New dependencies: none", "Migrations: none", "Secret-looking added lines (values not shown): none"):
+        for fact in (
+            "Debug leftovers in added lines: none",
+            "New dependencies: none",
+            "Migrations: none",
+            "Secret-looking added lines (values not shown): none",
+        ):
             self.assertIn(fact, text)
 
     def run_main(self, *argv):
@@ -123,10 +164,19 @@ class PrepTests(unittest.TestCase):
             self.assertEqual(self.run_main("prep", "--diff", d + "/nope")[0], 2)
             self.assertEqual(self.run_main("prep")[0], 2)
             self.assertEqual(self.run_main("prep", "--dir", d)[0], 2)
-            env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", "PATH": "/usr/bin:/bin:/opt/homebrew/bin"}
+            env = {
+                "GIT_AUTHOR_NAME": "t",
+                "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t",
+                "PATH": "/usr/bin:/bin:/opt/homebrew/bin",
+            }
             repo = Path(d) / "repo"
-            for cmd in (["init", "-q", "-b", "main", str(repo)], ["-C", str(repo), "commit", "-q", "--allow-empty", "-m", "a"],
-                        ["-C", str(repo), "checkout", "-qb", "feat"]):
+            for cmd in (
+                ["init", "-q", "-b", "main", str(repo)],
+                ["-C", str(repo), "commit", "-q", "--allow-empty", "-m", "a"],
+                ["-C", str(repo), "checkout", "-qb", "feat"],
+            ):
                 subprocess.run(["git", *cmd], check=True, env=env)
             (repo / "app.py").write_text("print('x')\n")
             subprocess.run(["git", "-C", str(repo), "add", "."], check=True, env=env)
@@ -178,7 +228,10 @@ class DraftTests(unittest.TestCase):
         self.assertIn("no suggested change", "\n".join(self.problems(GOOD_DRAFT.replace("Suggest: rename to `deadline`.", "rename it."))))
         self.assertIn("no verdict", "\n".join(self.problems(GOOD_DRAFT.replace("Verdict: blockers", ""))))
         self.assertIn("2 verdict lines", "\n".join(self.problems(GOOD_DRAFT + "Verdict: clean\n")))
-        self.assertIn("must be 'clean' or 'blockers'", "\n".join(self.problems(GOOD_DRAFT.replace("blockers\n", "approve\n").replace("Verdict: blockers", "Verdict: approve"))))
+        self.assertIn(
+            "must be 'clean' or 'blockers'",
+            "\n".join(self.problems(GOOD_DRAFT.replace("blockers\n", "approve\n").replace("Verdict: blockers", "Verdict: approve"))),
+        )
 
     def test_a_location_in_a_file_without_an_extension_is_a_location(self):
         for where in ("bin/hw:120", "./Makefile:3", "bin/hw-review:251"):

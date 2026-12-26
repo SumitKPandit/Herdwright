@@ -11,13 +11,15 @@ The fake herdr runs the wrapper once per thing that happens to the agent, named 
 The script is the JSON file $FAKE_AGENT_SCRIPT: {"<agent name>" or "*": {"start": {...}, "swallow": [n, ..],
 "turns": [[act, ..], ..]}}.
   start     {"dialog": "<text>"}: the CLI opens on a dialog and is `blocked` until keys ending in `enter` are pressed
+            {"screen": [line, ..]}: what the CLI shows at its start, as a resumed conversation does
+            {"exit": "<text>"}: the CLI is ready, then prints this and quits (seen once its pane's processes are asked for)
   swallow   prompt numbers (1 = the first) that stay unsent in the input box until `enter` is pressed
   turns     the acts of the turn each prompt starts, in order; a prompt past the last turn ends at once
 
 Acts, one key each:
   {"say": text}                       print text
   {"block": KIND, "text": text}       print a `HW:<KIND>` block (QUESTION, DONE, BLOCKED, WAITING)
-  {"status": line}                    append a line to the status file named in the first prompt
+  {"report": [args]}                  run `hw-employee report` with them; a refused report fails the agent (no result kept)
   {"plan": [step, ..]}                write the plan file the first prompt names, else the brief's: those steps, then the finish line;
                                       with "test_first": true, as a plan session writes it (the two test sections, tests on each step)
   {"tick": n | "all"}                 tick step n, or every step but the finish line; a step that names its tests is ticked with its evidence
@@ -29,6 +31,7 @@ Acts, one key each:
   {"exit": true}                      the CLI quits: the pane stays, the agent is gone
 Results of git and run acts are kept in the agent's `results` for the test to read.
 """
+
 import json
 import os
 import re
@@ -52,7 +55,10 @@ def main(launch):
         with store.locked() as state:
             agent = state["panes"][pane_id]["agent"]
             agent["launch"] = launch
-            dialog = (script_for(agent).get("start") or {}).get("dialog")
+            start = script_for(agent).get("start") or {}
+            agent["screen"] += start.get("screen", [])
+            agent["exits"] = start.get("exit")
+            dialog = start.get("dialog")
             if dialog:
                 agent["dialog"] = dialog
                 agent["screen"] += dialog.splitlines()
@@ -115,9 +121,13 @@ def facts_from(prompt):
 
     def first(test):
         return next((p for p in paths if test(p)), None)
-    return {"status_file": first(lambda p: p.endswith(".log")), "rules": first(lambda p: p.endswith("-rules.md")),
-            "brief": first(lambda p: "/briefs/" in p and p.endswith(".md") and not p.endswith("-plan.md")),
-            "plan": first(lambda p: p.endswith("-plan.md")), "home": home.group(1) if home else None}
+
+    return {
+        "rules": first(lambda p: p.endswith("-rules.md")),
+        "brief": first(lambda p: "/briefs/" in p and p.endswith(".md") and not p.endswith("-plan.md")),
+        "plan": first(lambda p: p.endswith("-plan.md")),
+        "home": home.group(1) if home else None,
+    }
 
 
 def keys(pane_id, pressed):
@@ -128,8 +138,8 @@ def keys(pane_id, pressed):
         unsent = None
         if agent["dialog"] and enter:
             closed = agent["dialog"].splitlines()  # an answered dialog leaves the screen, as it does in the real CLI
-            if agent["screen"][-len(closed):] == closed:
-                del agent["screen"][-len(closed):]
+            if agent["screen"][-len(closed) :] == closed:
+                del agent["screen"][-len(closed) :]
             agent["dialog"] = None
             store.set_status(agent, "working" if agent["turn"] else "idle")
             resume = bool(agent["turn"])
@@ -196,8 +206,10 @@ def plan_file(facts):
     return Path(m.group(1))
 
 
-TEST_SECTIONS = ("## Existing behaviour to protect\nNone: the repository has no tests for this code\n\n"
-                 "## New tests\nNone: the repository has no tests for this code\n\n## Steps\n")
+TEST_SECTIONS = (
+    "## Existing behaviour to protect\nNone: the repository has no tests for this code\n\n"
+    "## New tests\nNone: the repository has no tests for this code\n\n## Steps\n"
+)
 
 
 def perform(act, pane_id, cwd, facts):
@@ -206,10 +218,7 @@ def perform(act, pane_id, cwd, facts):
         return {"print": act["say"].splitlines()}
     if "block" in act:
         return {"print": [f"HW:{act['block']}", *act.get("text", "").splitlines()]}
-    if "status" in act:
-        with open(facts["status_file"], "a") as f:
-            f.write(act["status"] + "\n")
-    elif "plan" in act:
+    if "plan" in act:
         tests = " Tests: none." if act.get("test_first") else ""
         steps = [f"- [ ] {n}. {step} — done when it is done.{tests} ~5m" for n, step in enumerate(act["plan"], 1)]
         path = plan_file(facts)
@@ -227,16 +236,21 @@ def perform(act, pane_id, cwd, facts):
         target = Path(cwd) / act["write"]
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(act.get("text", ""))
-    elif "git" in act or "run" in act:
-        home = Path(facts["home"]) if facts.get("home") else None
-        fill = {"bin": str(home / "bin") if home else "", "profile": os.environ.get("HW_PROFILE_DIR", "")}
-        cmd = ["git", *act["git"]] if "git" in act else [a.format(**fill) for a in act["run"]]
+    elif "git" in act or "run" in act or "report" in act:
+        # a resumed conversation still knows its Herdwright home; the fake's facts come from its first prompt alone
+        home = Path(facts.get("home") or Path(__file__).resolve().parents[2])
+        fill = {"bin": str(home / "bin"), "profile": os.environ.get("HW_PROFILE_DIR", "")}
+        report = [f"{fill['bin']}/hw-employee", "report", *act.get("report", [])]
+        cmd = ["git", *act["git"]] if "git" in act else report if "report" in act else [a.format(**fill) for a in act["run"]]
         with store.locked() as state:  # herdr knows what runs in the pane: the CLI, whose child the command is
             state["panes"][pane_id]["foreground"] = [os.getpid()]
         r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
         with store.locked() as state:
             if pane_id in state["panes"]:
                 state["panes"][pane_id]["foreground"] = []
-        return {"print": (r.stdout + r.stderr).splitlines(),
-                "result": {"cmd": cmd, "rc": r.returncode, "out": r.stdout + r.stderr}}
+        if "report" in act:  # a refused report must fail the test, not leave the screen's block to stand in for it
+            if r.returncode:
+                raise RuntimeError(f"report refused: {r.stdout}{r.stderr}")
+            return {}
+        return {"print": (r.stdout + r.stderr).splitlines(), "result": {"cmd": cmd, "rc": r.returncode, "out": r.stdout + r.stderr}}
     return {}

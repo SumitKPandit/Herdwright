@@ -78,8 +78,10 @@ class CheckTests(unittest.TestCase):
         self.assertIn("section '## Existing behaviour to protect' is empty", self.problems(template))
 
     def test_every_step_names_its_tests_but_the_pr_step_and_the_finish_line(self):
-        self.assertEqual(self.problems(TEST_FIRST.replace(" Tests: test_greets_by_name.", "")),
-                         "step 2: names no tests ('Tests: <names>', or 'Tests: none' where the repository has none)")
+        self.assertEqual(
+            self.problems(TEST_FIRST.replace(" Tests: test_greets_by_name.", "")),
+            "step 2: names no tests ('Tests: <names>', or 'Tests: none' where the repository has none)",
+        )
 
     def test_a_repository_without_tests_says_so(self):
         text = TEST_FIRST
@@ -89,8 +91,9 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(plan.hwlib.plan_check_problems(text), [])
 
     def test_a_tick_says_where_its_evidence_is(self):
-        self.assertEqual(self.problems(TEST_FIRST.replace(" Evidence: test_hello_returns_a_string", "")),
-                         "step 1: ticked without 'Evidence: <test name or commit>'")
+        self.assertEqual(
+            self.problems(TEST_FIRST.replace(" Evidence: test_hello_returns_a_string", "")), "step 1: ticked without 'Evidence: <test name or commit>'"
+        )
 
     def test_a_plan_check_holds_what_lint_holds(self):
         bare = TEST_FIRST.replace("\n  Done when: the new test passes. Tests: test_greets_by_name. (~20 min)", " Tests: test_greets_by_name.")
@@ -154,10 +157,11 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(hwlib.estimate_minutes(text), minutes, text)  # the brief asks for "a rough time", no "~"
         self.assertIsNone(hwlib.estimate_minutes("x in v2 hosts"))
         for text, minutes in (  # another time earlier in the step is not its estimate
-                ("3. Doorbell: an unanswered ask >30 min becomes an event (fake clock) (~45 min) — done when tested", 45),
-                ("3. Producer: refresh every 15 min in a background thread. Done when: in place (~30 min)", 30),
-                ("4. Cache for 24 h, then refetch. Done when: tested (~45 min)", 45),
-                ("5. Retry after 10 min. Done when: tested (20 min)", 20)):
+            ("3. Doorbell: an unanswered ask >30 min becomes an event (fake clock) (~45 min) — done when tested", 45),
+            ("3. Producer: refresh every 15 min in a background thread. Done when: in place (~30 min)", 30),
+            ("4. Cache for 24 h, then refetch. Done when: tested (~45 min)", 45),
+            ("5. Retry after 10 min. Done when: tested (20 min)", 20),
+        ):
             self.assertEqual(hwlib.estimate_minutes(text), minutes, text)
 
     def test_lint_clean_and_multiline_step(self):
@@ -174,8 +178,9 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(hwlib.plan_lint([]), ["no checklist steps found ('- [ ] 1. ...')"])
 
     def test_lint_accepts_the_briefs_fixed_finish_line_as_the_last_step(self):
-        line = next(l.strip().strip("`") for l in (_load.HOME / "templates" / "brief.md").read_text().split("`")
-                    if l.startswith("- [ ] Run hw-employee finish"))  # the line the brief template prescribes
+        line = next(
+            l.strip().strip("`") for l in (_load.HOME / "templates" / "brief.md").read_text().split("`") if l.startswith("- [ ] Run hw-employee finish")
+        )  # the line the brief template prescribes
         self.assertEqual(hwlib.plan_lint(plan.parse(f"- [ ] 1. a. Done when: x (~5 min)\n{line}\n")), [])
         self.assertEqual(hwlib.plan_lint(plan.parse(f"- [x] 1. a. Done when: x (~5 min)\n{line.replace('[ ]', '[x]')}\n")), [])
         # anywhere but last it is an ordinary step, and so is any other wording
@@ -329,16 +334,18 @@ class TickTests(unittest.TestCase):
     def test_tick_marks_the_named_steps_and_nothing_else(self):
         r = self.tick("2", "3", "--evidence", "test_build  in\ntests/test_lib.py")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        expected = (TICKABLE.replace("- [ ] 2. Build lib", "- [x] 2. Build lib Evidence: test_build in tests/test_lib.py")
-                    .replace("- [ ] 3. Report. Done when: sent (~20 min)",
-                             "- [x] 3. Report. Done when: sent (~20 min) Evidence: test_build in tests/test_lib.py"))
+        expected = TICKABLE.replace("- [ ] 2. Build lib", "- [x] 2. Build lib Evidence: test_build in tests/test_lib.py").replace(
+            "- [ ] 3. Report. Done when: sent (~20 min)", "- [x] 3. Report. Done when: sent (~20 min) Evidence: test_build in tests/test_lib.py"
+        )
         self.assertEqual(self.plan.read_text(), expected)
         self.assertIn("ticked step 2, step 3", r.stdout)
 
     def test_tick_addresses_an_unnumbered_step_by_position(self):
-        self.plan.write_text("- [x] Plan it. Done when: written (~5 min) Evidence: this file\n"
-                             "- [ ] Build it. Done when: green (~10 min)\n"
-                             "- [ ] Run hw-employee finish and report (HW:DONE)\n")
+        self.plan.write_text(
+            "- [x] Plan it. Done when: written (~5 min) Evidence: this file\n"
+            "- [ ] Build it. Done when: green (~10 min)\n"
+            "- [ ] Run hw-employee finish and report (HW:DONE)\n"
+        )
         r = self.tick("2", "--evidence", "commit abc123")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("- [x] Build it. Done when: green (~10 min) Evidence: commit abc123\n", self.plan.read_text())
@@ -364,8 +371,7 @@ class TickTests(unittest.TestCase):
 
     def test_tick_prefers_a_step_numbered_so_over_a_position(self):
         # a plan numbered by hand around an unnumbered line: "2" is the step that says "2.", not the second line
-        text = ("- [x] 1. Build. Done when: y (~5 min) Evidence: a\n- [x] Run hw-employee finish and report (HW:DONE)\n"
-                "- [ ] 2. Fix. Done when: z (~5 min)\n")
+        text = "- [x] 1. Build. Done when: y (~5 min) Evidence: a\n- [x] Run hw-employee finish and report (HW:DONE)\n- [ ] 2. Fix. Done when: z (~5 min)\n"
         self.plan.write_text(text)
         r = self.tick("2", "--evidence", "b")
         self.assertIn("ticked step 2", r.stdout)
@@ -394,8 +400,12 @@ class TickTests(unittest.TestCase):
         self.plan.chmod(0o640)
         r = self.tick("3", "--evidence", "x")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(self.plan.read_bytes(), TICKABLE.replace("- [ ] 3. Report. Done when: sent (~20 min)",
-                         "- [x] 3. Report. Done when: sent (~20 min) Evidence: x").replace("\n", "\r\n").encode())
+        self.assertEqual(
+            self.plan.read_bytes(),
+            TICKABLE.replace("- [ ] 3. Report. Done when: sent (~20 min)", "- [x] 3. Report. Done when: sent (~20 min) Evidence: x")
+            .replace("\n", "\r\n")
+            .encode(),
+        )
         self.assertEqual(self.plan.stat().st_mode & 0o777, 0o640)
         self.assertEqual(sorted(p.name for p in Path(self.dir.name).iterdir()), ["T1-x-plan.md"])  # no temp file left
 

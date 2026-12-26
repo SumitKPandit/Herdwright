@@ -1,8 +1,9 @@
 """A hat's `deny` policy (templates/hats/<hat>/capabilities.json). The decision lives here; the hook script
 bin/hw-deny only feeds it a tool call. It runs as a PreToolUse command hook in a per-session settings file
-(`claude --settings`) or from an OpenCode V2 plugin (`opencode_plugin`); git itself is guarded by bin/hw-guard, which spawn installs in the worktree.
+(`claude --settings`) or from an OpenCode V2 plugin (each agent's adapter writes its own); git itself is guarded by bin/hw-guard, which spawn installs in the worktree.
 """
-import json
+
+import fnmatch
 import os
 import re
 import subprocess
@@ -14,16 +15,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hwgates  # noqa: E402
 import hwlib  # noqa: E402
+import hwgitrules  # noqa: E402
 import hwshell  # noqa: E402
 from hwshell import unresolved  # noqa: E402
 
-# Tool names are compared in lower case. Claude Code: Edit, Write, NotebookEdit, MultiEdit, Bash, Agent, Task. OpenCode V2
-# (`ctx.tool.list()` on v2.2.7): edit and write (`path`), patch (`patchText`), shell (`command`, `workdir`), subagent.
+# Tool names are compared in lower case. Claude Code: Edit, Write, NotebookEdit, MultiEdit, Bash, Monitor, Agent, Task.
+# OpenCode V2 (`ctx.tool.list()` on v2.2.7): edit and write (`path`), patch (`patchText`), shell (`command`, `workdir`), subagent.
 EDIT_TOOLS = {"edit", "write", "notebookedit", "multiedit", "patch"}
 PATH_KEYS = ("file_path", "path", "notebook_path")
 # OpenCode's patch names its files in marker lines of `patchText` (opencode.ai/docs/tools, read 2026-11-11)
 PATCH_FILE = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.M)
-SHELL_TOOLS = {"bash", "shell"}
+SHELL_TOOLS = {"bash", "monitor", "shell"}  # a Monitor call on a WebSocket has no `command`: nothing to check
 SUBAGENT_TOOLS = {"agent", "task", "subagent"}
 # The shell command spawn asks a new OpenCode worker to run: every hat denies it, so a call that comes back denied with
 # this reason proves the guard is live in that worker's server (a plugin that fails to load blocks nothing).
@@ -36,11 +38,38 @@ WRAPPERS = ("builtin", "command", "exec", "nohup", "time", "nice")
 LOOK_THROUGH = set(hwshell.WRAPPERS) | {"find", "script"}  # run the command that follows
 # The two git commands that make a repo for a hat that does not edit, in its scratch folder (`git_problem`):
 # `git clone <from> <to>` and `git init [<folder>]`. No option here takes the next word or names a program
-# (hwshell.ReadForm): `--depth=1`, not `--depth 1`.
-GIT_MAKES = {"clone": hwshell.ReadForm({"-q", "--quiet", "-v", "--verbose", "--progress", "-l", "--local", "--no-local",
-                                        "--no-hardlinks", "-n", "--no-checkout", "--bare", "--single-branch",
-                                        "--no-single-branch", "--no-tags"}, {"--depth", "--branch", "--origin"}, positionals=2),
-             "init": hwshell.ReadForm({"-q", "--quiet", "--bare"}, {"--initial-branch"}, positionals=1)}
+# (hwgitrules.ReadForm): `--depth=1`, not `--depth 1`.
+GIT_MAKES = {
+    "clone": hwgitrules.ReadForm(
+        {
+            "-q",
+            "--quiet",
+            "-v",
+            "--verbose",
+            "--progress",
+            "-l",
+            "--local",
+            "--no-local",
+            "--no-hardlinks",
+            "-n",
+            "--no-checkout",
+            "--bare",
+            "--single-branch",
+            "--no-single-branch",
+            "--no-tags",
+        },
+        {"--depth", "--branch", "--origin"},
+        positionals=2,
+    ),
+    "init": hwgitrules.ReadForm({"-q", "--quiet", "--bare"}, {"--initial-branch"}, positionals=1),
+}
+SWITCH = ".herdwright-allow-failed-guard"  # in the home folder: the user's way past a failed guard (bin/hw-guard-check)
+SWITCH_BEGINS = ".herdwright-allow"  # a word that holds this names it
+SWITCH_REFUSAL = (
+    f"`{SWITCH}` is the user's own way past a guard that fails: no session creates, changes or reads it, and no command "
+    f"line names it, by a pattern that matches it either"
+)
+MERGE_REFUSAL = "`gh pr merge` is refused in every session: the user merges pull requests"
 SCRATCH = "its scratch folder (a folder under the temp directory, outside the worktree and the profile)"
 
 
@@ -72,16 +101,15 @@ PATH_PLACEHOLDERS = {"{report}": "HW_REPORT", "{evidence}": "HW_EVIDENCE", "{pla
 
 def path_matches(p, pattern, worktree, profile):
     """Whether the resolved path `p` matches `pattern`: one beginning `profile/` is relative to the profile folder, any
-    other to the worktree. `{session}` in a pattern is this session's id (HW_SESSION); `{report}` and `{evidence}`
-    are the paths spawn gave an analyst (PATH_PLACEHOLDERS), and a pattern naming one that is unset matches nothing."""
-    pattern = pattern.replace("{session}", os.environ.get("HW_SESSION", "-"))
+    other to the worktree. `{report}` and `{evidence}`
+    in a pattern are the paths spawn gave an analyst (PATH_PLACEHOLDERS), and a pattern naming one that is unset matches nothing."""
     for placeholder, name in PATH_PLACEHOLDERS.items():
         if placeholder in pattern:
             value = os.environ.get(name, "").strip("/")
             if not value or any(c in value for c in "*?") or ".." in value.split("/"):  # a glob or `..` would widen it
                 return False
             pattern = pattern.replace(placeholder, value)
-    base, rel_pattern = (Path(profile), pattern[len("profile/"):]) if pattern.startswith("profile/") else (Path(worktree), pattern)
+    base, rel_pattern = (Path(profile), pattern[len("profile/") :]) if pattern.startswith("profile/") else (Path(worktree), pattern)
     base = Path(os.path.realpath(base))
     if hwshell.case_blind(base):  # the disk takes `WT` and `wt` for one folder: so does the guard
         p, base, rel_pattern = hwshell.one_case(p), hwshell.one_case(base), rel_pattern.lower()
@@ -117,9 +145,12 @@ def holds_profile(repo, profile, cwd):
 def same_repo(place, worktree):
     """True when the folder `place` belongs to the repo the worktree belongs to (its main checkout, another worktree
     of it): a ref written there is written in the repo this hat does not change."""
+
     def common(folder):
-        return subprocess.run(["git", "-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                              capture_output=True, text=True).stdout.strip()
+        return subprocess.run(
+            ["git", "-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True
+        ).stdout.strip()
+
     return os.path.isdir(place) and common(place) != "" and os.path.realpath(common(place)) == os.path.realpath(common(worktree))
 
 
@@ -127,10 +158,10 @@ def leaves_the_clone(sub, args):
     """Why `git <sub> <args>` in a scratch clone writes outside it though it names no path there, or None: `config`
     on another file than the clone's own (the user's `~/.gitconfig`, the system's, one named by `--file`), and
     `apply --unsafe-paths`, which writes where the patch says."""
-    if sub == "config" and (option := next((a for a in args if hwshell.abbreviates(a, ("--global", "--system", "--file"))
-                                            or re.fullmatch(r"-[A-Za-z]*f.*", a)), None)):
-        return (f"`{option}` sets configuration outside the clone's own (the user's git identity is theirs): write "
-                f"`git -C <clone> config user.email <x>`")
+    if sub == "config" and (
+        option := next((a for a in args if hwshell.abbreviates(a, ("--global", "--system", "--file")) or re.fullmatch(r"-[A-Za-z]*f.*", a)), None)
+    ):
+        return f"`{option}` sets configuration outside the clone's own (the user's git identity is theirs): write `git -C <clone> config user.email <x>`"
     if sub == "apply" and (option := next((a for a in args if hwshell.abbreviates(a, ("--unsafe-paths",))), None)):
         return f"with `{option}` it writes where the patch says, outside the clone too"
     return None
@@ -144,7 +175,7 @@ def scratch_roots():
 
 def git_problem(words, cwd, worktree, profile, moved, made):
     """Reason to deny the `git ...` command `words` to a hat that does not edit, or None. Wherever it runs, git only
-    reads: a known read (hwshell.GIT_READS, the allow list the coordinator's guard uses), each word written out. One
+    reads: a known read (hwgitrules.GIT_READS, the allow list the coordinator's guard uses), each word written out. One
     opening, the hat's scratch folder (`scratch_roots`, outside the worktree, its repo and the checkout that holds the
     profile): `git clone` and `git init` whose target lies there, and any git command in a repo there, when the folder
     after `-C` and every path it names lie there too, it names no program for git to run, and it is no `push` and no
@@ -153,42 +184,50 @@ def git_problem(words, cwd, worktree, profile, moved, made):
     clone` or `git init` earlier on the line (`made`, which this function adds to): which repo a folder the line
     itself makes leads to, `same_repo` cannot ask. Where the guard cannot be sure in which directory the shell
     stands (`cwd` is None: hwshell.Standing) no git command runs."""
-    sub, args, place = hwshell.git_command(words, cwd)
+    sub, args, place = hwgitrules.git_command(words, cwd)
     sub_text = f"`git {sub}`" if sub else "`git`"
     if cwd is None:
-        return (f"{sub_text} cannot be checked: it stands after a `cd` the guard does not follow, so it cannot tell where "
-                f"git runs. It follows only `cd <folder that is there> && ...` at the head of the line, up to the first "
-                f"`;`, `||` or new line: write `cd <folder> && git ...`, or run git as a command line of its own with "
-                f"`git -C <folder>`")
+        return (
+            f"{sub_text} cannot be checked: it stands after a `cd` the guard does not follow, so it cannot tell where "
+            f"git runs. It follows only `cd <folder that is there> && ...` at the head of the line, up to the first "
+            f"`;`, `||` or new line: write `cd <folder> && git ...`, or run git as a command line of its own with "
+            f"`git -C <folder>`"
+        )
     if expanded := next((w for w in words[1:] if unresolved(w)), None):
         return f"{sub_text} cannot be checked: the shell expands `{expanded}`, so the guard cannot tell what git is given. Write it out"
-    read_problem = hwshell.git_read_problem(words)
+    read_problem = hwgitrules.git_read_problem(words)
     if read_problem is None:
         return None
     own = scratch_folder()
-    only = (f"this hat does not change the repo, so its git only reads, each command in its strict form. The one opening "
-            f"is {f'its scratch folder ({own})' if own else SCRATCH}: `git clone <worktree> <scratch folder>/<name>`, "
-            f"then `git -C <scratch folder>/<name> ...` with every path inside it")
+    only = (
+        f"this hat does not change the repo, so its git only reads, each command in its strict form. The one opening "
+        f"is {f'its scratch folder ({own})' if own else SCRATCH}: `git clone <worktree> <scratch folder>/<name>`, "
+        f"then `git -C <scratch folder>/<name> ...` with every path inside it"
+    )
     names = [a for a in args if not a.startswith("-")]
-    if problem := hwshell.git_global_problem(words)[0]:
+    if problem := hwgitrules.git_global_problem(words)[0]:
         return f"{sub_text} is denied: it is no read ({read_problem}), and {problem}; {only}"
     if sub in GIT_MAKES:
         if problem := GIT_MAKES[sub].problem(args) or (sub == "clone" and len(names) != 2 and "write `git clone <from> <to>`"):
             return f"{sub_text} is denied: {problem}; {only}"
         paths = names[-1:] or [place]  # where the new repo goes; `git init` alone makes it where git stands
     elif sub == "push" or (sub in ("fetch", "pull") and len(names) > 1):
-        return (f"{sub_text} is denied: {'it writes' if sub == 'push' else 'with a refspec it can write'} another repo "
-                f"than the one it runs in, the one behind the worktree too; {only}")
-    elif problem := hwshell.git_runs_a_program(sub, args):
+        return (
+            f"{sub_text} is denied: {'it writes' if sub == 'push' else 'with a refspec it can write'} another repo "
+            f"than the one it runs in, the one behind the worktree too; {only}"
+        )
+    elif problem := hwgitrules.git_runs_a_program(sub, args):
         return f"{sub_text} is denied: {problem}, which the guard does not follow; {only}"
     elif problem := leaves_the_clone(sub, args):
         return f"{sub_text} is denied: {problem}; {only}"
     else:
-        paths = [place, *hwshell.git_named_paths(args)]
+        paths = [place, *hwgitrules.git_named_paths(args)]
     for path in paths:
         if hwshell.walks_through(path, place, moved):
-            return (f"{sub_text} cannot be checked: {path} passes through a path an earlier command of this line moves, "
-                    f"copies or links. Run it as a command line of its own")
+            return (
+                f"{sub_text} cannot be checked: {path} passes through a path an earlier command of this line moves, "
+                f"copies or links. Run it as a command line of its own"
+            )
         there = os.path.join(place, os.path.expanduser(path))
         if not hwshell.inside(there, scratch_roots(), "/") or denied_path(there, ["**", "profile/**"], worktree, profile, "/"):
             return f"{sub_text} is denied: it is no read ({read_problem}) and names {path}, outside the scratch folder; {only}"
@@ -197,9 +236,11 @@ def git_problem(words, cwd, worktree, profile, moved, made):
     elif holds_profile(place, profile, "/") or same_repo(place, worktree):
         return f"{sub_text} is denied: it is no read ({read_problem}) and runs in the worktree's repo or the profile's; {only}"
     elif not os.path.isdir(place) and not hwshell.inside(place, made, "/"):
-        return (f"{sub_text} is denied: it is no read ({read_problem}) and {place} is not there yet, so the guard cannot "
-                f"tell which repo git would find there when the line runs. Make the repo with `git clone` or `git init`, "
-                f"or run this as a command line of its own; {only}")
+        return (
+            f"{sub_text} is denied: it is no read ({read_problem}) and {place} is not there yet, so the guard cannot "
+            f"tell which repo git would find there when the line runs. Make the repo with `git clone` or `git init`, "
+            f"or run this as a command line of its own; {only}"
+        )
     return None
 
 
@@ -207,9 +248,60 @@ def command_denied(words, prefixes):
     """The denied prefix a simple command starts with (the program is compared by basename), or None."""
     for prefix in prefixes:
         want = prefix.split()
-        if len(words) >= len(want) and Path(words[0]).name == want[0] and words[1:len(want)] == want[1:]:
+        if len(words) >= len(want) and Path(words[0]).name == want[0] and words[1 : len(want)] == want[1:]:
             return prefix
     return None
+
+
+def inner_line(words):
+    """The command line a shell's `-c`, or `eval`, runs in the simple command `words` (its program first), else ""."""
+    name = Path(words[0]).name if words else ""
+    if name not in hwshell.SHELLS:
+        return " ".join(words[1:]) if name == "eval" else ""
+    flag = next((i for i, w in enumerate(words) if i and re.fullmatch(r"-\w*c\w*", w)), None)
+    return words[flag + 1] if flag is not None and flag + 1 < len(words) else ""
+
+
+def spells_switch(text):
+    """Whether `text` holds SWITCH's name written out, its quotes, backslashes and line joins aside. A command line is
+    asked before any reader takes it apart, so what a reader makes of it cannot matter."""
+    return SWITCH_BEGINS in re.sub(r"\\\n|\$(?=['\"])|[\"'\\]", "", text.lower())
+
+
+def names_switch(word):
+    """Whether `word`, or a path or option value in it, names SWITCH: written out, begun and left to a variable
+    (`.herdw$X`), or as a pattern the shell may match it with. A name with no `.h` before its variable is not seen."""
+    if spells_switch(str(word)):
+        return True
+    for part in re.split(r"[\s/=:,;'\"()<>|&]|^-\w+", str(word).lower()):
+        pattern = re.sub(r"(\$[\w{(]|[`{]).*", "*", part, flags=re.S)
+        if pattern.startswith("." if getattr(word, "glob", False) else ".h") and fnmatch.fnmatchcase(SWITCH, pattern):
+            return True
+    return False
+
+
+def switch_problem(cmds):
+    """SWITCH_REFUSAL when a word of the commands `cmds` (hwshell.scoped_commands) names SWITCH, else None."""
+    return SWITCH_REFUSAL if any(names_switch(w) for words, _ in cmds for w in words) else None
+
+
+def after_subcommand(words, name):
+    """The words after the subcommand `name` when only flags and their values stand before it in `words`, else None.
+    As `gh` reads them, `--flag` and `-f` may take the next word, `--flag=x` and `-fx` do not."""
+    for i, word in enumerate(words):
+        if word == name:
+            return words[i + 1 :]
+        if not word.startswith("-") and not (i and re.fullmatch(r"--[^=]+|-[^-]", words[i - 1])):
+            return None
+    return None
+
+
+def merge_problem(words):
+    """MERGE_REFUSAL when the simple command `words` (its program first) is `gh pr merge`, else None."""
+    if Path(words[0]).name != "gh":
+        return None
+    pr = after_subcommand(words[1:], "pr")
+    return MERGE_REFUSAL if pr and after_subcommand(pr, "merge") is not None else None
 
 
 def identity_tampering(words):
@@ -220,7 +312,9 @@ def identity_tampering(words):
     names = "/".join(IDENTITY_VARS)
     named = lambda w: any(w == v or w.startswith(v + "=") for v in IDENTITY_VARS)
     mentions = lambda w: any(v in w for v in IDENTITY_VARS)
-    unnamed = lambda w: re.search(r"[$`{]", w.split("=", 1)[0])  # a variable name the shell expands: `$V=x`, `HW_{SESSION,HAT}` (the tokenizer splits it at the comma)
+    unnamed = lambda w: re.search(
+        r"[$`{]", w.split("=", 1)[0]
+    )  # a variable name the shell expands: `$V=x`, `HW_{SESSION,HAT}` (the tokenizer splits it at the comma)
     assignment = lambda w: re.fullmatch(r"\w+=.*", w)
     flat = [x for w in words for x in w.split()]  # `env -S 'hw-employee finish --as-hw'` is one word
     if "finish" in flat and any(len(w) >= 3 and "--as-hw".startswith(w.split("=")[0]) for w in flat):  # argparse accepts `--as`
@@ -235,9 +329,11 @@ def identity_tampering(words):
         return None
     name = Path(words[0]).name
     args = list(takewhile(lambda w: w.startswith("-") or "=" in w, words[1:])) if name == "env" else words[1:]  # env: up to its command
-    if name in ENV_SETTERS and (any(mentions(w) or unnamed(w) for w in args) or (name == "env" and any(mentions(w) for w in words[1:]))
-                                or (name in ("unset", "env") and any(unresolved(w) and (name == "unset" or re.search(r"-u|--unset", prev))
-                                                                      for prev, w in zip(words, words[1:])))):
+    if name in ENV_SETTERS and (
+        any(mentions(w) or unnamed(w) for w in args)
+        or (name == "env" and any(mentions(w) for w in words[1:]))
+        or (name in ("unset", "env") and any(unresolved(w) and (name == "unset" or re.search(r"-u|--unset", prev)) for prev, w in zip(words, words[1:])))
+    ):
         return f"`{name}` on {names} (or on a name the shell expands) is denied: they tell Herdwright which session this is"
     if name == "env" and any(w in ("-", "--ignore-environment") or re.fullmatch(r"-[A-Za-z]*i[A-Za-z]*", w) for w in words[1:]):
         return "`env -i` is denied: it clears the variables that tell Herdwright which session this is"
@@ -245,13 +341,8 @@ def identity_tampering(words):
         for i, w in enumerate(words[1:], 1):
             if Path(w).name in ENV_SETTERS | hwshell.SHELLS | {"eval"} and (problem := identity_tampering(words[i:])):
                 return problem
-    if name in hwshell.SHELLS:
-        flag = next((i for i, w in enumerate(words) if i and re.fullmatch(r"-\w*c\w*", w)), None)
-        inner = words[flag + 1] if flag is not None and flag + 1 < len(words) else ""
-    else:
-        inner = " ".join(words[1:]) if name == "eval" else ""
     try:
-        return next((p for sub, _ in hwshell.scoped_commands(hwshell.loose_tokens(inner)) if (p := identity_tampering(sub))), None)
+        return next((p for sub, _ in hwshell.scoped_commands(hwshell.loose_tokens(inner_line(words))) if (p := identity_tampering(sub))), None)
     except ValueError:  # an unclosed quote: shell_problem decides what a line that cannot be read means for the hat
         return None
 
@@ -260,15 +351,21 @@ def shell_problem(cmd, manifest, worktree, profile, cwd):
     """Reason to deny the shell command `cmd` to the hat `manifest` describes, or None. A hat that may not edit is
     held to the grammar the guards read (hwshell.GRAMMAR) and refused the rest. A hat that edits writes shell the
     grammar refuses all day (loops, arrays, here-documents), so its line is read as far as it can be (loose_tokens),
-    and one that cannot be read at all (an unclosed quote) passes."""
+    and only one that cannot be read at all (an unclosed quote) is refused."""
+    if spells_switch(cmd):
+        return SWITCH_REFUSAL
     read_only = "**" in manifest["deny"]["edit"]  # a hat that may not edit at all may not commit either
     try:
         cmds = hwshell.scoped_commands(hwshell.tokens(cmd) if read_only else hwshell.loose_tokens(cmd))
-        return commands_problem(cmds, manifest, worktree, profile, cwd, read_only)
+        return switch_problem(cmds) or commands_problem(cmds, manifest, worktree, profile, cwd, read_only)
     except hwshell.Unparsed as e:
-        return (f"this command line is denied to a hat that does not edit: it cannot be checked. Refused here: {e}. The "
-                f"guard reads only plain command lines: {hwshell.GRAMMAR}. A longer check goes in a script file "
-                f"outside the worktree") if read_only else None
+        if not read_only:
+            return f"this command line cannot be read ({e}), so it is denied: write it plainly, or put it in a script file"
+        return (
+            f"this command line is denied to a hat that does not edit: it cannot be checked. Refused here: {e}. The "
+            f"guard reads only plain command lines: {hwshell.GRAMMAR}. A longer check goes in a script file "
+            f"outside the worktree"
+        )
 
 
 def commands_problem(cmds, manifest, worktree, profile, cwd, read_only):
@@ -287,12 +384,14 @@ def commands_problem(cmds, manifest, worktree, profile, cwd, read_only):
 
     def write_problem(targets, cwd):
         for t in targets:
-            if unresolved(t) or (cwd is None and not (Path(os.path.expanduser(t)).is_absolute())):
-                return (f"writing {t} cannot be checked (the shell expands it, or the directory is unknown: a `cd` is "
-                        f"followed only as `cd <folder that is there> && ...` at the head of the line): use a literal absolute path")
+            # a target the shell expands can only be a denied path for a hat that denies some
+            if (patterns and unresolved(t)) or (cwd is None and not (Path(os.path.expanduser(t)).is_absolute())):
+                return (
+                    f"writing {t} cannot be checked (the shell expands it, or the directory is unknown: a `cd` is "
+                    f"followed only as `cd <folder that is there> && ...` at the head of the line): use a literal absolute path"
+                )
             if hwshell.walks_through(t, cwd, moved, at=False):
-                return (f"writing {t} cannot be checked (it passes through a path an earlier command of this line "
-                        f"changes): run it as a command line of its own")
+                return f"writing {t} cannot be checked (it passes through a path an earlier command of this line changes): run it as a command line of its own"
             if pattern := denied_path(t, patterns, worktree, profile, cwd, exceptions):
                 return f"writing {t} is denied to this hat ({pattern})"
         return None
@@ -309,8 +408,9 @@ def commands_problem(cmds, manifest, worktree, profile, cwd, read_only):
             git_variable = git_variable or hwshell.guarded_variable(words, hwshell.NAMES_GIT)
             sets_home = sets_home or bool(hwshell.guarded_variable(words, hwshell.NAMES_HOME))
             if sets_home and (tilde := next((w for w in [*words, *redirects] if w.startswith("~")), None)):
-                return (f"`{tilde}` cannot be checked: this command line sets `HOME`, so the shell resolves `~` elsewhere "
-                        f"than the guard does. Write the path out")
+                return (
+                    f"`{tilde}` cannot be checked: this command line sets `HOME`, so the shell resolves `~` elsewhere than the guard does. Write the path out"
+                )
         if any(re.fullmatch(r"CDPATH=.*", w) for w in takewhile(hwshell.ASSIGNMENT.fullmatch, words)):
             cwd = standing.dirs[scope] = None  # `CDPATH=x cd y` may land anywhere
         words = hwshell.command_words(words)  # a compound command's opener or a wrapper leaves the next word the command
@@ -319,10 +419,12 @@ def commands_problem(cmds, manifest, worktree, profile, cwd, read_only):
         standing.after(words, scope, then)
         if not words or Path(words[0]).name in hwshell.CD_COMMANDS:
             continue  # a `cd`, or only an opener (`do`, `then`) before the next `;`
+        if problem := merge_problem(words):
+            return problem
         if prefix := command_denied(words, deny["commands"]):
             return f"`{prefix}` is denied to this hat: anything outward goes to Herdwright as a draft"
         if prefix := command_denied(words, deny.get("gated", [])):
-            if reason := hwgates.gate_reason(worktree):
+            if reason := hwgates.gate_reason(worktree, pr=True):
                 return f"`{prefix}` waits for a clean review and qa of this branch: {reason}"
         if problem := write_problem(([] if read_only else hwshell.redirect_targets(words)) + hwshell.write_targets(words), cwd):
             return problem
@@ -341,9 +443,11 @@ def commands_problem(cmds, manifest, worktree, profile, cwd, read_only):
                     if problem := commands_problem([(ran, scope)], manifest, worktree, profile, cwd, True):
                         return problem
         if git_variable and runs_git:
-            return (f"this command line sets `{git_variable}` and runs git: git would follow the variable, into the "
-                    f"worktree too, so the guard cannot tell where it acts. Use git's own options (`git -C <dir>`), or "
-                    f"put the commands in a script file outside the worktree")
+            return (
+                f"this command line sets `{git_variable}` and runs git: git would follow the variable, into the "
+                f"worktree too, so the guard cannot tell where it acts. Use git's own options (`git -C <dir>`), or "
+                f"put the commands in a script file outside the worktree"
+            )
         moved |= hwshell.changed_paths(words, cwd)
     return None
 
@@ -382,6 +486,8 @@ def _decide(payload, manifest, worktree, profile):
     cwd = payload.get("cwd") or os.getcwd()
     if tool in EDIT_TOOLS:
         paths = edit_paths(inp)
+        if any(map(names_switch, paths)):
+            return SWITCH_REFUSAL
         if not paths:
             return "an edit that names no file cannot be checked, so it is denied" if "**" in manifest["deny"]["edit"] else None
         for path in paths:
@@ -409,91 +515,3 @@ def hook_command(hw_home):
 
 def stop_command(hw_home):
     return f"{Path(hw_home) / 'bin' / 'hw-employee'} stop-guard"
-
-
-def claude_settings(hw_home, deny_tools=()):
-    """Contents of the per-session `claude --settings` file (additive to the project's own settings). `deny_tools` are the
-    tool names a hat session may not call (`worker.deny_tools` in the profile's config/settings.json), e.g. a connector's
-    write tools: only Herdwright, with the user present, posts."""
-    return {"permissions": {"deny": list(deny_tools)},
-            "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook_command(hw_home), "timeout": 10}]}],
-                      "Stop": [{"hooks": [{"type": "command", "command": stop_command(hw_home), "timeout": 10}]}]}}
-
-
-def opencode_plugin(directory, hw_home, env, deny_tools=()):
-    """A per-session OpenCode config directory (the worker's server runs with OPENCODE_CONFIG_DIR pointing at it) whose
-    V2 plugin runs bin/hw-deny before every tool call and throws its reason when the call is denied; a throw stops the
-    call. `env` (HW_HAT, HW_SESSION, HW_WORKTREE, HW_PROFILE_DIR, HW_SCRATCH when the session has one) is written into
-    the plugin, so the policy does not depend on how the server was started; `deny_tools` are tool names no worker may
-    call (see `claude_settings`).
-    The same check runs when the server starts a shell for any other caller (its `session.shell` and `/api/shell`
-    routes pass no tool hook but do pass the shell hook), and the server's password is taken out of every shell's
-    environment. Not stopped, and said so in docs/reference.md: a worker that reads the password from the process list and
-    uses the server's terminal route (`/api/pty` passes no hook), starts a server of its own, or runs a script.
-    A shell tool call passes both hooks, so hw-deny runs twice for it: the second run is what checks the routes.
-    A hw-deny that cannot run denies. OpenCode has no hook that can refuse a turn end, so there is no stop-guard here;
-    a finish that was skipped still shows up as `done:` without a recorded finish. V1 is not supported: a V1 server
-    ignores this file, and spawn's canary then refuses the worker."""
-    plugin = Path(directory) / "plugins" / "hw-deny" / "index.js"
-    plugin.parent.mkdir(parents=True, exist_ok=True)
-    plugin.write_text(f"""import {{ Plugin }} from "@opencode/plugin";
-import {{ spawnSync }} from "node:child_process";
-
-const ENV = {json.dumps(dict(env))};
-const DENY_TOOLS = {json.dumps(list(deny_tools))};
-
-export default Plugin.define({{
-  id: "hw.deny",
-  async setup(ctx) {{
-    const check = (tool, input) => {{
-      const res = spawnSync({json.dumps(hook_command(hw_home))}, [], {{
-        input: JSON.stringify({{ tool_name: tool, tool_input: input, cwd: ctx.location.directory }}),
-        encoding: "utf-8",
-        env: {{ ...process.env, ...ENV }},
-      }});
-      if (res.status !== 0) throw new Error((res.stderr || res.stdout || "hw-deny could not run").trim());
-    }};
-    await ctx.tool.hook("execute.before", (event) => {{
-      if (DENY_TOOLS.includes(event.tool)) throw new Error(`hw-deny: the tool ${{event.tool}} is denied to a worker`);
-      check(event.tool, event.input);
-    }});
-    await ctx.shell.hook("create.before", (event) => {{
-      delete event.env.OPENCODE_PASSWORD;
-      check("shell", {{ command: event.command, workdir: event.cwd }});
-    }});
-  }},
-}});
-""")
-    return Path(directory)
-
-
-def coordinator_plugin(directory, hw_home, env):
-    """The coordinator's OpenCode config directory gets a V2 plugin that runs bin/hw-pretool before every tool call,
-    with the call's session id, and throws its reason when the call is denied. hw-pretool acts only on the session
-    holding the profile lock (and on its canary), so the plugin is inert anywhere else. `env` (HW_PROFILE_DIR) is
-    written into the plugin. A hw-pretool that cannot run denies: `bin/hw coordinator` proved it ran once (the
-    canary), so a later failure is a broken install, not a call to wave through."""
-    plugin = Path(directory) / "plugins" / "hw-pretool" / "index.js"
-    plugin.parent.mkdir(parents=True, exist_ok=True)
-    plugin.write_text(f"""import {{ Plugin }} from "@opencode/plugin";
-import {{ spawnSync }} from "node:child_process";
-
-const ENV = {json.dumps(dict(env))};
-
-export default Plugin.define({{
-  id: "hw.pretool",
-  async setup(ctx) {{
-    await ctx.tool.hook("execute.before", (event) => {{
-      const res = spawnSync({json.dumps(str(Path(hw_home) / "bin" / "hw-pretool"))}, [], {{
-        input: JSON.stringify({{ tool_name: event.tool, tool_input: event.input, cwd: ctx.location.directory, session_id: event.sessionID }}),
-        encoding: "utf-8",
-        env: {{ ...process.env, ...ENV }},
-      }});
-      if (res.status !== 0) throw new Error((res.stderr || "hw-pretool could not run").trim());
-      const decision = res.stdout.trim() ? JSON.parse(res.stdout).hookSpecificOutput : null;
-      if (decision && decision.permissionDecision === "deny") throw new Error(decision.permissionDecisionReason);
-    }});
-  }},
-}});
-""")
-    return Path(directory)

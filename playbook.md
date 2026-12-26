@@ -11,8 +11,8 @@ Anything a script or hook can enforce is code, not a line here.
   `perl -e 'alarm 60; exec @ARGV' …`.
 - **Core and profile changes go in separate commits**, so `bin/hw-core-sync` can carry core-only commits to `main`.
   Stage by path and commit twice when a change spans both.
-- **Sleep (macOS):** a working Claude session holds `caffeinate -i`. Lid-close, Sleep or a flat battery still pauses
-  everything and in-flight API calls may fail: after a wake run `check-workers` and nudge workers that stopped on an error.
+- **Sleep (macOS):** the watcher holds the computer awake (`caffeinate -i`) while a worker session runs: start no `caffeinate`
+  yourself. Lid-close, Sleep or a flat battery still pauses everything and in-flight API calls may fail: after a wake run `check-workers` and nudge workers that stopped on an error.
 - **Usage limits are shared.** Herdwright and every worker (and sub-agent) draw on the same Claude plan, so a limit pauses all of
   them until it resets. Size parallel waves to the plan, tell the user when a limit pauses work, and after a reset check
   that each worker actually resumed.
@@ -42,4 +42,4 @@ Anything a script or hook can enforce is code, not a line here.
   `gh pr view --json reviews`. No raw REST calls. Relay the user's OK to post with
   `bin/hw relay-post` (their words verbatim plus the exact action).
 - **Review and QA of gated work go to their own sessions** (`spawn … hat=review|qa`); a session that changed the code gives no
-  verdict. Verdicts are about the code outside `profile/`, so a later profile-only commit keeps them. Never turn the gate off to publish.
+  verdict. Verdicts are about the code outside `profile/` and the plan files under `ai-workspace/changes/`, so a later commit of only those keeps them. Never turn the gate off to publish.

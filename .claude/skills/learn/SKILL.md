@@ -45,7 +45,6 @@ code cannot decide.
    (`bin/hw start` shows it; the pre-commit hook fails when it is passed). When a
    lesson would push past it, prune or merge older entries, or move the detail into a skill or a
    `knowledge/` file that is loaded only when needed, leaving a one-line pointer behind.
-   `bin/hw tidy` lists what could go; show the user its items and `bin/hw tidy apply` only the ones they name; rewrite a stale item by hand.
 6. **Prune.** If a file passes ~200 lines or mixes topics, split it and update
    `profile/knowledge/README.md`.
 

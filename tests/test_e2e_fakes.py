@@ -2,17 +2,22 @@
 server answers, without `bin/hw`.
 These pin the behaviour the end-to-end tests in test_e2e_loop.py stand on, and the parts of the fakes they do not use
 yet (a prompt left unsent in the input box, an agent CLI that quits)."""
+
+import ast
 import base64
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 from _e2e import FAKES, HOME, LoopCase, World, clean_env, free_port
 
@@ -34,8 +39,9 @@ class FakeCase(unittest.TestCase):
         self.w.script(default=script)
         ws = self.result("workspace", "create", "--cwd", str(self.w.root), "--label", "a task", "--no-focus", "--env", "HW_HAT=build")
         self.pane = ws["root_pane"]["pane_id"]
-        self.started = self.herdr("agent", "start", name, "--kind", "claude", "--pane", self.pane, "--timeout", "60000",
-                                  "--", "-n", name, "--model", "some-model")
+        self.started = self.herdr(
+            "agent", "start", name, "--kind", "claude", "--pane", self.pane, "--timeout", "60000", "--", "-n", name, "--model", "some-model"
+        )
         return ws
 
     def status(self, name="worker"):
@@ -130,6 +136,7 @@ class Agent(FakeCase):
 
 class OpenCode(FakeCase):
     """The fake OpenCode: its server in a pane (`herdr pane run`), then its TUI on a session of that server."""
+
     SERVER_KEY = "fake"  # the fake server's OPENCODE_PASSWORD
 
     def serve(self, plugin=None):
@@ -138,16 +145,31 @@ class OpenCode(FakeCase):
         if plugin:
             (config / "plugins" / "guard").mkdir(parents=True)
             (config / "plugins" / "guard" / "index.js").write_text(plugin)
-        ws = self.result("workspace", "create", "--cwd", str(self.w.root), "--label", "a task", "--no-focus",
-                         "--env", f"OPENCODE_CONFIG_DIR={config}", "--env", f"OPENCODE_PASSWORD={self.SERVER_KEY}")
+        ws = self.result(
+            "workspace",
+            "create",
+            "--cwd",
+            str(self.w.root),
+            "--label",
+            "a task",
+            "--no-focus",
+            "--env",
+            f"OPENCODE_CONFIG_DIR={config}",
+            "--env",
+            f"OPENCODE_PASSWORD={self.SERVER_KEY}",
+        )
         self.pane, self.port = ws["root_pane"]["pane_id"], free_port()
         self.result("pane", "run", self.pane, f"opencode serve --hostname 127.0.0.1 --port {self.port} > /dev/null 2>&1 &")
         return ws
 
     def api(self, method, path, body=None, key=SERVER_KEY):
         basic = base64.b64encode(f"opencode:{key}".encode()).decode()
-        request = urllib.request.Request(f"http://127.0.0.1:{self.port}/api{path}", method=method, data=json.dumps(body or {}).encode(),
-                                         headers={"authorization": f"Basic {basic}", "content-type": "application/json"})
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api{path}",
+            method=method,
+            data=json.dumps(body or {}).encode(),
+            headers={"authorization": f"Basic {basic}", "content-type": "application/json"},
+        )
         with urllib.request.urlopen(request, timeout=20) as r:
             return json.loads(r.read())["data"]
 
@@ -159,7 +181,9 @@ class OpenCode(FakeCase):
 
     def shell_call(self, session, command="some-command 1f"):
         """Ask the session for one shell call, as the canary does; returns the call's state."""
-        admitted = self.api("POST", f"/session/{session}/prompt", {"text": f"Call the shell tool exactly once with exactly this command: {command}\nThen stop."})
+        admitted = self.api(
+            "POST", f"/session/{session}/prompt", {"text": f"Call the shell tool exactly once with exactly this command: {command}\nThen stop."}
+        )
         self.assertTrue(admitted["id"].startswith("msg_"))
         self.api("POST", f"/experimental/session/{session}/wait")
         idle, reply, user = self.api("GET", f"/session/{session}/message")  # newest first, as OpenCode v2.2.7 lists them
@@ -177,12 +201,25 @@ class OpenCode(FakeCase):
         self.result("workspace", "close", ws["workspace"]["workspace_id"])
         self.w.wait_for("the server to end", lambda: subprocess.run(["/bin/ps", "-p", str(pid)], capture_output=True).returncode)
 
+    def test_the_end_of_a_test_leaves_no_server_of_its_world_running(self):
+        """A worker's server is a job of its pane, in a session of its own: it ended itself up to 0.2 s after its world
+        was removed, so a request it was still handling (and the agent turn that request started) wrote the fake
+        herdr's state back into the removed folder: `Directory not empty` at cleanup on a busy machine (T394).
+        `doCleanups` is what the end of a test does."""
+        self.serve()
+        self.session()
+        self.assertEqual(len(self.w.processes()), 1)  # the server
+        self.doCleanups()
+        self.assertEqual(self.w.processes(), [])
+
     def test_a_shell_call_passes_a_v2_plugin_and_no_other_file(self):
         guard = self.w.root / "guard.sh"
         guard.write_text("#!/bin/sh\necho \"denied by $WHO: $(cat)\" >&2\nexit 2\n")
         guard.chmod(0o755)
-        v2 = (f'import {{ Plugin }} from "@opencode/plugin";\nconst ENV = {{"WHO": "the guard"}};\n'
-              f'export default Plugin.define({{ id: "g", async setup(ctx) {{ spawnSync({json.dumps(str(guard))}, []) }} }});\n')
+        v2 = (
+            f'import {{ Plugin }} from "@opencode/plugin";\nconst ENV = {{"WHO": "the guard"}};\n'
+            f'export default Plugin.define({{ id: "g", async setup(ctx) {{ spawnSync({json.dumps(str(guard))}, []) }} }});\n'
+        )
         self.serve(plugin=v2)
         state = self.shell_call(self.session())
         self.assertEqual((state["status"], state["input"]), ("error", {"command": "some-command 1f"}))
@@ -197,19 +234,50 @@ class OpenCode(FakeCase):
         self.serve()
         session = self.session()
         self.w.script(default={"turns": [[{"say": "On it.\nTwo lines."}, {"block": "QUESTION", "text": "1. Red or blue?"}]]})
-        started = self.herdr("agent", "start", "worker", "--kind", "opencode", "--pane", self.pane, "--timeout", "60000",
-                             "--", "--server", f"http://127.0.0.1:{self.port}", "--auto", "--session", session)
+        started = self.herdr(
+            "agent",
+            "start",
+            "worker",
+            "--kind",
+            "opencode",
+            "--pane",
+            self.pane,
+            "--timeout",
+            "60000",
+            "--",
+            "--server",
+            f"http://127.0.0.1:{self.port}",
+            "--auto",
+            "--session",
+            session,
+        )
         self.assertEqual(started.returncode, 0, started.stderr)
         self.assertEqual(self.result("pane", "get", self.pane)["pane"]["agent_session"]["value"], session)  # herdr knows the session
         self.api("POST", f"/session/{session}/prompt", {"text": "Do the thing\nnow"})
         self.assertEqual(self.w.agent("worker")["prompts"], ["Do the thing\nnow"])
         self.assertEqual(self.status(), "done")  # how herdr reports OpenCode after a turn
         screen = self.herdr("agent", "read", "worker", "--source", "recent-unwrapped", "--lines", "150").stdout
-        self.assertIn("  ┃  Do the thing\n  ┃  now\n     On it.\n     Two lines.\n     HW:QUESTION\n     1. Red or blue?\n\n"
-                      "     Build · Fake Model · 0.1s · 20.0 tok/s\n\n  ┃\n", screen)
+        self.assertIn(
+            "  ┃  Do the thing\n  ┃  now\n     On it.\n     Two lines.\n     HW:QUESTION\n     1. Red or blue?\n\n"
+            "     Build · Fake Model · 0.1s · 20.0 tok/s\n\n  ┃\n",
+            screen,
+        )
         self.assertTrue(screen.rstrip().endswith("ctrl+p commands"))
         self.assertEqual(self.herdr("agent", "prompt", "worker", "Again").returncode, 0)  # typed in: a turn from `done`
         self.assertEqual(len(self.w.agent("worker")["prompts"]), 2)
+
+
+class Git(FakeCase):
+    def test_git_in_the_world_runs_its_maintenance_in_the_foreground(self):
+        """A detached `git maintenance run --auto` outlived the command that started it and wrote into the world's
+        repo while the test removed it: `Directory not empty` at cleanup on a busy machine (T394, QA S1519)."""
+        trace = self.w.root / "trace"
+        env = self.w.env() | {"GIT_TRACE": str(trace)}  # unlike GIT_CONFIG_*, git passes it to the receiving side too
+        for line in ("git commit -q --allow-empty -m x", "git push -q origin HEAD:refs/heads/other"):
+            subprocess.run(line, shell=True, cwd=self.w.repo, env=env, check=True, capture_output=True)
+        runs = [l for l in trace.read_text().splitlines() if "maintenance run" in l]
+        self.assertTrue(runs)
+        self.assertEqual([l for l in runs if "--detach" in l], [])
 
 
 class Gh(FakeCase):
@@ -238,8 +306,10 @@ class RunHw(unittest.TestCase):
 
         def run(text):
             program.write_text(f"def main(argv):\n    print({text!r}, *argv)\n")
-            return subprocess.run([sys.executable, str(root / "tests" / "fakes" / "run_hw.py"), "now"],
-                                  env=clean_env(root / "home"), capture_output=True, text=True, check=True).stdout
+            return subprocess.run(
+                [sys.executable, str(root / "tests" / "fakes" / "run_hw.py"), "now"], env=clean_env(root / "home"), capture_output=True, text=True, check=True
+            ).stdout
+
         self.assertEqual(run("first"), "first now\n")
         self.assertEqual(run("the second"), "the second now\n")
 
@@ -250,15 +320,89 @@ class RunHw(unittest.TestCase):
         self.assertEqual(written, [])
 
 
+class Waits(FakeCase):
+    """How the end-to-end tests wait: a limit only catches a hang, so it counts time without progress."""
+
+    def test_looks_that_keep_coming_are_not_a_hang(self):
+        looks, over = self.w.herdr / "looks", threading.Event()
+
+        def look():
+            while not over.wait(0.3):
+                with looks.open("a") as f:
+                    f.write(".")
+
+        looking = threading.Thread(target=look)
+        looking.start()
+        self.addCleanup(looking.join)
+        self.addCleanup(over.set)
+        self.w.watch_state_changes(10, timeout=1.5)  # 3 s for all ten, never 1.5 s without one
+
+    def test_a_process_listing_that_fails_is_not_read_as_nothing_left(self):
+        ps = self.w.root / "failing" / "ps"
+        ps.parent.mkdir()
+        ps.write_text("#!/bin/sh\nexit 1\n")
+        ps.chmod(0o755)
+        with patch.dict(os.environ, {"PATH": str(ps.parent)}), self.assertRaises(subprocess.CalledProcessError):
+            self.w.processes()
+
+    def test_the_end_of_a_test_leaves_no_process_of_its_world_running(self):
+        """A detached process (the watcher's daily closed-work check, a keeper still starting) wrote the fake herdr's
+        state into the world while the test removed it: `Directory not empty` at cleanup (T549)."""
+        stray = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], env=self.w.env(), start_new_session=True)
+        try:
+            self.w.wait_for("the process to carry the world's folder", self.w.processes)
+            self.doCleanups()  # what the end of a test does
+            self.assertEqual(self.w.processes(), [])
+        finally:
+            stray.kill()
+            stray.wait()
+
+    def test_no_end_to_end_wait_sets_a_limit_of_its_own(self):
+        limit_from = {"wait_for": 3, "watch_state_changes": 3, "watch_once": 1, "communicate": 2}  # positional arguments
+        own = []
+        for path in sorted((HOME / "tests").glob("test_e2e_*.py")):
+            tree = ast.parse(path.read_text())
+            above = "test_looks_that_keep_coming_are_not_a_hang"  # the one test about a limit
+            exempt = {node for f in ast.walk(tree) if getattr(f, "name", "") == above for node in ast.walk(f)}
+            for call in ast.walk(tree):
+                name = getattr(getattr(call, "func", None), "attr", "")
+                if name in limit_from and call not in exempt:
+                    if len(call.args) >= limit_from[name] or any(k.arg == "timeout" for k in call.keywords):
+                        own.append(f"{path.name}:{call.lineno} {name}")
+        self.assertEqual(own, [])
+
+
 class Watcher(LoopCase):
     """In the fake world the long-lived watcher `start` arms looks often, so tests that wait for its looks wait little."""
+
     RUNTIME = "opencode"
 
-    def test_the_watcher_start_arms_looks_at_least_twice_within_a_second(self):
+    def test_the_watcher_start_arms_looks_sooner_than_the_users_interval(self):
         self.w.daemon = True
         self.w.start()
         self.w.watch_state_changes(1)  # its first look
-        self.w.watch_state_changes(2, timeout=1)
+        gaps = []
+        for _ in range(5):
+            began = time.monotonic()
+            self.w.watch_state_changes(1)
+            gaps.append(time.monotonic() - began)
+        self.assertLess(min(gaps), 1.5)  # the smallest: a busy machine delays some looks, the user's 3 s delays all
+
+    def test_a_watcher_that_reports_nothing_fails_the_wait_within_the_limit(self):
+        real = self.w.hw
+        self.w.hw = lambda *args, **kw: real(*args, **kw | {"timeout": 1})  # the limit, short for this test
+        with self.assertRaisesRegex(AssertionError, "the watcher reported nothing"):
+            self.w.watch_once()  # no worker: it has nothing to say and never returns
+
+    def test_a_watcher_the_test_stops_leaves_no_herdr_call_of_its_own_running(self):
+        """`watch_ticks` stopped its watcher mid-tick on a busy machine and the watcher's `herdr pane get` ran on,
+        orphaned, writing the fake herdr's state into the world while the test removed it: `Directory not empty` at
+        cleanup (T409). Here every herdr call takes a second, so the stop lands in one."""
+        (self.w.herdr / "herdr-slow").write_text("1")
+        watcher = self.w.watcher()
+        self.w.wait_for("a herdr call of the watcher", lambda: self.w.processes("fakes/bin/herdr"))
+        self.w.stop(watcher)
+        self.assertEqual(self.w.processes("fakes/bin/herdr"), [])
 
 
 if __name__ == "__main__":

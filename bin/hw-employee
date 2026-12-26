@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""hw-employee — what a hat session (build, review, qa) uses: its skills and `finish` (no model).
+"""hw-employee — what a hat session (build, review, qa) uses: its skills, `report` and `finish` (no model).
 
 Usage
   hw-employee skill list|show <name> [--hat H]   print a skill (the hat's, then the shared ones; the hat defaults to $HW_HAT;
       in an AI-DLC worktree, $HW_WORKTREE, the lifecycle skills the hat follows there)
   hw-employee hats                               the hats and the problems, if any, in their manifests
+  hw-employee report needs-decision "<question>"... | blocked "<what you need>" | waiting "<what you wait on>" |
+                     done "<summary>" --pr <url|none> --qa "<what you verified and how>"
+                          --follow-ups "<what is left|none>" --learnings "<facts about the repo|none>"
+      save what this session reports, for Herdwright's watcher to act on; a report it cannot use is refused with the
+      reason. A session reports only for itself (known from its herdr pane).
   hw-employee finish [--verdict clean|blockers] [--draft FILE] [--remove-untracked] [--as-hw --session S<id>]
       end the session before HW:DONE: ticks the plan's last step, stores the verdict of a review/qa with the code it
       is about (`blockers` needs the findings --draft) and records the draft for whoever fixes. Refuses an incomplete
-      plan, a missing verdict, a review/qa that changed the code, a second finish. A hat session finishes only itself (known
+      plan, a missing verdict, a review/qa that changed the code, a second finish, and a build after a verdict of
+      blockers while one of them (S<session>#<n>) is not named in a ticked plan step with evidence. A hat session finishes only itself (known
       from its herdr pane); `--as-hw --session S<id>` is Herdwright's own shell finishing a stuck worker, refused in a hat session.
       --remove-untracked: a plan or analyst session in a worktree of its own first removes what appeared untracked there
       since it started (a tool's output folder), only when that alone restores the worktree as the session found it.
@@ -16,19 +22,17 @@ Usage
       the user's answers to this session's questions that it has not read yet, marked read: for a session that asked
       and carried on with other steps (an answer left unread is prompted to it once it is idle). --task: the answers
       to questions earlier sessions on this task asked, so a new session does not ask them again (none marked read)
-  hw-employee handover
-      a build whose context reached the hand-over level (the watcher says so) records its hand-over: its note
-      (profile/briefs/T<task>-handover-S<session>.md, written first) gains the list of uncommitted files and a fresh
-      build is started on the worktree once this turn ends with HW:WAITING. Refused without a note or for another hat
   hw-employee stop-guard
-      the worker's Stop hook (spawn renders it into the session's settings): blocks the end of a turn that reported `done:` in
-      its status file without having run `finish`; reads the hook JSON on stdin; prints {"decision":"block",...}
+      the worker's Stop hook (spawn renders it into the session's settings): blocks the end of a turn that reported `done`
+      without having run `finish`; reads the hook JSON on stdin; prints {"decision":"block",...}
 
 Exit codes: 0 ok · 1 refused (the reason is printed) · 2 usage or unknown hat
 """
+
 import argparse
 import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -66,16 +70,16 @@ def cmd_finish(args):
     print("\n".join(emp.finish(session, verdict=args.verdict, draft=args.draft, remove_untracked=args.remove_untracked)))
 
 
+def cmd_report(args):
+    with emp.database() as conn:
+        emp.report(conn, emp.target_session(conn), args.kind, args.text, args.pr, args.qa, args.follow_ups, args.learnings)
+    print(f"saved: {args.kind}")
+
+
 def cmd_answers(args):
     with emp.database() as conn:
         session = emp.target_session(conn)
     print("\n".join(emp.answers(session, task=args.task)))
-
-
-def cmd_handover(args):
-    with emp.database() as conn:
-        session = emp.target_session(conn)
-    print("\n".join(emp.handover(session)))
 
 
 def cmd_stop_guard(args):
@@ -108,7 +112,13 @@ def build_parser():
     s.add_argument("--hat")
     add("hats", cmd_hats)
     add("stop-guard", cmd_stop_guard)
-    add("handover", cmd_handover)
+    s = add("report", cmd_report)
+    s.add_argument("kind")
+    s.add_argument("text", nargs="*")
+    s.add_argument("--pr")
+    s.add_argument("--qa")
+    s.add_argument("--follow-ups")
+    s.add_argument("--learnings")
     s = add("answers", cmd_answers)
     s.add_argument("--task", action="store_true")
     s = add("finish", cmd_finish)
@@ -129,6 +139,9 @@ def main(argv=None):
         return 1
     except emp.HatError as e:
         print(f"hw-employee: {e}", file=sys.stderr)
+        return 2
+    except sqlite3.DatabaseError as e:  # missing, damaged or locked: one plain line, as bin/hw gives
+        print(f"hw-employee: {emp.hwlib.database_failure(e, emp.hwlib.DB_PATH)}", file=sys.stderr)
         return 2
 
 

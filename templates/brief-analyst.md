@@ -34,4 +34,4 @@
 - <FILL: what the report must answer>
 - The report is written with a "Not established" section, the worktree is as you found it, and `hw-employee finish`
   passes. Nothing is committed.
-- Finish with an HW:DONE block naming the report.
+- Finish with HW:DONE naming the report.

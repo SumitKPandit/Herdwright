@@ -2,7 +2,7 @@
   "scripts": ["hw-pr", "hw-review", "hw-checks", "hw-employee"],
   "skills": ["review-maintainability", "code-rules", "completion-evidence", "helpers", "finish"],
   "deny": {"edit": ["**", "profile/**"], "commands": ["gh pr review", "gh pr comment"],
-           "except": ["profile/briefs/*-plan.md", "profile/briefs/*-findings.md", "profile/.cache/status/{session}.log"]},
+           "except": ["profile/briefs/*-plan.md", "profile/briefs/*-findings.md"]},
   "subagents": "read-only",
   "kind": "review"
 }

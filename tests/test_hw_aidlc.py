@@ -1,6 +1,7 @@
 """AI-DLC repos: where the five lifecycle skills are installed, each hat names them in place of Herdwright's
 overlapping ones, the plan is the change folder's plan in the worktree, and the worker's rules carry the layer that
 keeps Herdwright's contract. Elsewhere nothing changes. herdr is stubbed; git is real, in a throwaway repo and profile."""
+
 import contextlib
 import io
 import os
@@ -75,6 +76,7 @@ def run(*argv, **env):
 
 class AidlcCase(assign.AssignCase):
     """A normal task on a throwaway repo, with a user-level skills folder of its own (empty until a test installs)."""
+
     size, hw, first_prompt = assign.FourStepTests.size, assign.FourStepTests.hw, assign.FourStepTests.first_prompt
 
     def setUp(self):
@@ -100,8 +102,7 @@ class AidlcCase(assign.AssignCase):
 class DetectionTests(AidlcCase):
     def test_a_repo_with_the_five_skills_installed_at_user_level_is_aidlc(self):
         install(self.user_skills)
-        self.assertEqual(hwlib.aidlc_skills(self.worktree),
-                         {n: self.user_skills / n / "SKILL.md" for n in hwlib.AIDLC_SKILLS})
+        self.assertEqual(hwlib.aidlc_skills(self.worktree), {n: self.user_skills / n / "SKILL.md" for n in hwlib.AIDLC_SKILLS})
         install(self.worktree / ".claude" / "skills")  # both: the user-level copy is the one used
         self.assertEqual(hwlib.aidlc_skills(self.worktree)["plan-change"], self.user_skills / "plan-change" / "SKILL.md")
 
@@ -134,8 +135,9 @@ class SkillTests(AidlcCase):
         self.size("small")  # a build that writes its plan itself: the first prompt names the skills
         self.aidlc()
         self.spawn("build")
-        self.assertIn("Skills load when they apply (`hw-employee skill show <name>`): implement-change, maintain-context, "
-                      "raise-pr, finish. ", self.first_prompt())
+        self.assertIn(
+            "Skills load when they apply (`hw-employee skill show <name>`): implement-change, maintain-context, raise-pr, finish. ", self.first_prompt()
+        )
 
     def test_skill_show_in_an_aidlc_worktree_prints_the_found_copy(self):
         install(self.user_skills)
@@ -211,8 +213,10 @@ class PlanShapeTests(unittest.TestCase):
         plan = AIDLC_PLAN.format(size="full")
         cases = {
             "no scenario": (re.sub(r"Scenario:.*?Fails today because there is no check\.\n", "", plan, flags=re.S), "no scenario"),
-            "no test": (plan.replace("  Test: tests/test_guard.py test_a_guest_is_refused. Fails today because there is no check.\n", ""),
-                        "scenario 'a guest is refused' names no 'Test:'"),
+            "no test": (
+                plan.replace("  Test: tests/test_guard.py test_a_guest_is_refused. Fails today because there is no check.\n", ""),
+                "scenario 'a guest is refused' names no 'Test:'",
+            ),
             "no verify": (plan.replace("Verify: they pass. ", ""), "step 1: no 'Verify:' or 'done when'"),
             "no estimate": (plan.replace(" ~20 min", ""), "step 2: no time estimate"),
             "no protect": (plan.replace("### Existing behaviour to protect", "### Something else"), "no section '## Existing behaviour to protect'"),
@@ -229,8 +233,12 @@ class PlanSessionTests(AidlcCase):
 
     def edit(self, env, path):
         with patch.dict(os.environ, env):
-            return hwdeny.decide({"tool_name": "Write", "tool_input": {"file_path": str(path)}, "cwd": str(self.worktree)},
-                                 emp.load_manifest("plan"), self.worktree, self.profile)
+            return hwdeny.decide(
+                {"tool_name": "Write", "tool_input": {"file_path": str(path)}, "cwd": str(self.worktree)},
+                emp.load_manifest("plan"),
+                self.worktree,
+                self.profile,
+            )
 
     def test_an_aidlc_plan_session_writes_only_its_plan_and_context(self):
         _, env = self.spawn_plan()
@@ -301,11 +309,28 @@ class LayerTests(AidlcCase):
 
     def test_the_layer_states_each_override(self):
         text = " ".join(LAYER.read_text().split()).lower()  # as a reader reads it: across line breaks, any case
-        for phrase in ("`HW:QUESTION`", "never the dialog", "`Status: draft`", "`~<time>`", "`approved on <date>`",
-                       "`bin/hw plan check`", "`bin/hw plan approve`", "`hw-plan tick", "maintain-context",
-                       "APPROVE", "REQUEST_CHANGES", "[Question]", "missing evidence", "`clean`", "`blockers`",
-                       "`hw-review check-draft`", "`hw-qa report-check`", "a command or a job", "never edit",
-                       "outside the repository"):
+        for phrase in (
+            "`HW:QUESTION`",
+            "never the dialog",
+            "`Status: draft`",
+            "`~<time>`",
+            "`approved on <date>`",
+            "`bin/hw plan check`",
+            "`bin/hw plan approve`",
+            "`hw-plan tick",
+            "maintain-context",
+            "APPROVE",
+            "REQUEST_CHANGES",
+            "[Question]",
+            "missing evidence",
+            "`clean`",
+            "`blockers`",
+            "`hw-review check-draft`",
+            "`hw-qa report-check`",
+            "a command or a job",
+            "never edit",
+            "outside the repository",
+        ):
             self.assertIn(phrase.lower(), text, phrase)
         raw = LAYER.read_text()  # it names no source: no library, ticket key, address or URL
         self.assertNotIn("library", text)

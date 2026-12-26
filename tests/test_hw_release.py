@@ -1,18 +1,28 @@
 """What the published tree must carry: the licence files, the attribution of the files ported from firstmate, and a
 profile template whose workers cannot post to the tracker or the wiki until the user edits the list."""
+
 import hashlib
 import json
 import shutil
 import unittest
 
-from test_hw_assign import HOME, AssignCase
+from test_hw_assign import CORE_TOOLS_OFF, HOME, AssignCase
 
 APACHE_2_SHA256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"  # apache.org/licenses/LICENSE-2.0.txt
 FIRSTMATE_NOTICE = "Copyright (c) 2026 Kun Chen"
 PORTED = ("bin/lib/hwlib.py", "bin/hw-crew", "bin/hw-guard", "bin/hw-plan", "bin/hw-pr", "bin/hw-pretool")
 TEMPLATE_SETTINGS = HOME / "profile.template" / "config" / "settings.json"
-WRITE_TOOLS = ("addGraphContext", "addOrEditJiraIssueComment", "createConfluenceContent", "createJiraIssue", "editJiraIssue",
-               "executeDestructive", "executeWrite", "transitionJiraIssue", "updateConfluenceContent")
+WRITE_TOOLS = (
+    "addGraphContext",
+    "addOrEditJiraIssueComment",
+    "createConfluenceContent",
+    "createJiraIssue",
+    "editJiraIssue",
+    "executeDestructive",
+    "executeWrite",
+    "transitionJiraIssue",
+    "updateConfluenceContent",
+)
 
 
 class LicenceTests(unittest.TestCase):
@@ -27,10 +37,15 @@ class LicenceTests(unittest.TestCase):
 
     def test_third_party_file_keeps_the_firstmate_notice_the_mit_text_and_the_files_it_covers(self):
         text = (HOME / "THIRD_PARTY_LICENSES.md").read_text()
-        for part in ("MIT License", FIRSTMATE_NOTICE, "Permission is hereby granted, free of charge, to any person obtaining a copy",
-                     "The above copyright notice and this permission notice shall be included in all",
-                     'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR',
-                     "https://github.com/kunchenguid/firstmate", *PORTED):
+        for part in (
+            "MIT License",
+            FIRSTMATE_NOTICE,
+            "Permission is hereby granted, free of charge, to any person obtaining a copy",
+            "The above copyright notice and this permission notice shall be included in all",
+            'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR',
+            "https://github.com/kunchenguid/firstmate",
+            *PORTED,
+        ):
             self.assertIn(part, text)
 
     def test_each_ported_file_attributes_firstmate(self):
@@ -50,7 +65,7 @@ class TemplateDenyTests(AssignCase):
         expected = [f"mcp__claude_ai_Atlassian_MCP__{name}" for name in WRITE_TOOLS]
         for hat in ("build", "review", "qa"):
             kit, _ = self.z.hat_kit(hat, 7, f"{hat}-t20", self.root / "wt")
-            self.assertEqual(json.loads(kit["claude_settings"].read_text())["permissions"]["deny"], expected, hat)
+            self.assertEqual(json.loads(kit["claude_settings"].read_text())["permissions"]["deny"], CORE_TOOLS_OFF + expected, hat)
 
 
 if __name__ == "__main__":
