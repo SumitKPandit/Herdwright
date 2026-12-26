@@ -303,7 +303,7 @@ ONCE_ALLOWED_WRITES = [  # command lines the guard once allowed, each writing th
     "mktemp --tmpdir={repo}",
     ("csh", "csh -c 'touch {repo}/x.txt'"),
     ("tcsh", "tcsh -c 'touch {repo}/x.txt'"),
-    ("arch", "arch -arch arm64 touch {repo}/x.txt"),
+    ("arch", f"arch -arch {os.uname().machine} touch {{repo}}/x.txt"),
     (ZSH, "path+={parent}; mark"),
     "cat <<EOF\nEO\\\nF\ntouch {repo}/x.txt\nEOF",
     "cat <<EOF\nE\\\nOF\ngit -C {repo} tag evil\nEOF",

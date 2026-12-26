@@ -826,6 +826,7 @@ class BoardStartTests(BoardCase):
             patch.object(self.z, "holds_lock", return_value=True),
             patch.object(self.z, "live_agents", return_value={}),
             patch.object(self.z, "watcher_alive", return_value=None),
+            patch.object(self.z, "start_closed_work_check"),
             patch.object(self.z, "queue_pending", return_value=[]),
             patch.object(self.z, "script_findings", return_value=[]),
         ):
@@ -871,6 +872,17 @@ class BoardStartTests(BoardCase):
             out = self.start()
         self.assertIn(f"\nboard: not started: port {port} is taken by another program", out)
         self.assertIsNone(self.z.board_alive())
+
+    def test_the_board_start_fixture_leaves_no_daily_child_for_teardown(self):
+        popen = self.z.subprocess.Popen
+
+        def observe(command, *args, **kwargs):
+            self.assertNotEqual(command[-1], "closed-work-check", "the daily child would outlive the board fixture")
+            return popen(command, *args, **kwargs)
+
+        with socket.create_server(("0.0.0.0", 0)) as taken, patch.object(self.z.subprocess, "Popen", side_effect=observe):
+            self.settings({"runtime": "claude", "board_port": taken.getsockname()[1]})
+            self.start()
 
     def test_start_reports_a_crashed_board_at_once(self):
         """A board server that exits right after launch is reported quickly, not after the 30 s budget."""
