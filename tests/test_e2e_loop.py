@@ -69,7 +69,6 @@ import shutil
 import subprocess
 import sys
 import unittest
-from datetime import datetime
 from pathlib import Path
 
 from _e2e import BASE, FILL, HANG_SECONDS, HOME, MODELS, REPO, RUN_HW, LoopCase, World, ask, done, per_runtime, store
@@ -831,9 +830,7 @@ class Lock(LoopCase):
 def run_closed_work_check(world: World) -> None:
     # T48: a scan racing auto-close can legitimately wake the coordinator about the unpushed fixture commit.
     world.hw("closed-work-check")
-    stamp = world.profile / ".cache" / "closed-work-check.stamp"
-    stamp.parent.mkdir(parents=True, exist_ok=True)
-    stamp.write_text(f"{datetime.now():%Y-%m-%d}")
+    (world.herdr / "closed-work-check-done").touch()
 
 
 class Merge(LoopCase):

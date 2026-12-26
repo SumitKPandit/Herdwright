@@ -26,6 +26,9 @@ function `bin/hw` calls by that name, `after:<name>:<word>` only of a call whose
 With FAKE_NO_WATCHER set, `start`, `spawn` and the hooks start no long-lived watcher: a test that is not about that
 watcher looks through one of its own, and a profile has one watcher at a time. Starting it and stopping it again
 would let it look first, and be stopped half-way through reporting what it saw.
+
+A world's `closed-work-check-done` file means its fixture already ran the real scan before auto-close (T48).
+`watch` skips the daily launch in that world, even if the date changes between looks.
 """
 
 import contextlib
@@ -85,6 +88,8 @@ hw.board_line = lambda: "board: (not started in the fake world)"  # a real one w
 if os.environ.get("FAKE_NO_WATCHER"):
     hw.arm_watcher = lambda: None
     hw.hwlib.ensure_keeper = lambda *a, **k: False
+if sys.argv[1:2] == ["watch"] and (world := os.environ.get("FAKE_HERDR_DIR")) and Path(world, "closed-work-check-done").exists():
+    hw.start_closed_work_check = lambda: None
 
 
 def answered(cmd):
