@@ -63,6 +63,31 @@ for n in range(rounds):
 """
 
 
+FAILED_IGNORED_SCAN = r"""
+import runpy
+import sys
+from pathlib import Path
+
+program, worktree, code = sys.argv[1:4]
+code = int(code)
+command = runpy.run_path(program)
+hwlib = command["hwlib"]
+git = hwlib.git
+
+def git_with_failed_scan(path, *args, **kwargs):
+    if args[:1] == ("status",) and Path(path).resolve() == Path(worktree) and any(
+        arg in ("--ignored", "--ignored=matching") for arg in args
+    ):
+        if code == 124:
+            return hwlib.Result(124, stdout="!! node_modules/\0", timed_out=True)
+        return hwlib.Result(code, stderr="synthetic git status error")
+    return git(path, *args, **kwargs)
+
+hwlib.git = git_with_failed_scan
+command["main"](sys.argv[4:])
+"""
+
+
 class HwTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1410,27 +1435,75 @@ class HwTests(unittest.TestCase):
         self.closed_work_check()
         self.assertEqual(self.left(folders), [])
 
-    def test_closed_work_check_keeps_ignored_user_files_and_removes_cache_only_worktree(self):
-        conn, repo, folders = self.finished_folders("protected", "cache-only")
-        protected, cache_only = folders["protected"], folders["cache-only"]
-        files = self.seed_cleanup_leftovers(repo, protected, cache_only)
-
-        result = subprocess.run(
-            [sys.executable, "-B", str(HOME / "bin" / "hw"), "closed-work-check"],
+    def cleanup_cli(self, *args, failed_scan=None):
+        command = [str(HOME / "bin" / "hw")]
+        if failed_scan is not None:
+            worktree, code = failed_scan
+            command = ["-c", FAILED_IGNORED_SCAN, *command, str(worktree.resolve()), str(code)]
+        return subprocess.run(
+            [sys.executable, "-B", *command, *args],
             cwd=self.root,
             env={**os.environ, "HW_PROFILE_DIR": str(self.root)},
             capture_output=True,
             text=True,
         )
 
+    def assert_daily_cleanup_keeps_files(self, conn, repo, protected, cache_only, files, *, failed_scan=None):
+        session_count = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+        result = self.cleanup_cli("closed-work-check", failed_scan=failed_scan)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         registered = self.git(repo, "worktree", "list", "--porcelain").splitlines()
         self.assertFalse(cache_only.exists())
         self.assertNotIn(f"worktree {cache_only.resolve()}", registered)
-        self.assertEqual([row[0] for row in conn.execute("SELECT status FROM sessions ORDER BY id")], ["closed", "closed"])
+        sessions = conn.execute("SELECT status FROM sessions ORDER BY id")
+        self.assertEqual([row[0] for row in sessions], ["closed"] * session_count)
         self.assertIn(f"worktree {protected.resolve()}", registered)
         for name, contents in files.items():
             self.assertEqual((protected / name).read_text(), contents)
+
+    def test_closed_work_check_keeps_ignored_user_files_and_removes_cache_only_worktree(self):
+        conn, repo, folders = self.finished_folders("protected", "cache-only")
+        protected, cache_only = folders["protected"], folders["cache-only"]
+        files = self.seed_cleanup_leftovers(repo, protected, cache_only)
+        self.assert_daily_cleanup_keeps_files(conn, repo, protected, cache_only, files)
+
+    def test_closed_work_check_protects_ignored_files_when_git_hides_untracked(self):
+        conn, repo, folders = self.finished_folders("protected", "cache-only")
+        protected, cache_only = folders["protected"], folders["cache-only"]
+        self.git(repo, "config", "--local", "status.showUntrackedFiles", "no")
+        files = self.seed_cleanup_leftovers(repo, protected, cache_only)
+        self.assert_daily_cleanup_keeps_files(conn, repo, protected, cache_only, files)
+
+    def test_closed_work_check_skips_failed_ignored_scan_and_continues(self):
+        conn, repo, folders = self.finished_folders("failed", "failed-peer", "timed-out", "timed-out-peer")
+        files = self.seed_cleanup_leftovers(repo, *folders.values())
+        for name, contents in files.items():
+            (folders["timed-out"] / name).write_text(contents)
+        for name, code in (("failed", 128), ("timed-out", 124)):
+            with self.subTest(code=code):
+                peer = f"{name}-peer"
+                conn.execute("UPDATE tasks SET status=CASE WHEN title IN (?, ?) THEN 'done' ELSE 'in_progress' END", (name, peer))
+                conn.commit()
+                protected = folders[name]
+                self.assert_daily_cleanup_keeps_files(conn, repo, protected, folders[peer], files, failed_scan=(protected, code))
+
+    def test_closed_work_check_keeps_ignored_file_named_like_a_cache(self):
+        conn, repo, folders = self.finished_folders("protected", "cache-only")
+        protected, cache_only = folders["protected"], folders["cache-only"]
+        files = self.seed_cleanup_leftovers(repo, protected, cache_only, files={".pytest_cache": "synthetic user file\n"})
+        (cache_only / ".pytest_cache").mkdir()
+        (cache_only / ".pytest_cache" / "fixture.txt").write_text("cache")
+        self.assert_daily_cleanup_keeps_files(conn, repo, protected, cache_only, files)
+
+    def test_closed_work_check_removes_nested_ignored_cache(self):
+        conn, repo, folders = self.finished_folders("nested-cache")
+        wt = folders["nested-cache"]
+        self.seed_nested_cache(repo, wt)
+        result = self.cleanup_cli("closed-work-check")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.status(conn), "closed")
+        self.assertFalse(wt.exists(), "the sweep kept a worktree containing only caches")
+        self.assertNotIn(f"worktree {wt.resolve()}", self.git(repo, "worktree", "list", "--porcelain").splitlines())
 
     def test_closed_work_check_keeps_unpushed_and_unsaved_worktrees(self):
         conn, repo, folders = self.finished_folders("unpushed", "unsaved", "removable")
@@ -2538,8 +2611,9 @@ class HwTests(unittest.TestCase):
     def status(self, conn):
         return conn.execute("SELECT status FROM sessions WHERE id=1").fetchone()[0]
 
-    def seed_cleanup_leftovers(self, repo, protected, *cache_only):
-        files = {".env": "synthetic env contents\n", "private settings.txt": "synthetic settings\n"}
+    def seed_cleanup_leftovers(self, repo, protected, *cache_only, files=None):
+        if files is None:
+            files = {".env": "synthetic env contents\n", "private settings.txt": "synthetic settings\n"}
         (repo / ".git" / "info" / "exclude").write_text("\n".join([*files, "node_modules/", ""]))
         for wt in (protected, *cache_only):
             for folder in ("__pycache__", "node_modules"):
@@ -2548,6 +2622,11 @@ class HwTests(unittest.TestCase):
         for name, contents in files.items():
             (protected / name).write_text(contents)
         return files
+
+    def seed_nested_cache(self, repo, wt):
+        self.seed_cleanup_leftovers(repo, wt, files={})
+        (wt / "packages").mkdir()
+        (wt / "node_modules").rename(wt / "packages" / "node_modules")
 
     def test_close_removes_a_landed_worktree_even_without_an_upstream(self):
         repo, wt = self.repo_with_worktree()  # branch is in origin/main, no upstream of its own
@@ -2627,6 +2706,66 @@ class HwTests(unittest.TestCase):
             self.assertEqual((wt / name).read_text(), contents)
         self.assertFalse((self.root / ".ignored-backups").exists())
 
+    def assert_ignored_files_refuse_close(self, conn, repo, wt, files):
+        before = conn.execute("SELECT * FROM sessions WHERE id=1").fetchone()
+        with self.assertRaises(SystemExit) as refused:
+            self.closing(conn, repo)
+
+        self.assertNotEqual(refused.exception.code, 0)
+        self.assertEqual(conn.execute("SELECT * FROM sessions WHERE id=1").fetchone(), before)
+        self.assertIsNone(conn.execute("SELECT 1 FROM events WHERE kind='close'").fetchone())
+        self.assertIn(f"worktree {wt.resolve()}", self.git(repo, "worktree", "list", "--porcelain").splitlines())
+        self.assertIn("ignored user files:", self.output.getvalue())
+        for name, contents in files.items():
+            self.assertIn(name, self.output.getvalue())
+            self.assertEqual((wt / name).read_text(), contents)
+
+    def test_close_protects_ignored_files_when_git_hides_untracked(self):
+        repo, wt = self.repo_with_worktree()
+        self.git(repo, "config", "--local", "status.showUntrackedFiles", "no")
+        files = self.seed_cleanup_leftovers(repo, wt)
+        self.assert_ignored_files_refuse_close(self.worktree_session(repo, wt), repo, wt, files)
+
+    def test_close_refuses_when_ignored_scan_fails(self):
+        conn, repo, folders = self.finished_folders("failed", "timed-out")
+        conn.execute("UPDATE sessions SET status='running', created_at=?", (self.z.now(),))
+        conn.commit()
+        files = self.seed_cleanup_leftovers(repo, *folders.values())
+        for name, contents in files.items():
+            (folders["timed-out"] / name).write_text(contents)
+        lock = self.cleanup_cli("lock", "acquire")
+        self.assertEqual(lock.returncode, 0, lock.stdout + lock.stderr)
+
+        for sid, name, code in ((1, "failed", 128), (2, "timed-out", 124)):
+            with self.subTest(code=code):
+                wt = folders[name]
+                before = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
+                result = self.cleanup_cli("close", f"S{sid}", failed_scan=(wt, code))
+
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("ignored-file scan failed", result.stderr)
+                self.assertIn(str(wt), result.stderr)
+                self.assertEqual(conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone(), before)
+                self.assertIsNone(conn.execute("SELECT 1 FROM spend WHERE session_id=?", (sid,)).fetchone())
+                self.assertIsNone(conn.execute("SELECT 1 FROM events WHERE kind='close' AND task_id=?", (before["task_id"],)).fetchone())
+                self.assertIn(f"worktree {wt.resolve()}", self.git(repo, "worktree", "list", "--porcelain").splitlines())
+                for filename, contents in files.items():
+                    self.assertEqual((wt / filename).read_text(), contents)
+
+    def test_close_keeps_ignored_file_named_like_a_cache(self):
+        repo, wt = self.repo_with_worktree()
+        files = self.seed_cleanup_leftovers(repo, wt, files={".pytest_cache": "synthetic user file\n"})
+        self.assert_ignored_files_refuse_close(self.worktree_session(repo, wt), repo, wt, files)
+
+    def test_close_removes_nested_ignored_cache(self):
+        repo, wt = self.repo_with_worktree()
+        self.seed_nested_cache(repo, wt)
+        conn = self.worktree_session(repo, wt)
+        self.closing(conn, repo)
+        self.assertEqual(self.status(conn), "closed")
+        self.assertFalse(wt.exists())
+        self.assertNotIn(f"worktree {wt.resolve()}", self.git(repo, "worktree", "list", "--porcelain").splitlines())
+
     def test_close_removes_worktree_holding_ignored_user_files_when_forced(self):
         """Close with --force removes a worktree that holds ignored user files: they are not backed up any longer,
         and --force means the user accepts the loss."""
@@ -2646,6 +2785,9 @@ class HwTests(unittest.TestCase):
     def test_close_removes_worktree_holding_only_cache_leftovers(self):
         """A worktree holding only cache leftovers (no ignored user files) is still removed on close, as before."""
         repo, wt = self.repo_with_worktree()
+        (repo / ".git" / "info" / "exclude").write_text(".pytest_cache\n")
+        (wt / ".pytest_cache").mkdir()
+        (wt / ".pytest_cache" / "fixture.txt").write_text("cache")
         (wt / "__pycache__").mkdir()
         (wt / "__pycache__" / "a.cpython-314.pyc").write_text("cache")
         conn = self.worktree_session(repo, wt)

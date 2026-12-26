@@ -711,14 +711,18 @@ def own_scratch(s):
 
 def ignored_user_files(worktree):
     """The git-ignored user files in the worktree that `git worktree remove --force` would silently delete:
-    files such as `.env`. Cache folders (`hwlib.CACHE_FOLDERS`) and `node_modules` are reproducible leftovers,
-    not user files, so they do not count."""
-    out = hwlib.git(worktree, "status", "--ignored", "--short", "-z").stdout.split("\0")
-    ignored = [entry[3:] for entry in out if entry.startswith("!! ")]
+    files such as `.env`. Cache folders (`hwlib.CACHE_FOLDERS`) and `node_modules` are reproducible leftovers.
+    Returns None if Git could not complete the scan."""
+    scan = hwlib.git(worktree, "status", "--ignored=matching", "--short", "-z", "--untracked-files=normal")
+    if not scan.ok:
+        return None
+    ignored = [entry[3:] for entry in scan.stdout.split("\0") if entry.startswith("!! ")]
     skip = (*hwlib.CACHE_FOLDERS, "node_modules")
     kept = []
     for path in ignored:
-        if any(part in skip for part in Path(path).parts):
+        parts = Path(path).parts
+        directories = parts if path.endswith("/") else parts[:-1]
+        if any(directory in skip for directory in directories):
             continue
         kept.append(path)
     return kept
@@ -768,11 +772,13 @@ def cmd_close(args):
         print(f"note: S{s['id']} is not landed yet (worktree kept):\n{report}")
     remove_wt = "keep-worktree" not in args and wt.exists()
     ignored = ignored_user_files(wt) if wt.exists() else []
+    details = f"holds ignored user files: {', '.join(ignored)}" if ignored else None
+    if ignored is None:
+        details = "could not be checked for removal: Git's ignored-file scan failed"
+    if details and remove_wt and "force" not in args:
+        die(f"S{s['id']}: worktree {wt} {details}\nPass 'keep-worktree' (close the session only) or 'force' (remove the worktree).")
     report = []
     if ignored:
-        details = f"holds ignored user files: {', '.join(ignored)}"
-        if remove_wt and "force" not in args:
-            die(f"S{s['id']}: worktree {wt} {details}\nPass 'keep-worktree' (close the session only) or 'force' (remove the worktree).")
         action = "removing" if remove_wt else "kept"
         report.append(f"{action} worktree {wt} ({details})")
     record_spend(conn, s)
@@ -834,7 +840,8 @@ def remove_landed_worktrees(conn):
     for wt, sessions in landed:
         if any(f"{folder}{os.sep}".startswith(f"{wt.lower()}{os.sep}") for folder in running):
             continue
-        if ignored_user_files(wt):
+        ignored = ignored_user_files(wt)
+        if ignored is None or ignored:
             continue
         if remove_worktree(expand(repos[sessions[-1]["repo"]]["path"]), wt, check=False).returncode:
             continue  # git's own refusal (a locked worktree): it stays
