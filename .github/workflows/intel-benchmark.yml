@@ -1,0 +1,83 @@
+# Q58: benchmark the published PR #42 suites on a disposable branch with a 60-minute job ceiling.
+# Mirror the runner and suite setup from checks.yml at the pinned commit.
+name: "Intel benchmark for PR #42"
+
+on:
+  push:
+    branches: [chore/T48-intel-benchmark]
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.14"
+  NODE_VERSION: "22"
+
+jobs:
+  tests:
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: 0c50e88e97aa5054fdcab90825487fb4404ef988
+      - name: Verify the benchmark checkout
+        run: |
+          commit=$(git rev-parse HEAD)
+          tree=$(git rev-parse 'HEAD^{tree}')
+          printf 'Tested commit: %s\nTested tree: %s\n' "$commit" "$tree"
+          if [ "$commit" != 0c50e88e97aa5054fdcab90825487fb4404ef988 ] ||
+             [ "$tree" != 7c80c0083d1c736ba324910e8ac3c25e287e8fa5 ] ||
+             [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+            echo "Expected the pinned benchmark commit and tree with full history." >&2
+            exit 1
+          fi
+          uname -m
+          sw_vers
+          git --version
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Report the test runtime
+        run: |
+          command -v python3
+          python3 --version
+          command -v node
+          node --version
+      - run: cd tests && python3 -B run_parallel.py
+
+  python39:
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: 0c50e88e97aa5054fdcab90825487fb4404ef988
+      - name: Verify the benchmark checkout
+        run: |
+          commit=$(git rev-parse HEAD)
+          tree=$(git rev-parse 'HEAD^{tree}')
+          printf 'Tested commit: %s\nTested tree: %s\n' "$commit" "$tree"
+          if [ "$commit" != 0c50e88e97aa5054fdcab90825487fb4404ef988 ] ||
+             [ "$tree" != 7c80c0083d1c736ba324910e8ac3c25e287e8fa5 ] ||
+             [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+            echo "Expected the pinned benchmark commit and tree with full history." >&2
+            exit 1
+          fi
+          uname -m
+          sw_vers
+          git --version
+      - name: The suite on the system's python3
+        run: |
+          mkdir -p "$RUNNER_TEMP/system-python"
+          ln -s /usr/bin/python3 "$RUNNER_TEMP/system-python/python3"
+          export PATH="$RUNNER_TEMP/system-python:$PATH"
+          python3 -c 'import sys; sys.exit(0 if sys.version_info[:2] == (3, 9) else "not Python 3.9: " + sys.version)'
+          command -v python3
+          python3 --version
+          cd tests && python3 -B run_parallel.py
